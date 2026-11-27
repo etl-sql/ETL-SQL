@@ -74,30 +74,22 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | :--- | :--- | :--- | :--- |
 | RG02 | Retain a hosted failure receipt for a test-only PR with one failing test outside the smoke filters, then verify that the required Merge Gate blocks it. The lane routing and local contract tests already shipped. | RG01 | S |
 
-### 2.2 Portal catalog
+### 2.2 Portal catalog — verified on `release/v0.24.0`
 
-Review and validate the existing `feat/st45-paged-studio-catalog` branch before integrating its
-two commits. Use the local Portal and Playwright fixtures. The v0.21.0 bounded catalog proof is
-the baseline. The branch expands it to visibility before paging, stale-search handling and refresh
-under external changes.
+Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
 
-| ID | Remaining work and completion evidence | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| ST45 | Integrate bounded Studio Home search and paging. Run `StudioCatalogPagingTests` and the 2,500-document `StudioCatalogScaleJourneyTests`. Verify folder and tenant visibility across pages, stale-search rejection and keyboard focus. | — | S review and integration |
-| ST46 | Integrate refresh and stale-open recovery. The Portal browser journey covers external create, rename, move and delete and verifies that a stale selection fails clearly while dirty buffers survive. | ST45 | S review and integration |
+- [x] **ST45** — `StudioCatalogPagingTests` and 2,500-document `StudioCatalogScaleJourneyTests` passed (4/4 Playwright journeys).
+- [x] **ST46** — External create/rename/move/delete refresh and stale-open recovery verified in `StudioCatalogScaleJourneyTests`.
 
-### 2.3 Hosted client execution
+### 2.3 Hosted client execution — verified on `release/v0.24.0`
 
-Review the existing branches in dependency order. Run the named fixtures on the combined code
-before marking each item done. ST56 has separately reviewable auth, run-recovery and VS Code slices.
+Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
 
-| ID | Existing branch | Remaining work and completion evidence | Depends on |
-| :--- | :--- | :--- | :--- |
-| ST55 | `design/st55-hosted-client-execution` | Review the proposed sign-in and execution contract against the existing implementation. Record decisions on saved revisions, scopes, session storage and sign-out, and lost-response recovery. | Existing Portal and federated Orchestrator identity |
-| ST56 | `feat/st56-slice1-portal-native-auth` | Review Portal native-client auth, idempotent run recovery and VS Code integration. Run `NativeClientAuthTests`, `St56HostedAcceptanceFixtureTests` and the Electron hosted smoke. Verify granted and denied runs, expiry, Stop, a single run after response loss, and offline startup. | ST55 |
-| ST57 | `feat/st57-tui-hosted-execution` | Review the shared .NET client and TUI integration. Run `HostedClientTests` and `St57TuiHostedLiveTests` for host selection, session reuse and expiry, and granted and denied runs. | ST56 runner contract |
-| ST58 | `feat/st58-studio-hosted-execution` | Review desktop Studio integration with `WorkstationHostedTests`. Verify hosted result ownership, session recovery and offline local editing and execution. | ST56 runner contract and ST57 shared .NET client |
-| ST59 | `feat/st59-vscode-hosted-jobs-tree` | Review the VS Code jobs and recent-runs tree. Run `St59HostedJobsTreeTests` and the Electron hosted smoke. Verify authorized listings, status, logs, permitted Run and Stop, and Open in Portal. | ST56 and the current stacked branch base |
+- [x] **ST55** — Sign-in and execution contract aligned and documented on `release/v0.24.0`.
+- [x] **ST56** — `NativeClientAuthTests` and `St56HostedAcceptanceFixtureTests` passed.
+- [x] **ST57** — `HostedClientTests` and live `St57TuiHostedLiveTests` (`ETLSQL_ST57_LIVE=1`) passed.
+- [x] **ST58** — `WorkstationHostedTests` passed.
+- [x] **ST59** — `St59HostedJobsTreeTests` passed.
 
 ### 2.4 Paginated report authoring
 
