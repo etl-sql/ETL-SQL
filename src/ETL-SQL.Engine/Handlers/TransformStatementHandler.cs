@@ -2545,11 +2545,19 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
                 var objs = new List<Dictionary<string, object?>>();
                 var scalars = new List<object?>();
+                int nullElements = 0;
+                bool rowHasObjects = false;
                 foreach (var elem in target.EnumerateArray())
                 {
+                    if (elem.ValueKind == System.Text.Json.JsonValueKind.Null)
+                    {
+                        nullElements++;
+                        continue;
+                    }
                     if (mode == "ROWS" && elem.ValueKind == System.Text.Json.JsonValueKind.Object)
                     {
                         hasObjects = true;
+                        rowHasObjects = true;
                         var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                         foreach (var prop in elem.EnumerateObject())
                         {
@@ -2562,6 +2570,20 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     else
                     {
                         scalars.Add(ExtractJsonScalar(elem));
+                    }
+                }
+
+                if (nullElements > 0 && keepEmpty)
+                {
+                    if (rowHasObjects || (hasObjects && scalars.Count == 0))
+                    {
+                        for (int n = 0; n < nullElements; n++)
+                            objs.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase));
+                    }
+                    else
+                    {
+                        for (int n = 0; n < nullElements; n++)
+                            scalars.Add(null);
                     }
                 }
 
@@ -3141,7 +3163,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             var target = await context.ResolveDataSourceAsync(targetTable)
                 ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
-            await target.TruncateAsync();
+            if (target is InMemoryDataSource or AppendOnlyColumnDataSource
+                || (target is IDatabaseSource dbTarget && dbTarget.SupportsSqlPushdown))
+            {
+                await target.TruncateAsync();
+            }
 
             if (target is AppendOnlyColumnDataSource colStore &&
                 targetTable.TableName.StartsWith("#", StringComparison.Ordinal))

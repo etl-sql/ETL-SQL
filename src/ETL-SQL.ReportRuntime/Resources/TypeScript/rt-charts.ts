@@ -693,11 +693,20 @@ function updateNativeVisualInPlace(card: HTMLElement, visual: ChartVisual): bool
     return true;
 }
 
+let _manifestGeneration = 0;
+
+export function cancelPendingNativeLayouts(): void {
+    _manifestGeneration++;
+    _nativeLayoutRequests.forEach(({ controller }) => controller.abort());
+    _nativeLayoutRequests.clear();
+}
+
 async function requestNativeLayout(visualName: string, tier: string): Promise<void> {
     const previous = _nativeLayoutRequests.get(visualName);
     if (previous?.tier === tier) return;
     if (previous) previous.controller.abort();
 
+    const generation = _manifestGeneration;
     const controller = new AbortController();
     _nativeLayoutRequests.set(visualName, { tier, controller });
     try {
@@ -709,7 +718,7 @@ async function requestNativeLayout(visualName: string, tier: string): Promise<vo
         });
         if (!response.ok) return;
         const payload = (await response.json()) as ChartManifest & { visualName?: string; nativeSvg?: string; layout?: ChartLayout };
-        if (_nativeLayoutRequests.get(visualName)?.controller !== controller) return;
+        if (generation !== _manifestGeneration || _nativeLayoutRequests.get(visualName)?.controller !== controller) return;
 
         const isPatch = typeof payload.nativeSvg === 'string' && !Array.isArray(payload.visuals);
         const newVisual: ChartVisual | null = isPatch

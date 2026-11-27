@@ -40,11 +40,11 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
 
 #### P2 — Concurrency, reliability, cross-platform & performance
 
-- [ ] **CR-P2-1 (`Evaluator.Fork` / `Parallel*Handler`)** — Add fork disposal (`DisposeForkAsync`) to unsubscribe `_logger.OnMessage`, unregister from `_bufferManager`, and clean up fork-private `SpillStore` instances.
-- [ ] **CR-P2-2 (`DashboardService` / `rt-charts.ts` / `rt-layout.ts`)** — Synchronize `GetManifestAsync` under `_lock`, abort/revision-gate in-flight `/layout` patches on `renderManifest`, and clean up `matchMedia` listeners in `renderResponsiveLayout`.
-- [ ] **CR-P2-3 (`JobDependencyGraphBuilder`)** — Paginate past 1,000 jobs and replace sequential per-job HTTP fan-out with a bulk endpoint or bounded cached fan-out.
-- [ ] **CR-P2-4 (`SyncDirectoryStatementHandler`)** — Use case-sensitive `StringComparer.Ordinal` on Linux/S3/Azure/SFTP paths and pass `context.CancellationToken` to `DownloadFileAsync`.
-- [ ] **CR-P2-5 (`TransformStatementHandler`)** — Handle `null` elements inside JSON object arrays in `SPLIT`, and skip `TruncateAsync()` on non-relational `IDataSource` targets in `TransformOutputSink`.
+- [x] **CR-P2-1 (`Evaluator.Fork` / `Parallel*Handler`)** — Add fork disposal (`DisposeForkAsync`) to unsubscribe `_logger.OnMessage`, unregister from `_bufferManager`, and clean up fork-private `SpillStore` instances.
+- [x] **CR-P2-2 (`DashboardService` / `rt-charts.ts` / `rt-layout.ts`)** — Synchronize `GetManifestAsync` under `_lock`, abort/revision-gate in-flight `/layout` patches on `renderManifest`, and clean up `matchMedia` listeners in `renderResponsiveLayout`.
+- [x] **CR-P2-3 (`JobDependencyGraphBuilder`)** — Paginate past 1,000 jobs and replace sequential per-job HTTP fan-out with a bulk endpoint or bounded cached fan-out.
+- [x] **CR-P2-4 (`SyncDirectoryStatementHandler`)** — Use case-sensitive `StringComparer.Ordinal` on Linux/S3/Azure/SFTP paths and pass `context.CancellationToken` to `DownloadFileAsync`.
+- [x] **CR-P2-5 (`TransformStatementHandler`)** — Handle `null` elements inside JSON object arrays in `SPLIT`, and skip `TruncateAsync()` on non-relational `IDataSource` targets in `TransformOutputSink`.
 
 ### 1.1 Post-release follow-ups
 

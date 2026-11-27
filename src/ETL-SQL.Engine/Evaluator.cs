@@ -1998,6 +1998,42 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         Telemetry.TotalSpilledBytes += spawned.Telemetry.TotalSpilledBytes;
     }
 
+    /// <summary>
+    /// Releases resources private to a forked <see cref="Evaluator"/> (log subscription, buffer-manager
+    /// spillable registration, private spill store, and fork-local sources) without touching parent-shared
+    /// connections, DockerManager, or the parent's SessionId.
+    /// </summary>
+    public async ValueTask DisposeForkAsync()
+    {
+        if (_onMessageHandler != null)
+        {
+            _logger.OnMessage -= _onMessageHandler;
+            _onMessageHandler = null;
+        }
+
+        _bufferManager?.UnregisterSpillable(this);
+
+        foreach (var src in _localSources.Values)
+        {
+            try { await src.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing fork local source: {Msg}", ex.Message); }
+        }
+        _localSources.Clear();
+
+        try { _subqueryCache.Clear(); } catch { }
+
+        if (_spillStore is IAsyncDisposable asyncSpill)
+        {
+            try { await asyncSpill.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing fork spill store: {Msg}", ex.Message); }
+        }
+        else if (_spillStore is IDisposable syncSpill)
+        {
+            try { syncSpill.Dispose(); }
+            catch (Exception ex) { _logger.Debug("Error disposing fork spill store: {Msg}", ex.Message); }
+        }
+    }
+
     /// <summary>File-operation count for the running script; shared by reference with PARALLEL forks.</summary>
     private System.Runtime.CompilerServices.StrongBox<int> _operationCounter = new(0);
     public void IncrementOperationCount(OperationType type = OperationType.FileSystem, string? path = null, int count = 1)

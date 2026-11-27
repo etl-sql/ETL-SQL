@@ -596,6 +596,8 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     IExecutionContext Fork();
     /// <summary>Merges results and metrics from a spawned context back into the parent.</summary>
     void Merge(IExecutionContext spawned);
+    /// <summary>Disposes fork-private resources without affecting parent-shared connections or session state.</summary>
+    ValueTask DisposeForkAsync() => ValueTask.CompletedTask;
     /// <summary>Resets the entire session (variables, temp tables, results, transactions, lineage, report definitions) to a clean state.</summary>
     Task ResetSessionAsync();
 }

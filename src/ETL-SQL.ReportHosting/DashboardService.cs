@@ -166,10 +166,18 @@ namespace ETL_SQL.ReportHosting
         /// <summary>Returns the cached manifest, building it on first call.</summary>
         public async Task<ReportManifest> GetManifestAsync(CancellationToken ct)
         {
-            if (_manifest != null)
+            await _lock.WaitAsync(ct);
+            try
             {
-                StampDefaultLayouts(_manifest);
-                return _manifest;
+                if (_manifest != null)
+                {
+                    StampDefaultLayouts(_manifest);
+                    return _manifest;
+                }
+            }
+            finally
+            {
+                _lock.Release();
             }
             return await RebuildAsync(ct);
         }

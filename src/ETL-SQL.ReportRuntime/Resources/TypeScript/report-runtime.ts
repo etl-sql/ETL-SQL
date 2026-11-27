@@ -9,9 +9,9 @@ import { _crossFilterStates, apiBase, getBaselineManifest, getLastActivePage, ge
 import { abbreviateNumber, escHtml, getParam, getStyle, isOn } from './rt-util.js';
 import { applyBookmark, applySavedView, applyUserDefaultSavedView, buildViewsPicker, captureResolvedState, isOfflineSnapshot, parseStateHash, savedViewsBase } from './rt-views.js';
 import { renderAutoPanel, renderFooter, renderHeader, renderNavBar, renderPipelineConsole, showRequiredParametersModal } from './rt-chrome.js';
-import { _nativeLayoutTimers, getNativeLayoutObservers, nativeLayoutTier, observeNativeLayout, renderNativeSvg, setNativeLayoutObservers } from './rt-charts.js';
+import { _nativeLayoutTimers, cancelPendingNativeLayouts, getNativeLayoutObservers, nativeLayoutTier, observeNativeLayout, renderNativeSvg, setNativeLayoutObservers } from './rt-charts.js';
 import { DESIGN_TOKENS, applyDesignTokens, getDefaultTheme, isAllowedTokenName, isSafeCssValue, resolveDesignTokens, updateBodyTheme } from './rt-theme.js';
-import { disposePageFit, renderPage } from './rt-layout.js';
+import { disposePageFit, disposeResponsiveMediaListeners, renderPage } from './rt-layout.js';
 import { closeMaximizedVisual, renderCard, renderVisual, resizeChartsIn } from './rt-visual.js';
 import { DETAIL_ANCHOR_GAP, DETAIL_PREFERRED_SIDE, DETAIL_VIEWPORT_MARGIN, closeOpenDetail, computeDetailPlacement, destroyDetailSurfaces, getOpenDetail } from './rt-detail.js';
 import { reApplyCrossFilterStyling } from './rt-actions.js';
@@ -300,6 +300,8 @@ export function renderManifest(inputManifest: unknown): void {
     setNativeLayoutObservers([]);
     _nativeLayoutTimers.forEach((id: ReturnType<typeof setTimeout>) => clearTimeout(id));
     _nativeLayoutTimers.clear();
+    cancelPendingNativeLayouts();
+    disposeResponsiveMediaListeners();
     disposePageFit();
 
     const root = document.getElementById('root');

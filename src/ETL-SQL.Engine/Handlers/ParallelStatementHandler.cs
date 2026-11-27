@@ -33,29 +33,41 @@ public class ParallelStatementHandler : IStatementHandler
         }
 
         // Phase 2: Launch all statements with throttling and index-based tracking
-        var indexedTasks = stmt.Body.Statements.Select(async (s, index) =>
+        var createdForks = new System.Collections.Concurrent.ConcurrentBag<IExecutionContext>();
+        try
         {
-            await semaphore.WaitAsync(cancellationToken);
-            try
+            var indexedTasks = stmt.Body.Statements.Select(async (s, index) =>
             {
-                var fork = context.Fork();
-                ETL_SQL.Core.Data.DateTextOrder.Bind(fork);
-                await fork.EvaluateStatement(s, cancellationToken);
-                return (index, fork);
-            }
-            finally
+                await semaphore.WaitAsync(cancellationToken);
+                try
+                {
+                    var fork = context.Fork();
+                    createdForks.Add(fork);
+                    ETL_SQL.Core.Data.DateTextOrder.Bind(fork);
+                    await fork.EvaluateStatement(s, cancellationToken);
+                    return (index, fork);
+                }
+                finally
+                {
+                    semaphore.Release();
+                }
+            }).ToList();
+
+            // Phase 3: Wait for all to complete
+            var results = await Task.WhenAll(indexedTasks);
+
+            // Phase 4: Strict sequential merge back to parent (sorted by submission index)
+            foreach (var res in results.OrderBy(r => r.index))
             {
-                semaphore.Release();
+                context.Merge(res.fork);
             }
-        }).ToList();
-
-        // Phase 3: Wait for all to complete
-        var results = await Task.WhenAll(indexedTasks);
-
-        // Phase 4: Strict sequential merge back to parent (sorted by submission index)
-        foreach (var res in results.OrderBy(r => r.index))
+        }
+        finally
         {
-            context.Merge(res.fork);
+            foreach (var fork in createdForks)
+            {
+                await fork.DisposeForkAsync();
+            }
         }
     }
 }

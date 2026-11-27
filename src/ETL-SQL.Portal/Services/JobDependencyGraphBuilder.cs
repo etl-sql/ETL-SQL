@@ -15,21 +15,47 @@ namespace ETL_SQL.Portal.Services;
 internal sealed class JobDependencyGraphBuilder(OrchestratorProxyService proxy)
 {
     private const int MaxScriptDepth = 16;
+    private const int JobPageSize = 1000;
+    private const int MaxConcurrentFetches = 6;
 
-    private readonly Dictionary<string, string?> _scriptCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, int?> _latestBundleVersionCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<(string Bundle, int Version), IReadOnlyList<BundleFileInfo>> _bundleFilesCache = new();
-    private readonly Dictionary<(string Bundle, int Version), IReadOnlyList<BundleDependencyInfo>> _bundleDepsCache = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string?>>> _scriptCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<int?>>> _latestBundleVersionCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Bundle, int Version), Lazy<Task<IReadOnlyList<BundleFileInfo>>>> _bundleFilesCache = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Bundle, int Version), Lazy<Task<IReadOnlyList<BundleDependencyInfo>>>> _bundleDepsCache = new();
+
+    private async Task<List<JobDefinitionDto>> GetAllJobsPagedAsync(CancellationToken ct)
+    {
+        var allJobs = new List<JobDefinitionDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int offset = 0; ; offset += JobPageSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            var page = await proxy.GetJobsAsync(limit: JobPageSize, offset: offset);
+            if (page.Count == 0) break;
+            foreach (var job in page)
+            {
+                if (seen.Add(job.Name))
+                    allJobs.Add(job);
+            }
+            if (page.Count < JobPageSize) break;
+        }
+        return allJobs;
+    }
 
     public async Task<JobDependencyChainDto?> BuildAsync(string jobName, CancellationToken ct = default)
     {
-        var allJobs = await proxy.GetJobsAsync();
+        var allJobs = await GetAllJobsPagedAsync(ct);
         var currentJob = allJobs.FirstOrDefault(j => j.Name.Equals(jobName, StringComparison.OrdinalIgnoreCase));
         if (currentJob == null) return null;
 
-        var analyses = new Dictionary<string, JobAnalysis>(StringComparer.OrdinalIgnoreCase);
-        foreach (var job in allJobs)
-            analyses[job.Name] = await AnalyzeJobAsync(job, ct);
+        var analyses = new System.Collections.Concurrent.ConcurrentDictionary<string, JobAnalysis>(StringComparer.OrdinalIgnoreCase);
+        await Parallel.ForEachAsync(
+            allJobs,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentFetches, CancellationToken = ct },
+            async (job, token) =>
+            {
+                analyses[job.Name] = await AnalyzeJobAsync(job, token);
+            });
 
         var upstreamJobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var downstreamJobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -408,40 +434,39 @@ internal sealed class JobDependencyGraphBuilder(OrchestratorProxyService proxy)
         return root + string.Join('/', segments);
     }
 
-    private async Task<string?> GetScriptCachedAsync(string path, CancellationToken ct)
+    private Task<string?> GetScriptCachedAsync(string path, CancellationToken ct)
     {
         var key = NormalizePathKey(path);
-        if (_scriptCache.TryGetValue(key, out var cached)) return cached;
-        var content = await proxy.GetScriptContentAsync(path, ct);
-        _scriptCache[key] = content;
-        return content;
+        return _scriptCache.GetOrAdd(
+            key,
+            _ => new Lazy<Task<string?>>(() => proxy.GetScriptContentAsync(path, ct))).Value;
     }
 
-    private async Task<int?> GetLatestBundleVersionAsync(string bundleName, CancellationToken ct)
+    private Task<int?> GetLatestBundleVersionAsync(string bundleName, CancellationToken ct)
     {
-        if (_latestBundleVersionCache.TryGetValue(bundleName, out var cached)) return cached;
-        var versions = await proxy.GetBundleVersionsAsync(bundleName, ct);
-        var latest = versions.Count > 0 ? versions.Max(v => v.Version) : (int?)null;
-        _latestBundleVersionCache[bundleName] = latest;
-        return latest;
+        return _latestBundleVersionCache.GetOrAdd(
+            bundleName,
+            _ => new Lazy<Task<int?>>(async () =>
+            {
+                var versions = await proxy.GetBundleVersionsAsync(bundleName, ct);
+                return versions.Count > 0 ? versions.Max(v => v.Version) : (int?)null;
+            })).Value;
     }
 
-    private async Task<IReadOnlyList<BundleFileInfo>> GetBundleFilesCachedAsync(string bundleName, int version, CancellationToken ct)
-    {
-        var key = (bundleName.ToUpperInvariant(), version);
-        if (_bundleFilesCache.TryGetValue(key, out var cached)) return cached;
-        var files = await proxy.GetBundleFilesAsync(bundleName, version, ct);
-        _bundleFilesCache[key] = files;
-        return files;
-    }
-
-    private async Task<IReadOnlyList<BundleDependencyInfo>> GetBundleDependenciesCachedAsync(string bundleName, int version, CancellationToken ct)
+    private Task<IReadOnlyList<BundleFileInfo>> GetBundleFilesCachedAsync(string bundleName, int version, CancellationToken ct)
     {
         var key = (bundleName.ToUpperInvariant(), version);
-        if (_bundleDepsCache.TryGetValue(key, out var cached)) return cached;
-        var deps = await proxy.GetBundleDependenciesAsync(bundleName, version, ct);
-        _bundleDepsCache[key] = deps;
-        return deps;
+        return _bundleFilesCache.GetOrAdd(
+            key,
+            _ => new Lazy<Task<IReadOnlyList<BundleFileInfo>>>(() => proxy.GetBundleFilesAsync(bundleName, version, ct))).Value;
+    }
+
+    private Task<IReadOnlyList<BundleDependencyInfo>> GetBundleDependenciesCachedAsync(string bundleName, int version, CancellationToken ct)
+    {
+        var key = (bundleName.ToUpperInvariant(), version);
+        return _bundleDepsCache.GetOrAdd(
+            key,
+            _ => new Lazy<Task<IReadOnlyList<BundleDependencyInfo>>>(() => proxy.GetBundleDependenciesAsync(bundleName, version, ct))).Value;
     }
 
     private sealed class JobAnalysis

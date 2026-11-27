@@ -97,12 +97,13 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             context.Log($"[SyncDirectory] Syncing '{source}' -> '{dest}' (Recursive: {recursive}, Overwrite: {overwrite}, DeleteExtra: {deleteExtra})");
 
         var searchOption = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var destFileMap = EnumerateFiles(context, pathAuthorizer, dest, recursive, searchOption).ToDictionary(
             f => f.RelativePath,
             f => f.CanonicalPath,
-            StringComparer.OrdinalIgnoreCase
+            pathComparer
         );
-        var sourceSeen = deleteExtra ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
+        var sourceSeen = deleteExtra ? new HashSet<string>(pathComparer) : null;
 
         // 1. Copy new or modified files
         foreach (var (relativePath, sourceFile) in EnumerateFiles(context, pathAuthorizer, source, recursive, searchOption))
@@ -233,7 +234,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             if (!Directory.Exists(localSource))
                 throw new ExecutionException($"Source directory not found: {localSource}", null, stmt.Line, stmt.Column);
 
-            var remoteFiles = new Dictionary<string, FileMetaData>(StringComparer.OrdinalIgnoreCase);
+            var remoteFiles = new Dictionary<string, FileMetaData>(StringComparer.Ordinal);
             bool remoteDirExists = await remoteFs.DirectoryExistsAsync(destVal);
             if (remoteDirExists)
             {
@@ -250,7 +251,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                 .ToList();
 
             var toCopy = new List<(string LocalPath, string RemotePath, string Rel)>();
-            var sourceSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sourceSeen = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var (rel, localFile) in localFiles)
             {
@@ -346,7 +347,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                 remoteFiles.Add((entry.RelativePath.Replace('\\', '/'), entry.Meta));
             }
 
-            var localFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var localFiles = new Dictionary<string, string>(StringComparer.Ordinal);
             if (Directory.Exists(localDest))
             {
                 var searchOption = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
@@ -357,7 +358,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             }
 
             var toCopy = new List<(string RemotePath, string LocalPath)>();
-            var sourceSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sourceSeen = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var (rel, meta) in remoteFiles)
             {

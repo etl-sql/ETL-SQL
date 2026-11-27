@@ -410,8 +410,22 @@ function renderResponsiveLayout(content: HTMLElement, page: LayoutPage, manifest
 
     draw();
     const onChange = () => draw();
-    if (typeof query.addEventListener === 'function') query.addEventListener('change', onChange);
-    else if (typeof query.addListener === 'function') query.addListener(onChange);
+    if (typeof query.addEventListener === 'function') {
+        query.addEventListener('change', onChange);
+        _responsiveMediaCleanups.push(() => query.removeEventListener('change', onChange));
+    } else if (typeof query.addListener === 'function') {
+        query.addListener(onChange);
+        _responsiveMediaCleanups.push(() => query.removeListener(onChange));
+    }
+}
+
+const _responsiveMediaCleanups: Array<() => void> = [];
+
+export function disposeResponsiveMediaListeners(): void {
+    while (_responsiveMediaCleanups.length > 0) {
+        const cleanup = _responsiveMediaCleanups.pop();
+        cleanup?.();
+    }
 }
 
 /**
