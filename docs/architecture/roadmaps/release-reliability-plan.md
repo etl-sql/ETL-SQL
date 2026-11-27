@@ -229,6 +229,14 @@ Shrink the pre-push hook to fast checks (seconds to a few minutes: lint, format,
 move heavy validation into CI and the nightly rehearsal. Goal: CI certifies, the workstation
 does not. (Removing the workstation from releases is W4b, above the cut line.)
 
+**RG03 verification (2026-11-27).** A clean checkout matching the published v0.23.1 tree built
+in Release with zero warnings and errors using Node 22 and npm 10. With repository hooks enabled,
+a dry-run push of the seven Markdown changes from PR #122 to an isolated local Git remote took
+1.9 seconds and exited through the documentation-only path. The hosted candidate CI selected
+Source preflight and Merge Gate and completed in 5 minutes 43 seconds including queue time.
+[Closeout PR](https://github.com/etl-sql/ETL-SQL/pull/122) ·
+[Hosted candidate CI](https://github.com/etl-sql/ETL-SQL/actions/runs/45858440605)
+
 ### W8. Move the operator evidence to GitHub
 Owner decision 2026-11-13: drop no check; move every one off the workstation. The 3 reports and
 11 conditional certifications are hosted jobs in Release Evidence (`release-evidence.yml`), run
