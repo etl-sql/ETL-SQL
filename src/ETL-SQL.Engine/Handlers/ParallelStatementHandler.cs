@@ -39,6 +39,7 @@ public class ParallelStatementHandler : IStatementHandler
             try
             {
                 var fork = context.Fork();
+                ETL_SQL.Core.Data.DateTextOrder.Bind(fork);
                 await fork.EvaluateStatement(s, cancellationToken);
                 return (index, fork);
             }

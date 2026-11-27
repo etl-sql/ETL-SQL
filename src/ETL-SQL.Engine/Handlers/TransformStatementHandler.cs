@@ -293,7 +293,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         bool isHourly = string.Equals(interval, "HOUR", StringComparison.OrdinalIgnoreCase);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)).OrderBy(g => g.Key, StringComparer.Ordinal))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var timedRows = new List<(DateTime RawDate, DateTime Bucket, Row Row)>();
             var byBucket = new Dictionary<DateTime, List<Row>>();
@@ -412,7 +412,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "INTERPOLATE", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
             var sortedGroup = group
                 .Select(row => (Row: row, Order: GetOrderValue(row[orderCol], "INTERPOLATE", orderCol)))
@@ -567,8 +567,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         try
         {
-            var comparer = sortKeys is { Count: > 0 } ? new RowComparer(sortKeys) : null;
-            foreach (var group in rows.GroupBy(row => BuildGroupKey(row, keyCols)))
+            var comparer = sortKeys is { Count: > 0 } ? new RowComparer(sortKeys, context.CaseSensitiveComparison) : null;
+            foreach (var group in rows.GroupBy(row => BuildGroupKey(row, keyCols, context.CaseSensitiveComparison)))
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 // LINQ OrderBy is a stable merge sort in .NET, preserving input order on ties.
@@ -669,7 +669,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "PIVOT", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, rowFields)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, rowFields, context.CaseSensitiveComparison)))
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var groupRows = group.ToList();
@@ -694,7 +694,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     .Select(r => r[valueField])
                     .ToList();
 
-                outRow[entry.ColumnName] = AggregateValues(matchingValues, aggregate, "PIVOT");
+                outRow[entry.ColumnName] = AggregateValues(matchingValues, aggregate, "PIVOT", context.CaseSensitiveComparison);
             }
 
             await sink.WriteRowAsync(outRow);
@@ -818,7 +818,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema, forceNullablePassThrough: true);
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "TOP_N_OTHERS", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
             var groupRows = group.ToList();
             if (groupRows.Count == 0) continue;
@@ -827,12 +827,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 .GroupBy(r =>
                 {
                     var cat = GetValue(r[categoryCol]);
-                    return (IsNull: cat == null, UpperKey: cat?.ToString()?.ToUpperInvariant() ?? string.Empty);
+                    var raw = cat?.ToString() ?? string.Empty;
+                    return (IsNull: cat == null, Key: context.CaseSensitiveComparison ? raw : raw.ToUpperInvariant());
                 })
                 .Select(cg =>
                 {
                     var catRows = cg.ToList();
-                    var aggRaw = AggregateValues(catRows.Select(r => r[valueCol]).ToList(), aggregate, "TOP_N_OTHERS");
+                    var aggRaw = AggregateValues(catRows.Select(r => r[valueCol]).ToList(), aggregate, "TOP_N_OTHERS", context.CaseSensitiveComparison);
                     decimal? aggVal = aggRaw == null ? null : Convert.ToDecimal(aggRaw, CultureInfo.InvariantCulture);
                     return new
                     {
@@ -892,7 +893,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     }
                     else if (string.Equals(col, valueCol, StringComparison.OrdinalIgnoreCase))
                     {
-                        othersRow[col] = AggregateValues(otherRows.Select(r => r[valueCol]).ToList(), aggregate, "TOP_N_OTHERS");
+                        othersRow[col] = AggregateValues(otherRows.Select(r => r[valueCol]).ToList(), aggregate, "TOP_N_OTHERS", context.CaseSensitiveComparison);
                     }
                     else
                     {
@@ -932,7 +933,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "PERIOD_COMPARISON", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
             var sortedGroup = group
                 .Select(row =>
@@ -1052,7 +1053,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "SHARE_OF_TOTAL", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
             var groupRows = group.ToList();
             var totalSum = groupRows
@@ -1123,7 +1124,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "NORMALIZE", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
             var groupRows = group.ToList();
             if (groupRows.Count == 0) continue;
@@ -1230,7 +1231,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "ROLLING_AGGREGATE", targetSchemaDefs, _logger);
 
-        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns)))
+        foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
             var sortedGroup = group
                 .Select(row => (Row: row, Order: GetOrderValue(row[orderCol], "ROLLING_AGGREGATE", orderCol)))
@@ -1253,7 +1254,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     outRow[col] = sortedGroup[i].Row[col];
                 }
 
-                outRow[rollingCol] = AggregateValues(windowValues, aggregate, "ROLLING_AGGREGATE");
+                outRow[rollingCol] = AggregateValues(windowValues, aggregate, "ROLLING_AGGREGATE", context.CaseSensitiveComparison);
                 await sink.WriteRowAsync(outRow);
             }
         }
@@ -1449,7 +1450,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         return val.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
     }
 
-    private static string BuildGroupKey(Row row, IReadOnlyList<string> groupColumns)
+    private static string BuildGroupKey(Row row, IReadOnlyList<string> groupColumns, bool caseSensitive)
     {
         if (groupColumns.Count == 0) return string.Empty;
 
@@ -1465,6 +1466,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             string text = val switch
             {
+                string s => caseSensitive ? s : s.ToUpperInvariant(),
+                byte[] bytes => Convert.ToBase64String(bytes),
                 decimal dec => (dec / 1.00000000000000000000000000000m).ToString(CultureInfo.InvariantCulture),
                 DateTime dt => dt.Ticks.ToString(CultureInfo.InvariantCulture),
                 DateOnly dOnly => dOnly.ToDateTime(TimeOnly.MinValue).Ticks.ToString(CultureInfo.InvariantCulture),
@@ -1636,7 +1639,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         return result;
     }
 
-    private class RowComparer(List<SortKey> sortKeys) : IComparer<Row>
+    private class RowComparer(List<SortKey> sortKeys, bool caseSensitive) : IComparer<Row>
     {
         public int Compare(Row? x, Row? y)
         {
@@ -1648,7 +1651,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 var vx = x[sk.ColumnName];
                 var vy = y[sk.ColumnName];
-                int cmp = CompareValues(vx, vy);
+                int cmp = CompareValues(vx, vy, caseSensitive);
                 if (cmp != 0)
                 {
                     return sk.Descending ? -cmp : cmp;
@@ -1658,12 +1661,12 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
     }
 
-    private static int CompareValues(object? x, object? y)
+    private static int CompareValues(object? x, object? y, bool caseSensitive)
     {
-        return EvaluationUtils.CompareConstants(x, y, caseSensitive: true);
+        return EvaluationUtils.CompareConstants(x, y, caseSensitive: caseSensitive);
     }
 
-    private static object? AggregateValues(List<object?> values, string aggregate, string algorithm)
+    private static object? AggregateValues(List<object?> values, string aggregate, string algorithm, bool caseSensitive)
     {
         var nonNulls = values.Select(GetValue).Where(v => v != null).Cast<object>().ToList();
         if (string.Equals(aggregate, "COUNT", StringComparison.OrdinalIgnoreCase))
@@ -1683,12 +1686,12 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
         if (string.Equals(aggregate, "MIN", StringComparison.OrdinalIgnoreCase))
         {
-            nonNulls.Sort(CompareValues);
+            nonNulls.Sort((a, b) => CompareValues(a, b, caseSensitive));
             return nonNulls[0];
         }
         if (string.Equals(aggregate, "MAX", StringComparison.OrdinalIgnoreCase))
         {
-            nonNulls.Sort(CompareValues);
+            nonNulls.Sort((a, b) => CompareValues(a, b, caseSensitive));
             return nonNulls[^1];
         }
 
@@ -1832,7 +1835,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
 
         var groups = groupCols.Count > 0
-            ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols)).Select(g => g.ToList()).ToList()
+            ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols, context.CaseSensitiveComparison)).Select(g => g.ToList()).ToList()
             : staged.Rows.Count > 0 ? new List<List<Row>> { staged.Rows } : new List<List<Row>>();
 
         foreach (var groupRows in groups)
@@ -1959,7 +1962,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
 
         var groups = groupCols.Count > 0
-            ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols)).Select(g => g.ToList()).ToList()
+            ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols, context.CaseSensitiveComparison)).Select(g => g.ToList()).ToList()
             : staged.Rows.Count > 0 ? new List<List<Row>> { staged.Rows } : new List<List<Row>>();
 
         foreach (var groupRows in groups)
@@ -2236,7 +2239,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
 
         var groups = groupCols.Count > 0
-            ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols)).Select(g => g.ToList()).ToList()
+            ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols, context.CaseSensitiveComparison)).Select(g => g.ToList()).ToList()
             : staged.Rows.Count > 0 ? new List<List<Row>> { staged.Rows } : new List<List<Row>>();
 
         foreach (var groupRows in groups)
@@ -2244,7 +2247,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             var fillValues = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (var col in cols)
             {
-                fillValues[col] = ComputeImputeFillValue(groupRows, col, method, constantValue, algoName);
+                fillValues[col] = ComputeImputeFillValue(groupRows, col, method, constantValue, algoName, context.CaseSensitiveComparison);
             }
 
             foreach (var row in groupRows)
@@ -2268,7 +2271,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         string col,
         string method,
         object? constantValue,
-        string algoName)
+        string algoName,
+        bool caseSensitive)
     {
         if (method == "CONSTANT") return constantValue;
 
@@ -2288,7 +2292,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
 
         // MODE: most frequent non-null value; ties broken by first appearance.
-        var counts = new Dictionary<string, (object Value, int Count, int FirstSeen)>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, (object Value, int Count, int FirstSeen)>(
+            caseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         int order = 0;
         foreach (var r in groupRows)
         {
@@ -2911,7 +2916,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var incomingOrder = new List<string>(stagedSource.Rows.Count);
         foreach (var srcRow in stagedSource.Rows)
         {
-            var key = BuildGroupKey(srcRow, keyCols);
+            var key = BuildGroupKey(srcRow, keyCols, context.CaseSensitiveComparison);
             if (!incomingByKey.TryAdd(key, srcRow))
                 throw new ExecutionException($"{algoName} incoming source '{stagedSource.SourceName}' contains duplicate KEY_COLS row.");
             incomingOrder.Add(key);
@@ -2972,7 +2977,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 continue;
             }
 
-            var key = BuildGroupKey(existing, keyCols);
+            var key = BuildGroupKey(existing, keyCols, context.CaseSensitiveComparison);
             if (!incomingByKey.TryGetValue(key, out var incoming))
             {
                 output.Add(CopyScd2Row(existing, stagedSource.Columns, fromCol, toCol, curCol));
@@ -2980,7 +2985,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             }
 
             matchedKeys.Add(key);
-            bool changed = trackCols.Any(tc => CompareValues(GetValue(existing[tc]), GetValue(incoming[tc])) != 0);
+            bool changed = trackCols.Any(tc => CompareValues(GetValue(existing[tc]), GetValue(incoming[tc]), context.CaseSensitiveComparison) != 0);
             if (!changed)
             {
                 output.Add(CopyScd2Row(existing, stagedSource.Columns, fromCol, toCol, curCol));

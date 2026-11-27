@@ -21,6 +21,7 @@ namespace ETL_SQL.Connectors.Mongodb
         private readonly string? _tableName;
         private readonly Dictionary<string, string>? _options;
         private readonly IReadOnlyList<string> _keyColumns;
+        private readonly bool _parseJsonStrings;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
         private IMongoClient? _client;
@@ -56,6 +57,11 @@ namespace ETL_SQL.Connectors.Mongodb
             _keyColumns = options != null && options.TryGetValue("KEY_COLUMNS", out var rawKeys)
                 ? ParseKeyColumns(rawKeys)
                 : Array.Empty<string>();
+            _parseJsonStrings = options != null
+                && options.TryGetValue("PARSE_JSON_STRINGS", out var parseJsonRaw)
+                && (parseJsonRaw.Equals("ON", StringComparison.OrdinalIgnoreCase)
+                    || parseJsonRaw.Equals("TRUE", StringComparison.OrdinalIgnoreCase)
+                    || parseJsonRaw.Equals("1", StringComparison.Ordinal));
             _client = client;
             _databaseName = databaseName;
 
@@ -617,26 +623,33 @@ namespace ETL_SQL.Connectors.Mongodb
             }
         }
 
-        private BsonValue ConvertToBsonValue(object? val)
+        internal BsonValue ConvertToBsonValue(object? val)
         {
             if (val == null || val == DBNull.Value) return BsonNull.Value;
-            if (val is string strVal && (strVal.StartsWith("{") && strVal.EndsWith("}") || strVal.StartsWith("[") && strVal.EndsWith("]")))
+            if (val is decimal dec) return new BsonDecimal128(dec);
+            if (val is string strVal)
             {
-                try
-                {
-                    return BsonDocument.Parse(strVal);
-                }
-                catch
+                if (_parseJsonStrings
+                    && ((strVal.StartsWith('{') && strVal.EndsWith('}'))
+                        || (strVal.StartsWith('[') && strVal.EndsWith(']'))))
                 {
                     try
                     {
-                        return MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(strVal);
+                        return BsonDocument.Parse(strVal);
                     }
                     catch
                     {
-                        // Fallback to plain BsonValue
+                        try
+                        {
+                            return MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(strVal);
+                        }
+                        catch
+                        {
+                            // Fallback to plain BsonString
+                        }
                     }
                 }
+                return new BsonString(strVal);
             }
             return BsonValue.Create(val);
         }

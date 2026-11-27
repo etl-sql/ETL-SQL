@@ -647,7 +647,14 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         SessionId = Guid.NewGuid().ToString("N")[..8];
 
         var config = _serviceProvider?.GetService<Microsoft.Extensions.Configuration.IConfiguration>();
-        InitializeThresholds(config);
+        if (options == null)
+        {
+            InitializeThresholds(config);
+        }
+        else if (_bufferManager is IMemoryGrantArbiter coordinatorArbiter)
+        {
+            MemoryArbiter = new SessionScopedMemoryArbiter(_bufferManager, coordinatorArbiter, () => SessionId);
+        }
 
         if (_lineageTracker != null)
         {
@@ -1924,23 +1931,12 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     {
         var freshHandlers = _serviceProvider.GetServices<IStatementHandler>();
         var clonedReportContext = (ReportContext as ReportRegistry)?.Clone() ?? ReportContext;
-        var fork = new Evaluator(freshHandlers, _serviceProvider, _functionRegistry, LineageTracker, _dockerManager, _connectorRegistry, _sessionStateManager, _securityService, _logger, LanguageHelp, new EvaluatorComponentRegistry(), _connections, _variableScopeManager.Fork(), Telemetry.ExecutionTree, clonedReportContext)
+        var fork = new Evaluator(freshHandlers, _serviceProvider, _functionRegistry, LineageTracker, _dockerManager, _connectorRegistry, _sessionStateManager, _securityService, _logger, LanguageHelp, new EvaluatorComponentRegistry(), _connections, _variableScopeManager.Fork(), Telemetry.ExecutionTree, clonedReportContext, _options.Clone())
         {
-            IsVerbose = IsVerbose,
-            RedirectOutput = RedirectOutput,
             IsWhatIf = IsWhatIf,
-            ShowPassword = ShowPassword,
-            AllowPlaintextSecrets = AllowPlaintextSecrets,
-            NoSaveSensitive = NoSaveSensitive,
-            NoSaveConnection = NoSaveConnection,
-            ConnectionEncryption = ConnectionEncryption,
-            BatchSize = BatchSize,
-            BatchTargetBytes = BatchTargetBytes,
-            PreviewLimit = PreviewLimit,
+            MasterPassword = MasterPassword,
             ScriptPassword = ScriptPassword,
             SessionId = SessionId,
-            DisplayExecuteTree = DisplayExecuteTree,
-            MaxGroupingSets = MaxGroupingSets,
             ExecutionPolicy = ExecutionPolicy,
             ExecutionIdentity = ExecutionIdentity,
             // Dependencies protect the entire run, including branches whose results are
@@ -1956,19 +1952,22 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             // operation budget and starts at its recursion depth, or N branches get N budgets.
             _operationCounter = _operationCounter,
             CurrentRecursiveDepth = CurrentRecursiveDepth,
-            AllowLargeFileOperationCount = AllowLargeFileOperationCount,
-            AllowDeepRecursion = AllowDeepRecursion,
-            MaxFileOperations = MaxFileOperations,
-            // The fork's constructor reset the shared SecurityService depth to the configured
-            // default; put back the value this script is running with.
-            MaxRecursiveDepth = MaxRecursiveDepth,
             CurrentScriptPath = CurrentScriptPath,
+            SealScriptOnFirstRun = SealScriptOnFirstRun,
             WorkingDirectory = WorkingDirectory,
-            _sessionRoot = _sessionRoot
+            _sessionRoot = _sessionRoot,
+            IsPersistentSession = IsPersistentSession,
+            SpillMinimumFreeBytes = SpillMinimumFreeBytes,
+            DataQualityDryRun = DataQualityDryRun,
+            DatasetRegistry = DatasetRegistry,
+            DatasetCallerContext = DatasetCallerContext,
+            DatasetOwningReportId = DatasetOwningReportId,
+            DatasetAtRestKey = DatasetAtRestKey,
+            DatasetKeyMaterialProvider = DatasetKeyMaterialProvider,
+            DatasetKeyScope = DatasetKeyScope
         };
-        fork._options.AdaptiveExecutionEnabled = AdaptiveExecutionEnabled;
-        fork._options.AdaptiveExecutionOptions = _options.AdaptiveExecutionOptions;
 
+        fork.Telemetry.TelemetryEnabled = Telemetry.TelemetryEnabled;
         fork.Telemetry.IsProfiling = Telemetry.IsProfiling;
 
         // Note: CurrentNodeId is AsyncLocal and will automatically flow to the new thread if Task.Run is used,

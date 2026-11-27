@@ -578,7 +578,7 @@ public class ExternalWindowEngine
 
         await foreach (var row in ReadPartitionStream(name))
         {
-            var key = await PartitionKeyTextAsync(row, group);
+            var key = await PartitionReplayKeyAsync(row, group);
             if (!results.TryGetValue(key, out var values))
             {
                 // The replay pass saw a partition the scan pass did not. That can only mean the two
@@ -594,32 +594,41 @@ public class ExternalWindowEngine
         }
     }
 
-    /// <summary>
-    /// The partition key rendered as text, so the scan and replay passes agree even when one reads a
-    /// value from a column batch and the other from a materialized row: the same column can come
-    /// back as <c>long</c> one way and <c>int</c> the other, and boxed equality would then place the
-    /// same partition under two keys.
-    /// </summary>
-    private async Task<string> PartitionKeyTextAsync(Row row, WindowGroup group)
-    {
-        if (group.Signature.PartitionBy is not { Count: > 0 } partitionBy) return string.Empty;
+    private static readonly CompoundKey EmptyPartitionReplayKey = new(Array.Empty<object?>());
 
-        var builder = new System.Text.StringBuilder();
+    private async Task<CompoundKey> PartitionReplayKeyAsync(Row row, WindowGroup group)
+    {
+        if (group.Signature.PartitionBy is not { Count: > 0 } partitionBy) return EmptyPartitionReplayKey;
+
+        var values = new object?[partitionBy.Count];
         for (var i = 0; i < partitionBy.Count; i++)
-        {
-            if (i > 0) builder.Append('\u001F');
-            builder.Append(RenderPartitionKeyPart(await _context.EvaluateValue(partitionBy[i], row)));
-        }
-        return builder.ToString();
+            values[i] = NormalizePartitionReplayKeyPart(await _context.EvaluateValue(partitionBy[i], row));
+        return CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, values);
     }
 
-    private static string RenderPartitionKeyPart(object? value) => value switch
+    private static object? NormalizePartitionReplayKeyPart(object? value) => value switch
     {
-        null or DBNull => "\u0000",
-        string text => text,
-        IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-        _ => value.ToString() ?? string.Empty
+        null or DBNull => null,
+        byte[] bytes => new BinaryPartitionKey(bytes),
+        _ => value
     };
+
+    private sealed class BinaryPartitionKey(byte[] bytes) : IEquatable<BinaryPartitionKey>
+    {
+        private readonly byte[] _bytes = bytes;
+
+        public bool Equals(BinaryPartitionKey? other) =>
+            other is not null && _bytes.AsSpan().SequenceEqual(other._bytes);
+
+        public override bool Equals(object? obj) => obj is BinaryPartitionKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.AddBytes(_bytes);
+            return hash.ToHashCode();
+        }
+    }
 
     /// <summary>
     /// Columnar fast path for the scan pass, folding one accumulator set per partition key.
@@ -627,7 +636,7 @@ public class ExternalWindowEngine
     /// function's argument cannot be read from a batch, or when a partition expression is not a
     /// plain column this batch carries, since the key cannot be built by ordinal then.
     /// </summary>
-    private async Task<Dictionary<string, Dictionary<string, object?>>?> TryScanPartitionReplayBatches(
+    private async Task<Dictionary<CompoundKey, Dictionary<string, object?>>?> TryScanPartitionReplayBatches(
         string name,
         WindowGroup group)
     {
@@ -649,7 +658,7 @@ public class ExternalWindowEngine
                 || function.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        var states = new Dictionary<string, PartitionReplayState>(StringComparer.Ordinal);
+        var states = new Dictionary<CompoundKey, PartitionReplayState>();
         long scannedRows = 0;
 
         await using var reader = await _context.SpillStore.CreateReaderAsync(name);
@@ -659,6 +668,8 @@ public class ExternalWindowEngine
         {
             using (batch)
             {
+                var plan = RowPacker.BatchColumnPlan.For(batch);
+
                 int? Ordinal(FunctionCallExpression function)
                 {
                     if (!TryGetBatchArgument(function, out var argument) || argument == null) return null;
@@ -678,7 +689,7 @@ public class ExternalWindowEngine
 
                 for (var rowIndex = 0; rowIndex < batch.RowCount; rowIndex++)
                 {
-                    var key = BatchPartitionKeyText(batch, partitionOrdinals, rowIndex);
+                    var key = BatchPartitionReplayKey(batch, plan, partitionOrdinals, rowIndex, _context.CaseSensitiveComparison);
                     if (!states.TryGetValue(key, out var state))
                         states[key] = state = new PartitionReplayState(aggregateFunctions.Count);
 
@@ -686,7 +697,7 @@ public class ExternalWindowEngine
                     {
                         var function = aggregateFunctions[i];
                         var value = aggregateOrdinals[i] is { } ordinal
-                            ? RowPacker.ReadBatchValue(batch, ordinal, rowIndex)
+                            ? RowPacker.ReadBatchScalar(batch, plan, ordinal, rowIndex)
                             : null;
                         state.Accumulators[i].Add(function.FunctionName, value, _context, IsCountStar(function));
                     }
@@ -695,7 +706,7 @@ public class ExternalWindowEngine
                     {
                         var function = valueFunctions[i];
                         var resultKey = WindowResultKey(function);
-                        var value = RowPacker.ReadBatchValue(batch, valueOrdinals[i], rowIndex);
+                        var value = RowPacker.ReadBatchScalar(batch, plan, valueOrdinals[i], rowIndex);
                         if (function.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
                             || !state.Values.ContainsKey(resultKey))
                             state.Values[resultKey] = value;
@@ -709,16 +720,18 @@ public class ExternalWindowEngine
         return Materialize(states, aggregateFunctions);
     }
 
-    private static string BatchPartitionKeyText(ColumnBatch batch, int[] ordinals, int rowIndex)
+    private static CompoundKey BatchPartitionReplayKey(
+        ColumnBatch batch,
+        RowPacker.BatchColumnPlan plan,
+        int[] ordinals,
+        int rowIndex,
+        bool caseSensitive)
     {
-        if (ordinals.Length == 0) return string.Empty;
-        var builder = new System.Text.StringBuilder();
+        if (ordinals.Length == 0) return EmptyPartitionReplayKey;
+        var values = new object?[ordinals.Length];
         for (var i = 0; i < ordinals.Length; i++)
-        {
-            if (i > 0) builder.Append('\u001F');
-            builder.Append(RenderPartitionKeyPart(RowPacker.ReadBatchValue(batch, ordinals[i], rowIndex)));
-        }
-        return builder.ToString();
+            values[i] = NormalizePartitionReplayKeyPart(RowPacker.ReadBatchScalar(batch, plan, ordinals[i], rowIndex));
+        return CompoundKey.CreateJoinKey(caseSensitive, values);
     }
 
     private static bool TryGetBatchArgument(FunctionCallExpression function, out string? argument)
@@ -732,17 +745,17 @@ public class ExternalWindowEngine
     }
 
     /// <summary>Row-based scan pass; the fallback whenever the columnar one cannot apply.</summary>
-    private async Task<Dictionary<string, Dictionary<string, object?>>> ScanPartitionReplayRows(
+    private async Task<Dictionary<CompoundKey, Dictionary<string, object?>>> ScanPartitionReplayRows(
         string name,
         WindowGroup group)
     {
         var functions = group.Columns.Select(column => (FunctionCallExpression)column.Expression).ToList();
         var aggregateFunctions = functions.Where(IsPartitionAggregate).ToList();
-        var states = new Dictionary<string, PartitionReplayState>(StringComparer.Ordinal);
+        var states = new Dictionary<CompoundKey, PartitionReplayState>();
 
         await foreach (var row in ReadPartitionStream(name))
         {
-            var key = await PartitionKeyTextAsync(row, group);
+            var key = await PartitionReplayKeyAsync(row, group);
             if (!states.TryGetValue(key, out var state))
                 states[key] = state = new PartitionReplayState(aggregateFunctions.Count);
 
@@ -781,11 +794,11 @@ public class ExternalWindowEngine
         return Materialize(states, aggregateFunctions);
     }
 
-    private static Dictionary<string, Dictionary<string, object?>> Materialize(
-        Dictionary<string, PartitionReplayState> states,
+    private static Dictionary<CompoundKey, Dictionary<string, object?>> Materialize(
+        Dictionary<CompoundKey, PartitionReplayState> states,
         List<FunctionCallExpression> aggregateFunctions)
     {
-        var results = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
+        var results = new Dictionary<CompoundKey, Dictionary<string, object?>>();
         foreach (var (key, state) in states)
         {
             for (var i = 0; i < aggregateFunctions.Count; i++)
@@ -1829,13 +1842,11 @@ public class ExternalWindowEngine
                 int pIdx = 0;
                 if (partitionBy != null && partitionBy.Count > 0)
                 {
-                    int hash = 17;
-                    foreach (var expr in partitionBy)
-                    {
-                        var val = await _context.EvaluateValue(expr, row);
-                        hash = hash * 31 + (val?.GetHashCode() ?? 0);
-                    }
-                    pIdx = Math.Abs(hash % PartitionCount);
+                    var keyValues = new object?[partitionBy.Count];
+                    for (var i = 0; i < partitionBy.Count; i++)
+                        keyValues[i] = NormalizePartitionReplayKeyPart(await _context.EvaluateValue(partitionBy[i], row));
+                    var partitionKey = CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, keyValues);
+                    pIdx = (partitionKey.GetHashCode() & 0x7FFFFFFF) % PartitionCount;
                 }
 
                 await writers[pIdx].WriteRowAsync(row);
@@ -1876,8 +1887,8 @@ public class ExternalWindowEngine
             inputBytes = checked(inputBytes + row.EstimateHeapBytes());
             var values = new object?[partitionBy.Count];
             for (var i = 0; i < partitionBy.Count; i++)
-                values[i] = CompoundKey.NormalizeValue(await _context.EvaluateValue(partitionBy[i], row));
-            var key = new CompoundKey(values);
+                values[i] = NormalizePartitionReplayKeyPart(await _context.EvaluateValue(partitionBy[i], row));
+            var key = CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, values);
             keyBytes = checked(keyBytes + RowMemory.EstimateKeyBytes(key));
             frequencies[key] = frequencies.TryGetValue(key, out var count) ? count + 1 : 1;
         }

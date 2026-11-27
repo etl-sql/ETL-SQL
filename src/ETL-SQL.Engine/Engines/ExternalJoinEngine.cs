@@ -740,7 +740,8 @@ public class ExternalJoinEngine
                 {
                     using var nativeRouting = ColumnBatchPartitionKernels.HashPartitionNormalized(
                         batch, keys, PartitionCount, depth,
-                        cancellationToken: _context.CancellationToken);
+                        cancellationToken: _context.CancellationToken,
+                        caseSensitive: _context.CaseSensitiveComparison);
                     var columns = batch.Schema.Fields.Select(field => field.Name).ToArray();
                     for (var partition = 0; partition < PartitionCount; partition++)
                     {

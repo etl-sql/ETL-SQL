@@ -126,11 +126,14 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
     public override int GetHashCode() => _hashCode;
 
     /// <summary>Computes the same salted single-value hash used by a one-column compound key.</summary>
-    public static int GetNormalizedHashCode(int setIndex, object? normalizedValue)
+    public static int GetNormalizedHashCode(int setIndex, object? normalizedValue, bool caseSensitive = true)
     {
         var hash = new HashCode();
         hash.Add(setIndex);
-        hash.Add(normalizedValue);
+        if (!caseSensitive && normalizedValue is string text)
+            hash.Add(text, StringComparer.OrdinalIgnoreCase);
+        else
+            hash.Add(normalizedValue);
         return hash.ToHashCode();
     }
 

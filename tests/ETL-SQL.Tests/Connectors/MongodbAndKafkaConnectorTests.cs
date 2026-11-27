@@ -166,7 +166,11 @@ namespace ETL_SQL.Tests.Connectors
                 await Task.CompletedTask;
             }
 
-            var dataSource = new MongodbDataSource(mockContext.Object, "mongodb://localhost:27017", "my_db", "users", null, mockClient.Object);
+            var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PARSE_JSON_STRINGS"] = "ON"
+            };
+            var dataSource = new MongodbDataSource(mockContext.Object, "mongodb://localhost:27017", "my_db", "users", options, mockClient.Object);
             await dataSource.WriteBatches(GetBatches(), append: true);
 
             mockCollection.Verify(c => c.InsertManyAsync(

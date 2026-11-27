@@ -18,14 +18,14 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
 
 #### P0 — Silent wrong answers & data corruption
 
-- [ ] **CR-P0-1 (`ExternalJoinEngine` / `ColumnBatchPartitioning`)** — Pass `caseSensitive` into `HashPartitionNormalized` / `HashPartitionNormalizedUtf8` so recursive columnar repartitioning (`depth >= 1`) matches depth-0 `SET CASE_SENSITIVE OFF` hashing.
-- [ ] **CR-P0-2 (`SelectExecutionEngine`)** — Disable `canPrunePostWhere` after `DISTINCT` or `ExternalAggregateEngine` projection so `ProjectRequiredStream` does not null out projected output columns before `WINDOW` / `ORDER BY`.
-- [ ] **CR-P0-3 (`SpillStore` Arrow reader)** — Add `TIME` (`TimeSpan`) decoding in `ArrowSpillReader.ConvertArray`, `ExtractValue`, `ExtractSortKey`, and `DecodeArrowString` so spilled `TIME` values do not corrupt into today's `DateTime` or `string`.
-- [ ] **CR-P0-4 (`ExternalWindowEngine`)** — Key partition-replay state with `CompoundKey.CreateJoinKey` (fixing case-insensitive strings, decimal scales, and `byte[]` collisions) and remove `IsIntegerValue` `AVG` truncation on Arrow `Int64` batches.
-- [ ] **CR-P0-5 (`Evaluator.Fork`)** — Propagate full `EvaluatorOptions`, `MasterPassword`, dataset context, `DateTextOrder`, and `ExecutionPolicy` (`Security:RequireSpillEncryption`) into `PARALLEL` / `PARALLEL FOR` forks.
-- [ ] **CR-P0-6 (`TransformStatementHandler`)** — Honor `context.CaseSensitiveComparison` in `BuildGroupKey`, `CompareValues`, `SCD2`, `DEDUPLICATE`, `IMPUTE MODE`, and `BY_GROUP`.
-- [ ] **CR-P0-7 (`ExcelDataSource`)** — Preserve untouched worksheets in multi-sheet `.xlsx` writes without synthesizing `"Column1"` / `"_2"` headers, stripping formulas/styles, or applying `NeutralizeFormula` to untouched cells.
-- [ ] **CR-P0-8 (`MongodbDataSource`)** — Stop coercing `{...}` / `[...]` `VARCHAR` strings into BSON documents/arrays by default, and handle `decimal` explicitly before `BsonValue.Create`.
+- [x] **CR-P0-1 (`ExternalJoinEngine` / `ColumnBatchPartitioning`)** — Pass `caseSensitive` into `HashPartitionNormalized` / `HashPartitionNormalizedUtf8` so recursive columnar repartitioning (`depth >= 1`) matches depth-0 `SET CASE_SENSITIVE OFF` hashing.
+- [x] **CR-P0-2 (`SelectExecutionEngine`)** — Disable `canPrunePostWhere` after `DISTINCT` or `ExternalAggregateEngine` projection so `ProjectRequiredStream` does not null out projected output columns before `WINDOW` / `ORDER BY`.
+- [x] **CR-P0-3 (`SpillStore` Arrow reader)** — Add `TIME` (`TimeSpan`) decoding in `ArrowSpillReader.ConvertArray`, `ExtractValue`, `ExtractSortKey`, and `DecodeArrowString` so spilled `TIME` values do not corrupt into today's `DateTime` or `string`.
+- [x] **CR-P0-4 (`ExternalWindowEngine`)** — Key partition-replay state with `CompoundKey.CreateJoinKey` (fixing case-insensitive strings, decimal scales, and `byte[]` collisions) and remove `IsIntegerValue` `AVG` truncation on Arrow `Int64` batches.
+- [x] **CR-P0-5 (`Evaluator.Fork`)** — Propagate full `EvaluatorOptions`, `MasterPassword`, dataset context, `DateTextOrder`, and `ExecutionPolicy` (`Security:RequireSpillEncryption`) into `PARALLEL` / `PARALLEL FOR` forks.
+- [x] **CR-P0-6 (`TransformStatementHandler`)** — Honor `context.CaseSensitiveComparison` in `BuildGroupKey`, `CompareValues`, `SCD2`, `DEDUPLICATE`, `IMPUTE MODE`, and `BY_GROUP`.
+- [x] **CR-P0-7 (`ExcelDataSource`)** — Preserve untouched worksheets in multi-sheet `.xlsx` writes without synthesizing `"Column1"` / `"_2"` headers, stripping formulas/styles, or applying `NeutralizeFormula` to untouched cells.
+- [x] **CR-P0-8 (`MongodbDataSource`)** — Stop coercing `{...}` / `[...]` `VARCHAR` strings into BSON documents/arrays by default, and handle `decimal` explicitly before `BsonValue.Create`.
 
 #### P1 — Security, multi-tenant isolation & governance
 

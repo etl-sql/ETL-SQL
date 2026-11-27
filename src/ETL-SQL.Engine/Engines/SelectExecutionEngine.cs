@@ -720,6 +720,10 @@ public class SelectExecutionEngine
             && postWhereRequired != null
             && logicalPlan.RequiredColumns != null
             && postWhereRequired.Count < logicalPlan.RequiredColumns.Count;
+        // Source-column pruning only applies to pre-projection rows. Once GROUP BY / aggregation
+        // has replaced source columns with projected aliases/expressions, pruning by source names
+        // strips aggregated output columns.
+        bool canPruneBeforeWindow = canPrunePostWhere && !hasGroupBy && !hasAggInColumns;
 
         if (hasWindowInColumns && !windowApplied)
         {
@@ -727,7 +731,7 @@ public class SelectExecutionEngine
             {
                 // Phase 7: External agg output streams directly into the window engine —
                 // no intermediate materialization. The result stays lazy until QUALIFY or ORDER BY forces it.
-                var windowInput = canPrunePostWhere
+                var windowInput = canPruneBeforeWindow
                     ? ProjectRequiredStream(externalEngineStream, postWhereRequired!)
                     : externalEngineStream;
                 externalEngineStream = _externalWindowEngine.ApplyWindowFunctionsExternal(windowInput, stmt);
@@ -735,7 +739,7 @@ public class SelectExecutionEngine
             else if (ShouldSpillWindow(allRows))
             {
                 _logger.WriteLine($"[yellow]HYPER-SCALE: Switching to ExternalWindowEngine. Row count {allRows.Count} >= threshold {_context.WindowSpillThreshold}. Session: {_context.SessionId}[/]");
-                var windowInput = canPrunePostWhere
+                var windowInput = canPruneBeforeWindow
                     ? ProjectRequiredStream(allRows.ToAsyncEnumerable(), postWhereRequired!)
                     : allRows.ToAsyncEnumerable();
                 externalEngineStream = _externalWindowEngine.ApplyWindowFunctionsExternal(
@@ -820,7 +824,8 @@ public class SelectExecutionEngine
             else if (externalEngineStream != null)
             {
                 var externalSort = new ExternalSortEngine(_context, _logger);
-                var sortInput = canPrunePostWhere
+                bool canPruneBeforeSort = canPrunePostWhere && !hasPreEvaluatedColumns && !distinctApplied;
+                var sortInput = canPruneBeforeSort
                     ? ProjectRequiredStream(externalEngineStream, postWhereRequired!)
                     : externalEngineStream;
                 externalEngineStream = externalSort.SortStreamAsync(sortInput, stmt.OrderBy,
@@ -835,7 +840,8 @@ public class SelectExecutionEngine
                     // Collecting the sorted rows into a list again would hold the whole result in
                     // memory, which is what spilling the sort was meant to avoid.
                     var externalSort = new ExternalSortEngine(_context, _logger);
-                    var sortInput = canPrunePostWhere
+                    bool canPruneBeforeSort = canPrunePostWhere && !hasPreEvaluatedColumns && !distinctApplied;
+                    var sortInput = canPruneBeforeSort
                         ? ProjectRequiredStream(allRows.ToAsyncEnumerable(), postWhereRequired!)
                         : allRows.ToAsyncEnumerable();
                     externalEngineStream = externalSort.SortStreamAsync(sortInput, stmt.OrderBy,

@@ -115,7 +115,8 @@ public static class ColumnBatchPartitionKernels
         int partitionCount,
         int hashSalt = 0,
         SelectionVector? selection = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool caseSensitive = true)
     {
         if (partitionCount <= 0) throw new ArgumentOutOfRangeException(nameof(partitionCount));
         var column = batch.GetUtf8Column(keyColumnName);
@@ -138,7 +139,7 @@ public static class ColumnBatchPartitionKernels
                 object? normalized = null;
                 if (!column.IsNull(row))
                     normalized = CompoundKey.NormalizeValue(Encoding.UTF8.GetString(column.GetUtf8Bytes(row)));
-                var hash = CompoundKey.GetNormalizedHashCode(hashSalt, normalized);
+                var hash = CompoundKey.GetNormalizedHashCode(hashSalt, normalized, caseSensitive);
                 return (hash & 0x7fffffff) % partitionCount;
             }
 
@@ -176,7 +177,8 @@ public static class ColumnBatchPartitionKernels
         int partitionCount,
         int hashSalt = 0,
         SelectionVector? selection = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool caseSensitive = true)
     {
         if (keyColumnNames == null || keyColumnNames.Count == 0)
             throw new ArgumentException("At least one partition key is required.", nameof(keyColumnNames));
@@ -210,7 +212,10 @@ public static class ColumnBatchPartitionKernels
                             : column.GetBoxedValue(row);
                         value = CompoundKey.NormalizeValue(value);
                     }
-                    hash.Add(value);
+                    if (!caseSensitive && value is string text)
+                        hash.Add(text, StringComparer.OrdinalIgnoreCase);
+                    else
+                        hash.Add(value);
                 }
                 return (hash.ToHashCode() & 0x7fffffff) % partitionCount;
             }

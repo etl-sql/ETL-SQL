@@ -96,4 +96,16 @@ public class EvaluatorOptions
     public bool NoSaveConnection { get; set; }
     public bool ConnectionEncryption { get; set; }
     public int MaxMessages { get; set; } = 1000;
+
+    /// <summary>Creates an isolated copy of this options instance for a forked parallel context.</summary>
+    public EvaluatorOptions Clone()
+    {
+        var copy = (EvaluatorOptions)MemberwiseClone();
+        // Replace the mutable HashSet reference so forks cannot race on AllowedFileTypeOverrides.
+        var overridesField = typeof(EvaluatorOptions).GetField(
+            "<AllowedFileTypeOverrides>k__BackingField",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        overridesField?.SetValue(copy, new HashSet<string>(AllowedFileTypeOverrides, StringComparer.OrdinalIgnoreCase));
+        return copy;
+    }
 }

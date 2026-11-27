@@ -15,6 +15,7 @@ Aliases: `MONGO`
 | `DATABASE` | Target database name | Yes |
 | `COLLECTION` | Target collection name context | No |
 | `KEY_COLUMNS` | Comma-separated key column names that switch `INSERT`/`COPY INTO` to idempotent `BulkWriteAsync` upsert (`ReplaceOneModel(IsUpsert = true)`) | No |
+| `PARSE_JSON_STRINGS` | Parse strings wrapped in `{...}` or `[...]` into nested BSON documents or arrays on write (`ON` / `OFF`, default: `OFF`) | No |
 | `HOST` | MongoDB hostname (alternative to connection string) | No |
 | `PORT` | MongoDB port (alternative to connection string, default: `27017`) | No |
 | `USER` | Username for authentication | No |

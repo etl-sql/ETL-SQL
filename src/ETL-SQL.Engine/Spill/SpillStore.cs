@@ -2475,6 +2475,9 @@ public partial class SpillStore : ISpillStore
             StringArray values when IsGuidLogicalType(logicalType)
                 => CopyFixed<Guid>(count, values.IsNull,
                     i => Guid.Parse(values.GetString(i)!)),
+            StringArray values when IsTimeLogicalType(logicalType)
+                => CopyFixed<TimeSpan>(count, values.IsNull,
+                    i => ParseTimeSpanString(values.GetString(i)!)),
             StringArray values when values.Offset == 0
                 && count > 0
                 && values.ValueOffsets[0] == 0
@@ -2616,6 +2619,8 @@ public partial class SpillStore : ISpillStore
                     => ParseDateTimeOffsetString(a.GetString(index)!),
                 StringArray a when IsGuidLogicalType(logicalType)
                     => Guid.Parse(a.GetString(index)!),
+                StringArray a when IsTimeLogicalType(logicalType)
+                    => ParseTimeSpanString(a.GetString(index)!),
                 StringArray a => (object?)DecodeArrowString(a.GetString(index), logicalType, _logger),
                 DictionaryArray a when a.Dictionary is StringArray dictValues && a.Indices is Int32Array indices
                     => DecodeArrowString(GetDictionaryString(dictValues, indices, index, columnIndex), logicalType, _logger),
@@ -2667,6 +2672,8 @@ public partial class SpillStore : ISpillStore
                     => SortKey.FromDateTime(ParseDateTimeOffsetString(a.GetString(index)!).DateTime),
                 StringArray a when IsGuidLogicalType(logicalType)
                     => SortKey.FromOther(Guid.Parse(a.GetString(index)!)),
+                StringArray a when IsTimeLogicalType(logicalType)
+                    => SortKey.FromOther(ParseTimeSpanString(a.GetString(index)!)),
                 StringArray a => SortKey.FromValue(DecodeArrowString(a.GetString(index), logicalType, _logger)),
                 DictionaryArray a when a.Dictionary is StringArray dictValues && a.Indices is Int32Array indices
                     => SortKey.FromValue(DecodeArrowString(GetDictionaryString(dictValues, indices, index, columnIndex), logicalType, _logger)),
@@ -2697,6 +2704,8 @@ public partial class SpillStore : ISpillStore
                 return ParseDateOnlyString(s);
             if (IsDateTimeOffsetLogicalType(logicalType))
                 return ParseDateTimeOffsetString(s);
+            if (IsTimeLogicalType(logicalType))
+                return ParseTimeSpanString(s);
             if (s.StartsWith(JsonPrefix, StringComparison.Ordinal))
             {
                 try
@@ -2734,6 +2743,20 @@ public partial class SpillStore : ISpillStore
             => logicalType?.Equals("GUID", StringComparison.OrdinalIgnoreCase) == true
                 || logicalType?.Equals("UUID", StringComparison.OrdinalIgnoreCase) == true
                 || logicalType?.Equals("UNIQUEIDENTIFIER", StringComparison.OrdinalIgnoreCase) == true;
+
+        private static bool IsTimeLogicalType(string? logicalType)
+            => logicalType?.Equals("TIME", StringComparison.OrdinalIgnoreCase) == true
+                || logicalType?.Equals("TimeSpan", StringComparison.OrdinalIgnoreCase) == true;
+
+        private static TimeSpan ParseTimeSpanString(string value)
+        {
+            var payload = value.StartsWith(JsonPrefix, StringComparison.Ordinal)
+                ? value[JsonPrefix.Length..]
+                : value;
+            if (payload.Length >= 2 && payload[0] == '"' && payload[^1] == '"')
+                payload = JsonSerializer.Deserialize<string>(payload) ?? payload;
+            return TimeSpan.ParseExact(payload, "c", System.Globalization.CultureInfo.InvariantCulture);
+        }
 
         private static DateOnly ParseDateOnlyString(string value)
         {

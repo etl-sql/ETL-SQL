@@ -53,6 +53,7 @@ namespace ETL_SQL.Connectors.Mongodb
             "  DATABASE: Target database name (required)\n" +
             "  COLLECTION: Collection context\n" +
             "  KEY_COLUMNS: Comma-separated key columns for idempotent BulkWrite upsert on INSERT/COPY INTO\n" +
+            "  PARSE_JSON_STRINGS: Parse JSON object/array strings into BSON documents/arrays on write (ON/OFF, default: OFF)\n" +
             "  TIMEOUT_SECONDS: Timeout limit in seconds (default: 30)\n" +
             "  HOST: Server hostname\n" +
             "  PORT: Server port\n" +
@@ -65,6 +66,7 @@ namespace ETL_SQL.Connectors.Mongodb
             { "DATABASE", Array.Empty<string>() },
             { "COLLECTION", Array.Empty<string>() },
             { "KEY_COLUMNS", Array.Empty<string>() },
+            { "PARSE_JSON_STRINGS", new[] { "ON", "OFF" } },
             { "TIMEOUT_SECONDS", Array.Empty<string>() },
             { "HOST", Array.Empty<string>() },
             { "PORT", Array.Empty<string>() },
@@ -72,7 +74,10 @@ namespace ETL_SQL.Connectors.Mongodb
             { "PASSWORD", Array.Empty<string>() }
         };
 
-        public Dictionary<string, string[]> GetOptionValues() => new();
+        public Dictionary<string, string[]> GetOptionValues() => new(StringComparer.OrdinalIgnoreCase)
+        {
+            { "PARSE_JSON_STRINGS", new[] { "ON", "OFF" } }
+        };
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
         {

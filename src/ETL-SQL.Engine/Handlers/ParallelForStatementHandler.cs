@@ -45,6 +45,7 @@ public class ParallelForStatementHandler : IStatementHandler
             async (item, ct) =>
             {
                 var fork = context.Fork();
+                ETL_SQL.Core.Data.DateTextOrder.Bind(fork);
                 if (!fork.VarContext.ContainsVariable(stmt.VariableName))
                     fork.VarContext.DeclareVariable(stmt.VariableName, (decimal)item.val);
                 else
