@@ -84,238 +84,15 @@ that does not schedule their proposed implementation.
 
 ## Foundation and Next Horizon
 
-### Release Engineering — Routine, GitHub-Built Releases
+v0.23.0 shipped the hosted release workflow improvements, the Windows MSI redesign, remote
+file-tree operations and database connector updates. v0.23.1 shipped screen-fit reporting and
+external tool governance. [v0.23.0 release notes](docs/releases/v0.23.0.md) ·
+[v0.23.1 release notes](docs/releases/v0.23.1.md)
 
-**Status:** Incremental
-**Horizon:** Later
-**Authoritative design:** [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md).
-
-**Problem and intended outcome:** Keep the GitHub-built release process reliable and reduce the
-time it takes to find and recover from a failed check.
-
-**Remaining work:** The fast pre-push follow-up is tracked as RG03 in [TODO.md](TODO.md).
-Open VSX publishing is deferred. The older timing, runner-capacity, watchdog, and rehearsal
-improvements remain parked in the reliability plan until selected.
-
-**Boundaries and dependencies:** Reuse the hosted release, installer, and Marketplace workflows.
-Keep certification receipts tied to the candidate and verify changes to any publishing path
-through its own rehearsal.
-
-**Acceptance evidence:** Record the docs-only push timing in RG03. If Open VSX is selected,
-verify one publication and a safe retry against the agreed extension bytes.
-
-### Release Engineering — Enforced Merge Gates and a GitHub-First Contributor Workflow
-
-**Status:** In Progress (v0.23.0: RG01–RG04 built, proofs left in `TODO.md` 1.2 and 2.1)  
-**Horizon:** Next (v0.23.0)  
-**Authoritative design:** none yet; follows the
-[release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md) and its
-"CI certifies, the workstation does not" rule.
-
-**Problem and intended outcome:** A process review (Codex, 2026-11-15) found that releases are
-gated, but merges are not. Release branches (`release/v0.23.0`) have no branch protection. `main`
-requires 5 named checks (CodeQL C# and JS/TS, Build & Test, Build VS Code Extension, MSI In-Place
-Upgrade) and omits browser contracts, Portal journeys and native package certification. Enterprise
-Certification was dropped from that list on 2026-11-16: its matrix job is skipped on PRs before it
-expands, so it never reported under its required names and every PR needed an admin bypass. The
-required review was also set to 0 that day, because the only code owner is the author of every PR;
-restore it when a second maintainer gets write access. Engine Coverage also
-skips on PRs, so an ordinary new unit test outside Engine Smoke and the selected certification
-suites may first run after merge. Contributor docs disagree with the workflow: `CONTRIBUTING.md`
-omits Node 22 and browser-asset preparation (a clean-clone build fails) and describes an obsolete
-formatting hook, the PR template asks for an unrestricted `dotnet test`, and the pre-push hook
-still needs the full toolchain even for documentation changes. Dependabot covers the extension and
-UI npm projects but not `scripts/typecheck`, `scripts/lint`, `scripts/codemirror` or `scripts/vsix`,
-and third-party Actions are pinned by tag, not commit SHA. The outcome: one always-running gate
-decides every merge, PRs run the tests their changes affect, and local tooling is light and optional.
-
-**Why next:** none of this blocks v0.22.0: Release requires exact-candidate CI, CodeQL and Release
-Evidence whatever was merged. It does let a defect merge and surface only on the candidate, which
-costs a release restart.
-
-**Boundaries:**
-- One required aggregate check per branch, not a growing list of job names to keep in sync.
-- Skipped is not passed: the gate fails when a lane its changes select did not run.
-- Expensive scale, soak and installer certification keep their own schedules (CI push, Release
-  Evidence, nightly); the PR lane covers deterministic tests only.
-- Local hooks stay seconds-fast and optional; GitHub is the authoritative gate.
-
-**Dependencies:** `ci.yml` and `ci-impact.json` lane selection, `select-ci-lanes.mjs`,
-`hosted-release-policy.json`, `.github/dependabot.yml`, the pre-push hook (`Test-PrePush.ps1`),
-`CONTRIBUTING.md`, `AGENTS.md` and the PR template.
-
-Selected for v0.23.0 (owner, 2026-11-16): these task rows moved to [`TODO.md`](TODO.md).
-
-**Acceptance evidence:** a PR that skips a selected lane or adds a failing ordinary test is
-blocked by the single required check on `main` and `release/*`; a clean clone builds by following
-`CONTRIBUTING.md`; Dependabot opens update PRs for all six npm projects and the pinned Actions.
-
-### Windows Installer — The MSI Copies Files and Registers Services Only
-
-**Status:** Accepted (slice 5 deferred; slices 1–4 shipped in v0.23.0 and the acceptance evidence is met)  
-**Horizon:** Later (revisit only if MSI runner losses return)  
-**Authoritative design:** [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
-section 10 (runner-loss evidence and the 2026-11-23 close).
-
-**Shipped in v0.23.0 (`MI01`–`MI04`, see `CHANGELOG.md`):** the MSI only copies files and
-registers, starts and stops the two services; the services create and migrate their own
-configuration; no script custom actions and no `CloseApplication`; `ETL-SQL admin restore
---in-place` for rollback and `ETL-SQL admin purge-data` for clean data. The Portal-profile
-certification (fresh, upgrade, rollback) passed on its first attempt on five nightly runs.
-
-**Deferred slice 5 (`MI05`):** run the MSI certification inside a Hyper-V-isolated Windows Server
-Core container that the runner only drives (host supervisor, `docker run --isolation=hyperv` child
-on `windows-2022`). Proven feasible on branch `diag/nested-virt-probe` (run 42418358058, 7 of 7);
-`windows-latest` (Server 2025) runs no Docker engine. No runner loss since the 2026-11-08 Restart
-Manager fixes, so the gain no longer pays for the cost (pinned `windows-2022`, a less realistic
-install). Pick it up again if a real MSI runner loss recurs.
-
-### File Operations — Managing Remote File Trees over SFTP, FTP, and Cloud Connections
-
-**Status:** In Progress (RT03–RT09 shipped in v0.23.0; RT11 decision proposal awaiting owner approval)
-
-**Horizon:** Later  
-**Authoritative design:** none yet; [SFTP](docs/reference/connectors/services/sftp.md),
-[FTP](docs/reference/connectors/services/ftp.md), and [TRANSFER](docs/reference/file-operations/transfer.md)
-are the references. [`IRemoteFileSystem`](src/ETL-SQL.Core/Data/IRemoteFileSystem.cs) is the contract.
-
-**Problem and intended outcome:** Checked against source on 2026-11-13. `SFTP`, `FTP`/`FTPS`, `S3`,
-`AZURE_BLOB`, and `SHAREPOINT` implement `IRemoteFileSystem` (list, upload, download, delete, exists,
-rename, create and delete directory). `SEND FILE`/`RECEIVE FILE` take `*` and `?` wildcards, and
-`DELETE`, `MOVE`, `RENAME` work with `AT conn`. That covers sending and fetching a file. It does not
-cover managing a remote tree: `COPY FILE ... AT conn` and every remote directory operation except
-create and delete fail with "not supported on remote systems", `SYNC DIRECTORY` has no remote handling,
-wildcard receive does not descend into subfolders, and listings carry only name, path, size, modified
-time, and a directory flag. The outcome: a script can copy, mirror, and verify a remote tree with the
-same statements it uses locally, and the connector pages describe the options the code reads.
-
-**Why this horizon:** The FTP documentation, `USE_SSL`, timeout, TLS-certificate and rename
-defects shipped as fixes in v0.22.0. What is left is feature work with working alternatives
-(download and re-upload, `FOREACH` over a listing).
-
-**Boundaries:**
-- No new protocol or library. FluentFTP and SSH.NET provide what is needed; a new third-party
-  dependency follows the third-party dependency policy.
-- Every remote operation counts toward the file-operation limit and honors `SET WHAT_IF ON`, as the
-  local operations do.
-- No remote command execution (SSH shell or `exec`). It is a different security boundary and needs
-  its own decision.
-- Metadata a server does not report returns `NULL`, not an error.
-- Each statement and function change ships with its reference page, following the
-  [documentation standard and templates](docs/templates/statement-reference-template.md).
-
-**Dependencies:** none. `REMOTE_FILE_SIZE`, `REMOTE_FILE_MODIFIED` and `REMOTE_DIRECTORY_EXISTS`
-(v0.22.0) read the same listing metadata RT05 extends.
-
-**IDs:** this family was `RF` until 2026-11-23; it became `RT` so it does not clash with the v0.23.0 review follow-ups `RF01`–`RF05` in `CHANGELOG.md`. `RF10` in the v0.22.0 notes is the old name of a shipped task.
-
-**Shipped in v0.23.0:** `RT03`–`RT09` (SFTP/FTP dot-entry filtering, remote `COPY FILE`, extended `FileMetaData`, recursive `REMOTE_FILE_LIST`/`RECEIVE FILE` and uniform non-empty `DELETE DIRECTORY`, remote `RENAME`/`MOVE`/`COPY DIRECTORY`, remote `SYNC DIRECTORY`, and `VERIFY = ON` transfer verification; resume of large downloads was recorded out of scope on 2026-11-24).
-
-**Backlog (select IDs, not the family):**
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| RT11 | **Decision: remote command execution.** Whether a connection type that runs a single approved command over SSH belongs in the product, and under what allow-list and audit rules. Output is a proposal and an estimate only. | — | D |
-
-**Decision proposal — RT11 (2026-11-23, awaiting owner decision):**
-- *Verified current state:* `SftpConnector` already uses `SSH.NET` (`Renci.SshNet`), and `CREATE TOOL ... EXECUTABLE` (`ToolCatalog.cs`, `ExecuteToolStatementHandler.cs`) models allow-listed local execution with timeouts and path guards.
-- *Risk & trust rules:* Arbitrary remote shell execution (`EXECUTE ssh BEGIN ... END`) conflicts with ETL-SQL's Zero-Trust model (shell injection, lateral movement, un-auditable side effects). If remote SSH command execution is ever shipped, it must enforce: (1) host-admin-only command templates in `appsettings.json` (template ID, fixed executable, typed argv slots, no `sh -c` shell interpolation); (2) mandatory pinned `HOST_KEY_FINGERPRINT` (no unpinned opt-out) and key-only auth; (3) hard timeout + bounded stdout/stderr capture; (4) `SET WHAT_IF ON` reporting template ID and redacted arguments without connecting; (5) structured audit logging (identity, host, template ID, exit code, duration); and (6) disabled in Shared SaaS / multi-tenant profiles.
-- *Recommendation & estimate:* **Reject / defer** unless a concrete enterprise deployment cannot use SFTP + API/Webhook/remote scheduler. If approved later: **`M–L` (~3–4 days)**, zero new NuGet dependencies (reuses `SSH.NET`).
-
-**Acceptance evidence:** An SFTP and an FTP listing contain only real entries, proven against a test server; `COPY FILE`
-and the directory operations work with `AT conn` on SFTP, FTP, and one cloud connection; a remote
-`SYNC DIRECTORY` plan under `WHAT_IF` matches what the real run does; and the transfer verification
-option fails a truncated download.
-
-### Database Connectors — Documentation Parity, Write-Path Clarity, and Credential Gaps
-
-**Status:** In Progress. DB01–DB06, DB09, DB10, DB12, DB13, DB14, and DB15a–c shipped in v0.23.0.
-DB07 was measured and not adopted (2026-11-24). DB08 and DB11 await an owner decision.
-
-**Horizon:** Next (DB01–DB03), Later (the rest)  
-**Authoritative design:** none yet; [Database connectors](docs/reference/connectors/databases/README.md)
-are the references and [Connector Standards](docs/architecture/standards/connectors-standards.md)
-govern option naming. The connector classes under `src/ETL-SQL.Connectors.Databases/` own the accepted
-option lists.
-
-**Problem and intended outcome:** Checked against source on 2026-11-13 (a review of the ten database
-connector pages against each connector's option allowlist). The connectors work, but the pages
-disagree with the code, and a developer cannot tell from the docs how each target writes data. The
-page text describes options the code does not accept (`ROLE`, `PRIVATE_KEY_PASSPHRASE`, `SSL_CA`,
-`WALLET_LOCATION`, `SID`, `READ_ONLY`, `BUSY_TIMEOUT_MS`, `KEY_FILE`, `ENCRYPTION`) and omits options it
-does (`ACCOUNT`, `PORT`, `PROTOCOL`, `ENCRYPT`, `TIMEOUT_SECONDS`, and several ODBC keys). Bulk-write
-paths exist in the code (`SqlBulkCopy` for MSSQL, array binding for Oracle, `MySqlBulkCopy` for MySQL)
-but only MySQL documents one. The outcome: every connector page matches what the connector reads, a
-developer can pick a write strategy per target from one place, and the credential gaps below are
-either closed or recorded as decisions.
-
-**Why this horizon:** DB01–DB03 are documentation defects, and following them wastes a developer's
-time or silently ignores an option. The new capabilities have working alternatives (`ODBC`, staging
-through `#temp`) and are Later.
-
-**Boundaries:**
-- No new native warehouse connector. Redshift, Synapse, Databricks, Trino, and Dremio stay on `ODBC`
-  per the [data-lake connectors strategy](docs/architecture/roadmaps/data-lake-connectors-strategy.md).
-  DB11 only re-opens that decision with evidence.
-- DuckDB is not shipped. The strategy document lists it as an unchecked, low-priority Phase 5 item;
-  this entry does not change that.
-- Option names stay `UPPERCASE_WITH_UNDERSCORES` with no aliases, per Connector Standards.
-- `TEST CONNECTION` and `MERGE` already ship and are not roadmap work. Per-connector `MERGE` pushdown
-  behavior is documented under DB04, not rebuilt.
-
-**Dependencies:** DB08 follows the third-party dependency policy for any new package.
-
-**Backlog (select IDs, not the family):**
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| DB08 | **Decision: credential providers.** No source references Azure Key Vault or AWS Secrets Manager; secrets come from `ENC:`, `SECRET:`, and allow-listed environment variables. Decide whether a vault-backed `SECRET:` source belongs in the product and under which trust rules. Output is a proposal and an estimate only. | — | D |
-| DB11 | **Decision: native warehouse connectors.** Whether Databricks or Redshift justify a native connector over `ODBC`, given that `ODBC` needs a vendor driver installed on the host. Gather evidence (install friction, feature loss through the bridge, type fidelity) and propose or reject. | — | D |
-
-Shipped in v0.23.0: DB01–DB06, DB09, DB10, DB12, DB13, DB14, and DB15a–c. Decision proposals for DB08 and DB11 remain awaiting owner approval below; DB09, DB12, and DB15 were approved on 2026-11-23 and shipped in v0.23.0.
-
-**Decision proposals (2026-11-23):**
-
-- **DB08 — Vault-backed `SECRET:` credential providers (2026-11-23, awaiting owner decision):**
-  - *Verified current state:* `ISecretProvider` (`SecretProviders.cs`) already abstracts `SECRET:<name>` resolution across `EnvironmentSecretProvider`, `OsSecretStoreProvider`, and HTTP vault providers; `Directory.Packages.props` already includes `Azure.Core`/`Azure.Identity` (via `Microsoft.Data.SqlClient.Extensions.Azure`) and `AWSSDK.Core` (via `AWSSDK.S3`), but neither `Azure.Security.KeyVault.Secrets` nor `AWSSDK.SecretsManager` is referenced.
-  - *Trust rules:* (1) **Host-configured only** via `appsettings.json` (`Governance:Secrets`), never script-selectable or per-connection (prevents SSRF/exfiltration to attacker vaults); (2) **Caching & rotation:** short TTL in-memory cache (default 5 min, zero disk/snapshot persistence) with refresh on auth failure; (3) **Audit & logging:** log secret name, provider, correlation ID, and outcome (`Resolved`/`NotFound`/`Denied`) — never secret values or raw payloads.
-  - *Dependency cost (§11):* `Azure.Security.KeyVault.Secrets` (MIT, reuses `Azure.Core`/`Azure.Identity`) and `AWSSDK.SecretsManager` (Apache-2.0, reuses `AWSSDK.Core`).
-  - *Recommendation & estimate:* **Approve** host-configured `AzureKeyVaultSecretProvider` (**`M`, ~2 days**) and `AwsSecretsManagerSecretProvider` (**`M`, ~2 days**) as `ISecretProvider` implementations when a target cloud deployment requests them (no script syntax changes).
-
-- **DB11 — Native Databricks / Redshift connectors vs `ODBC` (2026-11-23, awaiting owner decision):**
-  - *Evidence:*
-    - **Redshift:** Wire-compatible with PostgreSQL in part, but the `POSTGRES` connector is **not verified** against it (review correction, 2026-11-24): it never sets Npgsql's `ServerCompatibilityMode.Redshift`, so Npgsql's type loading can fail on connect, and every cross-source write goes through `COPY ... FROM STDIN`, which Redshift does not support. Reads and `EXECUTE ... BEGIN ... END` might work once the mode is set; writes would need S3 staging plus Redshift `COPY ... FROM 's3://...'` or multi-row `INSERT`. `ODBC` works today with the Amazon driver but loads row by row.
-    - **Databricks SQL:** `ODBC` requires installing and configuring the Simba/Databricks ODBC driver on every Windows/Linux host, flattens `STRUCT`/`ARRAY`/`MAP` types to strings, and only writes row-by-row `INSERT`. Databricks exposes the **SQL Statement Execution REST API v2** + Unity Catalog Volumes upload over plain `HttpClient` + `System.Text.Json` (zero new NuGet packages, zero native OS driver install).
-  - *Recommendation & estimate:* **Reject a separate native `REDSHIFT` connector for now**; if Redshift is prioritized, add a `POSTGRES` Redshift mode (sets the Npgsql compatibility mode, refuses `COPY FROM STDIN` writes with a message pointing to S3 staging, plus a container-free test against a recorded handshake or a real cluster) — `S–M`, ~1–2 days, not the 0.5-day cookbook-only estimate; **Propose native `DATABRICKS` connector (`L`, ~4–5 days)** over the REST Statement Execution API when a Databricks deployment is prioritized, keeping `ODBC` as the interim bridge.
-
-- **DB09 — Cloud identity authentication (Approved 2026-11-23):**
-  - *Verified current state:* `BIGQUERY` already supports Application Default Credentials (ADC) when `CREDENTIAL_FILE` is omitted. `MSSQL` supports `USER`/`PASSWORD` and `TRUSTED_CONNECTION=TRUE` only; `POSTGRES`, `MYSQL`, and `ORACLE` support `USER`/`PASSWORD` only; `SNOWFLAKE` supports `PASSWORD` or RSA key-pair JWT (`PRIVATE_KEY_FILE` + `PRIVATE_KEY_PASSPHRASE`). Neither `Azure.Identity` nor `AWSSDK.RDS` is referenced in `Directory.Packages.props`.
-  - *Options & estimate:*
-    1. **MSSQL Entra auth (`S–M`, ~2 days):** Add `AUTH_MODE` (`ENTRA_DEFAULT`, `ENTRA_MANAGED_IDENTITY`, `ENTRA_SERVICE_PRINCIPAL`, `ACCESS_TOKEN`) to `MSSQL` via `Microsoft.Data.SqlClient`'s built-in `Authentication=` keywords / `SqlConnection.AccessToken` (confirming §11 dependency status for `Azure.Identity`).
-    2. **Postgres & MySQL cloud IAM tokens (`M`, ~2–3 days per cloud):** Add `AUTH_MODE = 'AWS_IAM'` (+ `AWS_REGION`, requiring `AWSSDK.RDS` under §11) or `AUTH_MODE = 'ENTRA_MANAGED_IDENTITY'` (requiring `Azure.Identity`) wired into Npgsql's `UsePeriodicPasswordProvider` and MySqlConnector's `ProvidePasswordCallback`.
-    3. **Oracle OCI IAM (`L`, ~3–4 days):** Defer; requires OCI SDK/wallet integration.
-  - *Recommendation:* Approve **Option 1 (`MSSQL` Entra `AUTH_MODE`)** for the next release; defer `AWS_IAM` (Postgres/MySQL) and Oracle OCI IAM until a concrete deployment requires adding `AWSSDK.RDS` / `Azure.Identity`.
-
-- **DB12 — Connector resilience options (Approved 2026-11-23):**
-  - *Verified current state:* Transient retries **already exist** globally in `ConnectorRetryPolicy.cs` (Polly exponential backoff with jitter) for `MSSQL`, `POSTGRES`, `ORACLE`, `SNOWFLAKE`, `BIGQUERY`, `ODBC`, and `MYSQL`, configured via `appsettings.json` (`Connectors:Retry:MaxAttempts`, `Connectors:Retry:BaseDelaySeconds`). `SQLITE`, `MONGODB`, and `NEO4J` do not use `ConnectorRetryPolicy`. No connector exposes retry, isolation-level, `search_path`, or time-zone options on `CREATE CONNECTION`.
-  - *Options & estimate:*
-    1. **Retries:** Keep in `appsettings.json` (operational host policy, not per-script); document `Connectors:Retry` on `databases/README.md` (`S`, ~0.5 day). Do not add per-connection retry options unless mixed flaky-WAN + fail-fast-local scripts require an override.
-    2. **Isolation level:** Belongs in script (`BEGIN TRANSACTION ISOLATION LEVEL ...` or native `EXECUTE ... BEGIN SET TRANSACTION ISOLATION LEVEL ...; END;`), not on `CREATE CONNECTION` (`S`, ~1 day if added to `BEGIN TRANSACTION`).
-    3. **Session setup (`SEARCH_PATH`, `TIME_ZONE`):** Because pooled connections reset or vary outside transactions, `SEARCH_PATH` on `POSTGRES` (via `NpgsqlConnectionStringBuilder.SearchPath`) belongs on `CREATE CONNECTION` (`S`, ~0.5 day). Keep ad-hoc session settings (`TIME_ZONE`, etc.) in `EXECUTE ... BEGIN ... END` inside a transaction.
-  - *Recommendation:* Keep retries global in `appsettings.json` (and document them); add `SEARCH_PATH` to `POSTGRES` (`S`, ~0.5 day) and defer `BEGIN TRANSACTION ISOLATION LEVEL` until requested.
-
-- **DB15 — MongoDB and SQLite parity (Approved 2026-11-23):**
-  - *Verified current state:* `MongodbDataSource` implements `IDataSource` only (full-collection `FindAsync({})` reads; `InsertManyAsync` writes with `DropCollectionAsync` on `APPEND=FALSE`; no `EXECUTE` pass-through and no upsert key). `SqliteDataSource` accepts `DATABASE`, `TIMEOUT_SECONDS`, and `TABLE` only; `PRAGMA busy_timeout` is per-connection and does not persist across separate statements outside a transaction.
-  - *Per-item recommendation & estimate:*
-    1. **MongoDB `EXECUTE mongo BEGIN ... END` filter/pipeline pass-through — Add (`M`, ~2–3 days):** Implement `IDatabaseSource` with `SupportsSqlPushdown => false` (matching `Neo4jDataSource`), accepting a JSON filter or aggregation pipeline so large collections do not require full-collection scans into engine memory.
-    2. **MongoDB `KEY_COLUMNS` upsert — Add (`S`, ~1–1.5 days):** Mirror `NEO4J`'s `KEY_COLUMNS` option to switch `WriteBatches` to `BulkWriteAsync` with `ReplaceOneModel(..., IsUpsert = true)`, enabling idempotent incremental loads without dropping the collection.
-    3. **SQLite `JOURNAL_MODE` and `BUSY_TIMEOUT_MS` — Add (`S`, ~1 day); reject generic `PRAGMA` option:** Apply `JOURNAL_MODE` (`DELETE`, `WAL`, `MEMORY`, `OFF`) and `BUSY_TIMEOUT_MS` on connection open (solving per-connection `SQLITE_BUSY` timeouts), while keeping one-off pragmas in `EXECUTE ... BEGIN PRAGMA ...; END;` rather than adding an open-ended `PRAGMA` option.
-
-**Acceptance evidence:** A test fails when any database page's option table differs from the matching
-connector allowlist; each page lists `TIMEOUT_SECONDS` with its default and the mutually exclusive
-options; the capability matrix and write-path reference match the data source classes, checked line
-by line against the source; and each decision item (DB08, DB09, DB11, DB12, DB15) has a written
-proposal and estimate.
+Required-check enforcement and the remaining hosted proofs are in
+[release reliability](TODO.md#12-release-reliability-and-merge-gates) and the
+[PR regression lane](TODO.md#21-pr-regression-lane). Open VSX publishing and the installer
+isolation contingency remain deferred. [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
 
 ## Later Reporting and Presentation Work
 
@@ -323,7 +100,7 @@ proposal and estimate.
 
 **Status:** Incremental
 **Horizon:** Later
-**Scheduling:** Backlog. This sprint's GoG expansion is finished; no further combination is scheduled.
+**Scheduling:** Backlog for additional combinations beyond the shipped chart forms.
 **Authoritative design:** [Native Grammar-of-Graphics Contract](docs/architecture/decisions/grammar-of-graphics-spec-ir.md),
 [Native Advanced Chart Authoring](docs/architecture/decisions/native-advanced-chart-authoring.md),
 [Connected mark conditions](docs/architecture/decisions/connected-mark-conditions.md), and
@@ -529,7 +306,7 @@ describe the existing screen-fit behavior.
 `FIT = 'CANVAS'` and `CANVAS_SIZE` to scale a whole grid uniformly to the available window.
 The proposed default is 1280×720, with explicit dimensions and 16:9 or 4:3 presets.
 
-**Why later:** This is separate from the screen-fit page sizing prepared for v0.23.1.
+**Why later:** Screen-fit page sizing shipped in v0.23.1. Fixed-canvas scaling needs its own design and resize tests.
 
 **Boundaries and dependencies:** Keep the existing screen-fit behavior. Reuse the report grid
 and resize lifecycle. A CSS transform is one option to evaluate.
@@ -623,7 +400,7 @@ browser journey that authors a mobile layout and checks the rendered page at a n
 
 **Status:** Incremental
 **Horizon:** Next
-**Scheduling:** Backlog for the next sprint; remaining Alpha work is outside the current sprint.
+**Scheduling:** v0.24.0 development includes the [Portal catalog follow-ups](TODO.md#22-portal-catalog), [hosted client work](TODO.md#23-hosted-client-execution) and [paginated parameter-binding assessment](TODO.md#24-paginated-report-authoring).
 **Authoritative design:** [ETL-SQL Studio](docs/architecture/decisions/etl-sql-studio.md) and
 [Portal ETL documents](docs/architecture/decisions/portal-etl-documents.md).
 
@@ -641,8 +418,8 @@ an author gets stuck. Support both production hosts without requiring VS Code or
 including ordinary capability-scoped authors and readers. Learning must not require publishing or
 administration rights.
 
-**Why next:** Resume the remaining authoring, recovery and certification work next sprint. Completeness
-is measured by successful report and ETL journeys across both hosts, with visual helpers and code
+**Why next:** Finish the selected Studio follow-ups and determine the next paginated-authoring slice.
+Completeness is measured by successful report and ETL journeys across both hosts, with visual helpers and code
 editing working together. Once Studio is feature complete, it replaces the Portal's older designer
 (`designer.html`); the owner confirmed this direction on 2026-11-04, and the timing is a separate
 future decision. Mobile authoring
@@ -673,7 +450,7 @@ entry points is a separate future decision, not the measure of success.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| ST03 | **Unified beginner-experience acceptance — assessed, not yet accepted.** [Assessment, gaps and host limits](docs/architecture/decisions/studio-beginner-acceptance-assessment.md); Portal ETL, paginated and learner-observation evidence remain open. Assess completed report and ETL journeys, helper/code transitions without lost work, and the learner’s understanding of generated SQL. Record remaining gaps and host-specific limits. | ST01, ST02; required journey evidence | S |
+| ST03 | **Unified beginner-experience acceptance pending.** The bounded Portal ETL exercise has evidence. Evaluate the paginated journey and helper/code transitions, and observe a learner explaining the generated SQL. Record remaining gaps and host-specific limits. [Assessment and host limits](docs/architecture/decisions/studio-beginner-acceptance-assessment.md) | ST01, ST02 and required journey evidence | S |
 | OR09 | **Complete the `/designer` to `/studio/` cutover in Portal.** Once the Studio beginner/authoring completeness gate (`ST03`) passes, redirect `/designer` and `/designer/new` in Portal to `/studio/` so Report and Pipeline authoring share one workbench, draft/approval pipeline, and capability boundary. | ST03 | S |
 
 #### Author, reader and beginner practice journeys
@@ -696,18 +473,12 @@ learner-validated experience.
 | ST28 | **Portal screen-reader pass — deferred until needed (owner, 2026-10-17).** Needs a real screen reader; none is installed. [Groundwork and pass sheet](docs/architecture/decisions/studio-keyboard-assistive-evidence.md#screen-reader-pass-sheet-st28-st29). One named screen reader/browser combination completes the keyboard document journey with meaningful labels, errors and announcements; keep the observed transcript. | ST23 | M |
 | ST29 | **Desktop screen-reader pass — deferred until needed (owner, 2026-10-17).** Record the same bounded journey in one supported desktop/browser combination. | ST24 | M |
 
-#### Execution scope, cancellation and bounded helper previews
+#### Studio work already verified
 
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| ST30 | **Portal execution-scope journey.** Exercise no selection, unresolved statement and mutating-prefix consent refused/accepted; actual statements and displayed scope agree under the permitted execution path. | ST04 when pipeline submission is used | M |
-| ST31 | **Desktop execution-scope journey.** Prove the same cases against the desktop host, using real execution responses. | — | M |
-| ST32 | **Portal cancellation and lost response.** Confirm server cancellation and one lost-response case; retain the run ID for support and distinguish unknown outcome from stopped work. | ST30 | M |
-| ST33 | **Desktop cancellation and lost response.** Prove the same bounded failure cases and diagnostic ownership on the desktop host. | ST31 | M |
-| ST34 | **Portal native-dialect helper preview.** One named connector/dialect fixture executes a bounded read-only native task and accepts an empty result without running arbitrary predecessors. | — | M |
-| ST35 | **Desktop native-dialect helper preview.** Run that same fixture through the desktop preview path. | ST34 fixture contract | M |
-| ST36 | **Portal staged-context helper preview.** One staged-data task and required variable preview correctly; unavailable predecessor context is explained and never silently executed. | — | M |
-| ST37 | **Desktop staged-context helper preview.** Prove the same variable/staging and unavailable-context cases on the desktop host. | ST36 fixture contract | M |
+The v0.21.0 audit closed the bounded execution, preview, recovery, delivery-budget, catalog,
+large-document and guide tasks ST30–ST54. The v0.24.0 catalog work in TODO extends the shipped
+paging and refresh evidence with new cases. The remaining beginner acceptance gaps are tracked
+above. [Closed TODO audit](docs/releases/v0.21.0-closed-todo-audit.md#2026-10-14-follow-up)
 
 #### Client sign-in and hosted execution
 
@@ -732,48 +503,6 @@ out of scripts, workspace settings, and logs.
 | ST58 | **Run on a hosted server from desktop Studio.** Add explicit hosted execution to the desktop workbench and prove local offline editing and execution, hosted session recovery, and correct result ownership. | ST56 runner contract | M |
 | ST59 | **Hosted jobs and recent runs tree in VS Code.** Add a read-only sidebar view for the connected host showing authorized jobs and pipelines, last status, next scheduled run, statement logs, permitted Run/Stop actions, and an Open in Portal link. No inline job or schedule editing; declarative changes remain script-first (modify script and republish). | ST56 | M |
 
-#### Degraded editor and failed session recovery
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| ST38 | **Portal degraded-editor recovery.** Force a module-load failure, type and switch two tabs, then retry successfully; buffers survive and unsupported actions are disabled or explained. | — | M |
-| ST39 | **Desktop degraded-editor recovery.** Prove the same failure/retry sequence in the desktop host. | — | M |
-| ST40 | **Portal session startup timeout/retry.** Bound an unanswered session request and cover HTTP 500/disconnect; display an actionable error and recover on Retry without granting fallback capabilities. | — | M |
-| ST41 | **Portal expired-session retry.** Cover access-token expiry and failed refresh during startup; re-authentication and retry restore the correct identity/capabilities and kept drafts. No new draft storage. | ST40 | M |
-
-#### Delivery budgets, catalog scale and large documents
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| ST54 | **Measure and decide Studio transfer budgets.** Inventory the full production import closure, designer assets and CodeMirror bundle; record raw/gzip baselines, accepted ceilings and the gate's implementation estimate. No asset optimization or gate implementation. | — | D |
-| ST42 | **Studio transfer-size gate.** Enforce the accepted raw/gzip ceilings for that import closure, with a negative oversized fixture. Preserve existing timing gates; new optimization work gets separate estimates. | ST54 | M |
-| ST43 | **Portal cold-load evidence.** Measure first usable editor on a declared uncached Portal fixture, record the environment and set a defensible regression ceiling. No broad performance optimization. | ST42 | M |
-| ST44 | **Desktop cold-load evidence.** Measure the matching desktop fixture with its own host ceiling. | ST42 | M |
-| ST45 | **Paged Portal catalog discovery.** One bounded server-side search/paging path feeds Home while preserving folder/tenant visibility; verify a declared large-catalog fixture. No real-time synchronization. | — | M |
-| ST46 | **Fresh catalog and stale-open recovery.** Refresh the paged list after external create/rename/move/delete; a stale deleted/moved selection fails clearly without disturbing dirty buffers. | ST45 | M |
-| ST53 | **Measure and decide the large-document contract.** Pin one several-thousand-line Portal fixture and the existing server byte limit; measure editing/analysis, define client limit/degraded behavior and estimate implementation. No editor changes. | — | D |
-| ST47 | **Portal large-document limits.** Implement the accepted client ceiling/degraded behavior on that fixture and verify the server-limit boundary without losing text. No general editor rewrite. | ST53 | M |
-| ST48 | **Desktop large-document contract.** Measure the same bounded document in the desktop host and verify its limit/degraded behavior. | ST47 fixture contract | M |
-| ST49 | **Portal analysis throttling recovery.** One controlled designer-rate-limit rejection preserves the buffer, explains stale diagnostics and resumes analysis after permitted retry; no arbitrary predecessor execution. | ST47 | M |
-
-#### Release-versioned Studio guidance
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| ST50 | **Beginner report guide.** Document the certified report exercise, code/helper round trips and both host entry points, referring to release versions. | ST16, ST17 | S |
-| ST51 | **Pipeline run/schedule guide.** Document the certified pipeline flow, grants, status/log/Stop and missing-Orchestrator behavior. | ST07, ST10 | S |
-| ST52 | **Draft, publishing and recovery guide.** Explain kept versus unavailable drafts, private/public permissions, conflicts and retry/support diagnostics; include desktop policy limits. | ST14, ST15, ST40, ST41 | S |
-
-#### Small pickup options for sprint planning
-
-These are selectable outcomes, not committed sprints. The ranges sum the initial task sizes for one
-developer and exclude external waits. Re-estimate and split again if the selected fixture exposes
-more work; do not fill a sprint by assuming every M task takes three days.
-
-| Outcome | Select first | Initial engineering range | Follow-on work |
-| :--- | :--- | :--- | :--- |
-| Set measurable delivery limits | ST53, ST54 | 2–4 days | Schedule ST47 and ST42 independently after the decisions. |
-
 **Separate Later backlog:** [Mobile page-layout authoring](#presentation--workspaces--studio-authoring-for-mobile-page-layouts)
 retains its own horizon. Its preview, grid editor and breakpoint/omitted-visual checks are three
 separately selectable increments outside the remaining Alpha backlog.
@@ -788,6 +517,44 @@ must complete before the unified beginner experience can be accepted.
 ---
 
 ## Platform, SaaS, and Governance
+
+### Remote File Operations — Approved Remote Commands
+
+**Status:** Exploring
+
+**Horizon:** Later
+
+The v0.23.0 RT11 proposal recommends revisiting approved SSH commands when a deployment
+requires them. Remote copy, tree sync and transfer verification are already available.
+[File operations reference](docs/reference/file-operations/README.md)
+
+**Decision proposal — RT11 (2026-11-23, awaiting owner decision):**
+- *Verified current state:* `SftpConnector` already uses `SSH.NET` (`Renci.SshNet`), and `CREATE TOOL ... EXECUTABLE` (`ToolCatalog.cs`, `ExecuteToolStatementHandler.cs`) models allow-listed local execution with timeouts and path guards.
+- *Risk & trust rules:* Arbitrary remote shell execution (`EXECUTE ssh BEGIN ... END`) conflicts with ETL-SQL's Zero-Trust model (shell injection, lateral movement, un-auditable side effects). If remote SSH command execution is ever shipped, it must enforce: (1) host-admin-only command templates in `appsettings.json` (template ID, fixed executable, typed argv slots, no `sh -c` shell interpolation); (2) mandatory pinned `HOST_KEY_FINGERPRINT` (no unpinned opt-out) and key-only auth; (3) hard timeout + bounded stdout/stderr capture; (4) `SET WHAT_IF ON` reporting template ID and redacted arguments without connecting; (5) structured audit logging (identity, host, template ID, exit code, duration); and (6) disabled in Shared SaaS / multi-tenant profiles.
+- *Recommendation & estimate:* **Reject / defer** unless a concrete enterprise deployment cannot use SFTP + API/Webhook/remote scheduler. If approved later: **`M–L` (~3–4 days)**, zero new NuGet dependencies (reuses `SSH.NET`).
+
+### Database Connectors — Vault Credentials and Warehouse Connectivity
+
+**Status:** Exploring
+
+**Horizon:** Later
+
+The DB08 and DB11 proposals were recorded in v0.23.0. Each needs a deployment use case
+and an owner decision before implementation. [Database connector reference](docs/reference/connectors/databases/README.md)
+
+**Decision proposals (2026-11-23):**
+
+- **DB08 — Vault-backed `SECRET:` credential providers (2026-11-23, awaiting owner decision):**
+  - *Verified current state:* `ISecretProvider` (`SecretProviders.cs`) already abstracts `SECRET:<name>` resolution across `EnvironmentSecretProvider`, `OsSecretStoreProvider`, and HTTP vault providers; `Directory.Packages.props` already includes `Azure.Core`/`Azure.Identity` (via `Microsoft.Data.SqlClient.Extensions.Azure`) and `AWSSDK.Core` (via `AWSSDK.S3`), but neither `Azure.Security.KeyVault.Secrets` nor `AWSSDK.SecretsManager` is referenced.
+  - *Trust rules:* (1) **Host-configured only** via `appsettings.json` (`Governance:Secrets`), never script-selectable or per-connection (prevents SSRF/exfiltration to attacker vaults); (2) **Caching & rotation:** short TTL in-memory cache (default 5 min, zero disk/snapshot persistence) with refresh on auth failure; (3) **Audit & logging:** log secret name, provider, correlation ID, and outcome (`Resolved`/`NotFound`/`Denied`) — never secret values or raw payloads.
+  - *Dependency cost (§11):* `Azure.Security.KeyVault.Secrets` (MIT, reuses `Azure.Core`/`Azure.Identity`) and `AWSSDK.SecretsManager` (Apache-2.0, reuses `AWSSDK.Core`).
+  - *Recommendation & estimate:* **Approve** host-configured `AzureKeyVaultSecretProvider` (**`M`, ~2 days**) and `AwsSecretsManagerSecretProvider` (**`M`, ~2 days**) as `ISecretProvider` implementations when a target cloud deployment requests them (no script syntax changes).
+
+- **DB11 — Native Databricks / Redshift connectors vs `ODBC` (2026-11-23, awaiting owner decision):**
+  - *Evidence:*
+    - **Redshift:** Wire-compatible with PostgreSQL in part, but the `POSTGRES` connector is **not verified** against it (review correction, 2026-11-24): it never sets Npgsql's `ServerCompatibilityMode.Redshift`, so Npgsql's type loading can fail on connect, and every cross-source write goes through `COPY ... FROM STDIN`, which Redshift does not support. Reads and `EXECUTE ... BEGIN ... END` might work once the mode is set; writes would need S3 staging plus Redshift `COPY ... FROM 's3://...'` or multi-row `INSERT`. `ODBC` works today with the Amazon driver but loads row by row.
+    - **Databricks SQL:** `ODBC` requires installing and configuring the Simba/Databricks ODBC driver on every Windows/Linux host, flattens `STRUCT`/`ARRAY`/`MAP` types to strings, and only writes row-by-row `INSERT`. Databricks exposes the **SQL Statement Execution REST API v2** + Unity Catalog Volumes upload over plain `HttpClient` + `System.Text.Json` (zero new NuGet packages, zero native OS driver install).
+  - *Recommendation & estimate:* **Reject a separate native `REDSHIFT` connector for now**; if Redshift is prioritized, add a `POSTGRES` Redshift mode (sets the Npgsql compatibility mode, refuses `COPY FROM STDIN` writes with a message pointing to S3 staging, plus a container-free test against a recorded handshake or a real cluster) — `S–M`, ~1–2 days, not the 0.5-day cookbook-only estimate; **Propose native `DATABRICKS` connector (`L`, ~4–5 days)** over the REST Statement Execution API when a Databricks deployment is prioritized, keeping `ODBC` as the interim bridge.
 
 ### Product Coverage — Measure the Need for External ETL Tools
 
