@@ -967,17 +967,21 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
                 ?? throw new ExecutionException("PUBLISH BUNDLE source path evaluated to null.");
+            var authorizedSource = new ETL_SQL.Core.Governance.FileSystemPolicyAuthorizer(context.SecurityService)
+                .Authorize(context, context.ResolvePath(source), ETL_SQL.Core.Governance.FileSystemAccessKind.Read, validateFileType: false)
+                .CanonicalPath;
             var password = stmt.PasswordMode == BundleSecretMode.Prompt
                 ? PasswordPrompt.ReadPassword($"Publish password for bundle '{stmt.BundleName}': ")
                 : stmt.Password;
 
             var preflight = await BundlePublishSupport.PreflightAsync(
                 stmt.BundleName,
-                context.ResolvePath(source),
+                authorizedSource,
                 stmt.EntryPath,
                 password,
                 SecurityService.GetMachineKey(),
                 rewriteSecrets: false);
+            context.IncrementOperationCount(OperationType.FileSystem, authorizedSource, Math.Max(1, preflight.Files.Count));
 
             var request = new PublishBundleApiRequest(
                 new BundlePublishRequest(
@@ -1006,16 +1010,20 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
                 ?? throw new ExecutionException("VALIDATE BUNDLE source path evaluated to null.");
+            var authorizedSource = new ETL_SQL.Core.Governance.FileSystemPolicyAuthorizer(context.SecurityService)
+                .Authorize(context, context.ResolvePath(source), ETL_SQL.Core.Governance.FileSystemAccessKind.Read, validateFileType: false)
+                .CanonicalPath;
             var password = stmt.PasswordMode == BundleSecretMode.Prompt
                 ? PasswordPrompt.ReadPassword($"Publish password for bundle '{stmt.BundleName}': ")
                 : stmt.Password;
             var preflight = await BundlePublishSupport.PreflightAsync(
                 stmt.BundleName,
-                context.ResolvePath(source),
+                authorizedSource,
                 stmt.EntryPath,
                 password,
                 SecurityService.GetMachineKey(),
                 rewriteSecrets: false);
+            context.IncrementOperationCount(OperationType.FileSystem, authorizedSource, Math.Max(1, preflight.Files.Count));
             _logger.WriteLine($"Bundle '{stmt.BundleName}' validated for remote publish: {preflight.Files.Count} file(s), {preflight.Dependencies.Count} dependency edge(s).", ConsoleColor.Green);
         }
 
@@ -1030,13 +1038,16 @@ namespace ETL_SQL.Connectors.Orchestrator
                 throw new ExecutionException("EXPORT SCRIPT source must be an orch://bundle@version/path.etlsql path.");
             var version = uri.Version ?? await FetchLatestBundleVersionNumberAsync(uri.BundleName);
             var files = await GetBundleFilesAsync(uri.BundleName, version);
-            var targetDir = context.ResolvePath(target);
+            var targetDir = new ETL_SQL.Core.Governance.FileSystemPolicyAuthorizer(context.SecurityService)
+                .Authorize(context, context.ResolvePath(target), ETL_SQL.Core.Governance.FileSystemAccessKind.Write, validateFileType: false)
+                .CanonicalPath;
             System.IO.Directory.CreateDirectory(targetDir);
             foreach (var file in files)
             {
                 var outPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, file.VirtualPath.Replace('/', System.IO.Path.DirectorySeparatorChar)));
-                if (!outPath.StartsWith(System.IO.Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
+                if (!SafePath.IsWithinRoot(targetDir, outPath))
                     throw new ExecutionException($"EXPORT SCRIPT refused path outside target directory: {file.VirtualPath}");
+                context.IncrementOperationCount(OperationType.FileSystem, outPath);
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(outPath)!);
                 await File.WriteAllTextAsync(outPath, file.Content);
             }

@@ -131,14 +131,17 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
             string color;
             if (!string.IsNullOrWhiteSpace(node.Color))
             {
-                color = node.Color.StartsWith('#') ? node.Color : inputs.Color(node.Color, node.Row);
+                var trimmedColor = node.Color.Trim();
+                color = trimmedColor.StartsWith('#') && ChartPalette.IsSafePaint(trimmedColor)
+                    ? trimmedColor
+                    : inputs.Color(node.Color, node.Row);
             }
             else
             {
                 color = inputs.Color(node.Id, node.Row + depth);
             }
 
-            sb.Append($"<g data-row-index='{node.Row}'><rect class='treemap-tile' x='{F(layout.Bounds.X)}' y='{F(layout.Bounds.Y)}' width='{F(Math.Max(0, layout.Bounds.Width))}' height='{F(Math.Max(0, layout.Bounds.Height))}' fill='{color}' fill-opacity='{F(Math.Max(.55, .9 - depth * .1))}' stroke='{inputs.Divider}' stroke-width='2'/><title>{Xml(node.Id)}: {F(node.Value)}</title>");
+            sb.Append($"<g data-row-index='{node.Row}'><rect class='treemap-tile' x='{F(layout.Bounds.X)}' y='{F(layout.Bounds.Y)}' width='{F(Math.Max(0, layout.Bounds.Width))}' height='{F(Math.Max(0, layout.Bounds.Height))}' fill='{Xml(color)}' fill-opacity='{F(Math.Max(.55, .9 - depth * .1))}' stroke='{inputs.Divider}' stroke-width='2'/><title>{Xml(node.Id)}: {F(node.Value)}</title>");
 
             var tileW = layout.Bounds.Width;
             var tileH = layout.Bounds.Height;
@@ -299,7 +302,10 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
             string color;
             if (!string.IsNullOrWhiteSpace(path.Color))
             {
-                color = path.Color.StartsWith('#') ? path.Color : inputs.Color(path.Color, path.Row);
+                var trimmedColor = path.Color.Trim();
+                color = trimmedColor.StartsWith('#') && ChartPalette.IsSafePaint(trimmedColor)
+                    ? trimmedColor
+                    : inputs.Color(path.Color, path.Row);
             }
             else
             {
@@ -310,7 +316,7 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
             {
                 var inner = radius * depth / maxDepth;
                 var outer = radius * (depth + 1) / maxDepth;
-                sb.Append($"<path data-row-index='{path.Row}' d='{Arc(cx, cy, inner, outer, cursor, cursor + sweep)}' fill='{color}' fill-opacity='{F(Math.Max(.5, 1 - depth * .18))}' stroke='{inputs.Divider}'><title>{Xml(string.Join(" / ", path.Parts.Take(depth + 1)))}: {F(path.Value)}</title></path>");
+                sb.Append($"<path data-row-index='{path.Row}' d='{Arc(cx, cy, inner, outer, cursor, cursor + sweep)}' fill='{Xml(color)}' fill-opacity='{F(Math.Max(.5, 1 - depth * .18))}' stroke='{inputs.Divider}'><title>{Xml(string.Join(" / ", path.Parts.Take(depth + 1)))}: {F(path.Value)}</title></path>");
             }
             cursor += sweep;
         }
@@ -484,8 +490,8 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
         {
             var p = pos[names[i]];
             var nodeName = names[i];
-            var nodeColor = customNodeColors.TryGetValue(nodeName, out var c) && !string.IsNullOrWhiteSpace(c)
-                ? c
+            var nodeColor = customNodeColors.TryGetValue(nodeName, out var c)
+                ? SafePaint(c, inputs.Color(nodeName, i))
                 : inputs.Color(nodeName, i);
 
             // Labels sit right of the node, except in the last column, where they would run off
@@ -494,7 +500,7 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
             var label = lastColumn
                 ? $"<text x='{F(p.X - 12)}' y='{F(p.Y + 4)}' font-size='10' text-anchor='end' fill='{inputs.OnSurface}'>"
                 : $"<text x='{F(p.X + 12)}' y='{F(p.Y + 4)}' font-size='10' fill='{inputs.OnSurface}'>";
-            sb.Append($"<rect x='{F(p.X - 8)}' y='{F(p.Y - 10)}' width='16' height='20' rx='2' fill='{nodeColor}' data-node='{Xml(nodeName)}'/>{label}{Xml(Trim(nodeName, 18))}</text>");
+            sb.Append($"<rect x='{F(p.X - 8)}' y='{F(p.Y - 10)}' width='16' height='20' rx='2' fill='{Xml(nodeColor)}' data-node='{Xml(nodeName)}'/>{label}{Xml(Trim(nodeName, 18))}</text>");
         }
 
         sb.Append("</g>");
@@ -948,13 +954,16 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
                     var colorVal = Cell(row, colorCol, "");
                     if (!string.IsNullOrWhiteSpace(colorVal))
                     {
-                        fill = colorVal.StartsWith('#') ? colorVal : inputs.Color(colorVal, i);
+                        var trimmedColor = colorVal.Trim();
+                        fill = trimmedColor.StartsWith('#') && ChartPalette.IsSafePaint(trimmedColor)
+                            ? trimmedColor
+                            : inputs.Color(colorVal, i);
                     }
                 }
                 var tip = tooltipCol >= 0 ? Cell(row, tooltipCol, "") : "";
                 var titleContent = !string.IsNullOrWhiteSpace(tip) ? tip : $"{Cell(row, label, $"Point {i + 1}")}: {F(Number(row, val))}";
                 var r = F(4 + 12 * Math.Sqrt(Math.Max(0, Number(row, val)) / max));
-                sb.Append($"<circle data-row-index='{i}' cx='{F(x)}' cy='{F(y)}' r='{r}' fill='{fill}' fill-opacity='.7'><title>{Xml(titleContent)}</title></circle>");
+                sb.Append($"<circle data-row-index='{i}' cx='{F(x)}' cy='{F(y)}' r='{r}' fill='{Xml(fill)}' fill-opacity='.7'><title>{Xml(titleContent)}</title></circle>");
             }
             return End(sb);
         }
@@ -980,9 +989,9 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
                 StringComparer.OrdinalIgnoreCase);
 
         var colorScaleType = (v.Options.GetValueOrDefault("COLOR_SCALE") ?? "LINEAR").Trim().ToUpperInvariant();
-        var nullColor = v.Options.GetValueOrDefault("NULL_COLOR") ?? (inputs.IsDark ? "#2b3242" : "#e5e7eb");
-        var colorLow = v.Options.GetValueOrDefault("COLOR_LOW") ?? "#dbeafe";
-        var colorHigh = v.Options.GetValueOrDefault("COLOR_HIGH") ?? "#1d4ed8";
+        var nullColor = SafePaint(v.Options.GetValueOrDefault("NULL_COLOR"), inputs.IsDark ? "#2b3242" : "#e5e7eb");
+        var colorLow = SafePaint(v.Options.GetValueOrDefault("COLOR_LOW"), "#dbeafe");
+        var colorHigh = SafePaint(v.Options.GetValueOrDefault("COLOR_HIGH"), "#1d4ed8");
 
         var numericValues = values.Values.Select(item => item.Value).ToArray();
         var minimum = numericValues.DefaultIfEmpty(0).Min();
@@ -1035,7 +1044,7 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
 
             foreach (var polygon in Polygons(feature.GetProperty("geometry")))
             {
-                sb.Append($"<path{(hasMatch ? $" data-row-index='{match.Row}'" : "")} d='{PolygonPath(polygon, view)}' fill='{fill}' stroke='{inputs.Divider}' stroke-width='.35'><title>{Xml(tip)}</title></path>");
+                sb.Append($"<path{(hasMatch ? $" data-row-index='{match.Row}'" : "")} d='{PolygonPath(polygon, view)}' fill='{Xml(fill)}' stroke='{inputs.Divider}' stroke-width='.35'><title>{Xml(tip)}</title></path>");
             }
         }
         return End(sb);
@@ -1052,7 +1061,7 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
         var isDataBar = v.Options.ContainsKey("mapping:value:data_bar") ||
                         (v.Options.TryGetValue("DATA_BAR", out var dbOpt) && (dbOpt.Equals("ON", StringComparison.OrdinalIgnoreCase) || dbOpt.Equals("TRUE", StringComparison.OrdinalIgnoreCase))) ||
                         (v.Options.TryGetValue("DATA_BARS", out var dbsOpt) && (dbsOpt.Equals("ON", StringComparison.OrdinalIgnoreCase) || dbsOpt.Equals("TRUE", StringComparison.OrdinalIgnoreCase)));
-        var barColor = v.Options.GetValueOrDefault("mapping:value:data_bar_color") ?? v.Options.GetValueOrDefault("DATA_BAR_COLOR") ?? "#4472C4";
+        var barColor = SafePaint(v.Options.GetValueOrDefault("mapping:value:data_bar_color") ?? v.Options.GetValueOrDefault("DATA_BAR_COLOR"), "#4472C4");
         double maxNum = 1;
         if (isDataBar)
         {
@@ -1068,19 +1077,24 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
             {
                 var cellRaw = Cell(v.Rows[r], c, "");
                 var (customBg, customFg) = EvaluateMatrixCellFormatting(v, cellRaw, v.Columns[c]);
-                var bgFill = customBg ?? (r % 2 == 0 ? even : odd);
-                var textFill = customFg ?? (customBg != null ? "#000000" : inputs.OnSurface);
-                sb.Append($"<g data-row-index='{r}'><rect x='{F(10 + c * cw)}' y='{F(inputs.TitleBand + (r + 1) * ch)}' width='{F(cw)}' height='{F(ch)}' fill='{bgFill}' stroke='{inputs.Divider}'/>");
+                var bgFill = SafePaint(customBg, r % 2 == 0 ? even : odd);
+                var textFill = SafePaint(customFg, customBg != null ? "#000000" : inputs.OnSurface);
+                sb.Append($"<g data-row-index='{r}'><rect x='{F(10 + c * cw)}' y='{F(inputs.TitleBand + (r + 1) * ch)}' width='{F(cw)}' height='{F(ch)}' fill='{Xml(bgFill)}' stroke='{inputs.Divider}'/>");
                 if (isDataBar && double.TryParse(cellRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var val) && val > 0)
                 {
                     var barW = Math.Min(cw, (val / maxNum) * cw);
-                    sb.Append($"<rect class='matrix-data-bar' x='{F(10 + c * cw)}' y='{F(inputs.TitleBand + (r + 1) * ch)}' width='{F(barW)}' height='{F(ch)}' fill='{barColor}' opacity='0.35'/>");
+                    sb.Append($"<rect class='matrix-data-bar' x='{F(10 + c * cw)}' y='{F(inputs.TitleBand + (r + 1) * ch)}' width='{F(barW)}' height='{F(ch)}' fill='{Xml(barColor)}' opacity='0.35'/>");
                 }
-                sb.Append($"<text x='{F(14 + c * cw)}' y='{F(inputs.TitleBand + (r + 1) * ch + 18)}' font-size='10' fill='{textFill}'>{Xml(Trim(cellRaw, 18))}</text></g>");
+                sb.Append($"<text x='{F(14 + c * cw)}' y='{F(inputs.TitleBand + (r + 1) * ch + 18)}' font-size='10' fill='{Xml(textFill)}'>{Xml(Trim(cellRaw, 18))}</text></g>");
             }
         }
         return End(sb);
     }
+
+    private static string SafePaint(string? candidate, string fallback) =>
+        !string.IsNullOrWhiteSpace(candidate) && ChartPalette.IsSafePaint(candidate.Trim())
+            ? candidate.Trim()
+            : fallback;
 
     private static (string? Bg, string? Fg) EvaluateMatrixCellFormatting(VisualManifest v, string rawVal, string colName)
     {

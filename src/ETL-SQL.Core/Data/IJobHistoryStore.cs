@@ -229,6 +229,12 @@ public interface ITenantJobEvidenceStore
         TenantContext tenant, string jobName, int limit = 1000);
     Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresForRunAsync(
         TenantContext tenant, long entryId, int limit = 1000);
+    Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresAsync(
+        TenantContext tenant, int limit = 1000) =>
+        Task.FromResult<IReadOnlyList<JobDataQualityFailure>>(Array.Empty<JobDataQualityFailure>());
+    Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesAsync(
+        TenantContext tenant, int limit = 1000) =>
+        Task.FromResult<IReadOnlyList<JobDataQualityStatus>>(Array.Empty<JobDataQualityStatus>());
     Task<string?> GetJobStateAsync(TenantContext tenant, string jobName, string key);
     Task SetJobStateAsync(TenantContext tenant, string jobName, string key, string? value);
     Task<IReadOnlyList<JobStateEntry>> GetJobStatesAsync(
@@ -260,7 +266,8 @@ public sealed record JobDataQualityFailure(
     string Rule,
     string Action,
     long FailureCount,
-    string? Owner = null);
+    string? Owner = null,
+    [property: JsonIgnore] string? TenantId = null);
 
 /// <summary>
 /// Counts-only tenant usage attributed at the trusted scheduler boundary. This is billing/operations
@@ -292,7 +299,8 @@ public sealed record JobDataQualityStatus(
     int FailedRuleCount,
     DateTimeOffset? FreshestValueUtc,
     string FreshnessState,
-    string? ErrorSummary);
+    string? ErrorSummary,
+    [property: JsonIgnore] string? TenantId = null);
 
 /// <summary>Daily-aggregated job execution for one job, retained far longer than raw history.</summary>
 public sealed record JobHistoryDailySummary(

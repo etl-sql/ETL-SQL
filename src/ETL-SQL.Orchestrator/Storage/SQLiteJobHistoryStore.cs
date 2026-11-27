@@ -1855,7 +1855,7 @@ namespace ETL_SQL.Orchestrator.Storage
             using var command = connection.CreateCommand();
             command.CommandText = @"
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
-                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner
+                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id
                 FROM job_data_quality_failures f
                 INNER JOIN job_history h ON h.id = f.job_history_id
                 ORDER BY h.start_time DESC, h.id DESC, f.target_table, f.column_name, f.rule_text, f.action
@@ -1871,7 +1871,9 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.IsDBNull(3) ? null : DateTime.Parse(reader.GetString(3)), reader.GetString(4),
                     reader.IsDBNull(5) || string.IsNullOrEmpty(reader.GetString(5)) ? null : reader.GetString(5),
                     reader.GetString(6), reader.GetString(7),
-                    reader.GetString(8), reader.GetInt64(9), reader.IsDBNull(10) ? null : reader.GetString(10)));
+                    reader.GetString(8), reader.GetInt64(9),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11)));
             }
             return results;
         }
@@ -1954,7 +1956,8 @@ namespace ETL_SQL.Orchestrator.Storage
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
                        h.rows_processed, h.rows_warned, h.rows_quarantined, h.error_message,
                        (SELECT COUNT(*) FROM job_data_quality_failures f WHERE f.job_history_id = h.id) AS FailedRuleCount,
-                       (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc
+                       (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc,
+                       h.tenant_id
                 FROM job_history h
                 ORDER BY h.start_time DESC, h.id DESC
                 LIMIT @limit;";
@@ -1970,7 +1973,78 @@ namespace ETL_SQL.Orchestrator.Storage
                     DateTime.Parse(reader.GetString(2)), reader.IsDBNull(3) ? null : DateTime.Parse(reader.GetString(3)),
                     reader.GetString(4), reader.GetInt64(5), ReadInt64(reader, 6), ReadInt64(reader, 7),
                     Convert.ToInt32(reader.GetValue(9)), freshest, freshest.HasValue ? "OBSERVED" : "NOT_TRACKED",
-                    reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8))));
+                    reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8)),
+                    reader.IsDBNull(11) ? null : reader.GetString(11)));
+            }
+            return results;
+        }
+
+        public async Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresAsync(TenantContext tenant, int limit = 1000)
+        {
+            RequireRuntimeTenant(tenant);
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
+                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id
+                FROM job_data_quality_failures f
+                INNER JOIN job_history h ON h.id = f.job_history_id
+                WHERE h.tenant_id = @tenantId
+                ORDER BY h.start_time DESC, h.id DESC, f.target_table, f.column_name, f.rule_text, f.action
+                LIMIT @limit;";
+            command.AddParam("@tenantId", tenant.Tenant.Value);
+            command.AddParam("@limit", Math.Clamp(limit, 1, 10000));
+
+            var results = new List<JobDataQualityFailure>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                results.Add(new JobDataQualityFailure(
+                    reader.GetInt64(0), reader.GetString(1), DateTime.Parse(reader.GetString(2)),
+                    reader.IsDBNull(3) ? null : DateTime.Parse(reader.GetString(3)), reader.GetString(4),
+                    reader.IsDBNull(5) || string.IsNullOrEmpty(reader.GetString(5)) ? null : reader.GetString(5),
+                    reader.GetString(6), reader.GetString(7),
+                    reader.GetString(8), reader.GetInt64(9),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11)));
+            }
+            return results;
+        }
+
+        public async Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesAsync(TenantContext tenant, int limit = 1000)
+        {
+            RequireRuntimeTenant(tenant);
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
+                       h.rows_processed, h.rows_warned, h.rows_quarantined, h.error_message,
+                       (SELECT COUNT(*) FROM job_data_quality_failures f WHERE f.job_history_id = h.id) AS FailedRuleCount,
+                       (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc,
+                       h.tenant_id
+                FROM job_history h
+                WHERE h.tenant_id = @tenantId
+                ORDER BY h.start_time DESC, h.id DESC
+                LIMIT @limit;";
+            command.AddParam("@tenantId", tenant.Tenant.Value);
+            command.AddParam("@limit", Math.Clamp(limit, 1, 10000));
+
+            var results = new List<JobDataQualityStatus>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var freshest = reader.IsDBNull(10) ? (DateTimeOffset?)null : DateTimeOffset.Parse(reader.GetString(10));
+                results.Add(new JobDataQualityStatus(
+                    reader.GetInt64(0).ToString(CultureInfo.InvariantCulture), reader.GetString(1),
+                    DateTime.Parse(reader.GetString(2)), reader.IsDBNull(3) ? null : DateTime.Parse(reader.GetString(3)),
+                    reader.GetString(4), reader.GetInt64(5), ReadInt64(reader, 6), ReadInt64(reader, 7),
+                    Convert.ToInt32(reader.GetValue(9)), freshest, freshest.HasValue ? "OBSERVED" : "NOT_TRACKED",
+                    reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8)),
+                    reader.IsDBNull(11) ? null : reader.GetString(11)));
             }
             return results;
         }

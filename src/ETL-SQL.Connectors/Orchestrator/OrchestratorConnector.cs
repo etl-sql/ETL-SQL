@@ -92,6 +92,20 @@ namespace ETL_SQL.Connectors.Orchestrator
             OrchestratorPortalCredentials? credentials = null;
             if (!string.IsNullOrWhiteSpace(portalHost))
             {
+                var portalTarget = portalHost.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                    ? portalHost
+                    : "https://" + portalHost;
+                var portalHostName = ExtractHostName(portalTarget);
+                if (context?.SecurityService != null)
+                {
+                    new ETL_SQL.Core.Governance.ConnectorPolicyAuthorizer(context.SecurityService)
+                        .Authorize(context, Name, portalHostName, portalTarget);
+                }
+                else
+                {
+                    ETL_SQL.Core.Governance.InfrastructureEgressFence.EnforceHost(portalHostName);
+                }
+
                 credentials = new OrchestratorPortalCredentials(
                     portalHost, user, password, clientId, clientSecret);
                 if (!credentials.IsComplete)
@@ -119,8 +133,12 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             options ??= [];
             string host = GetOption(options, "HOST", connectionString);
-            if (string.IsNullOrEmpty(host)) return null;
+            return ExtractHostName(host);
+        }
 
+        private static string? ExtractHostName(string host)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return null;
             try
             {
                 if (!host.StartsWith("http", StringComparison.OrdinalIgnoreCase))

@@ -29,14 +29,14 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
 
 #### P1 — Security, multi-tenant isolation & governance
 
-- [ ] **CR-P1-1 (`JobApiEndpoints` / `SchedulerService`)** — Enforce `history.TenantId` and `history.JobId == job.Id` on `POST /api/job-runs/{historyId}/resume` to block cross-tenant checkpoint resume.
-- [ ] **CR-P1-2 (`JobApiEndpoints` / `SchedulerService`)** — Thread `CallerIdentity(ctx)` into `ResumeJobAsync` so resumed jobs retain `ToolPrincipal` for governed `EXECUTE TOOL` runs.
-- [ ] **CR-P1-3 (`JobApiEndpoints` / `PortalBridge`)** — Prevent tenant-scoped `Admin` / `FleetReader` assertions on Shared Orchestrator from calling `/management/stop`, host-wide `/api/admin/secrets*` and `/api/admin/connections*` (including unscoped `/impact`), or viewing other tenants' `OpenAdmissions` on `/api/fleet/nodes-sandboxes`.
-- [ ] **CR-P1-4 (`JobApiEndpoints`)** — Scope `/api/history`, `/api/data-quality/status`, and `/api/data-quality/failures` by tenant (`ITenantJobEvidenceStore` + `TenantId`/`JobId` checks in `FilterReadableJobRowsAsync`) to prevent cross-tenant leakage on job-name collision.
-- [ ] **CR-P1-5 (`OrchestratorDataSource` / `OrchestratorConnector`)** — Enforce `SafePath.IsWithinRoot`, `FileSystemPolicyAuthorizer`, and `IncrementOperationCount` on `PUBLISH BUNDLE` / `VALIDATE BUNDLE` / `EXPORT SCRIPT`, and validate `PORTAL_HOST` through `ConnectorPolicyAuthorizer`.
-- [ ] **CR-P1-6 (`SpecializedNativeSvgRenderer`)** — Validate data-driven and option-driven colors with `ChartPalette.IsSafePaint` and XML-escape attributes in `TREEMAP`, `SUNBURST`, `SANKEY`, `MAP`, and `MATRIX`.
-- [ ] **CR-P1-7 (`FileTransferStatementHandler`)** — Enforce `IncrementOperationCount(OperationType.FileSystem, ...)` on `SEND FILE` / `RECEIVE FILE`, and stage `RECEIVE FILE ... WITH (VERIFY = ON)` to a temp `.part` file before replacing the target.
-- [ ] **CR-P1-8 (`rt-layout.ts`)** — Validate the inner URL of `BACKGROUND_IMAGE = 'url(...)'` through `safeImageSrc` instead of passing `url(` strings verbatim.
+- [x] **CR-P1-1 (`JobApiEndpoints` / `SchedulerService`)** — Enforce `history.TenantId` and `history.JobId == job.Id` on `POST /api/job-runs/{historyId}/resume` to block cross-tenant checkpoint resume.
+- [x] **CR-P1-2 (`JobApiEndpoints` / `SchedulerService`)** — Thread `CallerIdentity(ctx)` into `ResumeJobAsync` so resumed jobs retain `ToolPrincipal` for governed `EXECUTE TOOL` runs.
+- [x] **CR-P1-3 (`JobApiEndpoints` / `PortalBridge`)** — Prevent tenant-scoped `Admin` / `FleetReader` assertions on Shared Orchestrator from calling `/management/stop`, host-wide `/api/admin/secrets*` and `/api/admin/connections*` (including unscoped `/impact`), or viewing other tenants' `OpenAdmissions` on `/api/fleet/nodes-sandboxes`.
+- [x] **CR-P1-4 (`JobApiEndpoints`)** — Scope `/api/history`, `/api/data-quality/status`, and `/api/data-quality/failures` by tenant (`ITenantJobEvidenceStore` + `TenantId`/`JobId` checks in `FilterReadableJobRowsAsync`) to prevent cross-tenant leakage on job-name collision.
+- [x] **CR-P1-5 (`OrchestratorDataSource` / `OrchestratorConnector`)** — Enforce `SafePath.IsWithinRoot`, `FileSystemPolicyAuthorizer`, and `IncrementOperationCount` on `PUBLISH BUNDLE` / `VALIDATE BUNDLE` / `EXPORT SCRIPT`, and validate `PORTAL_HOST` through `ConnectorPolicyAuthorizer`.
+- [x] **CR-P1-6 (`SpecializedNativeSvgRenderer`)** — Validate data-driven and option-driven colors with `ChartPalette.IsSafePaint` and XML-escape attributes in `TREEMAP`, `SUNBURST`, `SANKEY`, `MAP`, and `MATRIX`.
+- [x] **CR-P1-7 (`FileTransferStatementHandler`)** — Enforce `IncrementOperationCount(OperationType.FileSystem, ...)` on `SEND FILE` / `RECEIVE FILE`, and stage `RECEIVE FILE ... WITH (VERIFY = ON)` to a temp `.part` file before replacing the target.
+- [x] **CR-P1-8 (`rt-layout.ts`)** — Validate the inner URL of `BACKGROUND_IMAGE = 'url(...)'` through `safeImageSrc` instead of passing `url(` strings verbatim.
 
 #### P2 — Concurrency, reliability, cross-platform & performance
 

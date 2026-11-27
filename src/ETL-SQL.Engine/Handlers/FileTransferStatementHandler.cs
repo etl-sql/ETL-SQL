@@ -125,6 +125,7 @@ public class FileTransferStatementHandler : IStatementHandler
                     }
 
                     _logger.WriteLine($"Sending: {localFile} -> {stmt.ConnectionName}:{remoteFile}", ConsoleColor.Cyan);
+                    context.IncrementOperationCount(OperationType.FileSystem, authorizedLocalFile);
                     await remoteFs.UploadFileAsync(authorizedLocalFile, remoteFile, overwrite, context.CancellationToken);
                     if (verify)
                         await VerifyTransferAsync(remoteFs, remoteFile, authorizedLocalFile, deleteLocalOnMismatch: false, context.CancellationToken);
@@ -146,6 +147,7 @@ public class FileTransferStatementHandler : IStatementHandler
                 }
 
                 if (!File.Exists(localPath)) throw new ExecutionException($"Local file not found: {localPath}");
+                context.IncrementOperationCount(OperationType.FileSystem, localPath);
                 await remoteFs.UploadFileAsync(localPath, remotePath, overwrite, context.CancellationToken);
                 if (verify)
                     await VerifyTransferAsync(remoteFs, remotePath, localPath, deleteLocalOnMismatch: false, context.CancellationToken);
@@ -222,9 +224,8 @@ public class FileTransferStatementHandler : IStatementHandler
                     if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                     localFile = pathAuthorizer.Authorize(context, localFile,
                         FileSystemAccessKind.Write).CanonicalPath;
-                    await remoteFs.DownloadFileAsync(remoteFile.FullPath, localFile, overwrite);
-                    if (verify)
-                        await VerifyTransferAsync(remoteFs, remoteFile.FullPath, localFile, deleteLocalOnMismatch: true, context.CancellationToken);
+                    context.IncrementOperationCount(OperationType.FileSystem, localFile);
+                    await DownloadWithOptionalVerifyAsync(remoteFs, remoteFile.FullPath, localFile, overwrite, verify, context.CancellationToken);
                 }
 
                 if (matchCount == 0)
@@ -255,11 +256,41 @@ public class FileTransferStatementHandler : IStatementHandler
                     FileSystemAccessKind.Write).CanonicalPath;
                 var dir = Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                await remoteFs.DownloadFileAsync(remotePath, localPath, overwrite);
-                if (verify)
-                    await VerifyTransferAsync(remoteFs, remotePath, localPath, deleteLocalOnMismatch: true, context.CancellationToken);
+                context.IncrementOperationCount(OperationType.FileSystem, localPath);
+                await DownloadWithOptionalVerifyAsync(remoteFs, remotePath, localPath, overwrite, verify, context.CancellationToken);
                 _logger.WriteLine("Download complete.", ConsoleColor.Green);
             }
+        }
+    }
+
+    private static async Task DownloadWithOptionalVerifyAsync(
+        IRemoteFileSystem remoteFs,
+        string remotePath,
+        string localPath,
+        bool overwrite,
+        bool verify,
+        CancellationToken cancellationToken)
+    {
+        if (!verify)
+        {
+            await remoteFs.DownloadFileAsync(remotePath, localPath, overwrite);
+            return;
+        }
+
+        if (!overwrite && File.Exists(localPath))
+            throw new ExecutionException($"Local file already exists and OVERWRITE is OFF: {localPath}");
+
+        string stagePath = $"{localPath}.etlsql-{Guid.NewGuid():N}.part";
+        try
+        {
+            await remoteFs.DownloadFileAsync(remotePath, stagePath, overwrite: true);
+            await VerifyTransferAsync(remoteFs, remotePath, stagePath, deleteLocalOnMismatch: true, cancellationToken);
+            File.Move(stagePath, localPath, overwrite);
+        }
+        catch
+        {
+            DeletePartialLocalFileIfNeeded(stagePath, deleteLocalOnMismatch: true);
+            throw;
         }
     }
 

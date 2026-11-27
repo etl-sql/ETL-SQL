@@ -8,7 +8,7 @@ import { actionsFor, evaluateExpressionAgainstParameters } from './rt-actions.js
 import { _uiStates, getBaselineManifest, getRefreshTimers, parameters, vscode } from './rt-state.js';
 import { postParameters, postRefreshVisuals } from './rt-transport.js';
 import { renderManifest } from './report-runtime.js';
-import { escHtml, getOption, getParam, getStyle, isOn, renderInlineMarkdown, safeUrl, toCssLength, toPixels } from './rt-util.js';
+import { escHtml, getOption, getParam, getStyle, isOn, renderInlineMarkdown, safeImageSrc, safeUrl, toCssLength, toPixels } from './rt-util.js';
 import { applyDesignTokens } from './rt-theme.js';
 import { renderVisual, resizeChartsIn } from './rt-visual.js';
 import { renderButton } from './rt-controls-input.js';
@@ -147,14 +147,17 @@ function applyPageOptions(pageDiv: HTMLElement, contentDiv: HTMLElement, page: L
     const backgroundImage = getOption(opts, 'BACKGROUND_IMAGE');
     if (backgroundImage) {
         const raw = String(backgroundImage).trim();
-        // Authors write either a bare path or the CSS url(...) form. Quotes and parentheses are
-        // stripped from the bare form so a value cannot close url() and start another token.
-        pageDiv.style.backgroundImage = /^url\(/i.test(raw)
-            ? raw
-            : `url("${raw.replace(/["'();\\\s]/g, '')}")`;
-        pageDiv.style.backgroundRepeat = 'no-repeat';
-        pageDiv.style.backgroundPosition = 'center';
-        pageDiv.style.backgroundSize = (getOption(opts, 'BACKGROUND_SIZE') as string || 'cover').toLowerCase();
+        // Authors may write either a bare URL/path or the CSS url(...) form. Extract any url(...)
+        // wrapper and validate the inner URL through safeImageSrc before emitting CSS.
+        const urlMatch = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)$/i.exec(raw);
+        const candidate = urlMatch ? (urlMatch[1] ?? urlMatch[2] ?? urlMatch[3] ?? '') : raw;
+        const safe = safeImageSrc(candidate);
+        if (safe && safe !== '#') {
+            pageDiv.style.backgroundImage = `url("${safe.replace(/["'();\\\r\n]/g, '')}")`;
+            pageDiv.style.backgroundRepeat = 'no-repeat';
+            pageDiv.style.backgroundPosition = 'center';
+            pageDiv.style.backgroundSize = (getOption(opts, 'BACKGROUND_SIZE') as string || 'cover').toLowerCase();
+        }
     }
 
     const overflow = getOption(opts, 'OVERFLOW');

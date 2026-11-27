@@ -597,10 +597,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
         public bool IsRevisionRunActive(long historyId) => _revisionRunJobs.ContainsKey(historyId);
 
         /// <summary>Resumes one failed persistent run from its last completed named checkpoint.</summary>
-        public async Task<ResumeTriggerResult> ResumeJobAsync(long historyId)
+        public async Task<ResumeTriggerResult> ResumeJobAsync(
+            long historyId,
+            ExecutionIdentity? callerIdentity = null,
+            string? expectedTenantId = null)
         {
             var history = await _store.GetHistoryEntryAsync(historyId);
             if (history is null)
+                return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
+            if (expectedTenantId is not null
+                && !string.Equals(history.TenantId, expectedTenantId, StringComparison.Ordinal))
                 return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
 
             if (!IsResumeFailureStatus(history.Status))
@@ -629,7 +635,9 @@ namespace ETL_SQL.Orchestrator.Scheduling
             var job = history.JobId.IsAssigned
                 ? await _store.GetJobByIdAsync(history.JobId)
                 : null;
-            if (job is null)
+            if (job is null
+                || (expectedTenantId is not null
+                    && !string.Equals(job.TenantId, expectedTenantId, StringComparison.Ordinal)))
                 return new(ResumeTriggerStatus.JobNotFound,
                     history.CheckpointLabel,
                     "The saved job no longer exists.");
@@ -669,7 +677,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     "The job already has an execution in progress.");
 
             QueueJob(job, () => ExecuteAdmittedJobAsync(
-                job, initialSessionId: history.SessionId, resumeFromCheckpoint: true));
+                job, initialSessionId: history.SessionId, resumeFromCheckpoint: true, callerIdentity: callerIdentity));
 
             return new(ResumeTriggerStatus.Accepted, history.CheckpointLabel);
         }
