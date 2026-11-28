@@ -2806,7 +2806,7 @@ internal sealed class PlotPlanSvgRenderer
         builder.AppendLine("</g>");
     }
 
-    private static string FormatGaugeValue(decimal value, PlotPlan plan)
+    internal static string FormatGaugeValue(decimal value, PlotPlan plan)
     {
         var format = Style(plan, "FORMAT") ?? DataFormat(plan);
         if (string.IsNullOrWhiteSpace(format)) return N(value);
@@ -5579,7 +5579,7 @@ internal sealed class PlotPlanSvgRenderer
     private static (decimal X, decimal Y) PointCoordinates(decimal cx, decimal cy, decimal radius, double angle) =>
         (cx + radius * (decimal)Math.Cos(angle), cy + radius * (decimal)Math.Sin(angle));
     private static string Point(decimal cx, decimal cy, decimal radius, double angle) => $"{N(cx + radius * (decimal)Math.Cos(angle))} {N(cy + radius * (decimal)Math.Sin(angle))}";
-    private static string N(decimal value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    internal static string N(decimal value) => value.ToString("0.###", CultureInfo.InvariantCulture);
     private static string Truncate(string value, int length) => value.Length <= length ? value : value[..length] + "…";
     private static decimal FontSize(string? candidate, decimal fallback = 9m)
     {

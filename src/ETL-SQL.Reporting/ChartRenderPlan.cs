@@ -107,7 +107,66 @@ public sealed record ChartRenderPlan(
     [JsonPropertyName("showPct")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ShowPercent { get; init; }
+
+    /// <summary>Pie/donut legend side: <c>right</c>, <c>left</c>, <c>top</c>, <c>bottom</c> or <c>none</c>;
+    /// null lets the painter choose from the tile's shape.</summary>
+    [JsonPropertyName("lp")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegendPosition { get; init; }
+
+    [JsonPropertyName("gauge")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChartRenderGauge? Gauge { get; init; }
+
+    [JsonPropertyName("tree")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderTreeNode>? TreeNodes { get; init; }
+
+    [JsonPropertyName("tLabelMin")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? TreeLabelMinSize { get; init; }
+
+    [JsonPropertyName("tOverflow")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TreeLabelOverflow { get; init; }
 }
+
+/// <summary>
+/// A resolved gauge. Geometry is left to the painter, which sizes the arc, stroke and text to the
+/// tile; value, range, colors and goal positions are the ones the server SVG draws.
+/// </summary>
+public sealed record ChartRenderGauge(
+    [property: JsonPropertyName("style")] string Style,
+    [property: JsonPropertyName("ratio")] double Ratio,
+    [property: JsonPropertyName("vt")] string ValueText,
+    [property: JsonPropertyName("c")] string Color,
+    [property: JsonPropertyName("min")] string MinText,
+    [property: JsonPropertyName("max")] string MaxText,
+    [property: JsonPropertyName("lpos")] string LabelPosition)
+{
+    [JsonPropertyName("label")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Label { get; init; }
+
+    [JsonPropertyName("goals")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderGaugeGoal>? Goals { get; init; }
+}
+
+public sealed record ChartRenderGaugeGoal(
+    [property: JsonPropertyName("ratio")] double Ratio,
+    [property: JsonPropertyName("l")] string Label,
+    [property: JsonPropertyName("vt")] string ValueText,
+    [property: JsonPropertyName("s")] bool Secondary);
+
+/// <summary>One treemap node; <c>p</c> is the index of its parent in the same list, or -1.</summary>
+public sealed record ChartRenderTreeNode(
+    [property: JsonPropertyName("r")] int RowIndex,
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("p")] int ParentIndex,
+    [property: JsonPropertyName("w")] double Weight,
+    [property: JsonPropertyName("c")] string Color,
+    [property: JsonPropertyName("d")] int Depth);
 
 public sealed record ChartRenderSlice(
     [property: JsonPropertyName("r")] int RowIndex,
@@ -264,6 +323,10 @@ internal static class ChartRenderPlanBuilder
 
     public static ChartRenderPlan? TryBuild(VisualManifest visual)
     {
+        // TREEMAP is a focused layout with no PlotPlan; its nodes come from the specialized renderer.
+        if (string.Equals(visual.VisualType, "TREEMAP", StringComparison.OrdinalIgnoreCase))
+            return TryBuildTreemap(visual);
+
         var plan = visual.PlotPlan;
         if (plan is null) return null;
         if (!plan.Facets.IsDefaultOrEmpty || plan.Layers.IsDefaultOrEmpty) return null;
@@ -279,6 +342,8 @@ internal static class ChartRenderPlanBuilder
             return TryBuildHeatMap(visual, plan);
         if (visualType is "FUNNEL")
             return TryBuildFunnel(visual, plan);
+        if (visualType is "GAUGE")
+            return TryBuildGauge(visual, plan);
 
         if (visualType is not ("BAR" or "HBAR" or "HORIZONTALBAR" or "LINE" or "AREA" or "SCATTER" or "COMBO"))
             return null;
@@ -327,6 +392,12 @@ internal static class ChartRenderPlanBuilder
         // grouped bar layers, a secondary axis and reversed axes are not drawn there yet.
         if (transposed && (xScale.Kind != ScaleKind.Band || y2Axis is not null || xAxis.Reverse || yAxis.Reverse
             || plan.Layers.Length != 1 || plan.Layers[0].Mark != MarkKind.Rect))
+            return null;
+
+        // Overlays the painter draws as rules or lines are fine; point annotations, reference bands and
+        // forecast confidence/anomaly marks are not drawn there, so those charts keep the server SVG.
+        if (plan.Layers.Any(layer => GetLayerStyle(layer, "overlayType") is
+                "AnnotationPoint" or "ReferenceBand" or "ForecastConfidence" or "ForecastAnomaly"))
             return null;
 
         var paletteByKey = BuildPaletteMap(plan, visual);
@@ -531,6 +602,16 @@ internal static class ChartRenderPlanBuilder
             ? Math.Clamp((double)(plan.Coordinate?.InnerRadius ?? 0.55m), 0.2, 0.85)
             : 0.0;
 
+        // Same switches the server legend reads: LEGEND = OFF hides it, LEGEND_POSITION (or a side
+        // given as LEGEND) places it. Anything else is left to the painter, which knows the tile.
+        var legendSetting = GetStyle(plan, "LEGEND")?.Trim().ToUpperInvariant();
+        var legendOff = legendSetting is "OFF" or "FALSE" or "0";
+        var authoredSide = (GetStyle(plan, "LEGEND_POSITION")?.Trim().ToUpperInvariant()
+            ?? (legendSetting is "TOP" or "BOTTOM" or "LEFT" or "RIGHT" ? legendSetting : null));
+        var legendPosition = legendOff
+            ? "none"
+            : authoredSide is "TOP" or "BOTTOM" or "LEFT" or "RIGHT" ? authoredSide.ToLowerInvariant() : null;
+
         return new ChartRenderPlan(
             Version: 1,
             Kind: "polar",
@@ -538,7 +619,95 @@ internal static class ChartRenderPlanBuilder
             AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
         {
             InnerRadius = innerRadius,
-            Slices = slices
+            Slices = slices,
+            LegendPosition = legendPosition
+        };
+    }
+
+    private static ChartRenderPlan? TryBuildTreemap(VisualManifest visual)
+    {
+        var inputs = SpecializedNativeSvgRenderer.ResolveTreemapPaintInputs(visual);
+        if (inputs is null || inputs.Nodes.Count == 0) return null;
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "treemap",
+            IsDark: inputs.IsDark,
+            AccessibleSummary: inputs.Summary)
+        {
+            TreeNodes = inputs.Nodes
+                .Select(node => new ChartRenderTreeNode(node.Row, node.Id, node.ParentIndex, node.Weight, node.Color, node.Depth))
+                .ToList(),
+            TreeLabelMinSize = inputs.LabelMinSize,
+            TreeLabelOverflow = inputs.LabelOverflow
+        };
+    }
+
+    /// <summary>
+    /// Mirrors <c>PlotPlanSvgRenderer.RenderGauge</c>: same value channel, range, style, color, goal
+    /// lines and formatted value text. Micro-chart gauges stay on the server SVG.
+    /// </summary>
+    private static ChartRenderPlan? TryBuildGauge(VisualManifest visual, PlotPlan plan)
+    {
+        if (GetStyle(plan, "MICRO_CHART") is not null) return null;
+        var layout = plan.Layers.Select(layer => GetLayerStyle(layer, "layout")).FirstOrDefault(value => value is not null);
+        if (!string.Equals(layout, "gauge", StringComparison.OrdinalIgnoreCase)) return null;
+        var datum = plan.Layers[0].Data.FirstOrDefault(item => !item.IsGap);
+        if (datum is null) return null;
+
+        ChartValue? Channel(FieldChannel channel) => datum.Channels.FirstOrDefault(c => c.Channel == channel)?.Value;
+        string? Display(FieldChannel channel)
+        {
+            var found = datum.Channels.FirstOrDefault(c => c.Channel == channel);
+            return found is null ? null : found.DisplayValue ?? PlotPlanResolver.Display(found.Value);
+        }
+
+        var value = PlotPlanResolver.Number(Channel(FieldChannel.Radius) ?? ChartValue.Null()) ?? 0m;
+        var scale = plan.Scales.FirstOrDefault(item => item.Channel == FieldChannel.Radius);
+        var minimum = scale?.Domain.Length > 0 ? PlotPlanResolver.Number(scale.Domain[0]) ?? 0m : 0m;
+        var maximum = scale?.Domain.Length > 1 ? PlotPlanResolver.Number(scale.Domain[^1]) ?? 100m : 100m;
+        double RatioOf(decimal v) => maximum <= minimum ? 0d : (double)Math.Clamp((v - minimum) / (maximum - minimum), 0m, 1m);
+
+        var style = (GetStyle(plan, "GAUGE_STYLE") ?? "PROGRESS").Trim().Replace('-', '_').ToUpperInvariant();
+        var kind = style switch
+        {
+            "BAR" => "bar",
+            "RING" => "ring",
+            "NEEDLE" => "needle",
+            "SEMI_CIRCLE" or "SEMICIRCLE" => "semi",
+            _ => "progress"
+        };
+        var color = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "COLOR"), plan.Palette.FirstOrDefault()?.Color ?? "#5470c6");
+
+        var goals = new List<ChartRenderGaugeGoal>();
+        var goal = PlotPlanResolver.Number(Channel(FieldChannel.Detail) ?? ChartValue.Null());
+        if (!goal.HasValue && decimal.TryParse(GetStyle(plan, "GOAL"), NumberStyles.Number, CultureInfo.InvariantCulture, out var gVal))
+            goal = gVal;
+        if (goal.HasValue)
+            goals.Add(new ChartRenderGaugeGoal(RatioOf(goal.Value),
+                Display(FieldChannel.Low) ?? GetStyle(plan, "GOAL_LABEL") ?? "Goal", PlotPlanSvgRenderer.N(goal.Value), false));
+        var goal2 = PlotPlanResolver.Number(Channel(FieldChannel.High) ?? ChartValue.Null());
+        if (!goal2.HasValue && decimal.TryParse(GetStyle(plan, "GOAL2"), NumberStyles.Number, CultureInfo.InvariantCulture, out var g2Val))
+            goal2 = g2Val;
+        if (goal2.HasValue)
+            goals.Add(new ChartRenderGaugeGoal(RatioOf(goal2.Value),
+                Display(FieldChannel.ConfidenceLow) ?? GetStyle(plan, "GOAL2_LABEL") ?? "Goal 2", PlotPlanSvgRenderer.N(goal2.Value), true));
+
+        var labelPosition = (GetStyle(plan, "LABEL_POSITION") ?? GetStyle(plan, "DATA_LABELS:POSITION") ?? "CENTER")
+            .Trim().ToLowerInvariant();
+        var label = Display(FieldChannel.Text);
+
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "gauge",
+            IsDark: IsDarkTheme(plan),
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
+        {
+            Gauge = new ChartRenderGauge(kind, RatioOf(value), PlotPlanSvgRenderer.FormatGaugeValue(value, plan), color,
+                PlotPlanSvgRenderer.N(minimum), PlotPlanSvgRenderer.N(maximum), labelPosition)
+            {
+                Label = string.IsNullOrWhiteSpace(label) ? null : label,
+                Goals = goals.Count > 0 ? goals : null
+            }
         };
     }
 

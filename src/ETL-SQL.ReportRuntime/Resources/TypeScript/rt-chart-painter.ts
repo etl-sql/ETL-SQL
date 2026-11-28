@@ -125,6 +125,39 @@ export interface ChartRenderPlan {
     fShape?: 'funnel' | 'pyramid';
     showVal?: boolean;
     showPct?: boolean;
+    lp?: 'right' | 'left' | 'top' | 'bottom' | 'none';
+    gauge?: ChartRenderGauge;
+    tree?: ChartRenderTreeNode[];
+    tLabelMin?: number;
+    tOverflow?: 'clip' | 'wrap' | 'hidden';
+}
+
+export interface ChartRenderGaugeGoal {
+    ratio: number;
+    l: string;
+    vt: string;
+    s: boolean;
+}
+
+export interface ChartRenderGauge {
+    style: 'progress' | 'semi' | 'needle' | 'ring' | 'bar';
+    ratio: number;
+    vt: string;
+    c: string;
+    min: string;
+    max: string;
+    lpos: string;
+    label?: string;
+    goals?: ChartRenderGaugeGoal[];
+}
+
+export interface ChartRenderTreeNode {
+    r: number;
+    id: string;
+    p: number;
+    w: number;
+    c: string;
+    d: number;
 }
 
 export interface PainterOptions {
@@ -185,6 +218,12 @@ export function isPaintableRenderPlan(plan: unknown): plan is ChartRenderPlan {
     if (candidate.kind === 'funnel') {
         return Array.isArray(candidate.slices) && candidate.slices.length > 0;
     }
+    if (candidate.kind === 'gauge') {
+        return Boolean(candidate.gauge && Number.isFinite(candidate.gauge.ratio));
+    }
+    if (candidate.kind === 'treemap') {
+        return Array.isArray(candidate.tree) && candidate.tree.length > 0;
+    }
     return false;
 }
 
@@ -207,6 +246,12 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
     }
     if (plan.kind === 'funnel') {
         return paintFunnelChart(plan, opts);
+    }
+    if (plan.kind === 'gauge') {
+        return paintGaugeChart(plan, opts);
+    }
+    if (plan.kind === 'treemap') {
+        return paintTreemapChart(plan, opts);
     }
     if (plan.t) {
         return paintTransposedBarChart(plan, opts);
@@ -787,12 +832,72 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
 
     const svg = createRoot(width, height, plan.summary || 'Pie chart');
 
-    const longestLabel = slices.reduce((m, s) => Math.max(m, s.l.length + 7), 0);
-    const legendWidth = width >= 300 ? Math.min(Math.round(width * 0.42), Math.max(110, longestLabel * 6.5 + 22)) : 0;
-    const chartAreaW = width - legendWidth;
-    const cx = chartAreaW / 2;
-    const cy = height / 2;
-    const outerR = Math.max(24, Math.min(chartAreaW, height) / 2 - 12);
+    // The pie and its legend are laid out as one centered group, so a wide tile does not strand
+    // the legend at the far edge with an empty band between it and the pie.
+    const pad = 8;
+    const rowH = 18;
+    const gap = 24;
+    const entry = (slice: ChartRenderSlice) => `${slice.l} (${Math.round(slice.pct)}%)`;
+    const entryWidth = (slice: ChartRenderSlice) => Math.min(220, entry(slice).length * 6.4 + 22);
+    const columnW = Math.min(Math.round(width * 0.42), Math.max(60, ...slices.map(entryWidth)));
+
+    let side = plan.lp ?? (width >= height * 1.25 ? 'right' : 'bottom');
+    if ((side === 'right' || side === 'left') && width - columnW - gap < 120) side = height >= 180 ? 'bottom' : 'none';
+
+    let rows: ChartRenderSlice[][] = [];
+    if (side === 'top' || side === 'bottom') {
+        let current: ChartRenderSlice[] = [];
+        let used = 0;
+        for (const slice of slices) {
+            const w = entryWidth(slice) + 14;
+            if (current.length > 0 && used + w > width - pad * 2) {
+                rows.push(current);
+                current = [];
+                used = 0;
+            }
+            current.push(slice);
+            used += w;
+        }
+        if (current.length) rows.push(current);
+        if (height - rows.length * rowH - pad * 2 - 10 < 80) {
+            rows = [];
+            side = width - columnW - gap >= 120 ? 'right' : 'none';
+        }
+    }
+
+    let cx: number;
+    let cy: number;
+    let diameter: number;
+    let legendX = 0;
+    let legendY = 0;
+    if (side === 'right' || side === 'left') {
+        diameter = Math.max(48, Math.min(height - pad * 2, width - columnW - gap - pad * 2));
+        const groupW = diameter + gap + columnW;
+        const startX = Math.max(pad, (width - groupW) / 2);
+        cx = side === 'right' ? startX + diameter / 2 : startX + columnW + gap + diameter / 2;
+        cy = height / 2;
+        const blockH = Math.min(slices.length * rowH, height - pad * 2);
+        legendX = side === 'right' ? startX + diameter + gap : startX;
+        legendY = (height - blockH) / 2 + 12;
+    } else if (side === 'top' || side === 'bottom') {
+        const legendH = rows.length * rowH;
+        diameter = Math.max(48, Math.min(width - pad * 2, height - pad * 2 - legendH - 10));
+        const groupTop = Math.max(pad, (height - diameter - 10 - legendH) / 2);
+        cx = width / 2;
+        if (side === 'top') {
+            legendY = groupTop + 12;
+            cy = groupTop + legendH + 10 + diameter / 2;
+        } else {
+            cy = groupTop + diameter / 2;
+            legendY = groupTop + diameter + 10 + 12;
+        }
+    } else {
+        diameter = Math.max(48, Math.min(width, height) - pad * 2);
+        cx = width / 2;
+        cy = height / 2;
+    }
+
+    const outerR = Math.max(24, diameter / 2 - 2);
     const innerR = (plan.ir || 0) * outerR;
 
     const marksGroup = svgEl('g', { class: 'plot-marks' });
@@ -817,8 +922,8 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
             const lx = cx + Math.cos(mid) * labelR;
             const ly = cy + Math.sin(mid) * labelR;
             const pctLabel = svgEl('text', {
-                x: fmt(lx), y: fmt(ly + 3.5), 'text-anchor': 'middle',
-                fill: inkOn(slice.c), 'font-size': 11, 'font-weight': '600',
+                x: fmt(lx), y: fmt(ly + 4), 'text-anchor': 'middle',
+                fill: inkOn(slice.c), 'font-size': outerR >= 110 ? 13 : 11, 'font-weight': '600',
                 'pointer-events': 'none',
             });
             pctLabel.textContent = `${Math.round(slice.pct)}%`;
@@ -829,27 +934,359 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
     }
     svg.appendChild(marksGroup);
 
-    if (legendWidth > 0) {
-        const legendGroup = svgEl('g', { class: 'plot-legend' });
-        const rowH = 18;
-        const startY = Math.max(16, (height - slices.length * rowH) / 2 + 10);
-        const lx = chartAreaW + 8;
+    const legendGroup = svgEl('g', { class: 'plot-legend' });
+    const appendEntry = (slice: ChartRenderSlice, x: number, y: number, maxW: number) => {
+        legendGroup.appendChild(svgEl('rect', { x: fmt(x), y: fmt(y - 9), width: 10, height: 10, rx: 2, fill: slice.c }));
+        const text = svgEl('text', { x: fmt(x + 15), y: fmt(y), fill: palette.text, 'font-size': 11 });
+        const pct = ` (${Math.round(slice.pct)}%)`;
+        text.textContent = truncate(slice.l, maxW - 23 - pct.length * 6.2, 6.2) + pct;
+        legendGroup.appendChild(text);
+    };
+    if (side === 'right' || side === 'left') {
         slices.forEach((slice, idx) => {
-            const ly = startY + idx * rowH;
-            if (ly > height - 6) return;
-            legendGroup.appendChild(svgEl('rect', {
-                x: fmt(lx), y: fmt(ly - 9), width: 10, height: 10, rx: 2, fill: slice.c,
-            }));
-            const text = svgEl('text', {
-                x: fmt(lx + 15), y: fmt(ly), fill: palette.text, 'font-size': 11,
-            });
-            const pct = ` (${Math.round(slice.pct)}%)`;
-            text.textContent = truncate(slice.l, legendWidth - 23 - pct.length * 6.2, 6.2) + pct;
-            legendGroup.appendChild(text);
+            const y = legendY + idx * rowH;
+            if (y <= height - 6) appendEntry(slice, legendX, y, columnW);
         });
-        svg.appendChild(legendGroup);
+    } else if (rows.length) {
+        rows.forEach((row, rowIdx) => {
+            const rowW = row.reduce((sum, slice) => sum + entryWidth(slice) + 14, -14);
+            let x = Math.max(pad, (width - rowW) / 2);
+            for (const slice of row) {
+                appendEntry(slice, x, legendY + rowIdx * rowH, entryWidth(slice));
+                x += entryWidth(slice) + 14;
+            }
+        });
+    }
+    if (legendGroup.childNodes.length) svg.appendChild(legendGroup);
+
+    return svg;
+}
+
+/**
+ * Gauges are sized to the tile: arc radius, stroke and text all scale with the space, instead of
+ * a fixed 24px stroke and 18px value drawn on a 600x350 canvas and shrunk to fit.
+ */
+function paintGaugeChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const g = plan.gauge!;
+    const width = Math.max(120, Math.round(opts.width));
+    const height = Math.max(80, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const svg = createRoot(width, height, plan.summary || 'Gauge');
+    const track = opts.isDark ? 'rgba(148, 163, 184, 0.22)' : '#e2e8f0';
+    const ratio = Math.min(1, Math.max(0, g.ratio));
+    const pad = 10;
+    const marks = svgEl('g', { class: 'plot-marks plot-gauge', 'data-gauge-style': g.style.toUpperCase() });
+    svg.appendChild(marks);
+    const tip = `${g.label ? g.label + ': ' : ''}${g.vt}`;
+
+    const text = (x: number, y: number, content: string, size: number, fill: string, weight = '400', anchor = 'middle') => {
+        const el = svgEl('text', { x: fmt(x), y: fmt(y), 'text-anchor': anchor, fill, 'font-size': fmt(size), 'font-weight': weight });
+        el.textContent = content;
+        marks.appendChild(el);
+        return el;
+    };
+    const goalTitle = (el: SVGElement, goal: ChartRenderGaugeGoal) => {
+        const t = svgEl('title');
+        t.textContent = `${goal.l}: ${goal.vt}`;
+        el.appendChild(t);
+    };
+    const goalInk = (goal: ChartRenderGaugeGoal) => (goal.s ? '#dc2626' : palette.text);
+
+    if (g.style === 'bar') {
+        const barH = Math.min(28, Math.max(12, height * 0.14));
+        const valueSize = Math.min(36, Math.max(14, height * 0.17));
+        const x = pad + 6;
+        const w = width - x * 2;
+        const y = Math.max(pad + valueSize + 8, (height - barH) / 2);
+        marks.appendChild(svgEl('rect', { x: fmt(x), y: fmt(y), width: fmt(w), height: fmt(barH), rx: fmt(barH / 2), fill: track }));
+        const fill = svgEl('rect', {
+            class: 'plot-gauge-value', x: fmt(x), y: fmt(y), width: fmt(Math.max(barH, w * ratio)), height: fmt(barH),
+            rx: fmt(barH / 2), fill: g.c, role: 'img', 'aria-label': tip,
+        });
+        if (ratio <= 0) fill.setAttribute('width', '0');
+        marks.appendChild(fill);
+        for (const goal of g.goals || []) {
+            const gx = x + w * goal.ratio;
+            const line = svgEl('line', {
+                class: 'plot-gauge-goal', x1: fmt(gx), y1: fmt(y - 6), x2: fmt(gx), y2: fmt(y + barH + 6),
+                stroke: goalInk(goal), 'stroke-width': 2.5, ...(goal.s ? { 'stroke-dasharray': '4 2' } : {}),
+            });
+            goalTitle(line, goal);
+            marks.appendChild(line);
+        }
+        const valueY = g.lpos === 'bottom' ? y + barH + valueSize + 6 : g.lpos === 'inside' ? y + barH / 2 + 5 : y - 10;
+        const valueEl = text(width / 2, valueY, g.vt, g.lpos === 'inside' ? Math.min(valueSize, barH * 0.75) : valueSize,
+            g.lpos === 'inside' ? inkOn(g.c) : palette.text, '700');
+        valueEl.setAttribute('class', 'plot-gauge-value-label');
+        const minMaxY = y + barH + 14;
+        text(x, minMaxY, g.min, 10, palette.muted, '400', 'start');
+        text(x + w, minMaxY, g.max, 10, palette.muted, '400', 'end');
+        if (g.label && g.lpos !== 'bottom') text(width / 2, minMaxY + 4, truncate(g.label, w - 80, 6.4), 11, palette.muted);
+        return svg;
     }
 
+    if (g.style === 'ring') {
+        const r0 = Math.min(width, height) / 2 - pad;
+        const stroke = Math.min(26, Math.max(8, r0 * 0.17));
+        const r = Math.max(16, r0 - stroke / 2);
+        const cx = width / 2;
+        const cy = height / 2;
+        const circumference = 2 * Math.PI * r;
+        marks.appendChild(svgEl('circle', { cx: fmt(cx), cy: fmt(cy), r: fmt(r), fill: 'none', stroke: track, 'stroke-width': fmt(stroke) }));
+        marks.appendChild(svgEl('circle', {
+            class: 'plot-gauge-value', cx: fmt(cx), cy: fmt(cy), r: fmt(r), fill: 'none', stroke: g.c,
+            'stroke-width': fmt(stroke), 'stroke-linecap': 'round',
+            'stroke-dasharray': `${fmt(circumference * ratio)} ${fmt(circumference)}`,
+            transform: `rotate(-90 ${fmt(cx)} ${fmt(cy)})`, role: 'img', 'aria-label': tip,
+        }));
+        for (const goal of g.goals || []) {
+            const a = -Math.PI / 2 + Math.PI * 2 * goal.ratio;
+            const dot = svgEl('circle', {
+                class: 'plot-gauge-goal', cx: fmt(cx + Math.cos(a) * r), cy: fmt(cy + Math.sin(a) * r),
+                r: fmt(Math.max(3, stroke * 0.22)), fill: goalInk(goal),
+            });
+            goalTitle(dot, goal);
+            marks.appendChild(dot);
+        }
+        appendGaugeCenter(g, cx, cy, r - stroke / 2, text, palette);
+        return svg;
+    }
+
+    // Arc styles: PROGRESS sweeps 270° open at the bottom; SEMI_CIRCLE and NEEDLE sweep the top half.
+    const semi = g.style === 'semi' || g.style === 'needle';
+    const start = semi ? Math.PI : Math.PI * 0.75;
+    const end = semi ? Math.PI * 2 : Math.PI * 2.25;
+    const needle = g.style === 'needle';
+    // A needle covers the dome, so its value and caption sit under the hub instead.
+    const readoutRoom = needle ? (g.label ? 50 : 34) : 0;
+    const minMaxRoom = semi ? 18 + readoutRoom : 0;
+    // Width needs 2R plus the stroke; height needs R above the center plus, for 270°, R·sin45° below.
+    const below = semi ? 0 : Math.SQRT1_2;
+    const strokeShare = 0.16;
+    const rByWidth = (width - pad * 2) / (2 + strokeShare);
+    const rByHeight = (height - pad * 2 - minMaxRoom) / (1 + below + strokeShare);
+    const r = Math.max(18, Math.min(rByWidth, rByHeight));
+    const stroke = Math.min(28, Math.max(8, r * strokeShare));
+    const cx = width / 2;
+    const arcTop = r + stroke / 2;
+    const arcBottom = (semi ? stroke / 2 : r * below + stroke / 2) + minMaxRoom;
+    const cy = (height - arcTop - arcBottom) / 2 + arcTop;
+    const valueEnd = start + (end - start) * ratio;
+    const arc = (a0: number, a1: number) => {
+        const x0 = cx + Math.cos(a0) * r;
+        const y0 = cy + Math.sin(a0) * r;
+        const x1 = cx + Math.cos(a1) * r;
+        const y1 = cy + Math.sin(a1) * r;
+        return `M${fmt(x0)},${fmt(y0)} A${fmt(r)},${fmt(r)} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${fmt(x1)},${fmt(y1)}`;
+    };
+    marks.appendChild(svgEl('path', { d: arc(start, end), fill: 'none', stroke: track, 'stroke-width': fmt(stroke), 'stroke-linecap': 'round' }));
+    if (ratio > 0) {
+        marks.appendChild(svgEl('path', {
+            class: 'plot-gauge-value', d: arc(start, Math.max(start + 0.001, valueEnd)), fill: 'none', stroke: g.c,
+            'stroke-width': fmt(stroke), 'stroke-linecap': 'round', role: 'img', 'aria-label': tip,
+        }));
+    }
+    for (const goal of g.goals || []) {
+        const a = start + (end - start) * goal.ratio;
+        const inner = r - stroke * 0.8;
+        const outer = r + stroke * 0.8;
+        const line = svgEl('line', {
+            class: 'plot-gauge-goal',
+            x1: fmt(cx + Math.cos(a) * inner), y1: fmt(cy + Math.sin(a) * inner),
+            x2: fmt(cx + Math.cos(a) * outer), y2: fmt(cy + Math.sin(a) * outer),
+            stroke: goalInk(goal), 'stroke-width': 2.5, ...(goal.s ? { 'stroke-dasharray': '4 2' } : {}),
+        });
+        goalTitle(line, goal);
+        marks.appendChild(line);
+    }
+    if (needle) {
+        const tipR = r - stroke * 0.9;
+        marks.appendChild(svgEl('line', {
+            class: 'plot-gauge-needle', x1: fmt(cx), y1: fmt(cy),
+            x2: fmt(cx + Math.cos(valueEnd) * tipR), y2: fmt(cy + Math.sin(valueEnd) * tipR),
+            stroke: palette.text, 'stroke-width': fmt(Math.max(2, stroke * 0.16)), 'stroke-linecap': 'round',
+        }));
+        marks.appendChild(svgEl('circle', { cx: fmt(cx), cy: fmt(cy), r: fmt(Math.max(4, stroke * 0.3)), fill: palette.text }));
+    }
+    if (semi) {
+        const y = cy + stroke / 2 + 13;
+        text(cx - r, y, g.min, 10, palette.muted);
+        text(cx + r, y, g.max, 10, palette.muted);
+        if (needle) {
+            const size = Math.min(26, Math.max(14, (r * 1.6) / Math.max(3, g.vt.length * 0.6)));
+            const valueY = y + size * 0.55 + 6;
+            const valueEl = text(cx, valueY, g.vt, size, palette.text, '700');
+            valueEl.setAttribute('class', 'plot-gauge-value-label');
+            if (g.label) text(cx, valueY + 16, truncate(g.label, r * 2, 6.2), 11, palette.muted);
+        } else {
+            appendGaugeCenter(g, cx, cy - r * 0.3, r - stroke / 2, text, palette);
+        }
+    } else {
+        appendGaugeCenter(g, cx, cy, r - stroke / 2, text, palette);
+    }
+    return svg;
+}
+
+/** Value and caption centered on (cx, cy), sized to the room inside the arc. */
+function appendGaugeCenter(
+    g: ChartRenderGauge, cx: number, cy: number, innerR: number,
+    text: (x: number, y: number, content: string, size: number, fill: string, weight?: string) => SVGTextElement,
+    palette: ReturnType<typeof getPalette>,
+): void {
+    const valueSize = Math.min(44, Math.max(14, innerR * 0.42, 0));
+    const fitted = Math.min(valueSize, (innerR * 1.8) / Math.max(3, g.vt.length * 0.6));
+    const size = Math.max(13, fitted);
+    const captionSize = Math.min(14, Math.max(10, innerR * 0.14));
+    const hasCaption = Boolean(g.label);
+    const valueY = cy + size * 0.35 - (hasCaption ? captionSize * 0.6 : 0);
+    const valueEl = text(cx, valueY, g.vt, size, palette.text, '700');
+    valueEl.setAttribute('class', 'plot-gauge-value-label');
+    if (hasCaption) {
+        text(cx, valueY + captionSize + 6, truncate(g.label!, innerR * 1.8, captionSize * 0.56), captionSize, palette.muted);
+    }
+}
+
+interface TreemapBox { x: number; y: number; w: number; h: number; }
+
+/**
+ * Squarified treemap painted at the tile's pixel size, so tiles fill the card. Same algorithm,
+ * ordering and nesting insets as the server's SpecializedNativeSvgRenderer.Squarify.
+ */
+function paintTreemapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const nodes = plan.tree || [];
+    const width = Math.max(80, Math.round(opts.width));
+    const height = Math.max(60, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const svg = createRoot(width, height, plan.summary || 'Treemap');
+    const labelMin = plan.tLabelMin ?? 42;
+    const overflow = plan.tOverflow || 'clip';
+    const children = new Map<number, number[]>();
+    nodes.forEach((node, idx) => {
+        const list = children.get(node.p) || [];
+        list.push(idx);
+        children.set(node.p, list);
+    });
+    const marks = svgEl('g', { class: 'plot-marks plot-treemap' });
+    svg.appendChild(marks);
+
+    const worst = (areas: number[], side: number): number => {
+        if (!areas.length || side <= 0) return Infinity;
+        const sum = areas.reduce((a, b) => a + b, 0);
+        const max = Math.max(...areas);
+        const min = Math.min(...areas);
+        if (sum <= 0 || min <= 0) return Infinity;
+        const s2 = side * side;
+        return Math.max((s2 * max) / (sum * sum), (sum * sum) / (s2 * min));
+    };
+
+    const layout = (siblings: number[], box: TreemapBox, depth: number): void => {
+        if (!siblings.length || box.w <= 1 || box.h <= 1) return;
+        const ordered = [...siblings].sort((a, b) => nodes[b].w - nodes[a].w || nodes[a].r - nodes[b].r);
+        let weights = ordered.map(idx => Math.max(0, nodes[idx].w));
+        let total = weights.reduce((a, b) => a + b, 0);
+        if (total <= 0) {
+            weights = ordered.map(() => 1);
+            total = ordered.length;
+        }
+        const remaining = ordered.map((idx, i) => ({ idx, area: (weights[i] / total) * box.w * box.h, share: weights[i] / total }));
+        let bounds = { ...box };
+        const placed: Array<{ idx: number; share: number; b: TreemapBox }> = [];
+        while (remaining.length) {
+            const row = [remaining.shift()!];
+            const side = () => Math.min(bounds.w, bounds.h);
+            while (remaining.length && worst([...row, remaining[0]].map(i => i.area), side()) <= worst(row.map(i => i.area), side())) {
+                row.push(remaining.shift()!);
+            }
+            const area = row.reduce((sum, item) => sum + item.area, 0);
+            if (bounds.w >= bounds.h) {
+                const colW = bounds.h <= 0 ? 0 : area / bounds.h;
+                let cursor = bounds.y;
+                row.forEach((item, i) => {
+                    let h = colW <= 0 ? 0 : item.area / colW;
+                    if (i === row.length - 1) h = bounds.y + bounds.h - cursor;
+                    placed.push({ idx: item.idx, share: item.share, b: { x: bounds.x, y: cursor, w: colW, h } });
+                    cursor += h;
+                });
+                bounds = { x: bounds.x + colW, y: bounds.y, w: Math.max(0, bounds.w - colW), h: bounds.h };
+            } else {
+                const rowH = bounds.w <= 0 ? 0 : area / bounds.w;
+                let cursor = bounds.x;
+                row.forEach((item, i) => {
+                    let w = rowH <= 0 ? 0 : item.area / rowH;
+                    if (i === row.length - 1) w = bounds.x + bounds.w - cursor;
+                    placed.push({ idx: item.idx, share: item.share, b: { x: cursor, y: bounds.y, w, h: rowH } });
+                    cursor += w;
+                });
+                bounds = { x: bounds.x, y: bounds.y + rowH, w: bounds.w, h: Math.max(0, bounds.h - rowH) };
+            }
+        }
+
+        for (const { idx, share, b } of placed) {
+            const node = nodes[idx];
+            const pct = `${Math.round(share * 1000) / 10}%`;
+            const group = svgEl('g', {
+                class: 'plot-mark plot-treemap-tile', 'data-row-index': node.r, 'data-label': node.id,
+                role: 'graphics-symbol', tabindex: 0, 'aria-label': `${node.id}: ${pct}`,
+            });
+            group.appendChild(svgEl('rect', {
+                class: 'treemap-tile', x: fmt(b.x), y: fmt(b.y), width: fmt(Math.max(0, b.w)), height: fmt(Math.max(0, b.h)),
+                fill: node.c, 'fill-opacity': fmt(Math.max(0.55, 0.9 - depth * 0.1)),
+                stroke: palette.arcBorder, 'stroke-width': 2,
+            }));
+            const tip = svgEl('title');
+            tip.textContent = `${node.id}: ${node.w.toLocaleString('en-US', { maximumFractionDigits: 2 })} (${pct})`;
+            group.appendChild(tip);
+
+            if (b.w >= labelMin && b.h >= labelMin * 0.4) {
+                const ink = inkOn(node.c);
+                const nameSize = depth === 0 ? 12 : 11;
+                const maxPx = b.w - 14;
+                const name = svgEl('text', {
+                    class: 'treemap-label', x: fmt(b.x + 8), y: fmt(b.y + 18), fill: ink,
+                    'font-size': nameSize, 'font-weight': depth === 0 ? '600' : '400', 'pointer-events': 'none',
+                    'data-overflow': overflow,
+                });
+                let lines = 1;
+                if (overflow === 'wrap' && node.id.length * 6.8 > maxPx && b.h >= 40) {
+                    const maxChars = Math.max(3, Math.floor(maxPx / 6.8));
+                    const split = node.id.lastIndexOf(' ', Math.min(node.id.length - 1, maxChars));
+                    if (split > 0) {
+                        for (const [i, part] of [node.id.slice(0, split), node.id.slice(split + 1)].entries()) {
+                            const tspan = svgEl('tspan', { x: fmt(b.x + 8), ...(i ? { dy: 14 } : {}) });
+                            tspan.textContent = truncate(part, maxPx, 6.8);
+                            name.appendChild(tspan);
+                        }
+                        lines = 2;
+                    } else {
+                        name.textContent = truncate(node.id, maxPx, 6.8);
+                    }
+                } else if (overflow === 'hidden' && node.id.length * 6.8 > maxPx) {
+                    name.textContent = '';
+                } else {
+                    name.textContent = truncate(node.id, maxPx, 6.8);
+                }
+                if (name.textContent) group.appendChild(name);
+                // The share is what makes the area readable; without it a row of tiles reads as bars.
+                const hasChildren = (children.get(idx) || []).length > 0;
+                if (!hasChildren && name.textContent && b.h >= 18 + lines * 14 + 14) {
+                    const share = svgEl('text', {
+                        x: fmt(b.x + 8), y: fmt(b.y + 18 + lines * 14 + 2), fill: ink, 'fill-opacity': 0.85,
+                        'font-size': 11, 'pointer-events': 'none',
+                    });
+                    share.textContent = pct;
+                    group.appendChild(share);
+                }
+            }
+            marks.appendChild(group);
+
+            const kids = children.get(idx) || [];
+            if (kids.length) {
+                layout(kids, { x: b.x + 4, y: b.y + 21, w: Math.max(0, b.w - 8), h: Math.max(0, b.h - 25) }, depth + 1);
+            }
+        }
+    };
+
+    layout(children.get(-1) || [], { x: 1, y: 1, w: width - 2, h: height - 2 }, 0);
     return svg;
 }
 

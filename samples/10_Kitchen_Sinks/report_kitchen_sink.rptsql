@@ -811,7 +811,7 @@ CREATE VISUAL GaugeTarget AS GAUGE (
     TITLE    = 'Revenue Target Achievement',
     SUBTITLE = 'Needle gauge — % of $1.5M goal (random data runs ~200%)',
     MAPPINGS (VALUE = PctOfTarget, LABEL = Lbl),
-    OPTIONS  (MIN = 0, MAX = 250),
+    OPTIONS  (MIN = 0, MAX = 250, GAUGE_STYLE = 'NEEDLE'),
     STYLE    = ChartPanel
 );
 
@@ -832,8 +832,7 @@ CREATE VISUAL PieUnits AS PIE (
     SUBTITLE = 'Slice size = total units',
     MAPPINGS (LABEL = Category, VALUE = Qty),
     OPTIONS  (
-        DATA_LABELS = ON WITH (POSITION = 'INSIDE', FORMAT = 'N0', COLOR = '#ffffff', FONT_WEIGHT = 'BOLD'),
-        LEGEND_POSITION = BOTTOM
+        DATA_LABELS = ON WITH (POSITION = 'INSIDE', FORMAT = 'N0', COLOR = '#ffffff', FONT_WEIGHT = 'BOLD')
     ),
     STYLE    = ChartPanel
 );
@@ -1428,7 +1427,9 @@ CREATE PAGE Trends AS DASHBOARD (
 CREATE PAGE Composition AS DASHBOARD (
     TITLE     = 'Composition',
     TOOLTIP   = 'TREEMAP, HEATMAP, FUNNEL, GAUGE variants, and PIE with data labels.',
-    STRUCTURE = 'A A B B / D E C C / F F C C',
+    -- The treemap spans two rows so its tile is close to square; a wide, short tile lays a few
+    -- similar values out as a single row of columns, which no longer reads as a treemap.
+    STRUCTURE = 'A A B B / A A F F / D E C C',
     MAP (
         'A' = TreemapCat,
         'B' = HeatmapRegCat,

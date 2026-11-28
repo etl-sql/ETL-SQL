@@ -94,6 +94,69 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
         return End(sb);
     }
 
+    /// <summary>
+    /// The treemap as the 1:1 browser painter needs it: every node with its weight, resolved fill
+    /// and depth, in the order <see cref="Treemap"/> visits them. The painter squarifies at the
+    /// tile's real pixel size instead of letterboxing a fixed 600x350 canvas, so fills, weights and
+    /// nesting must be the ones this renderer would draw. Returns null when the painter cannot draw
+    /// the visual the same way (breadcrumb on, or invalid label options that make the server throw).
+    /// </summary>
+    internal static TreemapPaintInputs? ResolveTreemapPaintInputs(VisualManifest v)
+    {
+        var breadcrumb = v.Options.GetValueOrDefault("SHOW_BREADCRUMB")?.Trim().ToUpperInvariant();
+        if (breadcrumb is "ON" or "TRUE" or "1") return null;
+        if (!string.IsNullOrWhiteSpace(breadcrumb) && breadcrumb is not ("OFF" or "FALSE" or "0")) return null;
+
+        var labelMinSize = 42.0;
+        if (v.Options.TryGetValue("LABEL_MIN_SIZE", out var lmsStr) && !string.IsNullOrWhiteSpace(lmsStr)
+            && (!double.TryParse(lmsStr, NumberStyles.Any, CultureInfo.InvariantCulture, out labelMinSize) || labelMinSize < 0.0))
+            return null;
+        var labelOverflow = (v.Options.GetValueOrDefault("LABEL_OVERFLOW") ?? "CLIP").ToUpperInvariant();
+        if (labelOverflow is not ("CLIP" or "WRAP" or "HIDDEN")) return null;
+        if (v.Rows.Count == 0) return null;
+
+        var inputs = FocusedLayoutInputs.From(v, TreemapKeys(v));
+        var label = Index(v, "name", "label", fallback: 0);
+        var parent = Index(v, "parent", fallback: -1);
+        var value = Index(v, "value", fallback: Math.Min(1, v.Columns.Count - 1));
+        var colorIdx = Index(v, "color", fallback: -1);
+        var nodes = v.Rows.Select((row, i) => new Node(
+            Cell(row, label, $"Item {i + 1}"),
+            Cell(row, parent, ""),
+            Math.Max(0, Number(row, value)),
+            i,
+            colorIdx >= 0 ? Cell(row, colorIdx, "") : null
+        )).ToList();
+        var roots = nodes.Where(n => string.IsNullOrWhiteSpace(n.Parent) || nodes.All(p => !p.Id.Equals(n.Parent, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (roots.Count == 0) roots = nodes;
+
+        var output = new List<TreemapPaintNode>(nodes.Count);
+        var visited = new HashSet<Node>(ReferenceEqualityComparer.Instance);
+        void Walk(IReadOnlyList<Node> siblings, int parentIndex, int depth)
+        {
+            foreach (var node in siblings)
+            {
+                if (!visited.Add(node)) continue;
+                var index = output.Count;
+                output.Add(new TreemapPaintNode(node.Row, node.Id, parentIndex,
+                    Math.Max(node.Value, DescendantValue(node, nodes)), TreemapFill(inputs, node, depth), depth));
+                var children = nodes.Where(candidate => candidate.Parent.Equals(node.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (children.Count > 0) Walk(children, index, depth + 1);
+            }
+        }
+        Walk(roots, -1, 0);
+        return new TreemapPaintInputs(output, labelMinSize, labelOverflow.ToLowerInvariant(), inputs.IsDark, inputs.AccessibleDescription);
+    }
+
+    private static string TreemapFill(FocusedLayoutInputs inputs, Node node, int depth)
+    {
+        if (string.IsNullOrWhiteSpace(node.Color)) return inputs.Color(node.Id, node.Row + depth);
+        var trimmedColor = node.Color.Trim();
+        return trimmedColor.StartsWith('#') && ChartPalette.IsSafePaint(trimmedColor)
+            ? trimmedColor
+            : inputs.Color(node.Color, node.Row);
+    }
+
     private static void Squarify(StringBuilder sb, FocusedLayoutInputs inputs, IReadOnlyList<Node> siblings,
         IReadOnlyList<Node> all, double x, double y, double w, double h, int depth, double labelMinSize = 42.0, string labelOverflow = "CLIP")
     {
@@ -128,18 +191,7 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
         foreach (var layout in layouts)
         {
             var node = layout.Item.Node;
-            string color;
-            if (!string.IsNullOrWhiteSpace(node.Color))
-            {
-                var trimmedColor = node.Color.Trim();
-                color = trimmedColor.StartsWith('#') && ChartPalette.IsSafePaint(trimmedColor)
-                    ? trimmedColor
-                    : inputs.Color(node.Color, node.Row);
-            }
-            else
-            {
-                color = inputs.Color(node.Id, node.Row + depth);
-            }
+            var color = TreemapFill(inputs, node, depth);
 
             sb.Append($"<g data-row-index='{node.Row}'><rect class='treemap-tile' x='{F(layout.Bounds.X)}' y='{F(layout.Bounds.Y)}' width='{F(Math.Max(0, layout.Bounds.Width))}' height='{F(Math.Max(0, layout.Bounds.Height))}' fill='{Xml(color)}' fill-opacity='{F(Math.Max(.55, .9 - depth * .1))}' stroke='{inputs.Divider}' stroke-width='2'/><title>{Xml(node.Id)}: {F(node.Value)}</title>");
 
@@ -1326,6 +1378,12 @@ internal sealed class SpecializedNativeSvgRenderer : RendererBase
     private static string Xml(string value) => System.Security.SecurityElement.Escape(value) ?? "";
     private static string Trim(string value, int max) => max > 1 && value.Length > max ? value[..(max - 1)] + "…" : value;
     private sealed record Node(string Id, string Parent, double Value, int Row, string? Color = null);
+
+    /// <summary>One treemap node for the browser painter; <c>ParentIndex</c> points into the same list.</summary>
+    internal sealed record TreemapPaintNode(int Row, string Id, int ParentIndex, double Weight, string Color, int Depth);
+
+    internal sealed record TreemapPaintInputs(
+        IReadOnlyList<TreemapPaintNode> Nodes, double LabelMinSize, string LabelOverflow, bool IsDark, string Summary);
     private sealed record TreemapItem(Node Node, double Area);
     private sealed record TreemapBounds(double X, double Y, double Width, double Height);
     private sealed record TreemapLayout(TreemapItem Item, TreemapBounds Bounds);

@@ -32,7 +32,7 @@ public sealed class ChartRenderPlanBuilderTests
         [
             "BarByRegion", "LineTrend", "DrillRegionDetail", "DrillInByCategory", "ComboRevenueReturns",
             "ScatterQtyRev", "ScatterBrush", "HBarRep", "DonutCat", "PieUnits",
-            "WaterfallDelta", "BoxRevDist", "HeatmapRegCat"
+            "WaterfallDelta", "BoxRevDist", "HeatmapRegCat", "TreemapCat", "GaugeTarget", "GaugeProgress"
         ];
         foreach (var name in painted)
             Assert.True(manifest.Visuals.Single(v => v.Name == name).RenderPlan is not null, $"{name} lost its render plan.");
@@ -256,6 +256,66 @@ public sealed class ChartRenderPlanBuilderTests
         var bars = waterfall.Visuals.Single(v => v.Name == "V").RenderPlan!.WaterfallBars!;
         Assert.Contains(bars, bar => bar.Color == "#16a34a");
         Assert.DoesNotContain(bars, bar => bar.Color.Contains("url(", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Gauges and treemaps are painted at tile size; what they draw (fills, value text, goal
+    /// labels) must be what the server SVG draws, and the pie carries its authored legend side.
+    /// </summary>
+    [Fact]
+    public async Task TilePaintedPlans_MatchTheServerSvg()
+    {
+        var path = Path.Combine(FindRepoRoot(), "samples", "10_Kitchen_Sinks", "report_kitchen_sink.rptsql");
+        var manifest = await Build(await File.ReadAllTextAsync(path), path);
+
+        var treemap = manifest.Visuals.Single(v => v.Name == "TreemapCat");
+        var tree = Assert.IsType<ChartRenderPlan>(treemap.RenderPlan);
+        Assert.Equal("treemap", tree.Kind);
+        Assert.Equal(treemap.Rows.Count, tree.TreeNodes!.Count);
+        Assert.All(tree.TreeNodes!, node => Assert.Contains($"fill='{node.Color}'", treemap.NativeSvg));
+
+        foreach (var (name, style) in new[] { ("GaugeTarget", "needle"), ("GaugeProgress", "progress") })
+        {
+            var visual = manifest.Visuals.Single(v => v.Name == name);
+            var gauge = Assert.IsType<ChartRenderPlan>(visual.RenderPlan).Gauge!;
+            Assert.Equal(style, gauge.Style);
+            Assert.InRange(gauge.Ratio, 0d, 1d);
+            Assert.Contains($">{gauge.ValueText}<", visual.NativeSvg);
+            Assert.Contains(gauge.Color, visual.NativeSvg);
+        }
+
+        Assert.Null(manifest.Visuals.Single(v => v.Name == "PieUnits").RenderPlan!.LegendPosition);
+        Assert.Equal("right", manifest.Visuals.Single(v => v.Name == "DonutCat").RenderPlan!.LegendPosition);
+    }
+
+    [Fact]
+    public async Task BarWithAnnotationPoint_FallsBackToServerSvg()
+    {
+        var plan = await PlanFor("CREATE VISUAL V AS BAR (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), " +
+            "MAPPINGS (X = region, Y = amt), OVERLAYS (ANNOTATIONS (POINT (TYPE = MIN, LABEL = 'Lowest'))));");
+
+        Assert.Null(plan);
+    }
+
+    [Fact]
+    public async Task Treemap_KeepsHierarchyAndFallsBackForBreadcrumb()
+    {
+        const string tree =
+            "SELECT 'All' AS name, CAST(NULL AS VARCHAR(10)) AS parent, 0 AS amt INTO #t; " +
+            "INSERT INTO #t VALUES ('East', 'All', 30), ('West', 'All', 50), ('Boston', 'East', 30); ";
+        var nested = await Build(tree +
+            "CREATE VISUAL V AS TREEMAP (SOURCE = #t, MAPPINGS (LABEL = name, PARENT = parent, VALUE = amt));" + Page);
+        var nodes = nested.Visuals.Single(v => v.Name == "V").RenderPlan!.TreeNodes!;
+        var root = Assert.Single(nodes, node => node.ParentIndex < 0);
+        Assert.Equal(80d, root.Weight);
+        var boston = nodes.Single(node => node.Id == "Boston");
+        Assert.Equal("East", nodes[boston.ParentIndex].Id);
+        Assert.Equal(2, boston.Depth);
+
+        var breadcrumb = await Build(tree +
+            "CREATE VISUAL V AS TREEMAP (SOURCE = #t, MAPPINGS (LABEL = name, PARENT = parent, VALUE = amt), " +
+            "OPTIONS (SHOW_BREADCRUMB = ON));" + Page);
+        Assert.Null(breadcrumb.Visuals.Single(v => v.Name == "V").RenderPlan);
     }
 
     private const string Page = " CREATE PAGE P AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = V)));";

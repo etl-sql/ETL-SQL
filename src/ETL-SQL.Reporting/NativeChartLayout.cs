@@ -295,6 +295,7 @@ public static class NativeChartLayoutResolver
         else if (FocusedTypes.Contains(visual.VisualType))
         {
             visual.NativeSvg = new SvgChartRenderer().RenderFocusedForCard(visual, selectedProfile[tier].Bounds);
+            visual.RenderPlan = ChartRenderPlanBuilder.TryBuild(visual);
         }
         else
         {

@@ -435,8 +435,9 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     }
 
     const type = (visual.visualType || '').toUpperCase();
-    // Hide outer redundant header if CARD has its own internal card-label or mapping:label
-    const isCardType = type === 'CARD' || type === 'KPI' || Boolean(getOption(visual.options, 'mapping:label'));
+    // CARD and KPI draw their own label, so the outer header would repeat it. Other visuals that
+    // happen to map a LABEL column (GAUGE, PIE, TREEMAP) still need their title.
+    const isCardType = type === 'CARD' || type === 'KPI';
     const showHeader = !isCardType && headerPosition !== 'none';
 
     const header = document.createElement('div');
