@@ -474,11 +474,10 @@ public sealed class DesignerScriptGenerationService
         var rows = new List<string>(maxRow);
         for (var row = 0; row < maxRow; row++)
         {
-            var first = grid[row, keptColumns[0]];
-            var allSame = keptColumns.All(col => grid[row, col] == first);
-            var value = allSame
-                ? first
-                : string.Join(" ", keptColumns.Select(col => grid[row, col]));
+            // Every row keeps every surviving column. The runtime pads a short row with '.', so
+            // collapsing a full-width row to a single token ("A" over "B B C") would shrink that
+            // visual to the first column instead of spanning the page.
+            var value = string.Join(" ", keptColumns.Select(col => grid[row, col]));
             if (rows.Count == 0 || rows[^1] != value)
                 rows.Add(value);
         }

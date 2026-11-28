@@ -131,24 +131,77 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
     return paintStandardCartesian(plan, opts);
 }
 
+// Slate scale shared with the report runtime chrome, so chart ink and tile chrome read as one surface.
 function getPalette(dark: boolean) {
     return dark
         ? {
             text: '#cbd5e1',
             muted: '#94a3b8',
-            axis: '#475569',
-            grid: '#334155',
+            axis: '#64748b',
+            grid: 'rgba(148, 163, 184, 0.16)',
             pointStroke: '#0f172a',
-            arcBorder: '#1e293b',
+            arcBorder: '#111a2e',
         }
         : {
-            text: '#444444',
-            muted: '#666666',
-            axis: '#bbbbbb',
-            grid: '#e5e7eb',
+            text: '#334155',
+            muted: '#64748b',
+            axis: '#94a3b8',
+            grid: '#e2e8f0',
             pointStroke: '#ffffff',
             arcBorder: '#ffffff',
         };
+}
+
+// The live runtime resolves the report theme's font; a standalone exported SVG uses the fallback stack.
+const CHART_FONT = "var(--etl-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)";
+
+function createRoot(width: number, height: number, label: string): SVGSVGElement {
+    const svg = svgEl('svg', {
+        width, height, viewBox: `0 0 ${width} ${height}`,
+        role: 'img', 'aria-label': label, 'data-painter': '1to1',
+    });
+    svg.style.display = 'block';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+    svg.style.fontFamily = CHART_FONT;
+    svg.style.fontVariantNumeric = 'tabular-nums';
+    return svg;
+}
+
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+const compactNumber = typeof Intl !== 'undefined'
+    ? new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 })
+    : null;
+
+/**
+ * Quantitative ticks are guides, not values: an unformatted server tick such as `562834.05` reads as
+ * `563K`. Only linear axes qualify — a category such as `202601` is a name, not a magnitude — and only
+ * from 10,000 up, so years and small measures keep their own digits. Labels the server already
+ * formatted (currency, percent, dates, grouped digits) are kept verbatim.
+ */
+function tickText(label: string, axis: ChartRenderAxis): string {
+    if (axis.kind !== 'linear' || !compactNumber || !PLAIN_NUMBER.test(label)) return label;
+    const value = Number(label);
+    return Number.isFinite(value) && Math.abs(value) >= 10000 ? compactNumber.format(value) : label;
+}
+
+function truncate(text: string, maxPx: number, charPx: number): string {
+    const maxChars = Math.floor(maxPx / charPx);
+    if (text.length <= maxChars) return text;
+    return maxChars <= 1 ? '' : `${text.slice(0, maxChars - 1)}…`;
+}
+
+/** White or slate label ink for a filled mark, whichever reads better on that fill. */
+function inkOn(fill: string): string {
+    const hex = /^#([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(fill.trim());
+    if (!hex) return '#ffffff';
+    const h = hex[1].length === 3 ? hex[1].replace(/./g, c => c + c) : hex[1];
+    const channel = (i: number) => {
+        const c = parseInt(h.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+    return luminance > 0.42 ? '#1e293b' : '#ffffff';
 }
 
 function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
@@ -164,17 +217,21 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     const tickFontSize = 11;
     const titleFontSize = 11;
 
-    const longestYLabel = yAxis.ticks.reduce((max, t) => Math.max(max, (t.l || '').length), 0);
-    const longestY2Label = y2Axis ? y2Axis.ticks.reduce((max, t) => Math.max(max, (t.l || '').length), 0) : 0;
+    const longestYLabel = yAxis.ticks.reduce((max, t) => Math.max(max, tickText(t.l || '', yAxis).length), 0);
+    const longestY2Label = y2Axis ? y2Axis.ticks.reduce((max, t) => Math.max(max, tickText(t.l || '', y2Axis).length), 0) : 0;
     const hasYTitle = Boolean(yAxis.title);
     const hasY2Title = Boolean(y2Axis?.title);
     const hasXTitle = Boolean(xAxis.title);
-    const hasOverlayLabels = layers.some(l => l.overlay && Boolean(l.label));
+    const longestOverlayLabel = layers.reduce((max, l) => (l.overlay && l.label ? Math.max(max, l.label.length) : max), 0);
     const hasLegend = Array.isArray(plan.legend) && plan.legend.length > 1 && height >= 120;
 
-    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(44, longestYLabel * 6.5 + (hasYTitle ? 26 : 12)));
-    const rightForY2 = y2Axis ? Math.max(44, longestY2Label * 6.5 + (hasY2Title ? 24 : 12)) : 0;
-    const rightForOverlay = hasOverlayLabels ? Math.min(110, Math.max(16, Math.round(width * 0.16))) : 0;
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * 6.5 + (hasYTitle ? 28 : 12)));
+    const rightForY2 = y2Axis ? Math.max(36, longestY2Label * 6.5 + (hasY2Title ? 26 : 12)) : 0;
+    // Overlay callouts sit in the right margin; size it to the longest callout, but never let it
+    // take more than a quarter of the tile from the plot.
+    const rightForOverlay = longestOverlayLabel > 0 && !y2Axis
+        ? Math.min(Math.round(width * 0.25), longestOverlayLabel * 5.8 + 12)
+        : 0;
     const marginRight = Math.max(16, rightForY2, rightForOverlay);
     const isShort = height < 115;
     const marginTop = (hasLegend ? 26 : 0) + (isShort ? 8 : 14);
@@ -187,17 +244,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     const plotRight = plotLeft + plotWidth;
     const plotBottom = plotTop + plotHeight;
 
-    const svg = svgEl('svg', {
-        width,
-        height,
-        viewBox: `0 0 ${width} ${height}`,
-        role: 'img',
-        'aria-label': plan.summary || 'Chart',
-        'data-painter': '1to1',
-    });
-    svg.style.display = 'block';
-    svg.style.width = '100%';
-    svg.style.height = '100%';
+    const svg = createRoot(width, height, plan.summary || 'Chart');
 
     if (hasLegend && plan.legend) {
         appendTopLegend(svg, plan.legend, plotLeft, 13, plotWidth, palette.text);
@@ -245,22 +292,25 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
         const label = svgEl('text', {
             x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
             fill: palette.muted, 'font-size': tickFontSize,
-            'font-family': 'system-ui, -apple-system, sans-serif',
         });
-        label.textContent = tick.l;
+        label.textContent = tickText(tick.l, yAxis);
         yAxisGroup.appendChild(label);
     }
 
-    yAxisGroup.appendChild(svgEl('line', {
-        x1: fmt(plotLeft), y1: fmt(plotTop), x2: fmt(plotLeft), y2: fmt(plotBottom),
-        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
-    }));
+    // No Y spine: the gridlines already carry the scale. A zero line inside the domain is the one
+    // horizontal rule that means something, so it gets axis ink.
+    if (yAxis.min < 0 && yAxis.max > 0) {
+        const zeroY = mapY(0);
+        gridGroup.appendChild(svgEl('line', {
+            x1: fmt(plotLeft), y1: fmt(zeroY), x2: fmt(plotRight), y2: fmt(zeroY),
+            stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+    }
 
     if (yAxis.title) {
         const yTitle = svgEl('text', {
             x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
-            fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
-            'font-family': 'system-ui, -apple-system, sans-serif',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
             transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
         });
         yTitle.textContent = yAxis.title;
@@ -273,19 +323,14 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     // ── Optional secondary Y2 axis (COMBO) ───────────────────────────────
     if (y2Axis) {
         const y2Group = svgEl('g', { class: 'plot-axis plot-axis-y2' });
-        y2Group.appendChild(svgEl('line', {
-            x1: fmt(plotRight), y1: fmt(plotTop), x2: fmt(plotRight), y2: fmt(plotBottom),
-            stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
-        }));
         for (const tick of thinTicks(y2Axis.ticks, maxYTicks)) {
             const py = mapAxisY(y2Axis, tick.v);
             if (py < plotTop - 2 || py > plotBottom + 2) continue;
             const label = svgEl('text', {
                 x: fmt(plotRight + 6), y: fmt(py + 3.5), 'text-anchor': 'start',
                 fill: palette.muted, 'font-size': tickFontSize,
-                'font-family': 'system-ui, -apple-system, sans-serif',
             });
-            label.textContent = tick.l;
+            label.textContent = tickText(tick.l, y2Axis);
             y2Group.appendChild(label);
         }
         if (y2Axis.title) {
@@ -293,8 +338,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
             const ty = plotTop + plotHeight / 2;
             const y2Title = svgEl('text', {
                 x: fmt(tx), y: fmt(ty), 'text-anchor': 'middle',
-                fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
-                'font-family': 'system-ui, -apple-system, sans-serif',
+                fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
                 transform: `rotate(90 ${fmt(tx)} ${fmt(ty)})`,
             });
             y2Title.textContent = y2Axis.title;
@@ -312,7 +356,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
 
     const avgXLabelWidth = Math.max(
         32,
-        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
+        xAxis.ticks.reduce((sum, t) => sum + tickText(t.l || '', xAxis).length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
     );
     const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
     for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
@@ -321,17 +365,15 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
         const label = svgEl('text', {
             x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
             fill: palette.muted, 'font-size': tickFontSize,
-            'font-family': 'system-ui, -apple-system, sans-serif',
         });
-        label.textContent = tick.l;
+        label.textContent = tickText(tick.l, xAxis);
         xAxisGroup.appendChild(label);
     }
 
     if (xAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
-            'font-family': 'system-ui, -apple-system, sans-serif',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = xAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -368,7 +410,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
 
                 const rectAttrs: Record<string, string | number> = {
                     x: fmt(cx + offset), y: fmt(top), width: fmt(singleBarWidth), height: fmt(barH),
-                    rx: 3, fill, class: 'plot-mark plot-bar',
+                    rx: 2, fill, class: 'plot-mark plot-bar',
                     'data-row-index': pt.r, 'data-extent-axis': 'y', 'data-extent-anchor': 'end',
                     role: 'graphics-symbol', tabindex: 0,
                     'aria-label': `${pt.xl ?? ''}: ${pt.yl ?? pt.y}`,
@@ -382,9 +424,9 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                     const labelY = inside ? top + 14 : Math.max(plotTop + 10, top - 5);
                     const dl = svgEl('text', {
                         x: fmt(cx + offset + singleBarWidth / 2), y: fmt(labelY), 'text-anchor': 'middle',
-                        fill: inside ? (layer.dlColor || '#ffffff') : palette.text,
+                        fill: inside ? (layer.dlColor || inkOn(fill)) : palette.text,
                         'font-size': 11, 'font-weight': '600',
-                        'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
+                        'pointer-events': 'none',
                     });
                     dl.textContent = pt.l;
                     marksGroup.appendChild(dl);
@@ -418,6 +460,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                 if (pt.xl) circleAttrs['data-label'] = pt.xl;
                 if (layer.series) circleAttrs['data-series'] = layer.series;
                 marksGroup.appendChild(svgEl('circle', circleAttrs));
+                if (pt.l) appendPointLabel(marksGroup, pt.l, px, py, plotTop, palette.text);
             }
         } else if (layer.mark === 'line' || layer.mark === 'area') {
             const stroke = layer.color || '#6366f1';
@@ -466,6 +509,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                         if (item.pt.xl) circleAttrs['data-label'] = item.pt.xl;
                         if (layer.series) circleAttrs['data-series'] = layer.series;
                         marksGroup.appendChild(svgEl('circle', circleAttrs));
+                        if (item.pt.l) appendPointLabel(marksGroup, item.pt.l, item.px, item.py, plotTop, palette.text);
                     }
                 }
             }
@@ -484,14 +528,21 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                 overlayLabels[i].y = overlayLabels[i - 1].y + 13;
             }
         }
+        const calloutRoom = width - plotRight - 8;
         for (const callout of overlayLabels) {
+            const text = truncate(callout.text, calloutRoom, 5.8);
+            if (!text) continue;
             const clampedY = Math.max(plotTop + 10, Math.min(plotBottom - 4, callout.y));
             const label = svgEl('text', {
                 x: fmt(plotRight + 6), y: fmt(clampedY + 3.5), fill: callout.color,
                 'font-size': 10, 'font-weight': '600',
-                'font-family': 'system-ui, -apple-system, sans-serif',
             });
-            label.textContent = callout.text;
+            label.textContent = text;
+            if (text !== callout.text) {
+                const full = svgEl('title');
+                full.textContent = callout.text;
+                label.appendChild(full);
+            }
             marksGroup.appendChild(label);
         }
     }
@@ -516,7 +567,7 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     const hasCatTitle = Boolean(catAxis.title);
     const hasValTitle = Boolean(valAxis.title);
 
-    const marginLeft = Math.min(Math.round(width * 0.30), Math.max(54, longestCat * 6.5 + (hasCatTitle ? 24 : 14)));
+    const marginLeft = Math.min(Math.round(width * 0.30), Math.max(54, longestCat * 6.5 + 6 + (hasCatTitle ? 26 : 8)));
     const marginRight = 24;
     const marginTop = 12;
     const marginBottom = hasValTitle ? 38 : 24;
@@ -528,14 +579,7 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     const plotRight = plotLeft + plotWidth;
     const plotBottom = plotTop + plotHeight;
 
-    const svg = svgEl('svg', {
-        width, height, viewBox: `0 0 ${width} ${height}`,
-        role: 'img', 'aria-label': plan.summary || 'Horizontal bar chart',
-        'data-painter': '1to1',
-    });
-    svg.style.display = 'block';
-    svg.style.width = '100%';
-    svg.style.height = '100%';
+    const svg = createRoot(width, height, plan.summary || 'Horizontal bar chart');
 
     const bandCount = Math.max(1, cats.length);
     const bandStep = plotHeight / bandCount;
@@ -557,9 +601,8 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
         const label = svgEl('text', {
             x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
             fill: palette.muted, 'font-size': tickFontSize,
-            'font-family': 'system-ui, -apple-system, sans-serif',
         });
-        label.textContent = tick.l;
+        label.textContent = tickText(tick.l, valAxis);
         xAxisGroup.appendChild(label);
     }
     xAxisGroup.appendChild(svgEl('line', {
@@ -569,8 +612,7 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     if (valAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
-            'font-family': 'system-ui, -apple-system, sans-serif',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = valAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -584,15 +626,32 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
         x1: fmt(plotLeft), y1: fmt(plotTop), x2: fmt(plotLeft), y2: fmt(plotBottom),
         stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
     }));
-    for (let i = 0; i < cats.length; i++) {
+    const catRoom = marginLeft - 6 - (hasCatTitle ? 22 : 4);
+    const catStride = Math.max(1, Math.ceil(14 / Math.max(1, bandStep)));
+    for (let i = 0; i < cats.length; i += catStride) {
         const cy = plotTop + (i + 0.5) * bandStep;
         const label = svgEl('text', {
             x: fmt(plotLeft - 6), y: fmt(cy + 3.5), 'text-anchor': 'end',
             fill: palette.muted, 'font-size': tickFontSize,
-            'font-family': 'system-ui, -apple-system, sans-serif',
         });
-        label.textContent = cats[i];
+        const text = truncate(cats[i], catRoom, 6.5);
+        label.textContent = text;
+        if (text !== cats[i]) {
+            const full = svgEl('title');
+            full.textContent = cats[i];
+            label.appendChild(full);
+        }
         yAxisGroup.appendChild(label);
+    }
+    if (catAxis.title) {
+        const ty = plotTop + plotHeight / 2;
+        const catTitle = svgEl('text', {
+            x: fmt(12), y: fmt(ty), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 12 ${fmt(ty)})`,
+        });
+        catTitle.textContent = catAxis.title;
+        yAxisGroup.appendChild(catTitle);
     }
     svg.appendChild(yAxisGroup);
 
@@ -611,7 +670,7 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
 
             const rectAttrs: Record<string, string | number> = {
                 x: fmt(left), y: fmt(cy - barH / 2), width: fmt(barW), height: fmt(barH),
-                rx: 3, fill, class: 'plot-mark plot-bar',
+                rx: 2, fill, class: 'plot-mark plot-bar',
                 'data-row-index': pt.r, 'data-extent-axis': 'x', 'data-extent-anchor': 'start',
                 role: 'graphics-symbol', tabindex: 0,
                 'aria-label': `${pt.xl ?? ''}: ${pt.yl ?? pt.y}`,
@@ -624,9 +683,9 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
                 const lx = inside ? left + barW - 8 : left + barW + 6;
                 const dl = svgEl('text', {
                     x: fmt(lx), y: fmt(cy + 3.5), 'text-anchor': inside ? 'end' : 'start',
-                    fill: inside ? (layer.dlColor || '#ffffff') : palette.text,
+                    fill: inside ? (layer.dlColor || inkOn(fill)) : palette.text,
                     'font-size': 11, 'font-weight': '600',
-                    'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
+                    'pointer-events': 'none',
                 });
                 dl.textContent = pt.l;
                 marksGroup.appendChild(dl);
@@ -643,14 +702,7 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
     const height = Math.max(100, Math.round(opts.height));
     const palette = getPalette(opts.isDark);
 
-    const svg = svgEl('svg', {
-        width, height, viewBox: `0 0 ${width} ${height}`,
-        role: 'img', 'aria-label': plan.summary || 'Pie chart',
-        'data-painter': '1to1',
-    });
-    svg.style.display = 'block';
-    svg.style.width = '100%';
-    svg.style.height = '100%';
+    const svg = createRoot(width, height, plan.summary || 'Pie chart');
 
     const longestLabel = slices.reduce((m, s) => Math.max(m, s.l.length + 7), 0);
     const legendWidth = width >= 300 ? Math.min(Math.round(width * 0.42), Math.max(110, longestLabel * 6.5 + 22)) : 0;
@@ -683,8 +735,8 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
             const ly = cy + Math.sin(mid) * labelR;
             const pctLabel = svgEl('text', {
                 x: fmt(lx), y: fmt(ly + 3.5), 'text-anchor': 'middle',
-                fill: '#ffffff', 'font-size': 11, 'font-weight': '600',
-                'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
+                fill: inkOn(slice.c), 'font-size': 11, 'font-weight': '600',
+                'pointer-events': 'none',
             });
             pctLabel.textContent = `${Math.round(slice.pct)}%`;
             marksGroup.appendChild(pctLabel);
@@ -707,15 +759,24 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
             }));
             const text = svgEl('text', {
                 x: fmt(lx + 15), y: fmt(ly), fill: palette.text, 'font-size': 11,
-                'font-family': 'system-ui, -apple-system, sans-serif',
             });
-            text.textContent = `${slice.l} (${Math.round(slice.pct)}%)`;
+            const pct = ` (${Math.round(slice.pct)}%)`;
+            text.textContent = truncate(slice.l, legendWidth - 23 - pct.length * 6.2, 6.2) + pct;
             legendGroup.appendChild(text);
         });
         svg.appendChild(legendGroup);
     }
 
     return svg;
+}
+
+function appendPointLabel(group: SVGGElement, text: string, px: number, py: number, plotTop: number, color: string): void {
+    const label = svgEl('text', {
+        x: fmt(px), y: fmt(Math.max(plotTop + 10, py - 9)), 'text-anchor': 'middle',
+        fill: color, 'font-size': 10, 'font-weight': '600', 'pointer-events': 'none',
+    });
+    label.textContent = text;
+    group.appendChild(label);
 }
 
 function appendTopLegend(
@@ -736,7 +797,6 @@ function appendTopLegend(
         }));
         const label = svgEl('text', {
             x: fmt(x + 14), y: fmt(y + 1), fill: textColor, 'font-size': 11,
-            'font-family': 'system-ui, -apple-system, sans-serif',
         });
         label.textContent = item.label;
         group.appendChild(label);

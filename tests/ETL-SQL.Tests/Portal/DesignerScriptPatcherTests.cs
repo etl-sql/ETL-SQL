@@ -748,7 +748,7 @@ public class DesignerScriptPatcherTests
         var patched = new ETL_SQL.Reporting.Authoring.DesignerScriptPatcher()
             .Patch(original, parsedState with { Pages = [swapped] });
 
-        Assert.True(patched.Contains("STRUCTURE = 'A / B B C / E D C / F'", StringComparison.Ordinal), patched);
+        Assert.True(patched.Contains("STRUCTURE = 'A A A / B B C / E D C / F F F'", StringComparison.Ordinal), patched);
         Assert.Contains("'A' = KpiStrip", patched, StringComparison.Ordinal);
         Assert.DoesNotContain("= KpiA", patched.Split("CREATE PAGE Overview")[1], StringComparison.Ordinal);
         Assert.DoesNotContain("= KpiB", patched.Split("CREATE PAGE Overview")[1], StringComparison.Ordinal);

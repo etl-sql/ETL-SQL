@@ -183,18 +183,27 @@ internal static class ChartRenderPlanBuilder
         if (plan.Coordinate is not null && plan.Coordinate.Kind is not (CoordinateKind.Cartesian or CoordinateKind.TransposedCartesian))
             return null;
 
-        // Phase 1 scope: unstacked Rect / Line / Area / Point / Rule layers without connected decorations or ribbons.
+        var xScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.X);
+        var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
+        var y2Scale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y2);
+
+        // Phase 1 scope: unstacked Rect / Line / Area / Point / Rule layers without connected decorations,
+        // ribbons, position adjustments, or encodings the painter does not draw. Anything outside that scope
+        // must fall back to nativeSvg — painting it would silently drop meaning the server resolved.
         foreach (var layer in plan.Layers)
         {
             if (layer.Mark is not (MarkKind.Rect or MarkKind.Line or MarkKind.Area or MarkKind.Point or MarkKind.Rule))
                 return null;
             if (layer.Stack != StackMode.None) return null;
-            if (!layer.Connections.IsDefaultOrEmpty || layer.ConnectionDecorations || layer.AreaRibbon) return null;
+            if (!layer.Connections.IsDefaultOrEmpty || layer.ConnectionDecorations || layer.AreaRibbon || layer.AreaConfidence)
+                return null;
+            if (layer.Position is not null && layer.Position.Kind != PositionAdjustmentKind.Identity) return null;
+            if (!layer.Data.All(datum => datum.Channels.All(c => IsPaintableCartesianChannel(c.Channel, y2Scale is not null))))
+                return null;
         }
 
-        var xScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.X);
-        var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
-        var y2Scale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y2);
+        if (plan.Scales.Any(s => s.Channel is FieldChannel.Opacity or FieldChannel.Size or FieldChannel.Shape))
+            return null;
         if (xScale is null || yScale is null) return null;
         if (xScale.Kind is not (ScaleKind.Band or ScaleKind.Linear)) return null;
         if (yScale.Kind != ScaleKind.Linear) return null;
@@ -204,6 +213,16 @@ internal static class ChartRenderPlanBuilder
         var yAxis = BuildAxis(yScale);
         var y2Axis = y2Scale is not null ? BuildAxis(y2Scale) : null;
         if (xAxis is null || yAxis is null) return null;
+
+        // Same title precedence as PlotPlanSvgRenderer: the scale's own title, then the authored axis label.
+        xAxis = xAxis with { Title = xAxis.Title ?? GetStyle(plan, "axis:x:label") ?? GetStyle(plan, "axis:x:title") };
+        yAxis = yAxis with { Title = yAxis.Title ?? GetStyle(plan, "axis:y:label") ?? GetStyle(plan, "axis:y:title") };
+
+        // The transposed painter draws one band axis of bars against one value axis. Reference rules,
+        // grouped bar layers, a secondary axis and reversed axes are not drawn there yet.
+        if (transposed && (xScale.Kind != ScaleKind.Band || y2Axis is not null || xAxis.Reverse || yAxis.Reverse
+            || plan.Layers.Length != 1 || plan.Layers[0].Mark != MarkKind.Rect))
+            return null;
 
         var paletteByKey = BuildPaletteMap(plan, visual);
         var isDark = IsDarkTheme(plan);
@@ -477,6 +496,14 @@ internal static class ChartRenderPlanBuilder
             Reverse = scale.Reverse
         };
     }
+
+    private static bool IsPaintableCartesianChannel(FieldChannel channel, bool hasSecondaryScale) => channel switch
+    {
+        FieldChannel.X or FieldChannel.Y or FieldChannel.Color or FieldChannel.Tooltip or FieldChannel.Detail => true,
+        // Without a secondary scale, Y2 is a range end (floating bar), not a second axis.
+        FieldChannel.Y2 => hasSecondaryScale,
+        _ => false
+    };
 
     private static int FindCategoryIndex(System.Collections.Immutable.ImmutableArray<string> categories, string value)
     {

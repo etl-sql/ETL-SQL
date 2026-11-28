@@ -56,6 +56,17 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
 - [ ] **DOC10 VS Code Get Started walkthrough (owner).** On a fresh install of the v0.23.1
   Marketplace build, run `etlsql.getStarted` and verify that the steps open the sample, run it,
   preview the dashboard and open the cookbooks.
+- [ ] **README demo GIFs (owner).** Replace or re-record `docs/assets/report-demo.gif`,
+  `tui-demo.gif` and `vscode-demo.gif` at README-friendly size with smooth, scripted navigation.
+  The current captures are hard to size and read as choppy. Tutorial videos are tracked separately in
+  the `ETL-SQL-Media` workspace.
+- [ ] **Triage six pre-existing Reporting unit failures.** Failing on `release/v0.24.0` since before
+  the 2.5 work (reproduced at `b1210e30f`): `RowDetailTests.RowDetail_BuildsIndexAndRetainsMetadata`,
+  `TableRowAlignmentTests.DefaultSortKeepsRowDetailKeysWithTheirRows`,
+  `VisualMappingTests.Card_SparklineColorAndReferenceLine_GeneratesExpectedLayers`,
+  `VisualMappingTests.Card_ConditionalValueColor_And_ValueColorOption`,
+  `VisualMappingTests.NativeMicroCharts_BuildOneSemanticPlanPerCardAndTableCell`, and
+  `NativeChartLayoutTests.DashboardService_CachesByReportVisualTier_AndPreservesInteractionState`.
 
 ### 1.2 Release reliability and merge gates
 
@@ -135,6 +146,24 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   `/layout` requests dropped from `4` to **`0`**, and gzipped payloads shrank by **`41.7%`**
   (`968 B → 564 B`) and **`43.3%`** (`1,674 B → 949 B`). Dark theme, live `BarByRegion` drill-down,
   `RegionSlicer`, and static `PlotPlanSvgRenderer` export output all verified intact.
+- [x] **Review of the Overview layout and 1:1 painter.** Fixed:
+  `DesignerScriptGenerationService.BuildStructure` collapsed full-width rows to one token
+  (`'A / B B C / E D C / F'`), which the runtime pads with `.`, so after a Studio save the KPI strip
+  and detail table spanned one column of three. Every row now keeps every surviving column.
+  `ChartRenderPlanBuilder` now falls back to `nativeSvg` for encodings the painter does not draw
+  (SIZE, SHAPE, OPACITY, X/Y offsets, range channels, JITTER/NUDGE positions, confidence areas), and
+  for transposed charts with reference rules, several bar layers or reversed axes. Before this, a
+  SCATTER with SIZE lost its bubble sizes and an HBAR lost its GOAL line. Axis titles now follow the
+  server precedence (`axis:x:label`). The painter no longer replays the entry fade on every resize
+  repaint. It draws data labels on line and point marks, compacts unformatted linear ticks
+  (`562834.05` → `563K`), drops the Y spine for a zero line, sizes overlay callouts to their text,
+  picks label ink by fill contrast, inherits the report font, and uses the slate theme scale
+  (`ChartRenderPlanBuilderTests`). The browser payload budget was re-blessed for the painter
+  module (`report-runtime.js` +8.2% raw / +7.9% gzip).
+- [ ] **Stop shipping both `nativeSvg` and `renderPlan`.** Painted charts still carry the server SVG,
+  so the pilot's payload reduction is per chart field, not per manifest. Studio snapshots, the VS Code
+  `ReportTab`, `PdfExporter` and the `/layout` patch still read `nativeSvg`; move them off it before
+  dropping it for painted charts.
 
 ## Tier 3 — if time allows
 

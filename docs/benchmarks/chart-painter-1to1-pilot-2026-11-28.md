@@ -25,6 +25,8 @@ Measured in Chromium against the live Portal viewer across `1440 × 900` and `12
 | **Payload (raw UTF-8)** | 3,866 B | **1,127 B (-70.8%)** | 7,202 B | **3,125 B (-56.6%)** |
 | **Payload (gzip)** | 968 B | **564 B (-41.7%)** | 1,674 B | **949 B (-43.3%)** |
 
+> **Payload scope (review correction):** the payload rows compare the `nativeSvg` field with the `renderPlan` field for the same chart. Painted charts still ship `nativeSvg` as well, as the fallback that Studio snapshots, the VS Code report tab, PDF export and the `/layout` patch read, so the manifest per chart currently grows rather than shrinks. The reduction lands once those consumers move off `nativeSvg` (TODO 2.5).
+
 ## 3. Interaction, Theme & Static Export Checks
 
 - **Interactions:** Clicking a `BarByRegion` bar painted by the 1:1 painter triggers `DRILL_DOWN` / cross-filter into `TxnTable` (verified in `ChartPainterPilotTests` and `KitchenSinkOverviewStudioLayoutTests`). `RegionSlicer` filtering (`North` → `All`) works identically.

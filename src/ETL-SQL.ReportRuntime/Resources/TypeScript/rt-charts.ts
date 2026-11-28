@@ -877,6 +877,9 @@ function observeClientPainterResize(
 
     const repaint = (w: number, h: number) => {
         if (w < 40 || h < 40) return;
+        // A resize repaint is the same data at a new size: replaying the entry fade on every
+        // frame of a window or split-pane drag makes the chart flash.
+        wrapper.classList.add('chart-swap-no-anim');
         const nextSvg = paintCartesianChart(plan, { width: w, height: h, isDark });
         const prevSvg = wrapper.querySelector('svg');
         if (prevSvg) wrapper.replaceChild(nextSvg, prevSvg);
