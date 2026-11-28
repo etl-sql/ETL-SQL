@@ -137,6 +137,12 @@ jobs:
         timeout-minutes: 15
         run: dotnet tool restore
 
+      # Fails on any disabled test, warning suppression, empty catch, test delay or NoWarn that is not
+      # in .slopwatch/baseline.json. Keep the exclusion list identical to AGENTS.md section 9.
+      - name: Check for new Slopwatch findings
+        timeout-minutes: 5
+        run: dotnet slopwatch analyze --exclude "scratch/**,release-validation/**,artifacts/**,**/node_modules/**" --fail-on warning
+
       - name: Restore dependencies
         shell: pwsh
         timeout-minutes: 12

@@ -253,3 +253,27 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   observable ledger-outage behavior, retry ownership, retention and deterministic delivery identity
   (including the `historyId == 0` case); estimate SA04 implementation using the existing ledger
   without altering execution admission, authority or reported workload outcome.
+
+### 3.4 Slopwatch baseline burn-down
+
+Slopwatch 0.5.0 is pinned and gates CI (Build Verification, "Check for new Slopwatch findings"), so
+new findings fail the Merge Gate. `.slopwatch/baseline.json` holds the 807 findings that existed when
+it was adopted; burn them down here. For each finding, either fix it or keep it with
+`[SlopwatchSuppress("SWxxx", "reason")]`. Then refresh the baseline with
+`dotnet slopwatch analyze --update-baseline` and the exclusions from
+[AGENTS.md §9](AGENTS.md#9-build-test--run), and record the new count. The baseline tolerates line
+shifts, but a copied finding fails as new.
+
+- [ ] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
+  exception can hide a wrong answer (AGENTS.md §18). Handle, log, or narrow the exception type; keep
+  genuine best-effort cleanup with a suppression that says why. Batch by project.
+- [ ] **SB02 — `dynamic` in production (3 SW021) (S).** `OracleDataSource.cs:448`, `:452` and
+  `LanguageServer/TextDocumentHandler.cs:277`. Replace with typed access or document why the
+  provider API forces it.
+- [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
+  often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
+- [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
+  cleanup; suppress with a reason or assert the expected exception.
+- [ ] **SB05 — Test project warning suppression (6 SW005) (S).** Nullable is disabled in
+  `ETL-SQL.Tests`, `ETL-SQL.LanguageServer.Tests`, `ETL-SQL.PerfTests` and `ETL-SQL.Scale.Tests`, and
+  `NoWarn` hides CS8632/CS0105. Enable nullable per project and fix the warnings it surfaces.
