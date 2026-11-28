@@ -621,6 +621,7 @@ namespace ETL_SQL.Reporting.Builders
                         ? MatrixPivotBuilder.Build(vm)
                         : null;
                     vm.NativeSvg = new SvgChartRenderer().RenderForCard(vm);
+                    vm.RenderPlan = ChartRenderPlanBuilder.TryBuild(vm);
                 }
                 catch (AdvancedChartSemanticException ex)
                 {

@@ -19,6 +19,7 @@ import { renderCheckbox, renderNumberbox, renderSearch, renderSlicer, renderSlid
 import { renderDatePicker, renderRelDatePicker } from './rt-controls-date.js';
 import { renderMatrix } from './rt-matrix.js';
 import { renderMissingChartPayload, renderNativeSvg } from './rt-charts.js';
+import type { ChartRenderPlan } from './rt-chart-painter.js';
 import { postDrillUp } from './rt-transport.js';
 
 type VisualRow = unknown[];
@@ -68,6 +69,7 @@ interface VisualVisual extends ActionVisual {
     isHidden?: boolean;
     rowsSource?: { rowCount?: number };
     nativeSvg?: string;
+    renderPlan?: ChartRenderPlan;
     drillState?: VisualDrillState;
     htmlFallback?: string;
     htmlCss?: string;
@@ -518,7 +520,7 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
         // MATRIX is an interactive pivot table, not a chart. Its HTML renderer preserves
         // nested headers, subtotals, scrolling, and expand/collapse behavior.
         case 'MATRIX':      renderMatrix(card, visual);                       break;
-        default:            visual.nativeSvg
+        default:            visual.nativeSvg || visual.renderPlan
                                 ? renderNativeSvg(card, visual, manifest, effectiveTheme)
                                 : renderMissingChartPayload(card, visual); break;
     }

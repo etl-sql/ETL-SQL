@@ -10,6 +10,8 @@ import { appendDetailStaticNote, attachDetailSurface } from './rt-detail.js';
 import { apiBase, getLastManifest, isWebMode, vscode } from './rt-state.js';
 import { isOfflineSnapshot } from './rt-views.js';
 import { renderManifest } from './report-runtime.js';
+import { canPaintRenderPlan, paintCartesianChart } from './rt-chart-painter.js';
+import type { ChartRenderPlan } from './rt-chart-painter.js';
 import type { ActionVisual } from './rt-actions.js';
 import type { DetailVisual, DetailManifest } from './rt-detail.js';
 
@@ -43,6 +45,7 @@ export interface ChartVisual extends ActionVisual {
     visualType?: string;
     title?: string;
     nativeSvg?: string;
+    renderPlan?: ChartRenderPlan;
     layout?: ChartLayout;
     interaction?: ChartInteraction;
     interactions?: Record<string, unknown>;
@@ -101,24 +104,43 @@ export function crossFilterActive(interaction: ChartInteraction): boolean {
 export function renderNativeSvg(container: HTMLElement, visual: ChartVisual, manifest: ChartManifest, pageTheme: string | null): void {
     const wrapper = document.createElement('div');
     wrapper.className = 'chart-wrapper native-chart-wrapper';
-    const svg = parseSafeSvg(visual.nativeSvg);
-    if (!svg) {
-        container.appendChild(noDataEl('Invalid native chart payload'));
-        return;
+    const useClientPainter = canPaintRenderPlan(visual.renderPlan);
+    const isDark = pageTheme
+        ? pageTheme.toLowerCase().includes('dark')
+        : Boolean(visual.renderPlan?.dark);
+
+    if (useClientPainter && visual.renderPlan) {
+        container.appendChild(wrapper);
+        const initialW = wrapper.clientWidth || container.clientWidth || 600;
+        const initialH = wrapper.clientHeight || 260;
+        wrapper.appendChild(paintCartesianChart(visual.renderPlan, { width: initialW, height: initialH, isDark }));
+        wrapper.dataset.painter = '1to1';
+    } else {
+        const svg = parseSafeSvg(visual.nativeSvg);
+        if (!svg) {
+            container.appendChild(noDataEl('Invalid native chart payload'));
+            return;
+        }
+        wrapper.appendChild(document.importNode(svg, true));
+        if (visual.layout?.tier) wrapper.dataset.layoutTier = String(visual.layout.tier).toUpperCase();
+        container.appendChild(wrapper);
     }
-    wrapper.appendChild(document.importNode(svg, true));
-    if (visual.layout?.tier) wrapper.dataset.layoutTier = String(visual.layout.tier).toUpperCase();
-    container.appendChild(wrapper);
+
     attachNativeZoomSlider(container, wrapper, visual);
     attachNativeChartToolbox(container, wrapper, visual);
     attachProgressiveReveal(wrapper, visual);
-    observeNativeLayout(wrapper, visual);
 
     const clickActions = actionsFor(visual, 'ON_CLICK');
     const interaction = resolveInteraction(visual);
     const crossFilter = crossFilterActive(interaction);
     const mappingColumn = interaction.key;
     let activeRow: ChartRow | null = null;
+
+    if (useClientPainter && visual.renderPlan) {
+        observeClientPainterResize(wrapper, visual, visual.renderPlan, interaction, isDark);
+    } else {
+        observeNativeLayout(wrapper, visual);
+    }
 
     applyNativeHighlight(wrapper, visual, interaction);
 
@@ -839,6 +861,47 @@ function applyNativeHighlight(wrapper: HTMLElement, visual: ChartVisual, interac
         mark.classList.toggle('cross-highlighted', selected);
         mark.classList.toggle('cross-dimmed', !selected);
     });
+}
+
+function observeClientPainterResize(
+    wrapper: HTMLElement,
+    visual: ChartVisual,
+    plan: ChartRenderPlan,
+    interaction: ChartInteraction,
+    isDark: boolean
+): void {
+    if (typeof ResizeObserver === 'undefined') return;
+    let lastW = Math.round(wrapper.clientWidth);
+    let lastH = Math.round(wrapper.clientHeight);
+    let rafId = 0;
+
+    const repaint = (w: number, h: number) => {
+        if (w < 40 || h < 40) return;
+        const nextSvg = paintCartesianChart(plan, { width: w, height: h, isDark });
+        const prevSvg = wrapper.querySelector('svg');
+        if (prevSvg) wrapper.replaceChild(nextSvg, prevSvg);
+        else wrapper.appendChild(nextSvg);
+        applyNativeHighlight(wrapper, visual, interaction);
+        wireNativeSvgInteractions(wrapper, nextSvg, visual);
+        const detailSurface = ((wrapper as EtlSqlVisualHost)._detailSurface) as { refresh?: () => void } | null | undefined;
+        detailSurface?.refresh?.();
+    };
+
+    const observer = new ResizeObserver(entries => {
+        const entry = entries[entries.length - 1];
+        const w = Math.round(entry?.contentRect?.width ?? wrapper.clientWidth);
+        const h = Math.round(entry?.contentRect?.height ?? wrapper.clientHeight);
+        if (w < 40 || h < 40 || (w === lastW && h === lastH)) return;
+        lastW = w;
+        lastH = h;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            repaint(w, h);
+        });
+    });
+    observer.observe(wrapper);
+    _nativeLayoutObservers.push(observer);
 }
 
 export function getNativeLayoutObservers(): ResizeObserver[] { return _nativeLayoutObservers; }

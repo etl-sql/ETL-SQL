@@ -290,6 +290,7 @@ public static class NativeChartLayoutResolver
                 ? null
                 : InteractionManifest.From(visual.PlotPlan.Interaction);
             visual.NativeSvg = new SvgChartRenderer().Render(visual.PlotPlan, PlotSvgRenderOptions.Card);
+            visual.RenderPlan = ChartRenderPlanBuilder.TryBuild(visual);
         }
         else if (FocusedTypes.Contains(visual.VisualType))
         {

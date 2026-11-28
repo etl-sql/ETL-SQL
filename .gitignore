@@ -446,6 +446,7 @@ scripts/vsix/node_modules/
 /src/ETL-SQL.Portal/wwwroot/js/report-viewer-view.js
 /src/ETL-SQL.Portal/wwwroot/js/report-viewer.js
 /src/ETL-SQL.Portal/wwwroot/js/rt-actions.js
+/src/ETL-SQL.Portal/wwwroot/js/rt-chart-painter.js
 /src/ETL-SQL.Portal/wwwroot/js/rt-charts.js
 /src/ETL-SQL.Portal/wwwroot/js/rt-chrome.js
 /src/ETL-SQL.Portal/wwwroot/js/rt-controls-date.js
@@ -490,6 +491,7 @@ scripts/vsix/node_modules/
 /src/ETL-SQL.ReportPlayer/wwwroot/report-runtime.css
 /src/ETL-SQL.ReportPlayer/wwwroot/report-runtime.js
 /src/ETL-SQL.ReportPlayer/wwwroot/rt-actions.js
+/src/ETL-SQL.ReportPlayer/wwwroot/rt-chart-painter.js
 /src/ETL-SQL.ReportPlayer/wwwroot/rt-charts.js
 /src/ETL-SQL.ReportPlayer/wwwroot/rt-chrome.js
 /src/ETL-SQL.ReportPlayer/wwwroot/rt-controls-date.js
@@ -582,6 +584,7 @@ scripts/vsix/node_modules/
 /src/ETL-SQL.ReportRuntime/Resources/Shared/report-runtime.bundle.js
 /src/ETL-SQL.ReportRuntime/Resources/Shared/report-runtime.js
 /src/ETL-SQL.ReportRuntime/Resources/Shared/rt-actions.js
+/src/ETL-SQL.ReportRuntime/Resources/Shared/rt-chart-painter.js
 /src/ETL-SQL.ReportRuntime/Resources/Shared/rt-charts.js
 /src/ETL-SQL.ReportRuntime/Resources/Shared/rt-chrome.js
 /src/ETL-SQL.ReportRuntime/Resources/Shared/rt-controls-date.js
@@ -682,6 +685,7 @@ scripts/vsix/node_modules/
 /src/ETL-SQL.WorkstationEditor/wwwroot/report-runtime.css
 /src/ETL-SQL.WorkstationEditor/wwwroot/report-runtime.js
 /src/ETL-SQL.WorkstationEditor/wwwroot/rt-actions.js
+/src/ETL-SQL.WorkstationEditor/wwwroot/rt-chart-painter.js
 /src/ETL-SQL.WorkstationEditor/wwwroot/rt-charts.js
 /src/ETL-SQL.WorkstationEditor/wwwroot/rt-chrome.js
 /src/ETL-SQL.WorkstationEditor/wwwroot/rt-controls-date.js
@@ -741,6 +745,7 @@ scripts/vsix/node_modules/
 /src/etl-sql-vscode/media/report-runtime.css
 /src/etl-sql-vscode/media/report-runtime.js
 /src/etl-sql-vscode/media/rt-actions.js
+/src/etl-sql-vscode/media/rt-chart-painter.js
 /src/etl-sql-vscode/media/rt-charts.js
 /src/etl-sql-vscode/media/rt-chrome.js
 /src/etl-sql-vscode/media/rt-controls-date.js

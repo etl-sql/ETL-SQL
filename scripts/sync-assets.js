@@ -116,6 +116,7 @@ async function syncAssetsCore({ root, toolchain, check, quiet, compiler }) {
         'rt-transport.js',
         'rt-data.js',
         'rt-detail.js',
+        'rt-chart-painter.js',
         'rt-charts.js',
         'rt-table.js',
         'rt-matrix.js',

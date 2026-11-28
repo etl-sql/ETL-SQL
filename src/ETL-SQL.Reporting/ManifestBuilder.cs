@@ -932,6 +932,7 @@ namespace ETL_SQL.Reporting
             vm.Error = newVm.Error;
             vm.ChartConfig = newVm.ChartConfig;
             vm.NativeSvg = newVm.NativeSvg;
+            vm.RenderPlan = newVm.RenderPlan;
             vm.ChartSpec = newVm.ChartSpec;
             vm.ChartData = newVm.ChartData;
             vm.PlotPlan = newVm.PlotPlan;

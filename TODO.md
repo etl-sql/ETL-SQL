@@ -124,11 +124,15 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   Verified save/reopen persistence, screen-fit geometry and internal `TxnTable` scrolling at both
   1440 × 900 and 1280 × 800, live `RegionSlicer` filtering, `BarByRegion` drill-down/cross-filter,
   and non-Overview page regression check (`Trends`).
-- [ ] **Pilot the 1:1 painter on BarByRegion and LineTrend.** Once the layout is verified,
-  compare the pilot with the current SVGs across those same layouts. Measure unused tile space,
-  label readability, resize requests and compressed payload size. Check interactions and dark
-  theme in the browser and preserve the existing static export output.
-  [Chart painter roadmap](ROADMAP.md#reporting--presentation--client-side-11-gog-chart-painter-fluid-resize-without-letterboxing)
+- [x] **Pilot the 1:1 painter on BarByRegion and LineTrend.** Implemented on branch
+  `feat/chart-painter-1to1-pilot` via `ChartRenderPlan` (`ChartRenderPlan.cs`) + `rt-chart-painter.ts`
+  and benchmarked in [ChartPainterPilotTests.cs](tests/ETL-SQL.Portal.BrowserTests/ChartPainterPilotTests.cs)
+  ([pilot report](docs/benchmarks/chart-painter-1to1-pilot-2026-11-28.md)). Across `1440 × 900` and
+  `1280 × 800`, unused tile space dropped from `71.5% / 66.4%` (`BarByRegion`) and `52.9% / 44.0%`
+  (`LineTrend`) to **`0.3%`**, effective tick font rose from `3.0–3.5 px` to **`11.0 px`**, resize
+  `/layout` requests dropped from `4` to **`0`**, and gzipped payloads shrank by **`41.7%`**
+  (`968 B → 564 B`) and **`43.3%`** (`1,674 B → 949 B`). Dark theme, live `BarByRegion` drill-down,
+  `RegionSlicer`, and static `PlotPlanSvgRenderer` export output all verified intact.
 
 ## Tier 3 — if time allows
 
