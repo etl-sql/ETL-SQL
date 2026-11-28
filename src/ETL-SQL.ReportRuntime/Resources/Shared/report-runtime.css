@@ -163,6 +163,24 @@ body.theme-dark, body.vscode-dark, .theme-dark {
   .visual-card.visual-collapsed > :not(.visual-header):not(h3):not(.visual-toolbar) { display: none !important; }
   .visual-card.visual-collapsed > .visual-header { margin-bottom: 0 !important; margin-top: 0 !important; }
   .visual-card.visual-collapsed > h3 { display: block !important; margin-bottom: 0 !important; }
+  /* Bookshelf horizontal collapse: turns a left-header or side-column card into a vertical spine. */
+  .visual-card.visual-collapsed.visual-collapsed-horizontal {
+    flex: 1 0 auto; width: 42px !important; min-width: 38px; height: 100% !important;
+    min-height: 96px !important; padding: 8px 4px !important;
+    flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
+  }
+  .visual-card.visual-collapsed-horizontal > .visual-header {
+    flex-direction: column-reverse; align-items: center; justify-content: flex-start; gap: 8px;
+    width: 100%; height: 100%; border: none !important; padding: 4px 0 !important;
+    background: transparent !important;
+  }
+  .visual-card.visual-collapsed-horizontal > .visual-header .visual-header-text {
+    writing-mode: vertical-rl; transform: rotate(180deg); text-align: left;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .visual-card.visual-collapsed-horizontal > .visual-header .visual-subtitle { display: none !important; }
+  .visual-card.visual-collapsed-horizontal > .visual-header > .visual-toolbar { flex-direction: column; }
+  .visual-card.visual-collapsed-horizontal .visual-maximize-btn { display: none !important; }
   .visual-tool-btn {
     width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
     border: 1px solid rgba(0,0,0,0.12); border-radius: 4px; background: rgba(255,255,255,0.92);
@@ -445,12 +463,35 @@ body.theme-dark, body.vscode-dark, .theme-dark {
   /* DATA_BAR cells */
   .data-bar-fill { position: absolute; inset: 0; height: 100%; opacity: 0.28; pointer-events: none; }
   .data-bar-label { position: relative; display: block; padding: 4px 8px; z-index: 1; }
-  /* ── CARD visual (enhanced) ──────────────────────────────────────────── */
-  .card-value { display:flex; flex-direction:column; gap:6px; flex:1; min-height:0; justify-content:center; padding-right:36px; }
-  .card-header-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  .card-label  { font-size:0.85em; color:#888; flex:1; }
+  /* ── CARD visual (enhanced + @container responsive density) ──────────── */
+  .visual-card.visual-card-kpi { container-type: inline-size; container-name: kpi-card; }
+  .visual-card[data-fixed-height="true"] { flex: 0 0 auto; }
+  .visual-card.visual-card-kpi[data-fixed-height="true"] { container-type: size; }
+  .card-value { display:flex; flex-direction:column; gap:6px; flex:1; min-height:0; min-width:0; justify-content:center; padding-right:36px; }
+  .card-header-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+  .card-label  { font-size:clamp(0.72rem, 5cqi, 0.88rem); color:#888; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .card-subtitle { font-size:0.8em; color:#aaa; margin-top:-4px; }
-  .card-number { font-size:2em; font-weight:bold; line-height:1.1; }
+  .card-number { font-size:clamp(1.25rem, 12cqi, 2.15rem); font-weight:bold; line-height:1.1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @container kpi-card (max-width: 179px) or (max-height: 109px) {
+    .visual-body { overflow: hidden; }
+    .card-value { gap: 3px; padding-right: 0; }
+    .card-number { font-size: clamp(1.05rem, 11cqi, 1.45rem); }
+    .card-label { font-size: clamp(0.68rem, 5.5cqi, 0.78rem); }
+    .card-subtitle,
+    .card-goal,
+    .card-goal-pct,
+    .card-progress,
+    .card-progress-ring,
+    .card-sparkline { display: none !important; }
+    .card-status-badge { min-width: 20px; height: 20px; padding: 0 6px; font-size: 0.72rem; }
+  }
+  @container kpi-card (max-width: 119px) or (max-height: 69px) {
+    .card-value { gap: 1px; padding-right: 0; }
+    .card-number { font-size: clamp(0.88rem, 12cqi, 1.12rem); }
+    .card-label { font-size: 0.68rem; }
+    .card-delta,
+    .card-status-badge { display: none !important; }
+  }
   .card-status-badge {
     display:inline-flex; align-items:center; justify-content:center;
     min-width:28px; height:28px; padding:0 8px; border-radius:14px;

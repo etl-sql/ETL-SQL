@@ -221,11 +221,11 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   expose `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` and scoped `--visual-*` /
   `--etl-chart-*` CSS variables with static `#hex` fallbacks for PDF/Markdown exports.
   [Card shell backlog](ROADMAP.md#reporting--presentation--composable-visual-card-shell-css-token-cascade--bookshelf-collapse)
-- [ ] **Composable Visual Card Shell — Slice 2: bookshelf horizontal collapse (S).** Allow
+- [x] **Composable Visual Card Shell — Slice 2: bookshelf horizontal collapse (S).** Added `COLLAPSE_DIRECTION = 'AUTO' | 'HORIZONTAL' | 'VERTICAL'` (defaulting `HEADER_POSITION = 'LEFT'` cards to horizontal collapse) in `rt-visual.ts`, `syncGridCollapsedColumns` in `rt-layout.ts` (switching collapsed single-column grid tracks to `auto` so neighboring visuals expand across the freed width without collapsing rows), and `.visual-collapsed-horizontal` vertical spine (`writing-mode: vertical-rl` + expand button) in `report-runtime.css`. Verified in Chromium (`CardShellSlices2And3_BookshelfHorizontalCollapse_AndContainerQueryKpiDensity_WorkInChromium`, 4/4 `FitPageSizingTests` passed). Originally: Allow
   left-header or side-column cards to collapse horizontally into a vertical spine
   (`writing-mode: vertical-rl` title + expand toggle), switching that grid column to `auto` so
   neighboring visuals expand across the freed width.
-- [ ] **Composable Visual Card Shell — Slice 3: `@container` responsive KPI cards (S).** Add
+- [x] **Composable Visual Card Shell — Slice 3: `@container` responsive KPI cards (S).** Tagged `CARD`/`KPI` visuals with `.visual-card-kpi` (`container-type: inline-size` by default, `container-type: size` when authored with explicit `HEIGHT` via `data-fixed-height="true"` + `flex: 0 0 auto`) and added `@container kpi-card` Full (`>= 180×120`), Compact (`<= 179w` or `<= 109h`), and Micro (`<= 119w` or `<= 69h`) density rules with fluid `clamp()` typography in `report-runtime.css`. Verified in Chromium (`CardShellSlices2And3_BookshelfHorizontalCollapse_AndContainerQueryKpiDensity_WorkInChromium`), VS Code UI lint/build, and browser sync/type/lint gates. Originally: Add
   `@container` size breakpoints on `.visual-card` with fluid `clamp()` typography for Full
   (`>= 180×120`), Compact (`< 180w` or `< 110h`), and Micro (`< 120w` or `< 70h`) KPI density
   steps with zero clipping.

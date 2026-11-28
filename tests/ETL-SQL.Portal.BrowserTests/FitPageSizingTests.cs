@@ -280,6 +280,168 @@ public sealed class FitPageSizingTests(DetailSurfaceHarnessFixture fixture) : ID
         Assert.Empty(session.PageErrors);
     }
 
+    [Fact]
+    public async Task CardShellSlices2And3_BookshelfHorizontalCollapse_AndContainerQueryKpiDensity_WorkInChromium()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await page.SetViewportSizeAsync(1280, 800);
+        await page.SetContentAsync("<main id=\"root\"></main>");
+        await page.EvaluateAsync(
+            """
+            () => {
+              window.acquireVsCodeApi = () => ({ postMessage() {} });
+              window.__MANIFEST__ = {
+                type: 'reportManifest',
+                pages: [{
+                  name: 'ShellLab',
+                  structure: 'side main main / side kpiFull kpiCompact / side kpiMicro kpiShort',
+                  slotMap: {
+                    side: 'SidePanel',
+                    main: 'MainTable',
+                    kpiFull: 'KpiFull',
+                    kpiCompact: 'KpiCompact',
+                    kpiMicro: 'KpiMicro',
+                    kpiShort: 'KpiShort',
+                  },
+                }],
+                visuals: [
+                  {
+                    name: 'SidePanel', visualType: 'TABLE', columns: ['Filter'], rows: [['North'], ['South']],
+                    options: { TITLE: 'Filters', HEADER_POSITION: 'LEFT' },
+                  },
+                  {
+                    name: 'MainTable', visualType: 'TABLE', columns: ['Region', 'Sales'], rows: [['North', 120], ['South', 95]],
+                    options: { TITLE: 'Sales' },
+                  },
+                  {
+                    name: 'KpiFull', visualType: 'CARD', columns: ['val', 'prev'], rows: [[12500, 10000]],
+                    options: { TITLE: 'Revenue', SUBTITLE: 'FY26 YTD', 'mapping:value': 'val', 'mapping:delta': 'prev', goal: '12000', show_goal: 'ON', show_progress: 'ON' },
+                    styles: { WIDTH: '260px', HEIGHT: '150px' },
+                  },
+                  {
+                    name: 'KpiCompact', visualType: 'CARD', columns: ['val', 'prev'], rows: [[12500, 10000]],
+                    options: { TITLE: 'Revenue', SUBTITLE: 'FY26 YTD', 'mapping:value': 'val', 'mapping:delta': 'prev', goal: '12000', show_goal: 'ON', show_progress: 'ON' },
+                    styles: { WIDTH: '160px', HEIGHT: '150px' },
+                  },
+                  {
+                    name: 'KpiMicro', visualType: 'CARD', columns: ['val', 'prev'], rows: [[12500, 10000]],
+                    options: { TITLE: 'Revenue', SUBTITLE: 'FY26 YTD', 'mapping:value': 'val', 'mapping:delta': 'prev', goal: '12000', show_goal: 'ON', show_progress: 'ON' },
+                    styles: { WIDTH: '110px', HEIGHT: '150px' },
+                  },
+                  {
+                    name: 'KpiShort', visualType: 'CARD', columns: ['val', 'prev'], rows: [[12500, 10000]],
+                    options: { TITLE: 'Revenue', SUBTITLE: 'FY26 YTD', 'mapping:value': 'val', 'mapping:delta': 'prev', goal: '12000', show_goal: 'ON', show_progress: 'ON' },
+                    styles: { WIDTH: '260px', HEIGHT: '64px' },
+                  },
+                ],
+              };
+            }
+            """);
+
+        var resources = Path.Combine("src", "ETL-SQL.ReportRuntime", "Resources", "Shared");
+        await page.AddStyleTagAsync(new() { Path = FindRepoFile(Path.Combine(resources, "report-runtime.css")) });
+        await page.AddScriptTagAsync(new() { Path = FindRepoFile(Path.Combine(resources, "report-runtime.bundle.js")) });
+
+        var sideCard = page.Locator("[data-visual-name='SidePanel']");
+        await sideCard.WaitForAsync(new() { State = WaitForSelectorState.Visible });
+
+        // Slice 2: Left-header card collapses horizontally into a vertical spine and frees grid column width.
+        var beforeMainWidth = await page.EvaluateAsync<double>(
+            "() => document.querySelector('[data-visual-name=\"MainTable\"]').getBoundingClientRect().width");
+
+        await sideCard.Locator(".visual-collapse-btn").ClickAsync();
+        await page.WaitForTimeoutAsync(200);
+
+        var collapsedState = await page.EvaluateAsync<string>(
+            """
+            () => {
+              const grid = document.querySelector('.page-grid');
+              const side = document.querySelector('[data-visual-name="SidePanel"]');
+              const main = document.querySelector('[data-visual-name="MainTable"]');
+              const headerText = side.querySelector('.visual-header-text');
+              return JSON.stringify({
+                hasHorizClass: side.classList.contains('visual-collapsed-horizontal'),
+                sideWidth: Math.round(side.getBoundingClientRect().width),
+                mainWidth: Math.round(main.getBoundingClientRect().width),
+                gridCols: grid.style.gridTemplateColumns,
+                writingMode: getComputedStyle(headerText).writingMode,
+              });
+            }
+            """);
+        using (var doc = JsonDocument.Parse(collapsedState))
+        {
+            var r = doc.RootElement;
+            Assert.True(r.GetProperty("hasHorizClass").GetBoolean());
+            Assert.True(r.GetProperty("sideWidth").GetDouble() <= 60, $"Collapsed spine too wide: {collapsedState}");
+            Assert.True(r.GetProperty("mainWidth").GetDouble() > beforeMainWidth + 200,
+                $"Neighbor visual did not expand into freed width ({beforeMainWidth} -> {r.GetProperty("mainWidth").GetDouble()}).");
+            Assert.StartsWith("auto ", r.GetProperty("gridCols").GetString(), StringComparison.Ordinal);
+            Assert.Equal("vertical-rl", r.GetProperty("writingMode").GetString());
+        }
+
+        // Expand back restores equal columns.
+        await sideCard.Locator(".visual-collapse-btn").ClickAsync();
+        await page.WaitForTimeoutAsync(200);
+        var restoredCols = await page.EvaluateAsync<string>("() => document.querySelector('.page-grid').style.gridTemplateColumns");
+        Assert.Equal("repeat(3, 1fr)", restoredCols);
+
+        // Slice 3: @container KPI density steps (Full, Compact, Micro width, Micro height).
+        var kpiRaw = await page.EvaluateAsync<string>(
+            """
+            () => {
+              const inspect = (name) => {
+                const c = document.querySelector(`[data-visual-name="${name}"]`);
+                const vis = (sel) => {
+                  const el = c.querySelector(sel);
+                  return Boolean(el && getComputedStyle(el).display !== 'none');
+                };
+                return {
+                  label: vis('.card-label'),
+                  number: vis('.card-number'),
+                  delta: vis('.card-delta'),
+                  subtitle: vis('.card-subtitle'),
+                  goal: vis('.card-goal'),
+                  progress: vis('.card-progress'),
+                };
+              };
+              return JSON.stringify({
+                full: inspect('KpiFull'),
+                compact: inspect('KpiCompact'),
+                micro: inspect('KpiMicro'),
+                short: inspect('KpiShort'),
+              });
+            }
+            """);
+        using (var doc = JsonDocument.Parse(kpiRaw))
+        {
+            var full = doc.RootElement.GetProperty("full");
+            Assert.True(full.GetProperty("subtitle").GetBoolean());
+            Assert.True(full.GetProperty("goal").GetBoolean());
+            Assert.True(full.GetProperty("progress").GetBoolean());
+            Assert.True(full.GetProperty("delta").GetBoolean());
+
+            var compact = doc.RootElement.GetProperty("compact");
+            Assert.True(compact.GetProperty("label").GetBoolean());
+            Assert.True(compact.GetProperty("number").GetBoolean());
+            Assert.True(compact.GetProperty("delta").GetBoolean());
+            Assert.False(compact.GetProperty("subtitle").GetBoolean());
+            Assert.False(compact.GetProperty("goal").GetBoolean());
+            Assert.False(compact.GetProperty("progress").GetBoolean());
+
+            foreach (var key in new[] { "micro", "short" })
+            {
+                var m = doc.RootElement.GetProperty(key);
+                Assert.True(m.GetProperty("label").GetBoolean(), $"{key} should keep label.");
+                Assert.True(m.GetProperty("number").GetBoolean(), $"{key} should keep number.");
+                Assert.False(m.GetProperty("delta").GetBoolean(), $"{key} should hide delta.");
+                Assert.False(m.GetProperty("goal").GetBoolean(), $"{key} should hide goal.");
+            }
+        }
+
+        Assert.Empty(session.PageErrors);
+    }
+
     private static async Task<FitGeometry> MeasureAsync(IPage page) =>
         await page.EvaluateAsync<FitGeometry>(
             """

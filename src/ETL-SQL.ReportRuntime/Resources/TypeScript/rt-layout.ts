@@ -223,6 +223,52 @@ function parseRowWeights(raw: string | undefined, expectedRows: number): string[
     return tracks;
 }
 
+export function syncGridCollapsedColumns(contentDiv: HTMLElement): void {
+    const areaRows = (contentDiv.style.gridTemplateAreas.match(/"[^"]*"/g) || [])
+        .map(row => row.replace(/"/g, '').trim().split(/\s+/));
+    if (areaRows.length < 1) return;
+    const maxCols = Math.max(...areaRows.map(r => r.length));
+    if (maxCols < 1) return;
+
+    const items = Array.from(contentDiv.children) as HTMLElement[];
+    // Track how many columns each named area spans so a full-width header/table spanning all
+    // columns does not prevent a single-column sidebar from collapsing horizontally.
+    const areaColCounts = new Map<string, number>();
+    for (const row of areaRows) {
+        const seenInRow = new Map<string, number>();
+        for (const name of row) {
+            if (name && name !== '.') seenInRow.set(name, (seenInRow.get(name) || 0) + 1);
+        }
+        for (const [name, count] of seenInRow) {
+            areaColCounts.set(name, Math.max(areaColCounts.get(name) || 0, count));
+        }
+    }
+
+    const colTracks: string[] = [];
+    let anyCollapsed = false;
+    for (let c = 0; c < maxCols; c++) {
+        const colAreas = new Set<string>();
+        for (const row of areaRows) {
+            const name = row[c];
+            if (name && name !== '.') colAreas.add(name);
+        }
+        const allCells = items.filter(el => colAreas.has(el.style.gridArea));
+        const localCells = allCells.filter(el => (areaColCounts.get(el.style.gridArea) || 1) === 1);
+        const cells = localCells.length > 0 ? localCells : allCells;
+        const colCollapsed = cells.length > 0 && cells.every(el =>
+            Boolean(el.classList?.contains('visual-collapsed-horizontal')
+                || el.querySelector('.visual-card.visual-collapsed-horizontal')));
+        if (colCollapsed) anyCollapsed = true;
+        colTracks.push(colCollapsed ? 'auto' : 'minmax(0, 1fr)');
+    }
+
+    const nextCols = anyCollapsed ? colTracks.join(' ') : `repeat(${maxCols}, 1fr)`;
+    if (contentDiv.style.gridTemplateColumns !== nextCols) {
+        contentDiv.style.gridTemplateColumns = nextCols;
+        requestAnimationFrame(() => resizeChartsIn(contentDiv));
+    }
+}
+
 export function updatePageFit(pageDiv: HTMLElement, contentDiv: HTMLElement): void {
     if (pageDiv.dataset.fit !== 'SCREEN') return;
     const phone = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches;
@@ -233,6 +279,8 @@ export function updatePageFit(pageDiv: HTMLElement, contentDiv: HTMLElement): vo
 
     const rows = (contentDiv.style.gridTemplateAreas.match(/"[^"]*"/g) || []).length;
     if (rows < 1) return;
+
+    syncGridCollapsedColumns(contentDiv);
 
     const items = Array.from(contentDiv.children) as HTMLElement[];
     const areaRows = (contentDiv.style.gridTemplateAreas.match(/"[^"]*"/g) || [])
@@ -250,7 +298,8 @@ export function updatePageFit(pageDiv: HTMLElement, contentDiv: HTMLElement): vo
         const localCells = allCells.filter(el => (areaRowCounts.get(el.style.gridArea) || 1) === 1);
         const cells = localCells.length > 0 ? localCells : allCells;
         const isCollapsed = cells.length > 0 && cells.every(el =>
-            Boolean(el.classList?.contains('visual-collapsed') || el.querySelector('.visual-card.visual-collapsed')));
+            Boolean((el.classList?.contains('visual-collapsed') && !el.classList?.contains('visual-collapsed-horizontal'))
+                || el.querySelector('.visual-card.visual-collapsed:not(.visual-collapsed-horizontal)')));
         return {
             hasChart: cells.some(el => el.querySelector('.chart-wrapper, canvas')),
             hasTable: cells.some(el => el.querySelector('table, .tabulator')),

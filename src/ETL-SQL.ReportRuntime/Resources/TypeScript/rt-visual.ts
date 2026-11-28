@@ -21,6 +21,7 @@ import { renderMatrix } from './rt-matrix.js';
 import { renderMissingChartPayload, renderNativeSvg } from './rt-charts.js';
 import type { ChartRenderPlan } from './rt-chart-painter.js';
 import { postDrillUp } from './rt-transport.js';
+import { syncGridCollapsedColumns } from './rt-layout.js';
 
 type VisualRow = unknown[];
 
@@ -180,7 +181,11 @@ function addVisualToolbar(card: MaximizedVisualCard, host: HTMLElement, allowCol
                 closeMaximizedVisual();
             }
             const collapsed = card.classList.toggle('visual-collapsed');
+            const isHorizontal = card.getAttribute('data-collapse-direction') === 'horizontal';
+            card.classList.toggle('visual-collapsed-horizontal', collapsed && isHorizontal);
             setCollapseButtonState(collapseBtn!, collapsed);
+            const grid = card.closest<HTMLElement>('.page-grid');
+            if (grid) syncGridCollapsedColumns(grid);
             const fitPage = card.closest('.page[data-fit="SCREEN"]');
             if (fitPage) fitPage.dispatchEvent(new CustomEvent('etlsql:fit-reflow'));
         });
@@ -194,8 +199,10 @@ function addVisualToolbar(card: MaximizedVisualCard, host: HTMLElement, allowCol
     maxBtn.addEventListener('click', e => {
         e.stopPropagation();
         if (card.classList.contains('visual-collapsed')) {
-            card.classList.remove('visual-collapsed');
+            card.classList.remove('visual-collapsed', 'visual-collapsed-horizontal');
             if (collapseBtn) setCollapseButtonState(collapseBtn, false);
+            const grid = card.closest<HTMLElement>('.page-grid');
+            if (grid) syncGridCollapsedColumns(grid);
             const fitPage = card.closest('.page[data-fit="SCREEN"]');
             if (fitPage) fitPage.dispatchEvent(new CustomEvent('etlsql:fit-reflow'));
         }
@@ -353,7 +360,10 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     const shadow = getStyle(vstyles, 'SHADOW');
 
     if (width)   card.style.width   = width as string;
-    if (height)  card.style.height  = height as string;
+    if (height) {
+        card.style.height = height as string;
+        card.setAttribute('data-fixed-height', 'true');
+    }
     if (opacity) card.style.opacity = opacity as string;
     if (border) card.style.setProperty('--visual-border', border as string);
     if (borderRadius) card.style.setProperty('--visual-radius', borderRadius as string);
@@ -380,6 +390,11 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     const rawHeaderPos = String(getOption(visual.options, 'HEADER_POSITION') || getStyle(vstyles, 'HEADER_POSITION') || 'top').trim().toLowerCase();
     const headerPosition = rawHeaderPos === 'left' || rawHeaderPos === 'bottom' || rawHeaderPos === 'none' ? rawHeaderPos : 'top';
     card.setAttribute('data-header-position', headerPosition);
+    const rawCollapseDir = String(getOption(visual.options, 'COLLAPSE_DIRECTION') || getStyle(vstyles, 'COLLAPSE_DIRECTION') || 'auto').trim().toLowerCase();
+    const collapseDirection = rawCollapseDir === 'horizontal' || rawCollapseDir === 'vertical'
+        ? rawCollapseDir
+        : (headerPosition === 'left' ? 'horizontal' : 'vertical');
+    card.setAttribute('data-collapse-direction', collapseDirection);
     const headerBg = getStyle(vstyles, 'HEADER_BACKGROUND') || getStyle(vstyles, 'HEADER_BG');
     const headerBorder = getStyle(vstyles, 'HEADER_BORDER');
     if (headerBg) card.style.setProperty('--visual-header-bg', headerBg as string);
@@ -438,6 +453,7 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     // CARD and KPI draw their own label, so the outer header would repeat it. Other visuals that
     // happen to map a LABEL column (GAUGE, PIE, TREEMAP) still need their title.
     const isCardType = type === 'CARD' || type === 'KPI';
+    if (isCardType) card.classList.add('visual-card-kpi');
     const showHeader = !isCardType && headerPosition !== 'none';
 
     const header = document.createElement('div');
