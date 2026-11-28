@@ -217,6 +217,47 @@ public sealed class ChartRenderPlanBuilderTests
         Assert.Equal("pyramid", pyramid.Visuals.Single(v => v.Name == "V").RenderPlan!.FunnelShape);
     }
 
+    /// <summary>
+    /// The painter draws the colors the plan carries, so they must be the colors the server SVG
+    /// draws for the same chart. Each painted mark color has to appear as a fill in nativeSvg.
+    /// </summary>
+    [Fact]
+    public async Task PhaseTwoPlans_UseTheServerSvgColors()
+    {
+        var path = Path.Combine(FindRepoRoot(), "samples", "10_Kitchen_Sinks", "report_kitchen_sink.rptsql");
+        var manifest = await Build(await File.ReadAllTextAsync(path), path);
+
+        foreach (var name in new[] { "WaterfallDelta", "BoxRevDist", "HeatmapRegCat", "FunnelPipeline" })
+        {
+            var visual = manifest.Visuals.Single(v => v.Name == name);
+            var plan = Assert.IsType<ChartRenderPlan>(visual.RenderPlan);
+            var svgFills = System.Text.RegularExpressions.Regex.Matches(visual.NativeSvg ?? string.Empty, "fill='([^']+)'")
+                .Select(match => match.Groups[1].Value)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var planColors = (plan.WaterfallBars?.Select(bar => bar.Color) ?? [])
+                .Concat(plan.Boxes?.Select(box => box.Fill) ?? [])
+                .Concat(plan.Cells?.Select(cell => cell.Color) ?? [])
+                .Concat(plan.Kind == "funnel" ? plan.Slices!.Select(slice => slice.Color) : [])
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            Assert.NotEmpty(planColors);
+            Assert.All(planColors, color => Assert.True(svgFills.Contains(color),
+                $"{name}: painted color {color} is not drawn by nativeSvg ({string.Join(", ", svgFills)})."));
+        }
+    }
+
+    [Fact]
+    public async Task PhaseTwoPlans_ResolveNamedAndUnsafeColorsLikeTheServer()
+    {
+        var waterfall = await Build(
+            "SELECT 'Start' AS step, 100 AS delta INTO #wf; INSERT INTO #wf VALUES ('Gain', 40), ('Loss', -25); " +
+            "CREATE VISUAL V AS WATERFALL (SOURCE = #wf, MAPPINGS (X = step, Y = delta), " +
+            "STYLE (COLOR_UP = 'green', COLOR_DOWN = 'url(https://example.invalid/x)'));" + Page);
+        var bars = waterfall.Visuals.Single(v => v.Name == "V").RenderPlan!.WaterfallBars!;
+        Assert.Contains(bars, bar => bar.Color == "#16a34a");
+        Assert.DoesNotContain(bars, bar => bar.Color.Contains("url(", StringComparison.OrdinalIgnoreCase));
+    }
+
     private const string Page = " CREATE PAGE P AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = V)));";
 
     private static async Task<ChartRenderPlan?> PlanFor(string visual)

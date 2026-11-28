@@ -121,6 +121,7 @@ export interface ChartRenderPlan {
     showLabels?: boolean;
     cellBorder?: boolean;
     cellBorderColor?: string;
+    cellBorderW?: number;
     fShape?: 'funnel' | 'pyramid';
     showVal?: boolean;
     showPct?: boolean;
@@ -1186,7 +1187,8 @@ function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
     const rowCount = Math.max(1, yCats.length);
     const cellW = plotWidth / colCount;
     const cellH = plotHeight / rowCount;
-    const gap = plan.cellBorder ? 1 : 0;
+    // Cells shrink by the border width, as in the server SVG, so the grid gap matches CELL_BORDER_WIDTH.
+    const gap = plan.cellBorder ? Math.max(0, plan.cellBorderW ?? 1) : 0;
 
     const marksGroup = svgEl('g', { class: 'plot-marks' });
     for (const cell of cells) {
@@ -1201,7 +1203,7 @@ function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
         };
         if (plan.cellBorder && plan.cellBorderColor) {
             attrs.stroke = plan.cellBorderColor;
-            attrs['stroke-width'] = 1;
+            attrs['stroke-width'] = Math.max(0, plan.cellBorderW ?? 1);
         }
         if (cell.r >= 0) {
             attrs['data-row-index'] = cell.r;

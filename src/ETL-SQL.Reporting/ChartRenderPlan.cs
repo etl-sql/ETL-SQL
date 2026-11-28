@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json.Serialization;
+using ETL_SQL.Reporting.Renderers;
 using ETL_SQL.Reporting.Semantics;
+using ETL_SQL.Reporting.Semantics.Runtime;
 
 namespace ETL_SQL.Reporting;
 
@@ -89,6 +91,10 @@ public sealed record ChartRenderPlan(
     [JsonPropertyName("cellBorderColor")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CellBorderColor { get; init; }
+
+    [JsonPropertyName("cellBorderW")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? CellBorderWidth { get; init; }
 
     [JsonPropertyName("fShape")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -561,14 +567,17 @@ internal static class ChartRenderPlanBuilder
         var connectorOpt = GetStyle(plan, "CONNECTOR_LINES") ?? GetLayerStyle(layer, "connector_lines");
         var showConnectors = !string.Equals(connectorOpt, "OFF", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(connectorOpt, "FALSE", StringComparison.OrdinalIgnoreCase);
-        var connectorColor = GetStyle(plan, "CONNECTOR_LINE_COLOR") ?? GetLayerStyle(layer, "connector_line_color") ?? "#9ca3af";
+        // Paints go through the server renderer's SafePaint, so named colors resolve to the same hex
+        // and unsafe values fall back exactly as they do in nativeSvg.
+        var connectorColor = PlotPlanSvgRenderer.SafePaint(
+            GetStyle(plan, "CONNECTOR_LINE_COLOR") ?? GetLayerStyle(layer, "connector_line_color"), "#9ca3af");
 
-        var totalColor = GetStyle(plan, "COLOR_TOTAL") ?? GetLayerStyle(layer, "color_total") ?? "#2980b9";
-        var subtotalColor = GetStyle(plan, "COLOR_SUBTOTAL") ?? GetLayerStyle(layer, "color_subtotal") ?? "#475569";
-        var upColor = GetStyle(plan, "COLOR_UP") ?? GetStyle(plan, "COLOR_INCREASE")
-            ?? GetLayerStyle(layer, "color_up") ?? GetLayerStyle(layer, "color_increase") ?? "#27ae60";
-        var downColor = GetStyle(plan, "COLOR_DOWN") ?? GetStyle(plan, "COLOR_DECREASE")
-            ?? GetLayerStyle(layer, "color_down") ?? GetLayerStyle(layer, "color_decrease") ?? "#e74c3c";
+        var totalColor = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "COLOR_TOTAL") ?? GetLayerStyle(layer, "color_total"), "#2980b9");
+        var subtotalColor = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "COLOR_SUBTOTAL") ?? GetLayerStyle(layer, "color_subtotal"), "#475569");
+        var upColor = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "COLOR_UP") ?? GetStyle(plan, "COLOR_INCREASE")
+            ?? GetLayerStyle(layer, "color_up") ?? GetLayerStyle(layer, "color_increase"), "#27ae60");
+        var downColor = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "COLOR_DOWN") ?? GetStyle(plan, "COLOR_DECREASE")
+            ?? GetLayerStyle(layer, "color_down") ?? GetLayerStyle(layer, "color_decrease"), "#e74c3c");
 
         var categories = xScale.Categories;
         var bars = new List<ChartRenderWaterfallBar>(layer.Data.Length);
@@ -659,8 +668,7 @@ internal static class ChartRenderPlanBuilder
         var showMean = string.Equals(showMeanOpt, "ON", StringComparison.OrdinalIgnoreCase)
             || string.Equals(showMeanOpt, "TRUE", StringComparison.OrdinalIgnoreCase)
             || showMeanOpt == "1";
-        var meanColor = GetStyle(plan, "MEAN_COLOR") ?? GetLayerStyle(layer, "mean_color") ?? "#dc2626";
-        var paletteByKey = BuildPaletteMap(plan, visual);
+        var meanColor = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "MEAN_COLOR") ?? GetLayerStyle(layer, "mean_color"), "#dc2626");
 
         var boxes = new List<ChartRenderBox>(layer.Data.Length);
         foreach (var datum in layer.Data)
@@ -688,10 +696,10 @@ internal static class ChartRenderPlanBuilder
             var meanChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Mean);
             double? mean = TryToDouble(meanChan?.Value, out var meanVal) ? meanVal : null;
 
-            var customColor = GetStyle(plan, "COLOR:" + category)
-                ?? (paletteByKey.TryGetValue(category, out var mapped) ? mapped : null);
-            var fill = customColor ?? "#93c5fd";
-            var stroke = customColor ?? "#2563eb";
+            // The server colors a box only from COLOR:<category>, never from the series palette.
+            var customColor = GetStyle(plan, "COLOR:" + category);
+            var fill = PlotPlanSvgRenderer.SafePaint(customColor, "#93c5fd");
+            var stroke = PlotPlanSvgRenderer.SafePaint(customColor, "#2563eb");
 
             boxes.Add(new ChartRenderBox(datum.RowIndex, catIdx, category, low, q1, med, q3, high, fill, stroke)
             {
@@ -735,44 +743,49 @@ internal static class ChartRenderPlanBuilder
         xAxis = xAxis with { Title = xAxis.Title ?? GetStyle(plan, "axis:x:label") ?? GetStyle(plan, "axis:x:title") };
         yAxis = yAxis with { Title = yAxis.Title ?? GetStyle(plan, "axis:y:label") ?? GetStyle(plan, "axis:y:title") };
 
-        if (!TryToDouble(valueScale.Domain[0], out var minimum)) minimum = 0;
-        if (!TryToDouble(valueScale.Domain[^1], out var maximum)) maximum = 1;
+        // Same color ramp as the server renderer (decimal math, SafePaint, InterpolateColor), so a
+        // painted cell gets exactly the fill the nativeSvg cell would.
+        var minimum = PlotPlanResolver.Number(valueScale.Domain[0]) ?? 0m;
+        var maximum = PlotPlanResolver.Number(valueScale.Domain[^1]) ?? 1m;
 
         var range = valueScale.ColorRange;
-        var lowColor = range?.Low ?? GetStyle(plan, "COLOR_LOW") ?? GetStyle(plan, "COLOR:low") ?? GetStyle(plan, "COLOR:min") ?? "#dbeafe";
-        var highColor = range?.High ?? GetStyle(plan, "COLOR_HIGH") ?? GetStyle(plan, "COLOR:high") ?? GetStyle(plan, "COLOR:max") ?? "#1d4ed8";
-        var midColor = range?.Mid ?? GetStyle(plan, "COLOR_MID") ?? GetStyle(plan, "COLOR:mid");
+        var lowColor = PlotPlanSvgRenderer.SafePaint(range?.Low ?? GetStyle(plan, "COLOR_LOW") ?? GetStyle(plan, "COLOR:low") ?? GetStyle(plan, "COLOR:min"), "#dbeafe");
+        var highColor = PlotPlanSvgRenderer.SafePaint(range?.High ?? GetStyle(plan, "COLOR_HIGH") ?? GetStyle(plan, "COLOR:high") ?? GetStyle(plan, "COLOR:max"), "#1d4ed8");
+        var rawMidColor = range?.Mid ?? GetStyle(plan, "COLOR_MID") ?? GetStyle(plan, "COLOR:mid");
         var midpointStr = GetStyle(plan, "MIDPOINT");
-        double? midpoint = range?.Midpoint.HasValue == true ? (double)range.Midpoint.Value : null;
+        decimal? midpoint = range?.Midpoint;
         if (midpoint is null && !string.IsNullOrWhiteSpace(midpointStr)
-            && double.TryParse(midpointStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var mp))
+            && decimal.TryParse(midpointStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var mp))
             midpoint = mp;
-        var nullColor = range?.NullColor ?? GetStyle(plan, "NULL_COLOR") ?? "#f1f5f9";
-        var isDiverging = range?.Kind == ColorRangeKind.Diverging || midColor is not null || midpoint.HasValue;
-        if (isDiverging && midColor is null) midColor = "#ffffff";
+        var nullColor = PlotPlanSvgRenderer.SafePaint(range?.NullColor ?? GetStyle(plan, "NULL_COLOR"), "#f1f5f9");
+        var isDiverging = range?.Kind == ColorRangeKind.Diverging || rawMidColor is not null || midpoint.HasValue;
+        var midColor = isDiverging ? PlotPlanSvgRenderer.SafePaint(rawMidColor, "#ffffff") : null;
 
         var cellBorderOpt = GetStyle(plan, "CELL_BORDER") ?? GetLayerStyle(layer, "CELL_BORDER");
         var cellBorder = !string.Equals(cellBorderOpt, "OFF", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(cellBorderOpt, "FALSE", StringComparison.OrdinalIgnoreCase);
-        var cellBorderColor = GetStyle(plan, "CELL_BORDER_COLOR") ?? GetLayerStyle(layer, "CELL_BORDER_COLOR");
+        var rawBorderColor = GetStyle(plan, "CELL_BORDER_COLOR") ?? GetLayerStyle(layer, "CELL_BORDER_COLOR");
+        var cellBorderColor = string.IsNullOrWhiteSpace(rawBorderColor) ? null : PlotPlanSvgRenderer.SafePaint(rawBorderColor, "#ffffff");
+        var cellBorderWidthStr = GetStyle(plan, "CELL_BORDER_WIDTH") ?? GetLayerStyle(layer, "CELL_BORDER_WIDTH");
+        var cellBorderWidth = double.TryParse(cellBorderWidthStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var bw) && bw >= 0 ? bw : 1.0;
         var showLabels = IsStyleOn(plan, "DATA_LABELS") || IsStyleOn(plan, "SHOW_VALUES");
 
-        string ResolveCellColor(double v)
+        string ResolveCellColor(decimal v)
         {
-            var ratio = maximum <= minimum ? 1.0 : Math.Clamp((v - minimum) / (maximum - minimum), 0.0, 1.0);
-            if (isDiverging && midColor is not null)
+            var ratio = maximum <= minimum ? 1m : Math.Clamp((v - minimum) / (maximum - minimum), 0m, 1m);
+            if (midColor is not null)
             {
                 var middle = midpoint.HasValue && maximum > minimum
-                    ? Math.Clamp((midpoint.Value - minimum) / (maximum - minimum), 0.0, 1.0)
-                    : 0.5;
+                    ? Math.Clamp((midpoint.Value - minimum) / (maximum - minimum), 0m, 1m)
+                    : 0.5m;
                 return ratio <= middle
-                    ? InterpolateHexColor(lowColor, midColor, middle == 0.0 ? 0.0 : ratio / middle)
-                    : InterpolateHexColor(midColor, highColor, middle == 1.0 ? 1.0 : (ratio - middle) / (1.0 - middle));
+                    ? PlotPlanSvgRenderer.InterpolateColor(lowColor, midColor, middle == 0m ? 0m : ratio / middle)
+                    : PlotPlanSvgRenderer.InterpolateColor(midColor, highColor, middle == 1m ? 1m : (ratio - middle) / (1m - middle));
             }
-            return InterpolateHexColor(lowColor, highColor, ratio);
+            return PlotPlanSvgRenderer.InterpolateColor(lowColor, highColor, ratio);
         }
 
-        var cellMap = new Dictionary<(int X, int Y), (ResolvedDatum Datum, double? Value, string? Display)>();
+        var cellMap = new Dictionary<(int X, int Y), (ResolvedDatum Datum, decimal? Value, string? Display)>();
         foreach (var datum in layer.Data)
         {
             if (datum.IsGap) continue;
@@ -784,7 +797,7 @@ internal static class ChartRenderPlanBuilder
             var yIdx = yName is null ? -1 : FindCategoryIndex(yScale.Categories, yName);
             if (xIdx < 0 || yIdx < 0) continue;
             var valChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Size);
-            double? val = TryToDouble(valChan?.Value, out var d) ? d : null;
+            var val = PlotPlanResolver.Number(valChan?.Value ?? ChartValue.Null());
             cellMap[(xIdx, yIdx)] = (datum, val, valChan?.DisplayValue);
         }
 
@@ -795,10 +808,11 @@ internal static class ChartRenderPlanBuilder
             {
                 var xName = xScale.Categories[xIdx];
                 var yName = yScale.Categories[yIdx];
-                if (cellMap.TryGetValue((xIdx, yIdx), out var cell) && cell.Value.HasValue)
+                var found = cellMap.TryGetValue((xIdx, yIdx), out var cell);
+                if (found && cell.Value.HasValue)
                 {
                     var val = cell.Value.Value;
-                    var vl = cell.Display ?? FormatPlainNumber(val);
+                    var vl = cell.Display ?? FormatPlainNumber((double)val);
                     cells.Add(new ChartRenderHeatCell(cell.Datum.RowIndex, xIdx, yIdx, ResolveCellColor(val), xName, yName)
                     {
                         ValueLabel = vl
@@ -806,7 +820,8 @@ internal static class ChartRenderPlanBuilder
                 }
                 else
                 {
-                    cells.Add(new ChartRenderHeatCell(-1, xIdx, yIdx, nullColor, xName, yName));
+                    // A row with a null value is still that row: it stays clickable, as in nativeSvg.
+                    cells.Add(new ChartRenderHeatCell(found ? cell.Datum.RowIndex : -1, xIdx, yIdx, nullColor, xName, yName));
                 }
             }
         }
@@ -822,7 +837,8 @@ internal static class ChartRenderPlanBuilder
             Cells = cells,
             ShowLabels = showLabels,
             CellBorder = cellBorder,
-            CellBorderColor = cellBorderColor
+            CellBorderColor = cellBorderColor,
+            CellBorderWidth = cellBorder ? cellBorderWidth : null
         };
     }
 
@@ -862,9 +878,9 @@ internal static class ChartRenderPlanBuilder
             var yChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y);
             var label = xChan?.DisplayValue ?? xChan?.Value.Text ?? $"Stage {i + 1}";
             var valueLabel = yChan?.DisplayValue ?? FormatPlainNumber(values[i]);
-            var color = datum.SegmentColor
-                ?? (i < plan.Palette.Length ? plan.Palette[i].Color : null)
-                ?? DefaultPalette[i % DefaultPalette.Length];
+            // Same precedence as the server funnel: the palette entry for the stage, else its default.
+            var color = (i < plan.Palette.Length ? plan.Palette[i].Color : null)
+                ?? PlotPlanSvgRenderer.DefaultColor(i);
 
             double pct;
             if (percentMode == "TOTAL")
@@ -892,33 +908,6 @@ internal static class ChartRenderPlanBuilder
             ShowValues = showValues,
             ShowPercent = showPercent
         };
-    }
-
-    private static string InterpolateHexColor(string fromHex, string toHex, double t)
-    {
-        t = Math.Clamp(t, 0.0, 1.0);
-        if (!TryParseHexRgb(fromHex, out var r1, out var g1, out var b1)
-            || !TryParseHexRgb(toHex, out var r2, out var g2, out var b2))
-            return t < 0.5 ? fromHex : toHex;
-
-        var r = (int)Math.Round(r1 + (r2 - r1) * t);
-        var g = (int)Math.Round(g1 + (g2 - g1) * t);
-        var b = (int)Math.Round(b1 + (b2 - b1) * t);
-        return $"#{r:x2}{g:x2}{b:x2}";
-    }
-
-    private static bool TryParseHexRgb(string hex, out int r, out int g, out int b)
-    {
-        r = g = b = 0;
-        if (string.IsNullOrWhiteSpace(hex)) return false;
-        var s = hex.Trim();
-        if (s.StartsWith('#')) s = s[1..];
-        if (s.Length == 3)
-            s = $"{s[0]}{s[0]}{s[1]}{s[1]}{s[2]}{s[2]}";
-        if (s.Length != 6) return false;
-        return int.TryParse(s[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r)
-            && int.TryParse(s[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g)
-            && int.TryParse(s[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b);
     }
 
     private static Dictionary<string, string> BuildPaletteMap(PlotPlan plan, VisualManifest visual)

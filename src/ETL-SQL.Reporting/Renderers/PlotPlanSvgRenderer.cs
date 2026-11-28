@@ -5511,7 +5511,7 @@ internal sealed class PlotPlanSvgRenderer
     private static int ParseHexByte(ReadOnlySpan<char> span) =>
         int.Parse(span, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
-    private static string InterpolateColor(string low, string high, decimal ratio)
+    internal static string InterpolateColor(string low, string high, decimal ratio)
     {
         ratio = Math.Clamp(ratio, 0m, 1m);
         if (low.Length != 7 || high.Length != 7 || low[0] != '#' || high[0] != '#') return high;
@@ -5529,7 +5529,7 @@ internal sealed class PlotPlanSvgRenderer
         return $"#{Mix(rLow, rHigh, ratio):X2}{Mix(gLow, gHigh, ratio):X2}{Mix(bLow, bHigh, ratio):X2}";
     }
 
-    private static string SafePaint(string? candidate, string fallback)
+    internal static string SafePaint(string? candidate, string fallback)
     {
         if (string.IsNullOrWhiteSpace(candidate)) return fallback;
         var value = candidate.Trim();
@@ -5575,7 +5575,7 @@ internal sealed class PlotPlanSvgRenderer
         return $"#{red:X2}{green:X2}{blue:X2}";
     }
 
-    private static string DefaultColor(int index) => new[] { "#5470c6", "#91cc75", "#fac858", "#ee6666", "#73c0de", "#3ba272", "#fc8452" }[Math.Abs(index) % 7];
+    internal static string DefaultColor(int index) => new[] { "#5470c6", "#91cc75", "#fac858", "#ee6666", "#73c0de", "#3ba272", "#fc8452" }[Math.Abs(index) % 7];
     private static (decimal X, decimal Y) PointCoordinates(decimal cx, decimal cy, decimal radius, double angle) =>
         (cx + radius * (decimal)Math.Cos(angle), cy + radius * (decimal)Math.Sin(angle));
     private static string Point(decimal cx, decimal cy, decimal radius, double angle) => $"{N(cx + radius * (decimal)Math.Cos(angle))} {N(cy + radius * (decimal)Math.Sin(angle))}";
