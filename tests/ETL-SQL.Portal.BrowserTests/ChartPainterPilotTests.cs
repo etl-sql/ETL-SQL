@@ -120,6 +120,12 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
         output.WriteLine($"PILOT_1TO1 resize /layout requests (BarByRegion/LineTrend): {pilotResult.ResizeLayoutRequests}");
 
         Assert.Equal(0, pilotResult.ResizeLayoutRequests);
+
+        // The painter kill switch falls back to the server SVG only where one shipped. Painted charts
+        // no longer carry it, so with the switch on they must keep painting instead of going blank.
+        var killSwitchResult = await RunViewerComparisonAsync(reportId, disableClientPainter: true);
+        Assert.All(killSwitchResult.ByViewport.Values.SelectMany(metrics => metrics),
+            metric => Assert.Equal("1to1", metric.Painter));
     }
 
     [Fact]

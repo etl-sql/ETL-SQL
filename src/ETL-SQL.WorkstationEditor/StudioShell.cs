@@ -43,6 +43,12 @@ internal static class StudioShell
   <script src="/runtime/feedback.js?v={{options.SessionToken}}"></script>
   <script type="module">
     import { createStudioWorkbench } from '/designer/studio.js?v={{options.SessionToken}}';
+    import { canPaintRenderPlan, paintCartesianChart } from '/runtime/rt-chart-painter.js?v={{options.SessionToken}}';
+    // Preview manifests carry renderPlan instead of nativeSvg for painted charts. Studio's canvas
+    // thumbnails paint them through this hook, as the Portal's Studio page does.
+    globalThis.__etlsqlStudioChartPainter__ = {
+      paintRenderPlan: (plan, opts) => (canPaintRenderPlan(plan) ? paintCartesianChart(plan, opts).outerHTML : null),
+    };
     const token = new URLSearchParams(location.search).get('token') || '';
     const initialFile = {{initialFile}};
     const readOnly = {{readonlyAttr}};

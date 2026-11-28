@@ -10,7 +10,7 @@ import { appendDetailStaticNote, attachDetailSurface } from './rt-detail.js';
 import { apiBase, getLastManifest, isWebMode, vscode } from './rt-state.js';
 import { isOfflineSnapshot } from './rt-views.js';
 import { renderManifest } from './report-runtime.js';
-import { canPaintRenderPlan, paintCartesianChart } from './rt-chart-painter.js';
+import { canPaintRenderPlan, isPaintableRenderPlan, paintCartesianChart } from './rt-chart-painter.js';
 import type { ChartRenderPlan } from './rt-chart-painter.js';
 import type { ActionVisual } from './rt-actions.js';
 import type { DetailVisual, DetailManifest } from './rt-detail.js';
@@ -104,7 +104,10 @@ export function crossFilterActive(interaction: ChartInteraction): boolean {
 export function renderNativeSvg(container: HTMLElement, visual: ChartVisual, manifest: ChartManifest, pageTheme: string | null): void {
     const wrapper = document.createElement('div');
     wrapper.className = 'chart-wrapper native-chart-wrapper';
-    const useClientPainter = canPaintRenderPlan(visual.renderPlan);
+    // The kill switch only applies when there is a server SVG to fall back to.
+    const useClientPainter = visual.nativeSvg
+        ? canPaintRenderPlan(visual.renderPlan)
+        : isPaintableRenderPlan(visual.renderPlan);
     const isDark = pageTheme
         ? pageTheme.toLowerCase().includes('dark')
         : Boolean(visual.renderPlan?.dark);
@@ -301,6 +304,35 @@ function buildDataViewTable(visual: ChartVisual): HTMLTableElement {
     return table;
 }
 
+const VAR_PAINT_ATTRIBUTES = ['fill', 'stroke', 'stop-color', 'color'] as const;
+
+/**
+ * Copies the SVG with every `var(--…)` paint attribute replaced by its computed value. The
+ * painter colors marks through `--etl-chart-*` tokens set on the card; a serialized SVG is drawn
+ * outside the page, so unresolved tokens would fall back to the defaults instead of the colors
+ * the viewer sees.
+ */
+function resolveCssVariables(svg: SVGSVGElement): SVGSVGElement {
+    const copy = svg.cloneNode(true) as SVGSVGElement;
+    if (typeof getComputedStyle !== 'function') return copy;
+    const live = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const cloned = [copy, ...Array.from(copy.querySelectorAll('*'))];
+    live.forEach((element, index) => {
+        const target = cloned[index];
+        if (!target) return;
+        let computed: CSSStyleDeclaration | null = null;
+        for (const name of VAR_PAINT_ATTRIBUTES) {
+            if (!element.getAttribute(name)?.includes('var(')) continue;
+            computed ??= getComputedStyle(element);
+            const value = computed.getPropertyValue(name);
+            if (value) target.setAttribute(name, value);
+        }
+    });
+    const font = svg.style.fontFamily;
+    if (font.includes('var(')) copy.style.fontFamily = getComputedStyle(svg).fontFamily;
+    return copy;
+}
+
 /**
  * Rasterises the chart's SVG through a canvas and hands the viewer a PNG. The SVG is serialized
  * from the live DOM, so what downloads is what is on screen, including any zoom applied.
@@ -310,7 +342,7 @@ function saveChartImage(wrapper: HTMLElement, visual: ChartVisual): void {
     if (!svg) return;
     const width = Number(svg.getAttribute('width')) || svg.clientWidth || 600;
     const height = Number(svg.getAttribute('height')) || svg.clientHeight || 400;
-    const markup = new XMLSerializer().serializeToString(svg);
+    const markup = new XMLSerializer().serializeToString(resolveCssVariables(svg));
     const source = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
     const image = new Image();
     image.onload = () => {
