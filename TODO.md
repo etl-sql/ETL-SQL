@@ -165,6 +165,26 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   `ReportTab`, `PdfExporter` and the `/layout` patch still read `nativeSvg`; move them off it before
   dropping it for painted charts.
 
+### 2.6 Reporting & presentation polish (from roadmap)
+
+- [ ] **Composable Visual Card Shell — Slice 1: semantic header & CSS token cascade (S).** Group
+  title, subtitle and in-flow toolbar inside `.visual-header` and content inside `.visual-body`;
+  expose `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` and scoped `--visual-*` /
+  `--etl-chart-*` CSS variables with static `#hex` fallbacks for PDF/Markdown exports.
+  [Card shell backlog](ROADMAP.md#reporting--presentation--composable-visual-card-shell-css-token-cascade--bookshelf-collapse)
+- [ ] **Composable Visual Card Shell — Slice 2: bookshelf horizontal collapse (S).** Allow
+  left-header or side-column cards to collapse horizontally into a vertical spine
+  (`writing-mode: vertical-rl` title + expand toggle), switching that grid column to `auto` so
+  neighboring visuals expand across the freed width.
+- [ ] **Composable Visual Card Shell — Slice 3: `@container` responsive KPI cards (S).** Add
+  `@container` size breakpoints on `.visual-card` with fluid `clamp()` typography for Full
+  (`>= 180×120`), Compact (`< 180w` or `< 110h`), and Micro (`< 120w` or `< 70h`) KPI density
+  steps with zero clipping.
+- [ ] **1:1 Chart Painter — Phase 2 & host parity (M).** Verify 1:1 painter parity across Portal,
+  ReportPlayer, Studio Preview and VS Code, and extend `ChartRenderPlan` + `rt-chart-painter.ts`
+  to the next chart types (`WATERFALL`, `BOXPLOT`, `HEATMAP`, `FUNNEL`).
+  [1:1 painter backlog](ROADMAP.md#reporting--presentation--client-side-11-gog-chart-painter-fluid-resize-without-letterboxing)
+
 ## Tier 3 — if time allows
 
 ### 3.1 Performance watch
@@ -201,6 +221,16 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   plus missing-coordinate handling, invalid-target rejection, authoring/designer/lineage, PDF,
   Markdown, terminal, conformance and Chromium checks.
   [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
+- [ ] **Zero-baseline AREA EM nudge (S).** Extend single-layer unstacked Cartesian conditioned
+  zero-baseline `AREA` (`AREA_BASELINE = ZERO`, linear quantitative primary X/Y, `GAP`, `LINEAR`)
+  with `POSITION = NUDGE (..., UNIT = EM)`. Translate upper boundary, baseline and decorations
+  together across resize and axis reversal while keeping raw values, domains and source ownership
+  intact; reject excluded forms.
+- [ ] **Ribbon AREA EM nudge (S).** Extend single-layer unstacked Cartesian conditioned ribbon
+  `AREA` (`Y_START`/`Y_END`, no baseline, linear quantitative primary X/Y, `GAP`, `LINEAR`) with
+  `POSITION = NUDGE (..., UNIT = EM)`. Translate both authored bounds and decorations together
+  across resize and axis reversal while keeping raw values, domains and source ownership intact;
+  reject excluded forms.
 
 ### 3.3 Sandbox metering semantics
 
@@ -214,3 +244,12 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   SA02/SA03/SA30 in
   [SA01 Scheduled Sandbox Metering Semantics](docs/architecture/decisions/sa01-scheduled-sandbox-metering-semantics.md).
   [Sandbox metering backlog](ROADMAP.md#sandbox-metering-producer)
+- [ ] **SA02 — Completed-attempt sandbox metering evidence (M).** Depends on SA01. Exercise the
+  existing scheduled sandbox metering wiring on one declared runtime for success, failure and
+  cancellation; fix the gaps pinned in SA01 (status fidelity for `Cancelled`/`Ambiguous`,
+  unavailable-counter handling on OOM/timeout/kill, uncapped spill totals, pre-start failure
+  attribution) without adding a duplicate producer/event.
+- [ ] **SA30 — Decide metering delivery failure/retry policy (D).** Depends on SA01. Specify
+  observable ledger-outage behavior, retry ownership, retention and deterministic delivery identity
+  (including the `historyId == 0` case); estimate SA04 implementation using the existing ledger
+  without altering execution admission, authority or reported workload outcome.
