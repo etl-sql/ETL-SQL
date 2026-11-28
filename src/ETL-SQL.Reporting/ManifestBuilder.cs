@@ -916,6 +916,7 @@ namespace ETL_SQL.Reporting
             vm.HighlightRows = null;
             vm.ChartConfig = null;
             vm.NativeSvg = new SvgChartRenderer().RenderForCard(vm);
+            vm.RenderPlan = ChartRenderPlanBuilder.TryBuild(vm);
         }
 
         /// <summary>

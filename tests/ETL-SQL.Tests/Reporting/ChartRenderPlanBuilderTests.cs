@@ -95,6 +95,46 @@ public sealed class ChartRenderPlanBuilderTests
         Assert.Null(plan);
     }
 
+    [Fact]
+    public async Task BrowserDelivery_DropsNativeSvgForPaintedCharts_AndRetainsItForFallbackCharts()
+    {
+        var path = Path.Combine(FindRepoRoot(), "samples", "10_Kitchen_Sinks", "report_kitchen_sink.rptsql");
+        var manifest = await Build(await File.ReadAllTextAsync(path), path);
+
+        var browserJson = BrowserDeliveryProjection.Serialize(manifest);
+        var storedJson = BrowserDeliveryProjection.SerializeAuthorizedDiagnostic(manifest);
+        var projectedStoredJson = BrowserDeliveryProjection.ProjectStoredJson(storedJson);
+
+        foreach (var json in new[] { browserJson, projectedStoredJson })
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var visuals = doc.RootElement.GetProperty("visuals").EnumerateArray()
+                .ToDictionary(v => v.GetProperty("name").GetString()!, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var painted in new[] { "BarByRegion", "LineTrend", "ComboRevenueReturns", "ScatterQtyRev", "HBarRep", "PieUnits" })
+            {
+                var v = visuals[painted];
+                Assert.True(v.TryGetProperty("renderPlan", out var rp) && rp.ValueKind == System.Text.Json.JsonValueKind.Object,
+                    $"{painted} must ship renderPlan.");
+                Assert.False(v.TryGetProperty("nativeSvg", out _),
+                    $"{painted} must not ship redundant nativeSvg alongside renderPlan.");
+            }
+
+            foreach (var fallback in new[] { "WaterfallDelta", "BoxRevDist" })
+            {
+                var v = visuals[fallback];
+                Assert.False(v.TryGetProperty("renderPlan", out _),
+                    $"{fallback} should not ship renderPlan.");
+                Assert.True(v.TryGetProperty("nativeSvg", out var svg) && svg.ValueKind == System.Text.Json.JsonValueKind.String && svg.GetString()!.Contains("<svg", StringComparison.Ordinal),
+                    $"{fallback} must retain nativeSvg for server-rendered fallback.");
+            }
+        }
+
+        // Server-side PDF export still succeeds using PlotPlan even when browser delivery drops nativeSvg.
+        var pdf = await new PdfExporter().ExportAsync(manifest);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf, 0, 4));
+    }
+
     private const string Page = " CREATE PAGE P AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = V)));";
 
     private static async Task<ChartRenderPlan?> PlanFor(string visual)

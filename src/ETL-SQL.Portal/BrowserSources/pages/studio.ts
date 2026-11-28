@@ -10,6 +10,15 @@ import { readStudioCatalogPage, readStudioFolders, readStudioPrivateDrafts, read
 import { showAuthoringError } from '../portal-authoring.js';
 import { createPortalStudioHost } from '../portal-studio-host.js';
 import { asError } from '../http-error.js';
+import { canPaintRenderPlan, paintCartesianChart } from '../rt-chart-painter.js';
+
+(globalThis as {
+    __etlsqlStudioChartPainter__?: {
+        paintRenderPlan(plan: unknown, opts: { width: number; height: number; isDark: boolean }): string | null;
+    };
+}).__etlsqlStudioChartPainter__ = {
+    paintRenderPlan: (plan, opts) => (canPaintRenderPlan(plan) ? paintCartesianChart(plan, opts).outerHTML : null),
+};
 
 renderPortalHeader();
 installDialogAccessibility();

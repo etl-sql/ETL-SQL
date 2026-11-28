@@ -155,6 +155,8 @@ export interface ReportAction {
     parameterName?: string;
 }
 
+import type { ChartRenderPlan } from '../../../ETL-SQL.ReportRuntime/Resources/TypeScript/rt-chart-painter.ts';
+
 export interface ColumnMetaManifest {
     format?: string;
     align?: string;
@@ -179,6 +181,7 @@ export interface VisualManifest {
     visualType: string;
     chartConfig?: string;
     nativeSvg?: string;
+    renderPlan?: ChartRenderPlan;
     columns: string[];
     rows: unknown[][];
     rowStyles?: (string | null)[];

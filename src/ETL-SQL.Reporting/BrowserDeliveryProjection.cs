@@ -84,7 +84,7 @@ namespace ETL_SQL.Reporting
         public static string ProjectStoredJson(string manifestJson)
         {
             if (string.IsNullOrWhiteSpace(manifestJson)) return manifestJson;
-            var manifest = JsonSerializer.Deserialize<ReportManifest>(manifestJson)
+            var manifest = JsonSerializer.Deserialize<ReportManifest>(manifestJson, DiagnosticOptions)
                 ?? throw new JsonException("The stored report manifest payload was null.");
             return Serialize(manifest);
         }
@@ -108,10 +108,19 @@ namespace ETL_SQL.Reporting
                 : null;
             if (dropped is null) return;
 
-            foreach (var property in type.Properties.Where(item =>
-                item.AttributeProvider is System.Reflection.PropertyInfo info && dropped.Contains(info.Name)).ToList())
+            foreach (var property in type.Properties)
             {
-                property.ShouldSerialize = static (_, _) => false;
+                if (property.AttributeProvider is not System.Reflection.PropertyInfo info) continue;
+                if (dropped.Contains(info.Name))
+                {
+                    property.ShouldSerialize = static (_, _) => false;
+                }
+                else if (type.Type == typeof(VisualManifest) && info.Name == nameof(VisualManifest.NativeSvg))
+                {
+                    // Painted charts carry `renderPlan` and paint 1:1 in the browser; drop the redundant server SVG.
+                    property.ShouldSerialize = static (parent, value) =>
+                        value is not null && ((VisualManifest)parent).RenderPlan is null;
+                }
             }
         }
     }

@@ -85,20 +85,24 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
         Assert.True(linePlanGz < lineSvgGz,
             $"Expected LineTrend renderPlan ({linePlanGz}B gz) to be smaller than nativeSvg ({lineSvgGz}B gz).");
 
-        // ── 2. Run side-by-side browser comparison on Portal viewer ──────────
+        // Browser delivery drops nativeSvg for painted charts so manifests carry renderPlan only.
+        var browserJson = BrowserDeliveryProjection.Serialize(manifest);
+        using (var doc = JsonDocument.Parse(browserJson))
+        {
+            var visuals = doc.RootElement.GetProperty("visuals").EnumerateArray()
+                .ToDictionary(v => v.GetProperty("name").GetString()!, StringComparer.OrdinalIgnoreCase);
+            Assert.False(visuals["BarByRegion"].TryGetProperty("nativeSvg", out _), "BarByRegion should not ship nativeSvg on the wire.");
+            Assert.False(visuals["LineTrend"].TryGetProperty("nativeSvg", out _), "LineTrend should not ship nativeSvg on the wire.");
+            Assert.True(visuals["BarByRegion"].TryGetProperty("renderPlan", out _));
+            Assert.True(visuals["LineTrend"].TryGetProperty("renderPlan", out _));
+        }
+
+        // ── 2. Run browser verification on Portal viewer (renderPlan-only wire payload) ──
         await using var setupSession = await fixture.NewSessionAsync();
         await fixture.SignInAsync(setupSession.Page);
         var reportId = await CreateReportAsync(setupSession.Page, scriptText);
 
-        var serverResult = await RunViewerComparisonAsync(reportId, disableClientPainter: true);
         var pilotResult = await RunViewerComparisonAsync(reportId, disableClientPainter: false);
-
-        foreach (var (vp, metrics) in serverResult.ByViewport)
-        {
-            foreach (var m in metrics)
-                output.WriteLine($"SERVER_SVG [{vp}] {m.Name}: wrapper={m.WrapperWidth:F0}x{m.WrapperHeight:F0}, content={m.EffectiveContentWidth:F0}x{m.EffectiveContentHeight:F0}, unused={m.UnusedTilePercent:F1}%, tickFont={m.EffectiveTickFontPx:F1}px, marks={m.InteractiveMarkCount}");
-        }
-        output.WriteLine($"SERVER_SVG resize /layout requests (BarByRegion/LineTrend): {serverResult.ResizeLayoutRequests}");
 
         foreach (var (vp, metrics) in pilotResult.ByViewport)
         {
@@ -116,12 +120,6 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
         output.WriteLine($"PILOT_1TO1 resize /layout requests (BarByRegion/LineTrend): {pilotResult.ResizeLayoutRequests}");
 
         Assert.Equal(0, pilotResult.ResizeLayoutRequests);
-
-        // Confirm the 1:1 painter improves unused tile space over server SVG on at least one layout.
-        var serverMaxUnused = serverResult.ByViewport.Values.SelectMany(x => x).Max(m => m.UnusedTilePercent);
-        var pilotMaxUnused = pilotResult.ByViewport.Values.SelectMany(x => x).Max(m => m.UnusedTilePercent);
-        Assert.True(pilotMaxUnused <= serverMaxUnused,
-            $"Expected 1:1 painter max unused space ({pilotMaxUnused:F1}%) <= server SVG ({serverMaxUnused:F1}%).");
     }
 
     [Fact]

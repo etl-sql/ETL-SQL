@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { RefreshCw, AlertCircle, Calendar, FileText, File, Download, ExternalLink } from 'lucide-react';
 import type { ReportManifest, VisualManifest, ContainerManifest, PageManifest, ReportAction, InteractionManifest } from '../types';
+import { canPaintRenderPlan, paintCartesianChart } from '../../../../ETL-SQL.ReportRuntime/Resources/TypeScript/rt-chart-painter.ts';
 import { clsx } from 'clsx';
 
 type ContextMenuArgs = { x: number; y: number; visual: VisualManifest; rowData?: unknown[] };
@@ -478,6 +479,28 @@ const ReportChart: React.FC<{
     onShowContextMenu: (x: number, y: number, rowData?: unknown[]) => void
 }> = ({ visual, onParameterChange, onShowContextMenu }) => {
     const chartRef = useRef<HTMLDivElement>(null);
+    const hasRenderPlan = canPaintRenderPlan(visual.renderPlan);
+
+    useEffect(() => {
+        const root = chartRef.current;
+        if (!root || !hasRenderPlan || !visual.renderPlan) return;
+        const plan = visual.renderPlan;
+        const isDark = document.body.classList.contains("vscode-dark")
+            || document.body.classList.contains("vscode-high-contrast")
+            || Boolean(plan.dark);
+        const paint = () => {
+            const rect = root.getBoundingClientRect();
+            const width = Math.max(240, Math.round(rect.width || root.clientWidth || 600));
+            const height = Math.max(240, Math.round(rect.height || root.clientHeight || 350));
+            root.replaceChildren(paintCartesianChart(plan, { width, height, isDark }));
+        };
+        paint();
+        if (typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(() => paint());
+        observer.observe(root);
+        return () => observer.disconnect();
+    }, [visual, hasRenderPlan]);
+
     useEffect(() => {
         const root = chartRef.current;
         if (!root) return;
@@ -498,7 +521,19 @@ const ReportChart: React.FC<{
         root.addEventListener("click", click);
         return () => root.removeEventListener("click", click);
     }, [visual, onParameterChange]);
-    return <div ref={chartRef} className="w-full h-full min-h-[350px]" dangerouslySetInnerHTML={{ __html: visual.nativeSvg || "" }} onContextMenu={event => { if (visual.actions?.some(action => action.type === "DRILL_DOWN")) { event.preventDefault(); onShowContextMenu(event.clientX, event.clientY); } }} />;
+    return (
+        <div
+            ref={chartRef}
+            className="w-full h-full min-h-[350px]"
+            {...(!hasRenderPlan ? { dangerouslySetInnerHTML: { __html: visual.nativeSvg || "" } } : {})}
+            onContextMenu={event => {
+                if (visual.actions?.some(action => action.type === "DRILL_DOWN")) {
+                    event.preventDefault();
+                    onShowContextMenu(event.clientX, event.clientY);
+                }
+            }}
+        />
+    );
 };
 
 /** The resolved interaction contract; a visual without one takes part in no interaction. */

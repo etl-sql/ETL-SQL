@@ -160,7 +160,7 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   picks label ink by fill contrast, inherits the report font, and uses the slate theme scale
   (`ChartRenderPlanBuilderTests`). The browser payload budget was re-blessed for the painter
   module (`report-runtime.js` +8.2% raw / +7.9% gzip).
-- [ ] **Stop shipping both `nativeSvg` and `renderPlan`.** Painted charts still carry the server SVG,
+- [x] **Stop shipping both `nativeSvg` and `renderPlan`.** `BrowserDeliveryProjection` now omits `nativeSvg` on the wire whenever `renderPlan` is present (both `Serialize` and `ProjectStoredJson`, fixing camelCase `SemanticFallback` deserialization too); Studio (`studio-data.ts` + Portal `pages/studio.ts`), VS Code (`ReportTab.tsx`), and `ManifestBuilder.ClearHighlightRows` updated while `PdfExporter` and `DesignerSnapshotService` continue using server `PlotPlan`/`NativeSvg` (52/52 unit, 3/3 Chromium, VS Code UI lint/build, browser type/lint/sync clean). Originally: Painted charts still carry the server SVG,
   so the pilot's payload reduction is per chart field, not per manifest. Studio snapshots, the VS Code
   `ReportTab`, `PdfExporter` and the `/layout` patch still read `nativeSvg`; move them off it before
   dropping it for painted charts.
