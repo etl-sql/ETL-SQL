@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ETL_SQL.Portal.Data;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
@@ -251,6 +252,273 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture)
         Assert.Empty(session.PageErrors);
     }
 
+    [Fact]
+    public async Task OrdinaryAuthor_GuidedParameterBinding_FiltersPaginatedPdfWithoutEditorRewrites()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        var alias = $"paginated_r15_{Guid.NewGuid():N}";
+        await using (var setup = await fixture.NewSessionAsync())
+        {
+            await fixture.SignInAsync(setup.Page);
+            await CreateSharedConnectionAsync(setup.Page, alias);
+        }
+
+        var authorId = await SignInAsPublisherAsync(page);
+        await GrantConnectionUseAsync(alias, authorId);
+        var reportId = await CreateMinimalPaginatedReportAsync(page, authorId);
+
+        await page.GotoWithDiagnosticsAsync($"/studio.html?reportId={reportId}");
+        await WaitForStudioAsync(page);
+        await page.Locator("[data-workflow-step='parameter']").WaitForAsync(
+            new LocatorWaitForOptions { Timeout = 20_000 });
+
+        // ── Step 1 · Choose data ─────────────────────────────────────────────
+        await page.Locator("[data-activity='catalog']").ClickAsync();
+        await page.Locator($"[data-connection='{alias}']").ClickAsync();
+        await page.Locator("[data-table='Products']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => window.__STUDIO__.state.documents[0].studioContext.snapshot?.rowCount > 0",
+            null, new PageWaitForFunctionOptions { Timeout = 20_000 });
+
+        var categories = await page.EvaluateAsync<string[]>(
+            """
+            () => {
+                const rows = window.__STUDIO__.state.documents[0].studioContext.snapshot?.rows ?? [];
+                return [...new Set(rows.map(row => String(row.Category ?? '')).filter(Boolean))];
+            }
+            """);
+        Assert.True(categories.Length >= 2, $"Expected at least two product categories in MOCKDB.Products, got: {string.Join(", ", categories)}");
+        var targetCategory = categories[0];
+        var otherCategories = categories.Skip(1).ToArray();
+
+        // ── Step 2 · Define parameter bound to Category (no editor.setValue) ─
+        await page.Locator("[data-workflow-step='parameter']").ClickAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await page.Locator("[data-parameter-name]").FillAsync("category");
+        await page.Locator("[data-parameter-filter-column]").SelectOptionAsync("Category");
+        Assert.True(await page.Locator("[data-parameter-all-wildcard]").IsCheckedAsync());
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+
+        try
+        {
+            await WaitForScriptAsync(page, "DECLARE @category", "the @category parameter");
+            await WaitForScriptAsync(page, "CREATE DATASET &filtered_products", "the parameter-filtered dataset");
+            await WaitForScriptAsync(page, "Category = @category", "the parameter filter predicate");
+        }
+        catch (Xunit.Sdk.XunitException ex)
+        {
+            throw new Xunit.Sdk.XunitException(
+                $"{ex.Message}{Environment.NewLine}PageErrors: {string.Join(" | ", session.PageErrors)}"
+                + $"{Environment.NewLine}FailedRequests: {string.Join(" | ", session.FailedRequests)}", ex);
+        }
+        await CloseDialogAsync(page);
+
+        // ── Step 3 · Groups and details (defaults to &filtered_products) ─────
+        await page.Locator("[data-workflow-step='details']").ClickAsync();
+        var matrix = page.Locator("[data-details-matrix]");
+        await matrix.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        var sourceSelect = page.Locator("[data-details-source]");
+        Assert.Equal("&filtered_products", await sourceSelect.InputValueAsync());
+        await matrix.CheckAsync();
+        await page.Locator("[data-details-group]").SelectOptionAsync("Category");
+        await page.Locator("[data-details-measure]").SelectOptionAsync("Price");
+        foreach (var column in new[] { "ProductName", "Category", "Price" })
+            await page.Locator($"[data-detail-column='{column}']").CheckAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await WaitForScriptAsync(page, "CREATE VISUAL", "the detail bands");
+
+        var afterDetails = await page.EvaluateAsync<string>(
+            "() => window.__STUDIO__.state.editorInstance.getValue()");
+        Assert.Contains("SOURCE = &filtered_products", afterDetails, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SOURCE = (SELECT", afterDetails, StringComparison.OrdinalIgnoreCase);
+
+        // ── Step 4 · Totals ──────────────────────────────────────────────────
+        await page.Locator("[data-workflow-step='totals']").ClickAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await WaitForScriptAsync(page, "GRAND_TOTAL", "the grand total");
+
+        // ── Step 5 · Header, footer and page break ───────────────────────────
+        await page.Locator("[data-workflow-step='furniture']").ClickAsync();
+        await page.Locator("[data-furniture-add='header']").CheckAsync();
+        await page.Locator("[data-furniture-add='footer']").CheckAsync();
+        await page.Locator("[data-furniture-break]").CheckAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await WaitForScriptAsync(page, "BAND = HEADER", "the page header band");
+        await WaitForScriptAsync(page, "BAND = FOOTER", "the page footer band");
+
+        // ── Step 6 · Page setup ──────────────────────────────────────────────
+        await page.Locator("[data-page-setup='pageSize']").SelectOptionAsync("A4");
+        await page.Locator("[data-page-setup='orientation']").SelectOptionAsync("LANDSCAPE");
+        await WaitForScriptAsync(page, "A4", "the page size");
+
+        // ── Step 8 · Export PDF with @category = 'All' vs concrete category ──
+        var (allPages, allText) = await ExportAndReadPdfAsync(session, "@category", "All");
+        Assert.True(allPages > 1, $"Expected multi-page PDF for 'All', got {allPages} page(s).");
+        Assert.Contains(targetCategory, allText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(otherCategories, category => allText.Contains(category, StringComparison.OrdinalIgnoreCase));
+
+        var (filteredPages, filteredText) = await ExportAndReadPdfAsync(session, "@category", targetCategory);
+        Assert.True(filteredPages >= 1, $"Expected at least 1 page for '{targetCategory}', got {filteredPages}.");
+        Assert.True(filteredPages < allPages,
+            $"Filtered PDF ({filteredPages} pages for '{targetCategory}') should have fewer pages than 'All' ({allPages} pages).");
+        Assert.Contains(targetCategory, filteredText, StringComparison.OrdinalIgnoreCase);
+        foreach (var excluded in otherCategories)
+            Assert.DoesNotContain(excluded, filteredText, StringComparison.OrdinalIgnoreCase);
+
+        // ── Save, reload, certify ────────────────────────────────────────────
+        var preSaveScript = await page.EvaluateAsync<string>(
+            "() => window.__STUDIO__.state.editorInstance.getValue()");
+        await page.Locator("[data-action='save']").ClickAsync();
+        await page.WaitForFunctionAsync("() => window.__STUDIO__.state.documents[0].isDirty === false");
+
+        var reloaded = await page.EvaluateAsync<string>(
+            """
+            async id => {
+                const { auth } = await import('/js/api.js');
+                const response = await fetch(`/api/reports/${id}/script-content`, {
+                    headers: { Authorization: `Bearer ${auth.getToken()}` }
+                });
+                if (!response.ok) throw new Error(`script-content returned ${response.status}`);
+                const payload = await response.json();
+                return payload.scriptText ?? payload.script ?? payload.content ?? '';
+            }
+            """, reportId);
+
+        Assert.Equal(
+            preSaveScript.Replace("\r\n", "\n", StringComparison.Ordinal),
+            reloaded.Replace("\r\n", "\n", StringComparison.Ordinal));
+        Assert.Contains("DECLARE @category", reloaded, StringComparison.Ordinal);
+        Assert.Contains("CREATE DATASET &filtered_products", reloaded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SOURCE = (SELECT", reloaded, StringComparison.OrdinalIgnoreCase);
+        StudioCertification.Certify(
+            new CertifiedArtifact("SSRS-like paginated (R15 guided)", StudioHost.Portal, $"report-{reportId}.rptsql", reloaded),
+            reloaded);
+        Assert.Empty(session.PageErrors);
+    }
+
+    private static async Task<(int Pages, string FullText)> ExportAndReadPdfAsync(
+        BrowserSession session, string parameterName, string parameterValue)
+    {
+        var page = session.Page;
+        await page.Locator("[data-workflow-step='export']").ClickAsync();
+        var downloadTask = page.WaitForDownloadAsync(new PageWaitForDownloadOptions { Timeout = 60_000 });
+        await page.Locator("[data-dialog-action='export']").ClickAsync();
+
+        var answer = page.Locator($"[data-parameter-answer='{parameterName}']");
+        await answer.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        await answer.FillAsync(parameterValue);
+        await page.Locator("[data-dialog-action='accept']").ClickAsync();
+
+        IDownload download;
+        try
+        {
+            download = await downloadTask;
+        }
+        catch (TimeoutException exception)
+        {
+            var toasts = await page.Locator(".etlsql-feedback-toast").AllInnerTextsAsync();
+            var box = await page.Locator("[data-modal-box]").InnerTextAsync();
+            throw new Xunit.Sdk.XunitException(
+                $"Export for {parameterName}={parameterValue} produced no file. "
+                + $"Toasts: {(toasts.Count == 0 ? "(nothing)" : string.Join(" | ", toasts))}"
+                + $"{Environment.NewLine}Dialog: {box[..Math.Min(box.Length, 600)]}"
+                + $"{Environment.NewLine}Failed requests: {string.Join(" | ", session.FailedRequests)}"
+                + $"{Environment.NewLine}Script:{Environment.NewLine}{await page.EvaluateAsync<string>("() => window.__STUDIO__.state.editorInstance.getValue()")}",
+                exception);
+        }
+
+        var pdfPath = Path.Combine(Path.GetTempPath(), $"etlsql-paginated-r15-{Guid.NewGuid():N}.pdf");
+        await download.SaveAsAsync(pdfPath);
+        try
+        {
+            var pdf = await File.ReadAllBytesAsync(pdfPath);
+            Assert.True(pdf.Length > 1024, $"The exported PDF is {pdf.Length} bytes, which is not a report.");
+            var pages = CountPdfPages(pdf);
+            using var stream = new MemoryStream(pdf);
+            using var document = PdfSharp.Pdf.IO.PdfReader.Open(stream, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+            var combined = new System.Text.StringBuilder();
+            for (var index = 0; index < document.PageCount; index++)
+            {
+                var text = PageText(document.Pages[index]);
+                Assert.Matches($@"Page ?{index + 1} ?of ?{document.PageCount}", text);
+                Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
+                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
+                combined.AppendLine(text);
+            }
+            return (pages, combined.ToString());
+        }
+        finally
+        {
+            try { File.Delete(pdfPath); } catch (IOException) { }
+        }
+    }
+
+    private async Task GrantConnectionUseAsync(string alias, int userId)
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var connection = db.PortalSharedConnections.Single(c => c.Alias == alias);
+        var group = new Group { Name = $"paginated_authors_{Guid.NewGuid():N}" };
+        db.Groups.Add(group);
+        await db.SaveChangesAsync();
+        db.UserGroups.Add(new UserGroup { UserId = userId, GroupId = group.Id });
+        db.SharedConnectionAcls.Add(new SharedConnectionAcl { SharedConnectionId = connection.Id, GroupId = group.Id });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<int> SignInAsPublisherAsync(IPage page)
+    {
+        var name = $"paginated_author_{Guid.NewGuid():N}"[..28];
+        var password = $"Studio!9{Guid.NewGuid():N}";
+        int userId;
+        using (var scope = fixture.Factory.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>();
+            var user = new PortalUser
+            {
+                UserName = name,
+                Email = $"{name}@example.invalid",
+                IsActive = true,
+                MustChangePassword = false
+            };
+            Assert.True((await users.CreateAsync(user, password)).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, "Publisher")).Succeeded);
+            Assert.Equal("Publisher", Assert.Single(await users.GetRolesAsync(user)));
+            userId = user.Id;
+        }
+        await page.GotoWithDiagnosticsAsync("/login.html");
+        await page.FillAsync("#username", name);
+        await page.FillAsync("#password", password);
+        await page.ClickAsync("#loginBtn");
+        await page.WaitForURLWithDiagnosticsAsync("**/index.html");
+        return userId;
+    }
+
+    private async Task<int> CreateMinimalPaginatedReportAsync(IPage page, int authorId)
+    {
+        var folderId = await CreateWritableFolderAsync(authorId);
+        var report = await page.EvaluateAsync<JsonElement>(
+            """
+            async request => {
+                const { studioApi } = await import('/js/api.js');
+                return studioApi.createReport(request);
+            }
+            """,
+            new
+            {
+                folderId,
+                name = $"Paginated R15 {Guid.NewGuid():N}",
+                scriptText = """
+                    CREATE PAGE [Main] AS PAGINATED (
+                      LAYOUT (STRUCTURE = '.')
+                    );
+                    """
+            });
+        return report.GetProperty("id").GetInt32();
+    }
+
     /// <summary>
     /// Counts page objects in a PDF.
     ///
@@ -385,15 +653,15 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture)
         return report.GetProperty("id").GetInt32();
     }
 
-    private async Task<int> CreateWritableFolderAsync()
+    private async Task<int> CreateWritableFolderAsync(int? ownerId = null)
     {
         using var scope = fixture.Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
-        var adminId = await db.Users.Where(user => user.UserName == PortalBrowserFixture.AdminUsername)
+        var resolvedOwnerId = ownerId ?? await db.Users.Where(user => user.UserName == PortalBrowserFixture.AdminUsername)
             .Select(user => user.Id)
             .SingleAsync();
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var folder = new Folder { Name = $"Paginated {suffix}", Path = $"/Paginated-{suffix}", OwnerId = adminId };
+        var folder = new Folder { Name = $"Paginated {suffix}", Path = $"/Paginated-{suffix}", OwnerId = resolvedOwnerId };
         db.Folders.Add(folder);
         await db.SaveChangesAsync();
         return folder.Id;

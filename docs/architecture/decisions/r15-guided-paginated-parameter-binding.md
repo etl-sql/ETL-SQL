@@ -1,7 +1,11 @@
 # R15 — Guided Parameter Binding for Portal Paginated Reports
 
-**Status:** Sized (ready for implementation).
-**Baseline verified:** 2026-11-27 (`StudioPaginatedJourneyTests.Certifies_TheSsrsLikePaginatedJourney` passed in 11s on `release/v0.24.0`).
+**Status:** Implemented and verified (2026-11-27).
+**Verification:**
+- `DesignerScriptPatcherTests.AddsParameterBeforeFilteredDataset_OnMinimalPaginatedScript` (same-offset insertion ordering: `DECLARE` before `CREATE DATASET`).
+- `StudioPaginatedJourneyTests.Certifies_TheSsrsLikePaginatedJourney` (existing journey, 10 s).
+- `StudioPaginatedJourneyTests.OrdinaryAuthor_GuidedParameterBinding_FiltersPaginatedPdfWithoutEditorRewrites` (ordinary `Publisher` identity, zero `editor.setValue` rewrites, filtered vs. `'All'` PDF proof, 7 s).
+- Browser gates clean (`sync-assets.js -Check`, `typecheck-browser.mjs`, `lint-browser.mjs`).
 **Parent:** [Studio Beginner Acceptance Assessment](studio-beginner-acceptance-assessment.md#remaining-gaps).
 
 ## 1. The Two Editor Rewrites in `StudioPaginatedJourneyTests`

@@ -49,6 +49,29 @@ public class DesignerScriptPatcherTests
     }
 
     [Fact]
+    public void AddsParameterBeforeFilteredDataset_OnMinimalPaginatedScript()
+    {
+        const string original = """
+            CREATE PAGE [Main] AS PAGINATED (
+              LAYOUT (STRUCTURE = '.')
+            );
+            """;
+        var state = new DesignerStateDto(
+            [new DesignerPageDto("p1", "Main", "Paginated", [])],
+            [new DesignerDatasetDto("d1", "&filtered_products", "SELECT * FROM demo.Products WHERE (@category = 'All' OR Category = @category)")],
+            Parameters: [new DesignerParameterDto("@category", "VARCHAR", "'All'", IsInput: true)]);
+
+        var patched = _patcher.Patch(original, state);
+
+        var declareIndex = patched.IndexOf("DECLARE @category", StringComparison.Ordinal);
+        var datasetIndex = patched.IndexOf("CREATE DATASET &filtered_products", StringComparison.Ordinal);
+        var pageIndex = patched.IndexOf("CREATE PAGE [Main]", StringComparison.Ordinal);
+        Assert.True(declareIndex >= 0, $"Expected DECLARE @category in:{Environment.NewLine}{patched}");
+        Assert.True(datasetIndex > declareIndex, $"Expected CREATE DATASET after DECLARE in:{Environment.NewLine}{patched}");
+        Assert.True(pageIndex > datasetIndex, $"Expected CREATE PAGE after CREATE DATASET in:{Environment.NewLine}{patched}");
+    }
+
+    [Fact]
     public void PreservesPrecedingSqlAndComments_WhenVisualIsUpdated()
     {
         var originalScript = """

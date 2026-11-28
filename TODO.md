@@ -93,11 +93,11 @@ Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
 
 ### 2.4 Paginated report authoring
 
-- [x] **R15 — Size guided parameter binding for one Portal paginated report (D, 1–2 days).**
-  Baseline verified (`StudioPaginatedJourneyTests` passed in 11s) and sizing recorded in
-  [R15 guided paginated parameter binding](docs/architecture/decisions/r15-guided-paginated-parameter-binding.md)
-  (1.5–2 days: Step 2 filter-column binding onto `&dataset`, Step 3 data-source selector, and an
-  ordinary-author Playwright acceptance test verifying exact filtered rows and totals).
+- [x] **R15 — Guided parameter binding for Portal paginated reports.**
+  Implemented and verified in [R15 guided paginated parameter binding](docs/architecture/decisions/r15-guided-paginated-parameter-binding.md):
+  Step 2 filter-column binding onto `&filtered_<table>`, Step 3 data-source selector, same-offset
+  `DECLARE`-before-`CREATE DATASET` ordering in `DesignerScriptPatcher`, and ordinary-author
+  Playwright proof (`StudioPaginatedJourneyTests`, zero `editor.setValue` rewrites).
 
 ### 2.5 Kitchen-sink dashboard layout
 

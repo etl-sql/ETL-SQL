@@ -668,7 +668,13 @@ public sealed class DesignerScriptPatcher
 
     private static string ApplyReplacements(string script, IEnumerable<SpanReplacement> replacements)
     {
-        var ordered = replacements.OrderByDescending(replacement => replacement.Start).ThenByDescending(replacement => replacement.End).ToList();
+        var ordered = replacements
+            .Select((replacement, index) => (Replacement: replacement, Index: index))
+            .OrderByDescending(item => item.Replacement.Start)
+            .ThenByDescending(item => item.Replacement.End)
+            .ThenByDescending(item => item.Index)
+            .Select(item => item.Replacement)
+            .ToList();
         if (ordered.Count == 0) return script;
         var builder = new StringBuilder(script);
         var nextStart = int.MaxValue;

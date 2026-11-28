@@ -114,7 +114,7 @@ export function createStudioAuthoringSurfaces({
         get feedback() { return feedback; },
     });
 
-    const { hasDataSample, visualSourceBinding, guidedColumnNames, guidedNumericColumns, datasetBaseName, openDataWizard, runChooseDataStep, requireDataSample } = createStudioAuthoringData({
+    const { hasDataSample, visualSourceBinding, visualSourceClause, guidedColumnNames, guidedNumericColumns, datasetBaseName, openDataWizard, runChooseDataStep, requireDataSample } = createStudioAuthoringData({
         get activeContext() { return activeContext; },
         get catalogRoutes() { return catalogRoutes; },
         get contextFor() { return contextFor; },
@@ -144,6 +144,7 @@ export function createStudioAuthoringSurfaces({
     });
 
     const { runParameterStep, runDetailsStep, runTotalsStep, runFurnitureStep } = createStudioAuthoringReport({
+        get activeContext() { return activeContext; },
         get dialog() { return dialog; },
         get feedback() { return feedback; },
         get getActiveDocument() { return getActiveDocument; },
@@ -158,6 +159,7 @@ export function createStudioAuthoringSurfaces({
         get studioDialog() { return studioDialog; },
         get uniqueVisualName() { return uniqueVisualName; },
         get visualSourceBinding() { return visualSourceBinding; },
+        get visualSourceClause() { return visualSourceClause; },
     });
 
     const { runPreviewStep, runExportStep, runVisualsStep, runCrossFilterStep } = createStudioAuthoringPreview({
