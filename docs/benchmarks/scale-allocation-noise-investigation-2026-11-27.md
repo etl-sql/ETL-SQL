@@ -72,6 +72,14 @@ The same bimodal split (`74.4–74.5 MB` vs. `76.9–77.6 MB`) reproduces under 
 
 ## Recommended Remediations
 
-1. **Disable DATAS in the scale harness + recalibrate hosted baselines:** Set `$env:DOTNET_GCDynamicAdaptationMode = '0'` in [Test-ScaleCertification.ps1](../../scripts/Test-ScaleCertification.ps1) and run `perf-calibration.yml` to capture matching hosted baselines. Eliminates the ~1,150 vs. ~2,010 MB bimodal cube jump.
-2. **Isolate `PackedBuildTable` pooling across partitions:** Reuse `PackedBuildTable` (via `Reset()`) across partitions within a single `ApplyHashJoinExternal` call, or rent from an operator-owned pool instead of `ArrayPool<T>.Shared`, so warm-up buffers do not leak randomly into the measured run.
-3. **Deterministic partition hash in `ExternalAggregateEngine`:** Replace `CompoundKey.GetHashCode()` for partition routing with a deterministic hash (keeping `PartitionCount` and `spillExtentCount` identical) and give `activeGroupBy.Count == 0` a dedicated schema/partition path so `spillReadBytes` and per-run allocations stop varying across processes.
+1. **Disable DATAS in the scale harness + recalibrate hosted baselines (pending hosted run):** Set `$env:DOTNET_GCDynamicAdaptationMode = '0'` in [Test-ScaleCertification.ps1](../../scripts/Test-ScaleCertification.ps1) and run `perf-calibration.yml` to capture matching hosted baselines. Eliminates the ~1,150 vs. ~2,010 MB bimodal cube jump.
+2. **Isolate `PackedBuildTable` pooling across partitions (shipped):** `ExternalJoinEngine` now uses operator-scoped `PackedBuildTable.Pools` (`ArrayPool<T>.Create(1 << 20, 2)`) per `ApplyHashJoinExternal` call so consecutive partitions reuse arrays deterministically without leaking warm-up buffers across runs via `ArrayPool<T>.Shared`.
+3. **Deterministic partition hash + pre-built `__SET_IDX` schema in `ExternalAggregateEngine` (shipped):** Replaced `CompoundKey.GetHashCode()` partition routing with deterministic 64-bit FNV-1a + SplitMix64 (`ComputeDeterministicPartitionIndex`) and replaced `row.Clone(); row["__SET_IDX"] = sIdx` with schema-backed `WithSetIndex`.
+
+### Post-Fix Verification (2026-11-27, Release, Server GC, `DATAS=0`)
+
+| Scenario | Before | After | `spillReadBytes` | Work counters |
+| :--- | :--- | :--- | :--- | :--- |
+| Smoke `ExternalAggregate` (5 runs) | 70.5–72.8 MB (2.3 MB spread) | **51.9–52.7 MB** (-28%, 0.8 MB spread) | **314,395** (exact across 5/5 runs) | `spillW=4,800,000`, `ext=32`, `pass=1` |
+| Smoke `ExternalJoin` (5 runs) | 74.4–78.2 MB (bimodal 3.8 MB) | **76.9–77.6 MB** (0.7 MB spread, 0.9%) | 337,064–338,452 | `spillW=2,400,000`, `ext=4`, `pass=2` |
+| Standard `CubeGroupingSets` (4 runs) | 2,024.4–2,060.2 MB (`DATAS=0`) / 976.9–2,058.3 MB (`DATAS=1`) | **1,441.4–1,442.2 MB** (-29%, **0.05% spread**, `gen2=1`) | **12,656,062** (exact across 4/4 runs) | `spillW=128,000,000`, `ext=32`, `pass=1` |

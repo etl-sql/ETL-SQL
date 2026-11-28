@@ -30,6 +30,7 @@ public class ExternalAggregateEngine
     private const int MaxRecursivePartitionDepth = 8;
     private const int MaxFanOutSampleRows = 4096;
     private const long MaxFanOutSampleBytes = 16L * 1024 * 1024;
+    private static readonly object[] CachedSetIndices = Enumerable.Range(0, 64).Select(i => (object)i).ToArray();
 
     private readonly IExecutionContext _context;
     private readonly ILogger _logger;
@@ -347,7 +348,7 @@ public class ExternalAggregateEngine
                     var rawVal = await _context.EvaluateValue(activeGroupBy[i], row);
                     vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                 }
-                int pIdx = (new ETL_SQL.Data.CompoundKey(salt, vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                int pIdx = ComputeDeterministicPartitionIndex(salt, vals, PartitionCount);
                 rowCounts[pIdx]++;
                 await writers[pIdx].WriteRowAsync(row);
             }
@@ -557,7 +558,7 @@ public class ExternalAggregateEngine
                     var rawVal = await _context.EvaluateValue(groupBy[i], row);
                     vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                 }
-                int pIdx = (new ETL_SQL.Data.CompoundKey(depth, vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                int pIdx = ComputeDeterministicPartitionIndex(depth, vals, PartitionCount);
                 rowCounts[pIdx]++;
                 await writers[pIdx].WriteRowAsync(row);
             }
@@ -617,6 +618,9 @@ public class ExternalAggregateEngine
 
         try
         {
+            TableSchema? lastSourceSchema = null;
+            TableSchema? cachedTaggedSchema = null;
+            int cachedSetIdxSlot = -1;
             await foreach (var row in ReplaySample(sample, enumerator))
             {
                 int pIdx = 0;
@@ -628,12 +632,12 @@ public class ExternalAggregateEngine
                         var rawVal = await _context.EvaluateValue(groupBy[i], row);
                         vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                     }
-                    pIdx = (new ETL_SQL.Data.CompoundKey(vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                    pIdx = ComputeDeterministicPartitionIndex(0, vals, PartitionCount);
                 }
 
-                row["__SET_IDX"] = 0;
+                var rowToStore = WithSetIndex(row, 0, ref lastSourceSchema, ref cachedTaggedSchema, ref cachedSetIdxSlot);
                 rowCounts[pIdx]++;
-                await writers[pIdx].WriteRowAsync(row);
+                await writers[pIdx].WriteRowAsync(rowToStore);
             }
         }
         finally
@@ -688,9 +692,8 @@ public class ExternalAggregateEngine
                     {
                         var values = new object?[keyOrdinals.Length];
                         for (var key = 0; key < values.Length; key++)
-                            values[key] = RowPacker.ReadBatchValue(batch, keyOrdinals[key], rowIndex);
-                        var compound = new CompoundKey(depth, values);
-                        routes[(compound.GetHashCode() & 0x7fffffff) % PartitionCount].Add(rowIndex);
+                            values[key] = CompoundKey.NormalizeValue(RowPacker.ReadBatchValue(batch, keyOrdinals[key], rowIndex));
+                        routes[ComputeDeterministicPartitionIndex(depth, values, PartitionCount)].Add(rowIndex);
                     }
                     var columns = batch.Schema.Fields.Select(field => field.Name).ToArray();
                     for (var partition = 0; partition < routes.Length; partition++)
@@ -810,6 +813,9 @@ public class ExternalAggregateEngine
 
         try
         {
+            TableSchema? lastSourceSchema = null;
+            TableSchema? cachedTaggedSchema = null;
+            int cachedSetIdxSlot = -1;
             await foreach (var row in ReplaySample(sample, enumerator))
             {
                 totalInput++;
@@ -827,15 +833,13 @@ public class ExternalAggregateEngine
                             var rawVal = await _context.EvaluateValue(activeGroupBy[i], row);
                             vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                         }
-                        // Include set index in hash to distribute sets better
-                        pIdx = (new ETL_SQL.Data.CompoundKey(sIdx, vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                        // Deterministic hash (includes set index) so partition assignment does not vary across processes.
+                        pIdx = ComputeDeterministicPartitionIndex(sIdx, vals, PartitionCount);
                     }
                     else pIdx = (sIdx & 0x7FFFFFFF) % PartitionCount;
 
-                    // Attach SetIndex to a CLONE of the row so it can be identified during merge phase
-                    // and doesn't interfere with other sets or buffered writers.
-                    var rowToStore = row.Clone();
-                    rowToStore["__SET_IDX"] = sIdx;
+                    // Attach SetIndex on a schema-backed copy (avoids per-row dynamic dictionary allocation).
+                    var rowToStore = WithSetIndex(row, sIdx, ref lastSourceSchema, ref cachedTaggedSchema, ref cachedSetIdxSlot);
                     setCounts[pIdx][sIdx]++;
                     await writers[pIdx].WriteRowAsync(rowToStore);
                 }
@@ -953,6 +957,153 @@ public class ExternalAggregateEngine
         // Remove parentheses for matching purposes
         while (sql.StartsWith("(") && sql.EndsWith(")")) sql = sql.Substring(1, sql.Length - 2);
         return sql.Trim();
+    }
+
+    internal static Row WithSetIndex(
+        Row source,
+        int setIndex,
+        ref TableSchema? lastSourceSchema,
+        ref TableSchema? cachedTaggedSchema,
+        ref int cachedSetIdxSlot)
+    {
+        var boxedSetIndex = (uint)setIndex < (uint)CachedSetIndices.Length
+            ? CachedSetIndices[setIndex]
+            : setIndex;
+        var sourceSchema = source.Schema;
+        if (sourceSchema != null && !source.HasDynamicColumns)
+        {
+            if (!ReferenceEquals(sourceSchema, lastSourceSchema))
+            {
+                lastSourceSchema = sourceSchema;
+                var existingSlot = sourceSchema.GetIndex("__SET_IDX");
+                if (existingSlot >= 0)
+                {
+                    cachedTaggedSchema = sourceSchema;
+                    cachedSetIdxSlot = existingSlot;
+                }
+                else
+                {
+                    var tagged = new TableSchema(sourceSchema.ColumnNames);
+                    sourceSchema.CopyAliasesTo(tagged);
+                    cachedSetIdxSlot = tagged.AddColumn("__SET_IDX");
+                    cachedTaggedSchema = tagged;
+                }
+            }
+
+            var targetSchema = cachedTaggedSchema!;
+            var values = new object?[targetSchema.ColumnCount];
+            var copyCount = sourceSchema.ColumnCount;
+            for (int i = 0; i < copyCount; i++)
+                values[i] = source[i];
+            values[cachedSetIdxSlot] = boxedSetIndex;
+            return new Row(targetSchema, values)
+            {
+                MayLackColumns = source.MayLackColumns,
+                DataQualityReplayProvenance = source.DataQualityReplayProvenance
+            };
+        }
+
+        var clone = source.Clone();
+        clone["__SET_IDX"] = boxedSetIndex;
+        return clone;
+    }
+
+    internal static int ComputeDeterministicPartitionIndex(int salt, object?[] normalizedValues, int partitionCount)
+    {
+        if (partitionCount <= 1) return 0;
+
+        // 64-bit FNV-1a with SplitMix64 finalizer: deterministic across processes (unlike System.HashCode)
+        // while preserving CompoundKey equality semantics (case-insensitive strings, scale-normalized decimals).
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        ulong hash = offsetBasis;
+        MixUInt64(ref hash, unchecked((uint)salt), prime);
+        MixUInt64(ref hash, (ulong)normalizedValues.Length, prime);
+
+        Span<int> decimalBits = stackalloc int[4];
+        for (int i = 0; i < normalizedValues.Length; i++)
+        {
+            var v = normalizedValues[i];
+            if (v is null)
+            {
+                hash ^= 0xFFUL;
+                hash *= prime;
+                continue;
+            }
+
+            switch (v)
+            {
+                case decimal dec:
+                    decimal.GetBits(dec, decimalBits);
+                    hash ^= 1UL;
+                    hash *= prime;
+                    for (int b = 0; b < 4; b++)
+                        MixUInt64(ref hash, unchecked((uint)decimalBits[b]), prime);
+                    break;
+                case string s:
+                    hash ^= 2UL;
+                    hash *= prime;
+                    for (int c = 0; c < s.Length; c++)
+                    {
+                        char ch = char.ToUpperInvariant(s[c]);
+                        hash ^= (byte)(ch & 0xFF);
+                        hash *= prime;
+                        hash ^= (byte)(ch >> 8);
+                        hash *= prime;
+                    }
+                    break;
+                case DateTime dt:
+                    hash ^= 3UL;
+                    hash *= prime;
+                    MixUInt64(ref hash, unchecked((ulong)dt.Ticks), prime);
+                    break;
+                case bool b:
+                    hash ^= b ? 4UL : 5UL;
+                    hash *= prime;
+                    break;
+                case int iv:
+                    hash ^= 6UL;
+                    hash *= prime;
+                    MixUInt64(ref hash, unchecked((ulong)iv), prime);
+                    break;
+                case long lv:
+                    hash ^= 7UL;
+                    hash *= prime;
+                    MixUInt64(ref hash, unchecked((ulong)lv), prime);
+                    break;
+                default:
+                    hash ^= 8UL;
+                    hash *= prime;
+                    var text = v.ToString() ?? string.Empty;
+                    for (int c = 0; c < text.Length; c++)
+                    {
+                        char ch = text[c];
+                        hash ^= (byte)(ch & 0xFF);
+                        hash *= prime;
+                        hash ^= (byte)(ch >> 8);
+                        hash *= prime;
+                    }
+                    break;
+            }
+        }
+
+        // SplitMix64 avalanche for uniform modulo distribution on low-cardinality integer keys.
+        hash ^= hash >> 30;
+        hash *= 0xbf58476d1ce4e5b9UL;
+        hash ^= hash >> 27;
+        hash *= 0x94d049bb133111ebUL;
+        hash ^= hash >> 31;
+
+        return (int)(hash % (ulong)partitionCount);
+
+        static void MixUInt64(ref ulong h, ulong value, ulong p)
+        {
+            for (int shift = 0; shift < 64; shift += 8)
+            {
+                h ^= (value >> shift) & 0xFFUL;
+                h *= p;
+            }
+        }
     }
 }
 

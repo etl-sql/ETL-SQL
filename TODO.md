@@ -131,7 +131,11 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   3. Residual `ExternalAggregate` (~1.4 MB) and `CubeGroupingSets` (~36 MB) spread comes from
      per-process randomized `CompoundKey.GetHashCode()` partition routing (`ReadPartitionForSet`
      re-reading partition 3).
-- [ ] **Apply allocation-noise fixes + hosted recalibration.** Set `DOTNET_GCDynamicAdaptationMode=0`
-  in `scripts/Test-ScaleCertification.ps1` alongside a hosted `perf-calibration.yml` baseline
-  recalibration, reuse/isolate `PackedBuildTable` pooling in `ExternalJoinEngine`, and use a
-  deterministic partition hash (plus pre-built `__SET_IDX` schema) in `ExternalAggregateEngine`.
+- [x] **Engine-side allocation-noise fixes shipped.** Deterministic FNV-1a/SplitMix64 partition hash +
+  schema-backed `__SET_IDX` in `ExternalAggregateEngine` (Smoke `ExternalAggregate` 51.9–52.7 MB,
+  -28%; Standard `CubeGroupingSets` 1,441.4–1,442.2 MB, -29%, 0.05% spread, byte-identical
+  `spillReadBytes`) and operator-scoped `PackedBuildTable.Pools` in `ExternalJoinEngine` (Smoke
+  `ExternalJoin` 76.9–77.6 MB, 0.7 MB spread).
+- [ ] **Hosted scale baseline recalibration (after push).** Set `DOTNET_GCDynamicAdaptationMode=0`
+  in `scripts/Test-ScaleCertification.ps1` and run `perf-calibration.yml` to capture matching hosted
+  baselines for the DATAS fix and the -28%/-29% aggregate/cube allocation reductions.

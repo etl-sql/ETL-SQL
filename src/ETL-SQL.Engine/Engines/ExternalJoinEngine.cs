@@ -42,6 +42,7 @@ public class ExternalJoinEngine
     private List<IReadOnlyList<string>?>? _knownRightColumnAliases;
     private TableSchema? _knownRightSchema;
     private TableSchema? _knownLeftSchema;
+    private PackedBuildTable.Pools? _buildTablePools;
 
     public ExternalJoinEngine(IExecutionContext context, ILogger logger)
     {
@@ -78,6 +79,7 @@ public class ExternalJoinEngine
         _knownRightColumnAliases = null;
         _knownRightSchema = null;
         _knownLeftSchema = null;
+        _buildTablePools = new PackedBuildTable.Pools();
         var tempFiles = new List<string>();
         try
         {
@@ -134,6 +136,7 @@ public class ExternalJoinEngine
         }
         finally
         {
+            _buildTablePools = null;
             while (tempFiles.Count > 0)
                 DeleteTempChunk(tempFiles[^1], tempFiles);
         }
@@ -357,7 +360,7 @@ public class ExternalJoinEngine
             ? Math.Min(expectedRows, Math.Max(64L, budgetBytes / 64))
             : expectedRows;
         int initialCapacity = cappedExpected > 0 ? (int)Math.Min(1 << 20, cappedExpected) : 0;
-        var table = new PackedBuildTable(budgetBytes, caseSensitive, rightKeys.Count, initialCapacity);
+        var table = new PackedBuildTable(budgetBytes, caseSensitive, rightKeys.Count, initialCapacity, _buildTablePools);
         using var packer = new RowPacker();
         bool columnsCaptured = false;
         int keyCount = rightKeys.Count;
@@ -1280,7 +1283,7 @@ public class ExternalJoinEngine
             public int NextInBucket;
         }
 
-        private struct KeyEntry
+        internal struct KeyEntry
         {
             public int HashCode;
             public JoinKey Key0;
@@ -1292,9 +1295,25 @@ public class ExternalJoinEngine
 
         internal readonly record struct BucketChain(int Head, int Tail);
 
+        /// <summary>
+        /// Operator-scoped array pools so consecutive partitions within one join reuse backing
+        /// arrays deterministically without leaking warm-up buffers across joins via ArrayPool.Shared.
+        /// </summary>
+        internal sealed class Pools
+        {
+            public ArrayPool<RowSlot> Rows { get; } = ArrayPool<RowSlot>.Create(1 << 20, 2);
+            public ArrayPool<int> Buckets { get; } = ArrayPool<int>.Create(1 << 20, 2);
+            public ArrayPool<KeyEntry> Entries { get; } = ArrayPool<KeyEntry>.Create(1 << 20, 2);
+            public ArrayPool<JoinKey> ExtraKeys { get; } = ArrayPool<JoinKey>.Create(1 << 20, 2);
+        }
+
         private readonly bool _caseSensitive;
         private readonly int _keyCount;
         private readonly int _extraKeyCount;
+        private readonly ArrayPool<RowSlot> _rowPool;
+        private readonly ArrayPool<int> _bucketPool;
+        private readonly ArrayPool<KeyEntry> _entryPool;
+        private readonly ArrayPool<JoinKey> _extraKeyPool;
         private readonly List<Slab> _slabs = new();
         private RowSlot[] _rows;
         private int _rowCount;
@@ -1309,11 +1328,15 @@ public class ExternalJoinEngine
         public readonly List<IReadOnlyList<string>?> ColumnAliases = new();
         public int TargetSlabBytes { get; }
 
-        public PackedBuildTable(long budgetBytes = 0, bool caseSensitive = false, int keyCount = 1, int expectedRows = 0)
+        public PackedBuildTable(long budgetBytes = 0, bool caseSensitive = false, int keyCount = 1, int expectedRows = 0, Pools? pools = null)
         {
             _caseSensitive = caseSensitive;
             _keyCount = Math.Max(0, keyCount);
             _extraKeyCount = Math.Max(0, _keyCount - 1);
+            _rowPool = pools?.Rows ?? ArrayPool<RowSlot>.Shared;
+            _bucketPool = pools?.Buckets ?? ArrayPool<int>.Shared;
+            _entryPool = pools?.Entries ?? ArrayPool<KeyEntry>.Shared;
+            _extraKeyPool = pools?.ExtraKeys ?? ArrayPool<JoinKey>.Shared;
             TargetSlabBytes = budgetBytes > 0
                 ? (int)Math.Clamp(budgetBytes / 4, MinSlabBytes, MaxDefaultSlabBytes)
                 : MaxDefaultSlabBytes;
@@ -1324,12 +1347,12 @@ public class ExternalJoinEngine
                 ? Math.Clamp((int)Math.Min(1 << 20, expectedRows * 2L), InitialBucketCapacity, 1 << 20)
                 : InitialBucketCapacity;
             int bucketCap = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)bucketTarget);
-            _rows = ArrayPool<RowSlot>.Shared.Rent(slotCap);
-            _buckets = ArrayPool<int>.Shared.Rent(bucketCap);
+            _rows = _rowPool.Rent(slotCap);
+            _buckets = _bucketPool.Rent(bucketCap);
             Array.Fill(_buckets, -1);
-            _entries = ArrayPool<KeyEntry>.Shared.Rent(slotCap);
+            _entries = _entryPool.Rent(slotCap);
             if (_extraKeyCount > 0)
-                _extraKeys = ArrayPool<JoinKey>.Shared.Rent(slotCap * _extraKeyCount);
+                _extraKeys = _extraKeyPool.Rent(slotCap * _extraKeyCount);
         }
 
         public int RowCount => _rowCount;
@@ -1357,9 +1380,9 @@ public class ExternalJoinEngine
             int rowIndex = _rowCount;
             if (rowIndex == _rows.Length)
             {
-                var grown = ArrayPool<RowSlot>.Shared.Rent(_rows.Length * 2);
+                var grown = _rowPool.Rent(_rows.Length * 2);
                 Array.Copy(_rows, 0, grown, 0, _rowCount);
-                ArrayPool<RowSlot>.Shared.Return(_rows, clearArray: true);
+                _rowPool.Return(_rows, clearArray: true);
                 _rows = grown;
             }
 
@@ -1569,16 +1592,16 @@ public class ExternalJoinEngine
 
         private void GrowEntries()
         {
-            var grown = ArrayPool<KeyEntry>.Shared.Rent(_entries.Length * 2);
+            var grown = _entryPool.Rent(_entries.Length * 2);
             Array.Copy(_entries, 0, grown, 0, _entryCount);
-            ArrayPool<KeyEntry>.Shared.Return(_entries, clearArray: true);
+            _entryPool.Return(_entries, clearArray: true);
             _entries = grown;
         }
 
         private void GrowBuckets()
         {
             int newSize = _buckets.Length * 2;
-            var grown = ArrayPool<int>.Shared.Rent(newSize);
+            var grown = _bucketPool.Rent(newSize);
             Array.Fill(grown, -1);
             for (int i = 0; i < _entryCount; i++)
             {
@@ -1586,7 +1609,7 @@ public class ExternalJoinEngine
                 _entries[i].NextInHash = grown[bucket];
                 grown[bucket] = i;
             }
-            ArrayPool<int>.Shared.Return(_buckets, clearArray: false);
+            _bucketPool.Return(_buckets, clearArray: false);
             _buckets = grown;
         }
 
@@ -1594,12 +1617,12 @@ public class ExternalJoinEngine
         {
             if (_extraKeys != null && required <= _extraKeys.Length) return;
             int nextSize = _extraKeys == null ? InitialSlotCapacity * _extraKeyCount : Math.Max(_extraKeys.Length * 2, required);
-            var grown = ArrayPool<JoinKey>.Shared.Rent(nextSize);
+            var grown = _extraKeyPool.Rent(nextSize);
             if (_extraKeys != null)
             {
                 if (_extraKeyCountUsed > 0)
                     Array.Copy(_extraKeys, 0, grown, 0, _extraKeyCountUsed);
-                ArrayPool<JoinKey>.Shared.Return(_extraKeys, clearArray: true);
+                _extraKeyPool.Return(_extraKeys, clearArray: true);
             }
             _extraKeys = grown;
         }
@@ -1646,22 +1669,22 @@ public class ExternalJoinEngine
             _slabs.Clear();
             if (_rows != null)
             {
-                ArrayPool<RowSlot>.Shared.Return(_rows, clearArray: true);
+                _rowPool.Return(_rows, clearArray: true);
                 _rows = null!;
             }
             if (_buckets != null)
             {
-                ArrayPool<int>.Shared.Return(_buckets, clearArray: false);
+                _bucketPool.Return(_buckets, clearArray: false);
                 _buckets = null!;
             }
             if (_entries != null)
             {
-                ArrayPool<KeyEntry>.Shared.Return(_entries, clearArray: true);
+                _entryPool.Return(_entries, clearArray: true);
                 _entries = null!;
             }
             if (_extraKeys != null)
             {
-                ArrayPool<JoinKey>.Shared.Return(_extraKeys, clearArray: true);
+                _extraKeyPool.Return(_extraKeys, clearArray: true);
                 _extraKeys = null;
             }
             _rowCount = 0;
