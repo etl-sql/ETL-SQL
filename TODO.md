@@ -120,6 +120,18 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 
 ### 3.1 Performance watch
 
-- [ ] **Unexplained allocation noise.** Smoke join and aggregate allocations vary by 2–3 MB
-  between runs and can trip the 2% warning. Standard cube allocation is bimodal, at about
-  1,150 or 2,010 MB per sample. Identify the cause.
+- [x] **Unexplained allocation noise — root causes identified.** Recorded in
+  [Scale Allocation Noise Investigation](docs/benchmarks/scale-allocation-noise-investigation-2026-11-27.md):
+  1. Standard `CubeGroupingSets` bimodal allocation (~1,150 vs. ~2,010 MB) is a .NET 10 Server GC
+     DATAS (`DOTNET_GCDynamicAdaptationMode=1`) under-count in `GC.GetTotalAllocatedBytes()` when
+     heap count scales mid-run (`977–2,058 MB` reported vs. `2,033–2,059 MB` actual via
+     `GCAllocationTick`; disappears completely at `DATAS=0`).
+  2. Smoke/Standard `ExternalJoin` bimodal jump (~2.9 MB / ~22.3 MB) is `PackedBuildTable`'s
+     `ArrayPool<KeyEntry>.Shared` warm-up carryover surviving or getting trimmed on Gen2 GC.
+  3. Residual `ExternalAggregate` (~1.4 MB) and `CubeGroupingSets` (~36 MB) spread comes from
+     per-process randomized `CompoundKey.GetHashCode()` partition routing (`ReadPartitionForSet`
+     re-reading partition 3).
+- [ ] **Apply allocation-noise fixes + hosted recalibration.** Set `DOTNET_GCDynamicAdaptationMode=0`
+  in `scripts/Test-ScaleCertification.ps1` alongside a hosted `perf-calibration.yml` baseline
+  recalibration, reuse/isolate `PackedBuildTable` pooling in `ExternalJoinEngine`, and use a
+  deterministic partition hash (plus pre-built `__SET_IDX` schema) in `ExternalAggregateEngine`.
