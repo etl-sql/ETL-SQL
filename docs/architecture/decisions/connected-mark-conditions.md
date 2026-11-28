@@ -198,6 +198,22 @@ retain their raw bound table. All descriptions name interpolation and source own
 series/facets, reversal, mixed layers, raw values, empty/two-row inputs, authoring/designer/contracts,
 lineage, PDF/Markdown, conformance and deterministic plan/SVG/terminal fixtures. LSP and Chromium
 cover the same vocabulary; the decorated 600-row/12-panel allocation, time and byte budgets pass.
+
+## Connected LINE EM nudge
+
+Single-layer unstacked Cartesian conditioned LINE with `POSITION = NUDGE (X = ..., Y = ..., UNIT = EM)`,
+linear quantitative primary X/Y scales, `NULL_HANDLING = GAP` and `INTERPOLATION = 'LINEAR'` uses
+guarded ChartSpec v14 and PlotPlan v17. Display offsets (`X * 12px`, `-Y * 12px`) translate the
+connected path segments, row symbols and captions together across resize and axis reversal without
+changing raw values, scale domains, ticks or source-owned connection presentation. Missing-coordinate
+rows remain gaps with no symbol or invented connection.
+
+AREA, BAND/DATA/JITTER placement, transposition, CONNECT/ZERO, non-linear interpolation, categorical
+COLOR series, facets and multi-layer compositions remain rejected for connected EM nudge. Validation
+verifies the exact 12px/em offsets on every row and rejects downgraded envelopes; conformance compares
+`ConnectedPosition` and `ConnectedDisplayOffsets`. `ConnectedDecorationTests` and Chromium
+`ConnectedMarkSvgTests` cover geometry, resize, axis reversal, missing coordinates, authoring,
+designer patching, lineage, PDF/Markdown, terminal output and rejected targets.
 Ordinary transposed aspect LINE interpolation uses separate display-space intent in ChartSpec v11
 and PlotPlan v14; mixed conditioned/ordinary charts select that newer envelope. Ordinary transposed
 aspect AREA interpolation uses separately interpolated display-space boundaries in ChartSpec v12 and PlotPlan v15.

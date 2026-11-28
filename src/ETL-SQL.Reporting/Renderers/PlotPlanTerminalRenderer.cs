@@ -163,7 +163,7 @@ internal static class PlotPlanTerminalRenderer
         var connectedLayers = activeLayers.Where(item => !item.Layer.Connections.IsDefault && plan.CartesianAxes is not null).ToList();
         activeLayers = activeLayers.Except(connectedLayers).ToList();
         foreach (var item in connectedLayers)
-            content.Add(RenderConnectedLine(item.Layer, rows, item.Label, item.Color, width, plan.Coordinate?.Kind == CoordinateKind.TransposedCartesian));
+            content.Add(RenderConnectedLine(item.Layer, rows, item.Label, item.Color, width, plan.Coordinate?.Kind == CoordinateKind.TransposedCartesian, plan.Bounds));
 
         var interpolatedLayers = activeLayers.Where(item => item.Layer.PathInterpolation is not null).ToList();
         activeLayers = activeLayers.Except(interpolatedLayers).ToList();
@@ -744,7 +744,7 @@ internal static class PlotPlanTerminalRenderer
         }.Concat(data.Select(datum => (IRenderable)new Text($"Row {datum.RowIndex + 1}: {ConnectedMarkResolver.DatumDescription(datum, layer)}"))));
     }
 
-    private static IRenderable RenderConnectedLine(ResolvedMarkLayer layer, IReadOnlySet<int> rows, string series, string color, int width, bool transposed = false)
+    private static IRenderable RenderConnectedLine(ResolvedMarkLayer layer, IReadOnlySet<int> rows, string series, string color, int width, bool transposed = false, PlotBounds? bounds = null)
     {
         var selected = layer.Data.Select((datum, index) => (Datum: datum, Index: index))
             .Where(item => rows.Contains(item.Datum.RowIndex) && ResolvedMarkConnection.HasCompleteCoordinates(item.Datum, false)).ToArray();
@@ -759,8 +759,12 @@ internal static class PlotPlanTerminalRenderer
         var minimumX = area && transposed ? Math.Min(0m, xValues.Min()) : xValues.Min();
         var maximumX = area && transposed ? Math.Max(0m, xValues.Max()) : xValues.Max();
         if (minimumX == maximumX) maximumX = minimumX + 1m;
-        var positions = selected.Select((item, index) => (item.Index, X: (int)((xValues[index] - minimumX) / (maximumX - minimumX) * (canvas.DotWidth - 1)),
-            Y: canvas.DotHeight - 1 - (int)((values[index] - minimum) / (maximum - minimum) * (canvas.DotHeight - 1))))
+        var hasEmNudge = layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em };
+        var plotWidth = Math.Max(1m, bounds?.Width ?? 600m);
+        var plotHeight = Math.Max(1m, bounds?.Height ?? 350m);
+        var positions = selected.Select((item, index) => (item.Index,
+            X: Math.Clamp((int)(((xValues[index] - minimumX) / (maximumX - minimumX) + (hasEmNudge ? item.Datum.DisplayOffsetX / plotWidth : 0m)) * (canvas.DotWidth - 1)), 0, canvas.DotWidth - 1),
+            Y: Math.Clamp(canvas.DotHeight - 1 - (int)(((values[index] - minimum) / (maximum - minimum) - (hasEmNudge ? item.Datum.DisplayOffsetY / plotHeight : 0m)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1)))
             .ToDictionary(item => item.Index);
         var baseline = transposed ? (int)((0m - minimumX) / (maximumX - minimumX) * (canvas.DotWidth - 1))
             : canvas.DotHeight - 1 - (int)((0m - minimum) / (maximum - minimum) * (canvas.DotHeight - 1));
@@ -818,7 +822,7 @@ internal static class PlotPlanTerminalRenderer
                 }
             else canvas.Line(source.X, source.Y, destination.X, destination.Y, paint);
         }
-        var content = new List<IRenderable> { new Text($"{series} ({(area ? "Braille area" : "Braille line")}; source-owned connections{(transposed ? "; X vertical, Y horizontal" : "")})"), canvas.ToRenderableWithAxis(minimum, maximum) };
+        var content = new List<IRenderable> { new Text($"{series} ({(area ? "Braille area" : "Braille line")}; source-owned connections{(transposed ? "; X vertical, Y horizontal" : "")}{(hasEmNudge ? "; display placement retained" : "")})"), canvas.ToRenderableWithAxis(minimum, maximum) };
         foreach (var item in selected)
             if (ConnectedMarkResolver.ZeroDetail(item.Datum) is { } detail)
                 content.Add(new Text($"{series}, row {item.Datum.RowIndex + 1}: {detail}"));

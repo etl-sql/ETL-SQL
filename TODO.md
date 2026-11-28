@@ -162,15 +162,16 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 
 ### 3.2 Conditioned LINE EM nudge
 
-- [ ] Extend the single-layer Cartesian LINE report fixture in `ConnectedDecorationTests` and run
-  its browser counterpart in `ConnectedMarkSvgTests` with Chromium. Support `EM` nudge on one
-  unstacked conditioned LINE with linear quantitative primary X/Y scales, `GAP` and `LINEAR`
-  interpolation. Prove that the path, symbols and captions move together through resize and axis
-  reversal while raw values, domains and source ownership stay intact. Include a missing coordinate
-  and invalid targets. Keep AREA, other placement units, transposition, other null/interpolation
-  policies, series and facets out of this increment. Apply the roadmap's validation, authoring,
-  browser, PDF, terminal and accessibility checks. Estimate 3–5 engineering days using the existing
-  connected-mark and placement contracts. [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
+- [x] Extend the single-layer Cartesian LINE report fixture in `ConnectedDecorationTests` and run
+  its browser counterpart in `ConnectedMarkSvgTests` with Chromium. Added guarded ChartSpec v14 /
+  PlotPlan v17 support for `POSITION = NUDGE (..., UNIT = EM)` on one unstacked Cartesian
+  conditioned LINE with linear quantitative primary X/Y scales, `GAP` and `LINEAR` interpolation
+  (excluding AREA, BAND/DATA/JITTER, transposition, CONNECT/ZERO, non-linear interpolation,
+  categorical COLOR series, facets and multi-layer compositions). Verified path, symbol and caption
+  co-movement across resize and axis reversal with raw values, domains and source ownership intact,
+  plus missing-coordinate handling, invalid-target rejection, authoring/designer/lineage, PDF,
+  Markdown, terminal, conformance and Chromium checks.
+  [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
 
 ### 3.3 Sandbox metering semantics
 

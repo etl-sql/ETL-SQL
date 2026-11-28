@@ -2,6 +2,10 @@ namespace ETL_SQL.Reporting.Semantics;
 
 public static class ChartContractVersions
 {
+    public const int ConnectedLineEmNudgeChartSpecVersion = 14;
+    public const string ConnectedLineEmNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v14";
+    public const int ConnectedLineEmNudgePlotPlanVersion = 17;
+    public const string ConnectedLineEmNudgePlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v17";
     public const int TransposedConfidenceChartSpecVersion = 13;
     public const string TransposedConfidenceChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v13";
     public const int TransposedConfidencePlotPlanVersion = 16;

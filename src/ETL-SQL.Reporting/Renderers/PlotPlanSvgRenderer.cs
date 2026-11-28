@@ -1892,6 +1892,8 @@ internal sealed class PlotPlanSvgRenderer
             if (layer.Mark == MarkKind.Line)
                 line = $" stroke-width='{LineWidth(layer, "2")}'" + LineStyleAttributes(LayerStyle(layer, "lineStyle"));
         }
+        if (layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em } nudge)
+            owner += $"; nudged {N(nudge.X)}em X, {N(nudge.Y)}em Y";
         builder.AppendLine($"<g class='plot-connected-layer' role='group' aria-label='{Esc(owner)}'{line}>");
     }
 
@@ -1919,8 +1921,8 @@ internal sealed class PlotPlanSvgRenderer
         foreach (var datum in eligible)
         {
             var decoration = datum.ConnectionDecoration!;
-            var x = Horizontal(decoration);
-            var y = Vertical(decoration);
+            var x = Horizontal(decoration) + datum.DisplayOffsetX;
+            var y = Vertical(decoration) + datum.DisplayOffsetY;
             var paint = SafePaint(EncodingText(datum, ConditionalEncodingChannel.Color), color);
             var opacity = Math.Clamp(EncodingNumber(datum, ConditionalEncodingChannel.Opacity) ?? 1m, 0m, 1m);
             if (IsEnabledByDefault(plan.Style, "SYMBOLS"))
@@ -1938,7 +1940,7 @@ internal sealed class PlotPlanSvgRenderer
         {
             var series = plan.Series.FirstOrDefault(item => item.Key == (layer.SeriesKey ?? layer.Id));
             seriesLabels.Add(new SeriesLabelPlacement(series?.Key ?? layer.SeriesKey ?? layer.Id, series?.Label ?? layer.SeriesKey ?? layer.Id,
-                Horizontal(anchor), Vertical(anchor), position == "START" ? "START" : "END", SafePaint(series?.Color, color), series?.Order ?? layer.ZIndex));
+                Horizontal(anchor) + target.DisplayOffsetX, Vertical(anchor) + target.DisplayOffsetY, position == "START" ? "START" : "END", SafePaint(series?.Color, color), series?.Order ?? layer.ZIndex));
         }
     }
 
@@ -1949,16 +1951,22 @@ internal sealed class PlotPlanSvgRenderer
         if (layer.ConnectionDecorations) BeginDecoratedConnections(builder, plan, layer);
         foreach (var connection in layer.Connections)
         {
+            var sourceDatum = layer.Data[connection.SourceIndex];
+            var destinationDatum = layer.Data[connection.DestinationIndex];
             var source = points[connection.SourceIndex]!;
             var destination = points[connection.DestinationIndex]!;
+            var x0 = MapX(source.X, xScale, area) + sourceDatum.DisplayOffsetX;
+            var y0 = MapY(source.Y!.Value, yScale, area.Height) + sourceDatum.DisplayOffsetY;
+            var x1 = MapX(destination.X, xScale, area) + destinationDatum.DisplayOffsetX;
+            var y1 = MapY(destination.Y!.Value, yScale, area.Height) + destinationDatum.DisplayOffsetY;
             var stroke = connection.Encodings.FirstOrDefault(encoding => encoding.Channel == ConditionalEncodingChannel.Color)?.Value;
             var opacity = connection.Encodings.FirstOrDefault(encoding => encoding.Channel == ConditionalEncodingChannel.Opacity)?.Value;
             var paint = stroke is null ? color : SafePaint(PlotPlanResolver.Display(stroke), color);
             var alpha = Math.Clamp(opacity is null ? 1m : PlotPlanResolver.Number(opacity) ?? 1m, 0m, 1m);
             if (layer.ConnectionDecorations)
-                RenderDecoratedConnectionPath(builder, plan, layer, connection, $"M {N(MapX(source.X, xScale, area))} {N(MapY(source.Y!.Value, yScale, area.Height))} L {N(MapX(destination.X, xScale, area))} {N(MapY(destination.Y!.Value, yScale, area.Height))}", paint, alpha);
+                RenderDecoratedConnectionPath(builder, plan, layer, connection, $"M {N(x0)} {N(y0)} L {N(x1)} {N(y1)}", paint, alpha);
             else
-                builder.AppendLine($"<path class='plot-conditional-connection' data-source-index='{connection.SourceIndex}' data-destination-index='{connection.DestinationIndex}' d='M {N(MapX(source.X, xScale, area))} {N(MapY(source.Y!.Value, yScale, area.Height))} L {N(MapX(destination.X, xScale, area))} {N(MapY(destination.Y!.Value, yScale, area.Height))}' fill='none' stroke='{Esc(paint)}' stroke-width='{LineWidth(layer, "2")}' opacity='{N(alpha)}'><title>{Esc(ConnectedMarkResolver.Describe(connection, plan, layer))}</title></path>");
+                builder.AppendLine($"<path class='plot-conditional-connection' data-source-index='{connection.SourceIndex}' data-destination-index='{connection.DestinationIndex}' d='M {N(x0)} {N(y0)} L {N(x1)} {N(y1)}' fill='none' stroke='{Esc(paint)}' stroke-width='{LineWidth(layer, "2")}' opacity='{N(alpha)}'><title>{Esc(ConnectedMarkResolver.Describe(connection, plan, layer))}</title></path>");
         }
         if (layer.ConnectionDecorations) builder.AppendLine("</g>");
     }

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Parser;
@@ -352,6 +353,163 @@ public sealed class ConnectedMarkSvgTests(StudioSurfaceFixture fixture)
         }
         Assert.Equal(views[0].Title, views[1].Title);
         Assert.Contains("X 8; Y", views[1].Title);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ChromiumMovesConditionedLinePathSymbolsAndCaptionsWithEmNudge(bool reverse, bool resized)
+    {
+        static string BuildSql(bool nudged) => $$"""
+            CREATE VISUAL Route AS CUSTOM (SOURCE = #prepared, CHART (
+              COORDINATE (TYPE = CARTESIAN),
+              SCALES (horizontal = LINEAR (CHANNEL = X, MIN = 0, MAX = 10), vertical = LINEAR (CHANNEL = Y, MIN = -10, MAX = 10)),
+              LAYERS (route = LINE (
+                {{(nudged ? "POSITION = NUDGE (X = 1.5, Y = -0.5, UNIT = EM)," : "")}}
+                NULL_HANDLING = GAP,
+                ENCODINGS (X = Distance (TYPE = QUANTITATIVE, SCALE = horizontal), Y = Estimate (TYPE = QUANTITATIVE, SCALE = vertical)),
+                STYLE (INTERPOLATION = 'LINEAR', COLOR = '#112233'),
+                CONDITIONS (COLOR WHEN Flag = 'first' THEN '#ff0000' ELSE '#0000ff', OPACITY WHEN Flag = 'first' THEN 0 ELSE 1,
+                  SIZE WHEN Flag = 'first' THEN 7, SIZE WHEN Flag = 'middle' THEN 99 ELSE -2,
+                  SHAPE WHEN Flag = 'first' THEN 'square' ELSE 'CIRCLE',
+                  TEXT WHEN Flag = 'first' THEN '<hot & high>', TEXT WHEN Flag = 'null' THEN NULL,
+                  TEXT WHEN Flag = 'middle' THEN '', TEXT WHEN Flag = 'last' THEN 42)))
+            ));
+            """;
+
+        var manifest = new VisualManifest
+        {
+            Name = "Route",
+            Columns = ["Distance", "Estimate", "Flag"],
+            Rows = [["5", "2", "first"], ["3", null, "null"], [null, "3", "ignored"], ["1", "-4", "middle"],
+                ["4", "1", "last"], ["6", null, "null"], ["7", "0", "last"], ["8", "5", "last"]]
+        };
+
+        static ChartSpec Lower(string sql, VisualManifest visual, bool rev)
+        {
+            var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+            Assert.Empty(script.Diagnostics);
+            var spec = new AdvancedChartLowerer(new SystemExecutionContext()).Lower(
+                Assert.Single(script.Statements.OfType<CreateVisualStatement>()), visual);
+            return spec with { Scales = spec.Scales.Select(s => s with { Reverse = rev }).ToImmutableArray() };
+        }
+
+        var baseSpec = Lower(BuildSql(false), manifest, reverse);
+        var nudgeSpec = Lower(BuildSql(true), manifest, reverse);
+        var data = new VisualChartDataBuilder().Build(baseSpec, manifest);
+        var resolver = new PlotPlanResolver();
+        var basePlan = resolver.Resolve(baseSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        var nudgePlan = resolver.Resolve(nudgeSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        if (resized)
+        {
+            basePlan = resolver.Relayout(baseSpec, data, basePlan, new PlotBounds(0m, 0m, 700m, 800m));
+            nudgePlan = resolver.Relayout(nudgeSpec, data, nudgePlan, new PlotBounds(0m, 0m, 700m, 800m));
+        }
+
+        await using var session = await fixture.NewSessionAsync();
+        await session.Page.SetContentAsync("<!doctype html><html><body>" + new SvgChartRenderer().Render(basePlan) + new SvgChartRenderer().Render(nudgePlan) + "</body></html>");
+        var views = await session.Page.EvaluateAsync<EmNudgeView[]>("""
+            () => Array.from(document.querySelectorAll('svg')).map(svg => ({
+              ariaLabel: svg.querySelector('.plot-connected-layer')?.getAttribute('aria-label') ?? '',
+              paths: Array.from(svg.querySelectorAll('.plot-conditional-connection')).map(p => {
+                const b = p.getBBox();
+                return { x: b.x, y: b.y, width: b.width, height: b.height, length: p.getTotalLength(),
+                  paint: p.getAttribute('stroke'), opacity: Number(getComputedStyle(p).opacity), title: p.querySelector('title')?.textContent ?? '' };
+              }),
+              symbols: Array.from(svg.querySelectorAll('.plot-connection-symbol')).map(s => {
+                const b = s.getBBox();
+                return { row: Number(s.dataset.rowIndex), shape: s.dataset.symbolShape, x: b.x, y: b.y, width: b.width, height: b.height,
+                  title: s.querySelector('title')?.textContent ?? '' };
+              }),
+              captions: Array.from(svg.querySelectorAll('.plot-smart-label, .plot-smart-label-occluded')).map(l => ({
+                row: Number(l.dataset.rowIndex), x: Number(l.getAttribute('x')), y: Number(l.getAttribute('y')), text: l.textContent ?? ''
+              }))
+            }))
+            """);
+
+        Assert.Equal(2, views.Length);
+        var before = views[0];
+        var after = views[1];
+        Assert.Contains("nudged 1.5em X, -0.5em Y", after.AriaLabel);
+        Assert.Equal(before.Paths.Length, after.Paths.Length);
+        Assert.True(after.Paths.Length > 0);
+        for (var i = 0; i < before.Paths.Length; i++)
+        {
+            Assert.InRange(Math.Abs(after.Paths[i].X - before.Paths[i].X - 18d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Y - before.Paths[i].Y - 6d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Width - before.Paths[i].Width), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Height - before.Paths[i].Height), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Length - before.Paths[i].Length), 0d, 0.01d);
+            Assert.Equal(before.Paths[i].Paint, after.Paths[i].Paint);
+            Assert.Equal(before.Paths[i].Opacity, after.Paths[i].Opacity);
+            Assert.Equal(before.Paths[i].Title, after.Paths[i].Title);
+        }
+
+        Assert.Equal(5, after.Symbols.Length);
+        Assert.Equal(before.Symbols.Length, after.Symbols.Length);
+        Assert.DoesNotContain(after.Symbols, s => s.Row is 1 or 2 or 5);
+        for (var i = 0; i < before.Symbols.Length; i++)
+        {
+            Assert.Equal(before.Symbols[i].Row, after.Symbols[i].Row);
+            Assert.Equal(before.Symbols[i].Shape, after.Symbols[i].Shape);
+            Assert.Equal(before.Symbols[i].Title, after.Symbols[i].Title);
+            Assert.InRange(Math.Abs(after.Symbols[i].X - before.Symbols[i].X - 18d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Symbols[i].Y - before.Symbols[i].Y - 6d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Symbols[i].Width - before.Symbols[i].Width), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Symbols[i].Height - before.Symbols[i].Height), 0d, 0.01d);
+        }
+
+        Assert.Equal(4, after.Captions.Length);
+        Assert.Equal(before.Captions.Length, after.Captions.Length);
+        for (var i = 0; i < before.Captions.Length; i++)
+        {
+            Assert.Equal(before.Captions[i].Row, after.Captions[i].Row);
+            Assert.Equal(before.Captions[i].Text, after.Captions[i].Text);
+            Assert.InRange(Math.Abs(after.Captions[i].X - before.Captions[i].X - 18d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Captions[i].Y - before.Captions[i].Y - 6d), 0d, 0.01d);
+        }
+        Assert.Equal(0, await session.Page.Locator("svg script").CountAsync());
+    }
+
+    private sealed class EmNudgeView
+    {
+        public string AriaLabel { get; set; } = "";
+        public EmNudgePath[] Paths { get; set; } = [];
+        public EmNudgeSymbol[] Symbols { get; set; } = [];
+        public EmNudgeCaption[] Captions { get; set; } = [];
+    }
+
+    private sealed class EmNudgePath
+    {
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public double Length { get; set; }
+        public string Paint { get; set; } = "";
+        public double Opacity { get; set; }
+        public string Title { get; set; } = "";
+    }
+
+    private sealed class EmNudgeSymbol
+    {
+        public int Row { get; set; }
+        public string Shape { get; set; } = "";
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public string Title { get; set; } = "";
+    }
+
+    private sealed class EmNudgeCaption
+    {
+        public int Row { get; set; }
+        public double X { get; set; }
+        public double Y { get; set; }
+        public string Text { get; set; } = "";
     }
 
     public static IEnumerable<object[]> AreaInterpolationCases()

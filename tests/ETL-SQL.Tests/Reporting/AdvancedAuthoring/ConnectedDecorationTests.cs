@@ -373,6 +373,238 @@ public sealed class ConnectedDecorationTests
         Assert.Contains(svg.Descendants(), element => element.Value == "Check this endpoint");
     }
 
+    private static string EmNudgeSql(bool includeNudge = true, bool decorated = true, string form = "LINE", string policy = "GAP",
+        string coordinate = "CARTESIAN", string interpolation = "LINEAR", bool grouped = false, bool facets = false,
+        string position = "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", bool extraLayer = false) => $$"""
+        CREATE VISUAL Route AS CUSTOM (SOURCE = #prepared, CHART (
+          COORDINATE (TYPE = {{coordinate}}),
+          SCALES ({{(decorated ? "unusedX = BAND (CHANNEL = X), unusedY = LINEAR (CHANNEL = Y, MIN = 100, MAX = 200), " : "")}}horizontal = LINEAR (CHANNEL = X, MIN = 0, MAX = 10), vertical = LINEAR (CHANNEL = Y, MIN = -10, MAX = 10)),
+          {{(facets ? "FACET (WRAP = Cohort, COLUMNS = 2), RESOLVE (X = INDEPENDENT, Y = INDEPENDENT)," : "")}}
+          LAYERS (route = {{(form == "LINE" ? "LINE" : "AREA")}} (
+            {{(includeNudge ? $"POSITION = {position}," : "")}}
+            NULL_HANDLING = {{policy}}, {{(form == "AREA" ? "AREA_BASELINE = ZERO," : "")}}
+            ENCODINGS (X = Distance (TYPE = QUANTITATIVE, SCALE = horizontal),
+              {{(form == "RIBBON" ? "Y_START = Lower (TYPE = QUANTITATIVE, SCALE = vertical), Y_END = Upper (TYPE = QUANTITATIVE, SCALE = vertical)" : "Y = Estimate (TYPE = QUANTITATIVE, SCALE = vertical)")}}
+              {{(grouped ? ", COLOR = Series (TYPE = NOMINAL)" : "")}}),
+            STYLE (INTERPOLATION = '{{interpolation}}', COLOR = '#112233'),
+            CONDITIONS (COLOR WHEN Flag = 'first' THEN '#ff0000' ELSE '#0000ff', OPACITY WHEN Flag = 'first' THEN 0 ELSE 1
+              {{(decorated ? ", SIZE WHEN Flag = 'first' THEN 7, SIZE WHEN Flag = 'middle' THEN 99 ELSE -2, SHAPE WHEN Flag = 'first' THEN 'square' ELSE 'CIRCLE', TEXT WHEN Flag = 'first' THEN '<hot & high>', TEXT WHEN Flag = 'null' THEN NULL, TEXT WHEN Flag = 'middle' THEN '', TEXT WHEN Flag = 'last' THEN 42" : "")}}))
+            {{(extraLayer ? ", markers = POINT (ENCODINGS (X = Distance (TYPE = QUANTITATIVE, SCALE = horizontal), Y = Estimate (TYPE = QUANTITATIVE, SCALE = vertical)))" : "")}})
+        ));
+        """;
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void ConditionedLineEmNudgeMovesPathSymbolsAndCaptionsTogether(bool reverse, bool decorated)
+    {
+        var (baseSpec, data) = Lower(EmNudgeSql(includeNudge: false, decorated: decorated));
+        var (nudgeSpec, _) = Lower(EmNudgeSql(includeNudge: true, decorated: decorated));
+        baseSpec = baseSpec with { Scales = baseSpec.Scales.Select(scale => scale with { Reverse = reverse }).ToImmutableArray() };
+        nudgeSpec = nudgeSpec with { Scales = nudgeSpec.Scales.Select(scale => scale with { Reverse = reverse }).ToImmutableArray() };
+        Assert.Equal(ChartContractVersions.ConnectedLineEmNudgeChartSpecVersion, nudgeSpec.Version);
+        Assert.Equal(ChartContractVersions.ConnectedLineEmNudgeChartSpecSchema, nudgeSpec.Schema);
+
+        var resolver = new PlotPlanResolver();
+        var basePlan = resolver.Resolve(baseSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        var nudgePlan = resolver.Resolve(nudgeSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        Assert.Equal(ChartContractVersions.ConnectedLineEmNudgePlotPlanVersion, nudgePlan.Version);
+        Assert.Equal(ChartContractVersions.ConnectedLineEmNudgePlotPlanSchema, nudgePlan.Schema);
+        Assert.Equal(new ResolvedCartesianAxes("horizontal", "vertical"), nudgePlan.CartesianAxes);
+
+        const decimal expectedDx = 18m;
+        const decimal expectedDy = 6m;
+        Assert.All(nudgePlan.Layers[0].Data, datum =>
+        {
+            Assert.Equal(expectedDx, datum.DisplayOffsetX);
+            Assert.Equal(expectedDy, datum.DisplayOffsetY);
+        });
+        // Raw domains, raw channels, decorations, and source-owned connection presentation stay intact.
+        for (var i = 0; i < basePlan.Scales.Length; i++)
+        {
+            Assert.Equal(basePlan.Scales[i].Domain.ToArray(), nudgePlan.Scales[i].Domain.ToArray());
+            Assert.Equal(basePlan.Scales[i].Ticks.ToArray(), nudgePlan.Scales[i].Ticks.ToArray());
+        }
+        Assert.Equal(basePlan.Layers[0].Connections.Length, nudgePlan.Layers[0].Connections.Length);
+        for (var i = 0; i < basePlan.Layers[0].Connections.Length; i++)
+        {
+            var beforeConn = basePlan.Layers[0].Connections[i];
+            var afterConn = nudgePlan.Layers[0].Connections[i];
+            Assert.Equal(beforeConn.SourceIndex, afterConn.SourceIndex);
+            Assert.Equal(beforeConn.DestinationIndex, afterConn.DestinationIndex);
+            Assert.Equal(beforeConn.Encodings.ToArray(), afterConn.Encodings.ToArray());
+        }
+        for (var i = 0; i < basePlan.Layers[0].Data.Length; i++)
+        {
+            Assert.Equal(basePlan.Layers[0].Data[i].Channels.ToArray(), nudgePlan.Layers[0].Data[i].Channels.ToArray());
+            Assert.Equal(basePlan.Layers[0].Data[i].ConnectionDecoration, nudgePlan.Layers[0].Data[i].ConnectionDecoration);
+            Assert.Equal(basePlan.Layers[0].Data[i].IsGap, nudgePlan.Layers[0].Data[i].IsGap);
+        }
+
+        void AssertSvgShifted(PlotPlan before, PlotPlan after)
+        {
+            var beforeSvg = XDocument.Parse(new SvgChartRenderer().Render(before));
+            var afterSvg = XDocument.Parse(new SvgChartRenderer().Render(after));
+
+            var beforePaths = Elements(beforeSvg, "plot-conditional-connection");
+            var afterPaths = Elements(afterSvg, "plot-conditional-connection");
+            Assert.Equal(beforePaths.Length, afterPaths.Length);
+            Assert.True(afterPaths.Length > 0);
+            for (var i = 0; i < beforePaths.Length; i++)
+            {
+                var b = ParseLinePath(beforePaths[i].Attribute("d")!.Value);
+                var a = ParseLinePath(afterPaths[i].Attribute("d")!.Value);
+                Assert.Equal(N(b.X0 + expectedDx), N(a.X0));
+                Assert.Equal(N(b.Y0 + expectedDy), N(a.Y0));
+                Assert.Equal(N(b.X1 + expectedDx), N(a.X1));
+                Assert.Equal(N(b.Y1 + expectedDy), N(a.Y1));
+                Assert.Equal(beforePaths[i].Attribute("stroke")!.Value, afterPaths[i].Attribute("stroke")!.Value);
+                Assert.Equal((string?)beforePaths[i].Attribute("opacity") ?? "1", (string?)afterPaths[i].Attribute("opacity") ?? "1");
+            }
+
+            var symbolClass = decorated ? "plot-connection-symbol" : "plot-line-symbol";
+            var beforeSymbols = Elements(beforeSvg, symbolClass);
+            var afterSymbols = Elements(afterSvg, symbolClass);
+            Assert.Equal(5, afterSymbols.Length);
+            Assert.Equal(beforeSymbols.Length, afterSymbols.Length);
+            Assert.DoesNotContain(afterSymbols, symbol => Row(symbol) is 1 or 2 or 5);
+            for (var i = 0; i < beforeSymbols.Length; i++)
+            {
+                var (bx, by) = SymbolAnchor(beforeSymbols[i]);
+                var (ax, ay) = SymbolAnchor(afterSymbols[i]);
+                Assert.Equal(N(bx + expectedDx), N(ax));
+                Assert.Equal(N(by + expectedDy), N(ay));
+            }
+
+            if (decorated)
+            {
+                var beforeLabels = beforeSvg.Descendants().Where(e => (string?)e.Attribute("class") is "plot-smart-label" or "plot-smart-label-occluded").OrderBy(Row).ToArray();
+                var afterLabels = afterSvg.Descendants().Where(e => (string?)e.Attribute("class") is "plot-smart-label" or "plot-smart-label-occluded").OrderBy(Row).ToArray();
+                Assert.Equal(beforeLabels.Length, afterLabels.Length);
+                Assert.Equal(new[] { 0, 4, 6, 7 }, afterLabels.Select(Row).ToArray());
+                for (var i = 0; i < beforeLabels.Length; i++)
+                {
+                    var bx = decimal.Parse(beforeLabels[i].Attribute("x")!.Value, CultureInfo.InvariantCulture);
+                    var by = decimal.Parse(beforeLabels[i].Attribute("y")!.Value, CultureInfo.InvariantCulture);
+                    var ax = decimal.Parse(afterLabels[i].Attribute("x")!.Value, CultureInfo.InvariantCulture);
+                    var ay = decimal.Parse(afterLabels[i].Attribute("y")!.Value, CultureInfo.InvariantCulture);
+                    Assert.Equal(N(bx + expectedDx), N(ax));
+                    Assert.Equal(N(by + expectedDy), N(ay));
+                    Assert.Equal(beforeLabels[i].Value, afterLabels[i].Value);
+                }
+                Assert.Contains("nudged 1.5em X, -0.5em Y", afterPaths[0].Parent!.Attribute("aria-label")!.Value);
+            }
+        }
+
+        AssertSvgShifted(basePlan, nudgePlan);
+
+        // Resize preserves exact EM pixel shift and matches a fresh Resolve.
+        var baseResized = resolver.Relayout(baseSpec, data, basePlan, new PlotBounds(0m, 0m, 700m, 800m));
+        var nudgeResized = resolver.Relayout(nudgeSpec, data, nudgePlan, new PlotBounds(0m, 0m, 700m, 800m));
+        Assert.Equal(ChartContractSerializer.Serialize(resolver.Resolve(nudgeSpec, data, nudgeResized.Bounds)), ChartContractSerializer.Serialize(nudgeResized));
+        AssertSvgShifted(baseResized, nudgeResized);
+
+        // Round-trip serialization, terminal output, and conformance.
+        var serialized = ChartContractSerializer.Serialize(nudgePlan);
+        Assert.Equal(new SvgChartRenderer().Render(nudgePlan), new SvgChartRenderer().Render(ChartContractSerializer.DeserializePlotPlan(serialized)));
+        var terminal = TerminalSnapshotHarness.CaptureSnapshot(PlotPlanTerminalRenderer.Render(nudgePlan), 220).NormalizedText;
+        Assert.Contains("display placement retained", terminal);
+        Assert.Contains(PlotPlanConformanceHarness.Evaluate(nudgePlan, [new LostEmNudgeBackend()]).Issues, issue => issue.SemanticArea == "layers");
+    }
+
+    [Fact]
+    public async Task ConditionedLineEmNudgeAuthoringLineageDesignerAndExports()
+    {
+        var sql = EmNudgeSql(includeNudge: true, decorated: true);
+        var statement = Parse(sql);
+        Assert.Equal(statement.ToSql(), Parse(statement.ToSql()).ToSql());
+        var source = sql + "CREATE PAGE Dashboard AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = Route)));";
+        var design = new DesignerAnalysisService().Parse(source, 100);
+        Assert.Null(design.Error);
+        Assert.Equal(statement.ToSql(), Parse(new DesignerScriptPatcher().Patch(source, design.DesignState)).ToSql());
+
+        var tracker = new LineageTracker(ETL_SQL.Common.NullLogger.Instance);
+        new ETL_SQL.Analysis.Lineage.LineageAnalyzer(tracker).Analyze(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+        foreach (var field in new[] { "Distance", "Estimate", "Flag" })
+            Assert.Contains(tracker.GetFullLineage(), entry => entry.TargetTable == "report:Route" && entry.SourceColumns.Contains(field));
+
+        var (spec, data) = Lower(sql);
+        Assert.Equal(ChartContractSerializer.Serialize(spec), ChartContractSerializer.Serialize(ChartContractSerializer.DeserializeChartSpec(ChartContractSerializer.Serialize(spec))));
+        var plan = new PlotPlanResolver().Resolve(spec, data);
+        var report = new ReportManifest { Title = "Nudged", Source = "nudged.rptsql", Visuals = [new VisualManifest { Name = "Route", VisualType = "CUSTOM", PlotPlan = plan, NativeSvg = new SvgChartRenderer().Render(plan) }] };
+        var markdown = new MarkdownRenderer().Render(report);
+        Assert.Contains("shape SQUARE", markdown);
+        Assert.Equal(new byte[] { 0x25, 0x50, 0x44, 0x46 }, (await new PdfExporter().ExportAsync(report))[..4]);
+
+        // Guarded envelope downgrades and tampered display offsets are rejected.
+        Assert.Throws<InvalidDataException>((spec with { Version = 12, Schema = ChartContractVersions.OrdinaryAreaInterpolationChartSpecSchema }).Validate);
+        Assert.Throws<InvalidDataException>((plan with { Version = 12, Schema = ChartContractVersions.DecoratedConnectedPlotPlanSchema }).Validate);
+        var tamperedLayer = plan.Layers[0] with { Data = plan.Layers[0].Data.SetItem(0, plan.Layers[0].Data[0] with { DisplayOffsetX = 0m }) };
+        Assert.Throws<InvalidDataException>((plan with { Layers = plan.Layers.SetItem(0, tamperedLayer) }).Validate);
+    }
+
+    [Theory]
+    [InlineData("AREA", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("RIBBON", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 0.2, Y = 0.1, UNIT = BAND)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 0.5, Y = -0.5, UNIT = DATA)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "JITTER (X = 0.1, Y = 0.1, KEY = Flag, SEED = 7)", false)]
+    [InlineData("LINE", "GAP", "TRANSPOSED_CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "CONNECT", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "ZERO", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "SMOOTH", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "STEP_BEFORE", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "STEP_AFTER", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", true, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, true, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", true)]
+    public void ConditionedLineEmNudgeRejectsInvalidTargets(string form, string policy, string coordinate, string interpolation, bool grouped, bool facets, string position, bool extraLayer)
+    {
+        var sql = EmNudgeSql(includeNudge: true, decorated: true, form: form, policy: policy, coordinate: coordinate, interpolation: interpolation, grouped: grouped, facets: facets, position: position, extraLayer: extraLayer);
+        var statement = Parse(sql);
+        Assert.NotEmpty(AdvancedChartSemanticValidator.Validate(statement));
+
+        // Direct ChartSpec mutation also rejects the excluded target.
+        var (validSpec, _) = Lower(EmNudgeSql(includeNudge: false, decorated: true, form: form, policy: policy, coordinate: coordinate, interpolation: interpolation, grouped: grouped, facets: facets, extraLayer: extraLayer));
+        var invalidPos = position.StartsWith("JITTER", StringComparison.Ordinal)
+            ? new PositionAdjustmentSpec(PositionAdjustmentKind.Jitter, 0.1m, 0.1m, StableKeyField: "Flag", Seed: 7)
+            : new PositionAdjustmentSpec(PositionAdjustmentKind.Nudge, 1.5m, -0.5m, Unit: position.Contains("BAND", StringComparison.Ordinal) ? PositionAdjustmentUnit.Band : position.Contains("DATA", StringComparison.Ordinal) ? PositionAdjustmentUnit.Data : PositionAdjustmentUnit.Em);
+        var mutated = ChartSpec.Create(validSpec.Id, validSpec.DataReference, validSpec.Bindings,
+            validSpec.Layers.SetItem(0, validSpec.Layers[0] with { Position = invalidPos }),
+            validSpec.Coordinate, validSpec.Scales, validSpec.Formatting, validSpec.NullHandling, validSpec.Theme, validSpec.Accessibility,
+            validSpec.Title, validSpec.ScaleResolution, validSpec.Facet, validSpec.Interactions);
+        Assert.Throws<InvalidDataException>(mutated.Validate);
+    }
+
+    private sealed class LostEmNudgeBackend : IPlotPlanSemanticBackend
+    {
+        public string Name => "lost-em-nudge";
+        public PlotSemanticProjection Project(PlotPlan plan) => PlotSemanticProjection.FromPlan(plan) with
+        {
+            Layers = PlotSemanticProjection.FromPlan(plan).Layers.Select(layer => layer with { ConnectedDisplayOffsets = default }).ToImmutableArray()
+        };
+    }
+
+    private static (decimal X0, decimal Y0, decimal X1, decimal Y1) ParseLinePath(string d)
+    {
+        var parts = d.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(6, parts.Length);
+        Assert.Equal("M", parts[0]);
+        Assert.Equal("L", parts[3]);
+        return (decimal.Parse(parts[1], CultureInfo.InvariantCulture), decimal.Parse(parts[2], CultureInfo.InvariantCulture),
+            decimal.Parse(parts[4], CultureInfo.InvariantCulture), decimal.Parse(parts[5], CultureInfo.InvariantCulture));
+    }
+
+    private static (decimal X, decimal Y) SymbolAnchor(XElement symbol)
+    {
+        if (symbol.Attribute("cx") is { } cx && symbol.Attribute("cy") is { } cy)
+            return (decimal.Parse(cx.Value, CultureInfo.InvariantCulture), decimal.Parse(cy.Value, CultureInfo.InvariantCulture));
+        return (decimal.Parse(symbol.Attribute("x")!.Value, CultureInfo.InvariantCulture),
+            decimal.Parse(symbol.Attribute("y")!.Value, CultureInfo.InvariantCulture));
+    }
+
     private sealed class LostDecorationsBackend : IPlotPlanSemanticBackend
     {
         public string Name => "lost-decorations";

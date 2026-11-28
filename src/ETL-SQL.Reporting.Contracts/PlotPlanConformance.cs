@@ -33,6 +33,10 @@ public sealed record LayerSemanticProjection(
     public ConnectedInterpolationKind? PathInterpolation { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<ResolvedConnectionDecoration?> Decorations { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PositionAdjustmentSpec? ConnectedPosition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<ResolvedConnectionPoint> ConnectedDisplayOffsets { get; init; }
 }
 
 public sealed record PlotSemanticProjection(
@@ -80,6 +84,9 @@ public sealed record PlotSemanticProjection(
                 PathInterpolation = layer.PathInterpolation,
                 AreaConfidence = layer.AreaConfidence,
                 Decorations = layer.ConnectionDecorations ? layer.Data.Select(datum => datum.ConnectionDecoration).ToImmutableArray() : default,
+                ConnectedPosition = !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em } ? layer.Position : null,
+                ConnectedDisplayOffsets = !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em }
+                    ? layer.Data.Select(datum => new ResolvedConnectionPoint(datum.DisplayOffsetX, datum.DisplayOffsetY)).ToImmutableArray() : default,
                 ConnectionCoordinates = !layer.Connections.IsDefault && ResolvedMarkConnection.FillsNullsWithZero(layer) ? layer.Data.Select(datum => datum.ConnectionCoordinates).ToImmutableArray() : default
             }).ToImmutableArray(),
             plan.Nulls.GapRows,
@@ -188,6 +195,9 @@ public static class PlotPlanConformanceHarness
             && pair.First.AreaConfidence == pair.Second.AreaConfidence
             && pair.First.Decorations.IsDefault == pair.Second.Decorations.IsDefault
             && (pair.First.Decorations.IsDefault || pair.First.Decorations.SequenceEqual(pair.Second.Decorations))
+            && pair.First.ConnectedPosition == pair.Second.ConnectedPosition
+            && pair.First.ConnectedDisplayOffsets.IsDefault == pair.Second.ConnectedDisplayOffsets.IsDefault
+            && (pair.First.ConnectedDisplayOffsets.IsDefault || pair.First.ConnectedDisplayOffsets.SequenceEqual(pair.Second.ConnectedDisplayOffsets))
             && ConnectionsEqual(pair.First.Connections, pair.Second.Connections)
             && pair.First.ConnectionSkippedRows.IsDefault == pair.Second.ConnectionSkippedRows.IsDefault
             && (pair.First.ConnectionSkippedRows.IsDefault || pair.First.ConnectionSkippedRows.SequenceEqual(pair.Second.ConnectionSkippedRows))
