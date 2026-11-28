@@ -49,6 +49,58 @@ public sealed record ChartRenderPlan(
     [JsonPropertyName("legend")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ChartRenderLegendItem>? Legend { get; init; }
+
+    [JsonPropertyName("wfBars")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderWaterfallBar>? WaterfallBars { get; init; }
+
+    [JsonPropertyName("wfConn")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowConnectors { get; init; }
+
+    [JsonPropertyName("wfConnColor")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConnectorColor { get; init; }
+
+    [JsonPropertyName("boxes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderBox>? Boxes { get; init; }
+
+    [JsonPropertyName("showMean")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowMean { get; init; }
+
+    [JsonPropertyName("meanColor")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MeanColor { get; init; }
+
+    [JsonPropertyName("cells")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderHeatCell>? Cells { get; init; }
+
+    [JsonPropertyName("showLabels")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowLabels { get; init; }
+
+    [JsonPropertyName("cellBorder")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CellBorder { get; init; }
+
+    [JsonPropertyName("cellBorderColor")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CellBorderColor { get; init; }
+
+    [JsonPropertyName("fShape")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FunnelShape { get; init; }
+
+    [JsonPropertyName("showVal")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowValues { get; init; }
+
+    [JsonPropertyName("showPct")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowPercent { get; init; }
 }
 
 public sealed record ChartRenderSlice(
@@ -154,11 +206,50 @@ public sealed record ChartRenderLegendItem(
     [property: JsonPropertyName("label")] string Label,
     [property: JsonPropertyName("color")] string Color);
 
+public sealed record ChartRenderWaterfallBar(
+    [property: JsonPropertyName("r")] int RowIndex,
+    [property: JsonPropertyName("x")] int XIndex,
+    [property: JsonPropertyName("y0")] double Start,
+    [property: JsonPropertyName("y1")] double End,
+    [property: JsonPropertyName("c")] string Color,
+    [property: JsonPropertyName("xl")] string Category,
+    [property: JsonPropertyName("yl")] string DeltaLabel);
+
+public sealed record ChartRenderBox(
+    [property: JsonPropertyName("r")] int RowIndex,
+    [property: JsonPropertyName("x")] int XIndex,
+    [property: JsonPropertyName("xl")] string Category,
+    [property: JsonPropertyName("low")] double Low,
+    [property: JsonPropertyName("q1")] double Q1,
+    [property: JsonPropertyName("med")] double Median,
+    [property: JsonPropertyName("q3")] double Q3,
+    [property: JsonPropertyName("high")] double High,
+    [property: JsonPropertyName("fill")] string Fill,
+    [property: JsonPropertyName("stroke")] string Stroke)
+{
+    [JsonPropertyName("mean")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Mean { get; init; }
+}
+
+public sealed record ChartRenderHeatCell(
+    [property: JsonPropertyName("r")] int RowIndex,
+    [property: JsonPropertyName("x")] int XIndex,
+    [property: JsonPropertyName("y")] int YIndex,
+    [property: JsonPropertyName("c")] string Color,
+    [property: JsonPropertyName("xl")] string XLabel,
+    [property: JsonPropertyName("yl")] string YLabel)
+{
+    [JsonPropertyName("vl")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ValueLabel { get; init; }
+}
+
 /// <summary>
-/// Projects eligible Phase 1 <see cref="PlotPlan"/> instances (<c>BAR</c>, <c>HBAR</c>, <c>LINE</c>,
-/// <c>AREA</c>, <c>SCATTER</c>, <c>COMBO</c>, <c>PIE</c>, <c>DONUT</c>) into a compact
-/// <see cref="ChartRenderPlan"/> for the 1:1 browser painter.
-/// Unsupported visual types return <see langword="null"/> and continue using <c>nativeSvg</c>.
+/// Projects eligible <see cref="PlotPlan"/> instances (Phase 1: <c>BAR</c>, <c>HBAR</c>, <c>LINE</c>,
+/// <c>AREA</c>, <c>SCATTER</c>, <c>COMBO</c>, <c>PIE</c>, <c>DONUT</c>; Phase 2: <c>WATERFALL</c>,
+/// <c>BOXPLOT</c>, <c>HEATMAP</c>, <c>FUNNEL</c>) into a compact <see cref="ChartRenderPlan"/> for the
+/// 1:1 browser painter. Unsupported visual types return <see langword="null"/> and continue using <c>nativeSvg</c>.
 /// </summary>
 internal static class ChartRenderPlanBuilder
 {
@@ -174,6 +265,14 @@ internal static class ChartRenderPlanBuilder
         var visualType = (visual.VisualType ?? string.Empty).ToUpperInvariant();
         if (visualType is "PIE" or "DONUT")
             return TryBuildPolar(visual, plan, visualType == "DONUT");
+        if (visualType is "WATERFALL")
+            return TryBuildWaterfall(visual, plan);
+        if (visualType is "BOXPLOT")
+            return TryBuildBoxPlot(visual, plan);
+        if (visualType is "HEATMAP")
+            return TryBuildHeatMap(visual, plan);
+        if (visualType is "FUNNEL")
+            return TryBuildFunnel(visual, plan);
 
         if (visualType is not ("BAR" or "HBAR" or "HORIZONTALBAR" or "LINE" or "AREA" or "SCATTER" or "COMBO"))
             return null;
@@ -435,6 +534,391 @@ internal static class ChartRenderPlanBuilder
             InnerRadius = innerRadius,
             Slices = slices
         };
+    }
+
+    private static ChartRenderPlan? TryBuildWaterfall(VisualManifest visual, PlotPlan plan)
+    {
+        if (plan.Layers.Length != 1) return null;
+        var layer = plan.Layers[0];
+        if (layer.Data.IsDefaultOrEmpty) return null;
+
+        var isHorizontal = plan.Coordinate?.Kind == CoordinateKind.TransposedCartesian
+            || string.Equals(GetStyle(plan, "ORIENTATION"), "HORIZONTAL", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(GetLayerStyle(layer, "orientation"), "horizontal", StringComparison.OrdinalIgnoreCase);
+        if (isHorizontal) return null;
+
+        var xScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.X);
+        var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
+        if (xScale is null || yScale is null || xScale.Kind != ScaleKind.Band || yScale.Kind != ScaleKind.Linear)
+            return null;
+
+        var xAxis = BuildAxis(xScale);
+        var yAxis = BuildAxis(yScale);
+        if (xAxis is null || yAxis is null) return null;
+        xAxis = xAxis with { Title = xAxis.Title ?? GetStyle(plan, "axis:x:label") ?? GetStyle(plan, "axis:x:title") };
+        yAxis = yAxis with { Title = yAxis.Title ?? GetStyle(plan, "axis:y:label") ?? GetStyle(plan, "axis:y:title") };
+
+        var connectorOpt = GetStyle(plan, "CONNECTOR_LINES") ?? GetLayerStyle(layer, "connector_lines");
+        var showConnectors = !string.Equals(connectorOpt, "OFF", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(connectorOpt, "FALSE", StringComparison.OrdinalIgnoreCase);
+        var connectorColor = GetStyle(plan, "CONNECTOR_LINE_COLOR") ?? GetLayerStyle(layer, "connector_line_color") ?? "#9ca3af";
+
+        var totalColor = GetStyle(plan, "COLOR_TOTAL") ?? GetLayerStyle(layer, "color_total") ?? "#2980b9";
+        var subtotalColor = GetStyle(plan, "COLOR_SUBTOTAL") ?? GetLayerStyle(layer, "color_subtotal") ?? "#475569";
+        var upColor = GetStyle(plan, "COLOR_UP") ?? GetStyle(plan, "COLOR_INCREASE")
+            ?? GetLayerStyle(layer, "color_up") ?? GetLayerStyle(layer, "color_increase") ?? "#27ae60";
+        var downColor = GetStyle(plan, "COLOR_DOWN") ?? GetStyle(plan, "COLOR_DECREASE")
+            ?? GetLayerStyle(layer, "color_down") ?? GetLayerStyle(layer, "color_decrease") ?? "#e74c3c";
+
+        var categories = xScale.Categories;
+        var bars = new List<ChartRenderWaterfallBar>(layer.Data.Length);
+        for (var i = 0; i < layer.Data.Length; i++)
+        {
+            var datum = layer.Data[i];
+            if (datum.IsGap) continue;
+            var startChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.YStart)
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.XStart);
+            var endChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.YEnd)
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.XEnd);
+            if (!TryToDouble(startChan?.Value, out var start) || !TryToDouble(endChan?.Value, out var end))
+                continue;
+
+            var barType = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Text)?.DisplayValue
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Text)?.Value.Text;
+            var isTotal = string.Equals(barType, "TOTAL", StringComparison.OrdinalIgnoreCase);
+            var isSubtotal = string.Equals(barType, "SUBTOTAL", StringComparison.OrdinalIgnoreCase);
+
+            if (!isTotal && !isSubtotal)
+            {
+                var detailText = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Detail)?.DisplayValue
+                    ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Detail)?.Value.Text;
+                isTotal = Math.Abs(start) < 1e-6 && detailText is not null &&
+                    (detailText.Equals("true", StringComparison.OrdinalIgnoreCase) || detailText == "1" || detailText.Equals("total", StringComparison.OrdinalIgnoreCase));
+                isSubtotal = Math.Abs(start) < 1e-6 && detailText is not null &&
+                    (detailText.Equals("subtotal", StringComparison.OrdinalIgnoreCase) || detailText.Equals("sub_total", StringComparison.OrdinalIgnoreCase));
+            }
+
+            var color = isTotal ? totalColor : isSubtotal ? subtotalColor : end >= start ? upColor : downColor;
+            var cat = i < categories.Length ? categories[i] : $"Item {i + 1}";
+            var delta = end - start;
+            var deltaLabel = FormatPlainNumber(delta);
+            bars.Add(new ChartRenderWaterfallBar(datum.RowIndex, i, start, end, color, cat, deltaLabel));
+        }
+
+        if (bars.Count == 0) return null;
+
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "waterfall",
+            IsDark: IsDarkTheme(plan),
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
+        {
+            XAxis = xAxis,
+            YAxis = yAxis,
+            WaterfallBars = bars,
+            ShowConnectors = showConnectors,
+            ConnectorColor = showConnectors ? connectorColor : null
+        };
+    }
+
+    private static ChartRenderPlan? TryBuildBoxPlot(VisualManifest visual, PlotPlan plan)
+    {
+        if (plan.Layers.Length != 1) return null;
+        var layer = plan.Layers[0];
+        if (layer.Data.IsDefaultOrEmpty) return null;
+
+        var isHorizontal = plan.Coordinate?.Kind == CoordinateKind.TransposedCartesian
+            || string.Equals(GetStyle(plan, "ORIENTATION"), "HORIZONTAL", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(GetLayerStyle(layer, "orientation"), "horizontal", StringComparison.OrdinalIgnoreCase);
+        var notchedOpt = GetStyle(plan, "NOTCHED") ?? GetLayerStyle(layer, "notched");
+        var isNotched = string.Equals(notchedOpt, "ON", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(notchedOpt, "TRUE", StringComparison.OrdinalIgnoreCase)
+            || notchedOpt == "1";
+        var showViolinOpt = GetStyle(plan, "SHOW_VIOLIN") ?? GetStyle(plan, "VIOLIN")
+            ?? GetLayerStyle(layer, "show_violin") ?? GetLayerStyle(layer, "violin");
+        var boxStyleOpt = (GetStyle(plan, "BOX_STYLE") ?? GetLayerStyle(layer, "box_style") ?? "BOX").ToUpperInvariant();
+        var showViolin = string.Equals(showViolinOpt, "ON", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(showViolinOpt, "TRUE", StringComparison.OrdinalIgnoreCase)
+            || showViolinOpt == "1"
+            || boxStyleOpt is "VIOLIN" or "BOTH";
+
+        if (isHorizontal || isNotched || showViolin) return null;
+
+        var xScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.X);
+        var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
+        if (xScale is null || yScale is null || xScale.Kind != ScaleKind.Band || yScale.Kind != ScaleKind.Linear)
+            return null;
+
+        var xAxis = BuildAxis(xScale);
+        var yAxis = BuildAxis(yScale);
+        if (xAxis is null || yAxis is null) return null;
+        xAxis = xAxis with { Title = xAxis.Title ?? GetStyle(plan, "axis:x:label") ?? GetStyle(plan, "axis:x:title") };
+        yAxis = yAxis with { Title = yAxis.Title ?? GetStyle(plan, "axis:y:label") ?? GetStyle(plan, "axis:y:title") };
+
+        var showMeanOpt = GetStyle(plan, "SHOW_MEAN") ?? GetLayerStyle(layer, "show_mean");
+        var showMean = string.Equals(showMeanOpt, "ON", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(showMeanOpt, "TRUE", StringComparison.OrdinalIgnoreCase)
+            || showMeanOpt == "1";
+        var meanColor = GetStyle(plan, "MEAN_COLOR") ?? GetLayerStyle(layer, "mean_color") ?? "#dc2626";
+        var paletteByKey = BuildPaletteMap(plan, visual);
+
+        var boxes = new List<ChartRenderBox>(layer.Data.Length);
+        foreach (var datum in layer.Data)
+        {
+            if (datum.IsGap) continue;
+            var lowChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Low);
+            var q1Chan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Q1);
+            var medChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Median);
+            var q3Chan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Q3);
+            var highChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.High);
+            if (!TryToDouble(lowChan?.Value, out var low)
+                || !TryToDouble(q1Chan?.Value, out var q1)
+                || !TryToDouble(medChan?.Value, out var med)
+                || !TryToDouble(q3Chan?.Value, out var q3)
+                || !TryToDouble(highChan?.Value, out var high))
+                continue;
+
+            var xChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.X)
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Text);
+            var category = xChan?.DisplayValue ?? xChan?.Value.Text;
+            if (string.IsNullOrEmpty(category)) continue;
+            var catIdx = FindCategoryIndex(xScale.Categories, category);
+            if (catIdx < 0) continue;
+
+            var meanChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Mean);
+            double? mean = TryToDouble(meanChan?.Value, out var meanVal) ? meanVal : null;
+
+            var customColor = GetStyle(plan, "COLOR:" + category)
+                ?? (paletteByKey.TryGetValue(category, out var mapped) ? mapped : null);
+            var fill = customColor ?? "#93c5fd";
+            var stroke = customColor ?? "#2563eb";
+
+            boxes.Add(new ChartRenderBox(datum.RowIndex, catIdx, category, low, q1, med, q3, high, fill, stroke)
+            {
+                Mean = mean
+            });
+        }
+
+        if (boxes.Count == 0) return null;
+
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "boxplot",
+            IsDark: IsDarkTheme(plan),
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
+        {
+            XAxis = xAxis,
+            YAxis = yAxis,
+            Boxes = boxes,
+            ShowMean = showMean,
+            MeanColor = showMean ? meanColor : null
+        };
+    }
+
+    private static ChartRenderPlan? TryBuildHeatMap(VisualManifest visual, PlotPlan plan)
+    {
+        if (plan.Layers.Length != 1) return null;
+        var layer = plan.Layers[0];
+        if (layer.Data.IsDefaultOrEmpty) return null;
+
+        var xScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.X);
+        var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
+        var valueScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Size);
+        if (xScale is null || yScale is null || valueScale is null
+            || xScale.Categories.IsDefaultOrEmpty || yScale.Categories.IsDefaultOrEmpty
+            || valueScale.Domain.IsDefaultOrEmpty || valueScale.Domain.Length < 2)
+            return null;
+
+        var xAxis = BuildAxis(xScale);
+        var yAxis = BuildAxis(yScale);
+        if (xAxis is null || yAxis is null) return null;
+        xAxis = xAxis with { Title = xAxis.Title ?? GetStyle(plan, "axis:x:label") ?? GetStyle(plan, "axis:x:title") };
+        yAxis = yAxis with { Title = yAxis.Title ?? GetStyle(plan, "axis:y:label") ?? GetStyle(plan, "axis:y:title") };
+
+        if (!TryToDouble(valueScale.Domain[0], out var minimum)) minimum = 0;
+        if (!TryToDouble(valueScale.Domain[^1], out var maximum)) maximum = 1;
+
+        var range = valueScale.ColorRange;
+        var lowColor = range?.Low ?? GetStyle(plan, "COLOR_LOW") ?? GetStyle(plan, "COLOR:low") ?? GetStyle(plan, "COLOR:min") ?? "#dbeafe";
+        var highColor = range?.High ?? GetStyle(plan, "COLOR_HIGH") ?? GetStyle(plan, "COLOR:high") ?? GetStyle(plan, "COLOR:max") ?? "#1d4ed8";
+        var midColor = range?.Mid ?? GetStyle(plan, "COLOR_MID") ?? GetStyle(plan, "COLOR:mid");
+        var midpointStr = GetStyle(plan, "MIDPOINT");
+        double? midpoint = range?.Midpoint.HasValue == true ? (double)range.Midpoint.Value : null;
+        if (midpoint is null && !string.IsNullOrWhiteSpace(midpointStr)
+            && double.TryParse(midpointStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var mp))
+            midpoint = mp;
+        var nullColor = range?.NullColor ?? GetStyle(plan, "NULL_COLOR") ?? "#f1f5f9";
+        var isDiverging = range?.Kind == ColorRangeKind.Diverging || midColor is not null || midpoint.HasValue;
+        if (isDiverging && midColor is null) midColor = "#ffffff";
+
+        var cellBorderOpt = GetStyle(plan, "CELL_BORDER") ?? GetLayerStyle(layer, "CELL_BORDER");
+        var cellBorder = !string.Equals(cellBorderOpt, "OFF", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(cellBorderOpt, "FALSE", StringComparison.OrdinalIgnoreCase);
+        var cellBorderColor = GetStyle(plan, "CELL_BORDER_COLOR") ?? GetLayerStyle(layer, "CELL_BORDER_COLOR");
+        var showLabels = IsStyleOn(plan, "DATA_LABELS") || IsStyleOn(plan, "SHOW_VALUES");
+
+        string ResolveCellColor(double v)
+        {
+            var ratio = maximum <= minimum ? 1.0 : Math.Clamp((v - minimum) / (maximum - minimum), 0.0, 1.0);
+            if (isDiverging && midColor is not null)
+            {
+                var middle = midpoint.HasValue && maximum > minimum
+                    ? Math.Clamp((midpoint.Value - minimum) / (maximum - minimum), 0.0, 1.0)
+                    : 0.5;
+                return ratio <= middle
+                    ? InterpolateHexColor(lowColor, midColor, middle == 0.0 ? 0.0 : ratio / middle)
+                    : InterpolateHexColor(midColor, highColor, middle == 1.0 ? 1.0 : (ratio - middle) / (1.0 - middle));
+            }
+            return InterpolateHexColor(lowColor, highColor, ratio);
+        }
+
+        var cellMap = new Dictionary<(int X, int Y), (ResolvedDatum Datum, double? Value, string? Display)>();
+        foreach (var datum in layer.Data)
+        {
+            if (datum.IsGap) continue;
+            var xChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.X);
+            var yChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y);
+            var xName = xChan?.DisplayValue ?? xChan?.Value.Text;
+            var yName = yChan?.DisplayValue ?? yChan?.Value.Text;
+            var xIdx = xName is null ? -1 : FindCategoryIndex(xScale.Categories, xName);
+            var yIdx = yName is null ? -1 : FindCategoryIndex(yScale.Categories, yName);
+            if (xIdx < 0 || yIdx < 0) continue;
+            var valChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Size);
+            double? val = TryToDouble(valChan?.Value, out var d) ? d : null;
+            cellMap[(xIdx, yIdx)] = (datum, val, valChan?.DisplayValue);
+        }
+
+        var cells = new List<ChartRenderHeatCell>(xScale.Categories.Length * yScale.Categories.Length);
+        for (var yIdx = 0; yIdx < yScale.Categories.Length; yIdx++)
+        {
+            for (var xIdx = 0; xIdx < xScale.Categories.Length; xIdx++)
+            {
+                var xName = xScale.Categories[xIdx];
+                var yName = yScale.Categories[yIdx];
+                if (cellMap.TryGetValue((xIdx, yIdx), out var cell) && cell.Value.HasValue)
+                {
+                    var val = cell.Value.Value;
+                    var vl = cell.Display ?? FormatPlainNumber(val);
+                    cells.Add(new ChartRenderHeatCell(cell.Datum.RowIndex, xIdx, yIdx, ResolveCellColor(val), xName, yName)
+                    {
+                        ValueLabel = vl
+                    });
+                }
+                else
+                {
+                    cells.Add(new ChartRenderHeatCell(-1, xIdx, yIdx, nullColor, xName, yName));
+                }
+            }
+        }
+
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "heatmap",
+            IsDark: IsDarkTheme(plan),
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
+        {
+            XAxis = xAxis,
+            YAxis = yAxis,
+            Cells = cells,
+            ShowLabels = showLabels,
+            CellBorder = cellBorder,
+            CellBorderColor = cellBorderColor
+        };
+    }
+
+    private static ChartRenderPlan? TryBuildFunnel(VisualManifest visual, PlotPlan plan)
+    {
+        if (plan.Layers.Length != 1) return null;
+        var layer = plan.Layers[0];
+        var data = layer.Data.Where(d => !d.IsGap).ToList();
+        if (data.Count == 0) return null;
+
+        var values = data
+            .Select(d =>
+            {
+                var yChan = d.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y);
+                return TryToDouble(yChan?.Value, out var v) ? Math.Max(0.0, v) : 0.0;
+            })
+            .ToList();
+        var maximum = values.DefaultIfEmpty(1.0).Max();
+        if (maximum <= 0.0) maximum = 1.0;
+
+        var showValues = IsStyleOn(plan, "DATA_LABELS");
+        var showPercent = IsStyleOn(plan, "SHOW_PERCENT")
+            || (GetLayerStyle(layer, "SHOW_PERCENT")?.ToUpperInvariant() is "ON" or "TRUE" or "1");
+        var percentMode = (GetStyle(plan, "PERCENT_MODE") ?? GetLayerStyle(layer, "PERCENT_MODE") ?? "STEP").ToUpperInvariant();
+        var shape = (GetStyle(plan, "FUNNEL_SHAPE") ?? GetStyle(plan, "SHAPE")
+            ?? GetLayerStyle(layer, "FUNNEL_SHAPE") ?? "FUNNEL").ToUpperInvariant();
+        var isPyramid = shape == "PYRAMID";
+
+        var totalDenom = isPyramid ? values[^1] : values[0];
+        if (totalDenom <= 0.0) totalDenom = 1.0;
+
+        var slices = new List<ChartRenderSlice>(data.Count);
+        for (var i = 0; i < data.Count; i++)
+        {
+            var datum = data[i];
+            var xChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.X);
+            var yChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y);
+            var label = xChan?.DisplayValue ?? xChan?.Value.Text ?? $"Stage {i + 1}";
+            var valueLabel = yChan?.DisplayValue ?? FormatPlainNumber(values[i]);
+            var color = datum.SegmentColor
+                ?? (i < plan.Palette.Length ? plan.Palette[i].Color : null)
+                ?? DefaultPalette[i % DefaultPalette.Length];
+
+            double pct;
+            if (percentMode == "TOTAL")
+            {
+                pct = Math.Round(values[i] / totalDenom * 100.0, 1);
+            }
+            else
+            {
+                pct = i == 0
+                    ? 100.0
+                    : (values[i - 1] > 0.0 ? Math.Round(values[i] / values[i - 1] * 100.0, 1) : 0.0);
+            }
+
+            slices.Add(new ChartRenderSlice(datum.RowIndex, label, values[i], valueLabel, pct, color));
+        }
+
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "funnel",
+            IsDark: IsDarkTheme(plan),
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
+        {
+            Slices = slices,
+            FunnelShape = isPyramid ? "pyramid" : "funnel",
+            ShowValues = showValues,
+            ShowPercent = showPercent
+        };
+    }
+
+    private static string InterpolateHexColor(string fromHex, string toHex, double t)
+    {
+        t = Math.Clamp(t, 0.0, 1.0);
+        if (!TryParseHexRgb(fromHex, out var r1, out var g1, out var b1)
+            || !TryParseHexRgb(toHex, out var r2, out var g2, out var b2))
+            return t < 0.5 ? fromHex : toHex;
+
+        var r = (int)Math.Round(r1 + (r2 - r1) * t);
+        var g = (int)Math.Round(g1 + (g2 - g1) * t);
+        var b = (int)Math.Round(b1 + (b2 - b1) * t);
+        return $"#{r:x2}{g:x2}{b:x2}";
+    }
+
+    private static bool TryParseHexRgb(string hex, out int r, out int g, out int b)
+    {
+        r = g = b = 0;
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        var s = hex.Trim();
+        if (s.StartsWith('#')) s = s[1..];
+        if (s.Length == 3)
+            s = $"{s[0]}{s[0]}{s[1]}{s[1]}{s[2]}{s[2]}";
+        if (s.Length != 6) return false;
+        return int.TryParse(s[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r)
+            && int.TryParse(s[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g)
+            && int.TryParse(s[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b);
     }
 
     private static Dictionary<string, string> BuildPaletteMap(PlotPlan plan, VisualManifest visual)

@@ -31,15 +31,16 @@ public sealed class ChartRenderPlanBuilderTests
         string[] painted =
         [
             "BarByRegion", "LineTrend", "DrillRegionDetail", "DrillInByCategory", "ComboRevenueReturns",
-            "ScatterQtyRev", "ScatterBrush", "HBarRep", "DonutCat", "PieUnits"
+            "ScatterQtyRev", "ScatterBrush", "HBarRep", "DonutCat", "PieUnits",
+            "WaterfallDelta", "BoxRevDist", "HeatmapRegCat"
         ];
         foreach (var name in painted)
             Assert.True(manifest.Visuals.Single(v => v.Name == name).RenderPlan is not null, $"{name} lost its render plan.");
 
-        // Stacked, range, box, size-encoded, faceted and geographic charts stay on the server SVG.
+        // Stacked, size-encoded, faceted, gantt and geographic charts stay on the server SVG.
         string[] serverOnly =
         [
-            "BarMonthlyByRegion", "WaterfallDelta", "BoxRevDist", "HeatmapRegCat", "BubbleSalesPerson",
+            "BarMonthlyByRegion", "BubbleSalesPerson",
             "TrellisRevRegion", "GanttMilestones", "StateRevenueMap"
         ];
         foreach (var name in serverOnly)
@@ -111,7 +112,7 @@ public sealed class ChartRenderPlanBuilderTests
             var visuals = doc.RootElement.GetProperty("visuals").EnumerateArray()
                 .ToDictionary(v => v.GetProperty("name").GetString()!, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var painted in new[] { "BarByRegion", "LineTrend", "ComboRevenueReturns", "ScatterQtyRev", "HBarRep", "PieUnits" })
+            foreach (var painted in new[] { "BarByRegion", "LineTrend", "ComboRevenueReturns", "ScatterQtyRev", "HBarRep", "PieUnits", "WaterfallDelta", "BoxRevDist", "HeatmapRegCat" })
             {
                 var v = visuals[painted];
                 Assert.True(v.TryGetProperty("renderPlan", out var rp) && rp.ValueKind == System.Text.Json.JsonValueKind.Object,
@@ -120,7 +121,7 @@ public sealed class ChartRenderPlanBuilderTests
                     $"{painted} must not ship redundant nativeSvg alongside renderPlan.");
             }
 
-            foreach (var fallback in new[] { "WaterfallDelta", "BoxRevDist" })
+            foreach (var fallback in new[] { "BarMonthlyByRegion", "GanttMilestones" })
             {
                 var v = visuals[fallback];
                 Assert.False(v.TryGetProperty("renderPlan", out _),
@@ -133,6 +134,87 @@ public sealed class ChartRenderPlanBuilderTests
         // Server-side PDF export still succeeds using PlotPlan even when browser delivery drops nativeSvg.
         var pdf = await new PdfExporter().ExportAsync(manifest);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf, 0, 4));
+    }
+
+    [Fact]
+    public async Task Waterfall_GetsRenderPlan_AndHorizontalFallsBack()
+    {
+        var wfData =
+            "SELECT 'Start' AS step, 100 AS delta INTO #wf; " +
+            "INSERT INTO #wf VALUES ('Gain', 40), ('Loss', -25); ";
+
+        var vertical = await Build(
+            wfData + "CREATE VISUAL V AS WATERFALL (SOURCE = #wf, MAPPINGS (X = step, Y = delta));" + Page);
+        var plan = vertical.Visuals.Single(v => v.Name == "V").RenderPlan;
+        Assert.NotNull(plan);
+        Assert.Equal("waterfall", plan!.Kind);
+        Assert.True(plan.ShowConnectors);
+        Assert.Equal(3, plan.WaterfallBars!.Count);
+
+        var horizontal = await Build(
+            wfData + "CREATE VISUAL V AS WATERFALL (SOURCE = #wf, MAPPINGS (X = step, Y = delta), OPTIONS (ORIENTATION = 'HORIZONTAL'));" + Page);
+        Assert.Null(horizontal.Visuals.Single(v => v.Name == "V").RenderPlan);
+    }
+
+    [Fact]
+    public async Task BoxPlot_GetsRenderPlan_AndSpecializedVariantsFallBack()
+    {
+        var boxData =
+            "SELECT 'A' AS grp, 10 AS val INTO #bx; " +
+            "INSERT INTO #bx VALUES ('A', 20), ('A', 30), ('A', 40), ('B', 15), ('B', 25), ('B', 35), ('B', 50); ";
+
+        var standard = await Build(
+            boxData + "CREATE VISUAL V AS BOXPLOT (SOURCE = #bx, MAPPINGS (X = grp, Y = val), OPTIONS (SHOW_MEAN = ON));" + Page);
+        var plan = standard.Visuals.Single(v => v.Name == "V").RenderPlan;
+        Assert.NotNull(plan);
+        Assert.Equal("boxplot", plan!.Kind);
+        Assert.True(plan.ShowMean);
+        Assert.Equal(2, plan.Boxes!.Count);
+
+        var violin = await Build(
+            boxData + "CREATE VISUAL V AS BOXPLOT (SOURCE = #bx, MAPPINGS (X = grp, Y = val), OPTIONS (VIOLIN = ON));" + Page);
+        Assert.Null(violin.Visuals.Single(v => v.Name == "V").RenderPlan);
+
+        var notched = await Build(
+            boxData + "CREATE VISUAL V AS BOXPLOT (SOURCE = #bx, MAPPINGS (X = grp, Y = val), OPTIONS (NOTCHED = ON));" + Page);
+        Assert.Null(notched.Visuals.Single(v => v.Name == "V").RenderPlan);
+    }
+
+    [Fact]
+    public async Task HeatMap_GetsRenderPlan_WithResolvedCellColors()
+    {
+        var manifest = await Build(
+            Data + "CREATE VISUAL V AS HEATMAP (SOURCE = #sales, MAPPINGS (X = region, Y = product, VALUE = amt), OPTIONS (SHOW_VALUES = ON));" + Page);
+        var plan = manifest.Visuals.Single(v => v.Name == "V").RenderPlan;
+        Assert.NotNull(plan);
+        Assert.Equal("heatmap", plan!.Kind);
+        Assert.True(plan.ShowLabels);
+        Assert.Equal(4, plan.Cells!.Count);
+        Assert.All(plan.Cells!, c => Assert.StartsWith("#", c.Color, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Funnel_GetsRenderPlan_WithStepAndPyramidModes()
+    {
+        var fData =
+            "SELECT 'Leads' AS stage, 1000 AS cnt INTO #fn; " +
+            "INSERT INTO #fn VALUES ('Qualified', 400), ('Won', 120); ";
+
+        var funnel = await Build(
+            fData + "CREATE VISUAL V AS FUNNEL (SOURCE = #fn, MAPPINGS (X = stage, Y = cnt), OPTIONS (SHOW_PERCENT = ON, DATA_LABELS = ON));" + Page);
+        var plan = funnel.Visuals.Single(v => v.Name == "V").RenderPlan;
+        Assert.NotNull(plan);
+        Assert.Equal("funnel", plan!.Kind);
+        Assert.Equal("funnel", plan.FunnelShape);
+        Assert.True(plan.ShowPercent);
+        Assert.True(plan.ShowValues);
+        Assert.Equal(3, plan.Slices!.Count);
+        Assert.Equal(100.0, plan.Slices![0].Percent);
+        Assert.Equal(40.0, plan.Slices![1].Percent);
+
+        var pyramid = await Build(
+            fData + "CREATE VISUAL V AS FUNNEL (SOURCE = #fn, MAPPINGS (X = stage, Y = cnt), OPTIONS (FUNNEL_SHAPE = 'PYRAMID'));" + Page);
+        Assert.Equal("pyramid", pyramid.Visuals.Single(v => v.Name == "V").RenderPlan!.FunnelShape);
     }
 
     private const string Page = " CREATE PAGE P AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = V)));";

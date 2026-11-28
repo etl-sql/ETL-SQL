@@ -2,7 +2,8 @@
  * Copyright 2026 Charles Clemens and ETL-SQL contributors
  * Licensed under the Apache License, Version 2.0.
  *
- * Client-side 1:1 GoG chart painter (Phase 1: BAR, HBAR, LINE, AREA, SCATTER, COMBO, PIE, DONUT).
+ * Client-side 1:1 GoG chart painter (Phase 1: BAR, HBAR, LINE, AREA, SCATTER, COMBO, PIE, DONUT;
+ * Phase 2: WATERFALL, BOXPLOT, HEATMAP, FUNNEL).
  * Stateless coordinate mapper over the server-resolved ChartRenderPlan DTO.
  */
 
@@ -63,6 +64,40 @@ export interface ChartRenderLegendItem {
     color: string;
 }
 
+export interface ChartRenderWaterfallBar {
+    r: number;
+    x: number;
+    y0: number;
+    y1: number;
+    c: string;
+    xl: string;
+    yl: string;
+}
+
+export interface ChartRenderBox {
+    r: number;
+    x: number;
+    xl: string;
+    low: number;
+    q1: number;
+    med: number;
+    q3: number;
+    high: number;
+    mean?: number;
+    fill: string;
+    stroke: string;
+}
+
+export interface ChartRenderHeatCell {
+    r: number;
+    x: number;
+    y: number;
+    c: string;
+    xl: string;
+    yl: string;
+    vl?: string;
+}
+
 export interface ChartRenderPlan {
     v: number;
     kind: string;
@@ -76,6 +111,19 @@ export interface ChartRenderPlan {
     ir?: number;
     slices?: ChartRenderSlice[];
     legend?: ChartRenderLegendItem[];
+    wfBars?: ChartRenderWaterfallBar[];
+    wfConn?: boolean;
+    wfConnColor?: string;
+    boxes?: ChartRenderBox[];
+    showMean?: boolean;
+    meanColor?: string;
+    cells?: ChartRenderHeatCell[];
+    showLabels?: boolean;
+    cellBorder?: boolean;
+    cellBorderColor?: string;
+    fShape?: 'funnel' | 'pyramid';
+    showVal?: boolean;
+    showPct?: boolean;
 }
 
 export interface PainterOptions {
@@ -124,6 +172,18 @@ export function isPaintableRenderPlan(plan: unknown): plan is ChartRenderPlan {
     if (candidate.kind === 'cartesian') {
         return Boolean(candidate.x && candidate.y && Array.isArray(candidate.layers) && candidate.layers.length > 0);
     }
+    if (candidate.kind === 'waterfall') {
+        return Boolean(candidate.x && candidate.y && Array.isArray(candidate.wfBars) && candidate.wfBars.length > 0);
+    }
+    if (candidate.kind === 'boxplot') {
+        return Boolean(candidate.x && candidate.y && Array.isArray(candidate.boxes) && candidate.boxes.length > 0);
+    }
+    if (candidate.kind === 'heatmap') {
+        return Boolean(candidate.x && candidate.y && Array.isArray(candidate.cells) && candidate.cells.length > 0);
+    }
+    if (candidate.kind === 'funnel') {
+        return Array.isArray(candidate.slices) && candidate.slices.length > 0;
+    }
     return false;
 }
 
@@ -134,6 +194,18 @@ export function isPaintableRenderPlan(plan: unknown): plan is ChartRenderPlan {
 export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
     if (plan.kind === 'polar') {
         return paintPolarChart(plan, opts);
+    }
+    if (plan.kind === 'waterfall') {
+        return paintWaterfallChart(plan, opts);
+    }
+    if (plan.kind === 'boxplot') {
+        return paintBoxPlotChart(plan, opts);
+    }
+    if (plan.kind === 'heatmap') {
+        return paintHeatMapChart(plan, opts);
+    }
+    if (plan.kind === 'funnel') {
+        return paintFunnelChart(plan, opts);
     }
     if (plan.t) {
         return paintTransposedBarChart(plan, opts);
@@ -777,6 +849,517 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
         svg.appendChild(legendGroup);
     }
 
+    return svg;
+}
+
+function paintWaterfallChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const xAxis = plan.x!;
+    const yAxis = plan.y!;
+    const bars = plan.wfBars || [];
+    const width = Math.max(120, Math.round(opts.width));
+    const height = Math.max(64, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const tickFontSize = 11;
+    const titleFontSize = 11;
+
+    const longestYLabel = yAxis.ticks.reduce((m, t) => Math.max(m, tickText(t.l || '', yAxis).length), 0);
+    const hasYTitle = Boolean(yAxis.title);
+    const hasXTitle = Boolean(xAxis.title);
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * 6.5 + (hasYTitle ? 28 : 12)));
+    const marginRight = 16;
+    const marginTop = height < 115 ? 8 : 14;
+    const marginBottom = height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+
+    const plotLeft = marginLeft;
+    const plotTop = marginTop;
+    const plotWidth = Math.max(40, width - marginLeft - marginRight);
+    const plotHeight = Math.max(20, height - marginTop - marginBottom);
+    const plotRight = plotLeft + plotWidth;
+    const plotBottom = plotTop + plotHeight;
+
+    const svg = createRoot(width, height, plan.summary || 'Waterfall chart');
+    const cats = xAxis.cats || [];
+    const bandCount = Math.max(1, cats.length, bars.length);
+    const bandStep = plotWidth / bandCount;
+    const ySpan = yAxis.max - yAxis.min || 1;
+    const mapY = (v: number): number => {
+        const t = (v - yAxis.min) / ySpan;
+        return plotTop + (yAxis.rev ? t : 1 - t) * plotHeight;
+    };
+
+    const gridGroup = svgEl('g', { class: 'plot-grid' });
+    const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
+    const maxYTicks = Math.max(2, Math.floor(plotHeight / 28));
+    for (const tick of thinTicks(yAxis.ticks, maxYTicks)) {
+        const py = mapY(tick.v);
+        if (py < plotTop - 2 || py > plotBottom + 2) continue;
+        gridGroup.appendChild(svgEl('line', {
+            x1: fmt(plotLeft), y1: fmt(py), x2: fmt(plotRight), y2: fmt(py),
+            stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+        const label = svgEl('text', {
+            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
+            fill: palette.muted, 'font-size': tickFontSize,
+        });
+        label.textContent = tickText(tick.l, yAxis);
+        yAxisGroup.appendChild(label);
+    }
+    if (yAxis.min < 0 && yAxis.max > 0) {
+        const zeroY = mapY(0);
+        gridGroup.appendChild(svgEl('line', {
+            x1: fmt(plotLeft), y1: fmt(zeroY), x2: fmt(plotRight), y2: fmt(zeroY),
+            stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+    }
+    if (yAxis.title) {
+        const yTitle = svgEl('text', {
+            x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
+        });
+        yTitle.textContent = yAxis.title;
+        yAxisGroup.appendChild(yTitle);
+    }
+    svg.appendChild(gridGroup);
+    svg.appendChild(yAxisGroup);
+
+    const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
+    xAxisGroup.appendChild(svgEl('line', {
+        x1: fmt(plotLeft), y1: fmt(plotBottom), x2: fmt(plotRight), y2: fmt(plotBottom),
+        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+    }));
+    const avgXLabelWidth = Math.max(
+        32,
+        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
+    );
+    const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
+    for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
+        const px = plotLeft + (tick.v + 0.5) * bandStep;
+        const label = svgEl('text', {
+            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': tickFontSize,
+        });
+        label.textContent = truncate(tick.l, Math.max(28, bandStep * 1.15), 6.2);
+        xAxisGroup.appendChild(label);
+    }
+    if (xAxis.title) {
+        const xTitle = svgEl('text', {
+            x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+        });
+        xTitle.textContent = xAxis.title;
+        xAxisGroup.appendChild(xTitle);
+    }
+    svg.appendChild(xAxisGroup);
+
+    const marksGroup = svgEl('g', { class: 'plot-marks' });
+    const barW = Math.max(6, bandStep * 0.68);
+    const connColor = plan.wfConnColor || palette.axis;
+    let prevEndY: number | null = null;
+    let prevRightX = 0;
+
+    for (const bar of bars) {
+        const cx = plotLeft + (bar.x + 0.5) * bandStep;
+        const left = cx - barW / 2;
+        const y0 = mapY(bar.y0);
+        const y1 = mapY(bar.y1);
+        const top = Math.min(y0, y1);
+        const h = Math.max(2, Math.abs(y1 - y0));
+
+        if (plan.wfConn && prevEndY !== null) {
+            marksGroup.appendChild(svgEl('line', {
+                x1: fmt(prevRightX), y1: fmt(prevEndY), x2: fmt(left), y2: fmt(prevEndY),
+                stroke: connColor, 'stroke-width': 1, 'stroke-dasharray': '3,2',
+                class: 'plot-waterfall-connector',
+            }));
+        }
+
+        const rect = svgEl('rect', {
+            x: fmt(left), y: fmt(top), width: fmt(barW), height: fmt(h),
+            rx: 2, fill: bar.c, class: 'plot-mark plot-bar plot-waterfall-bar',
+            'data-row-index': bar.r, 'data-label': bar.xl,
+            role: 'graphics-symbol', tabindex: 0,
+            'aria-label': `${bar.xl}: ${bar.yl}`,
+        });
+        const tip = svgEl('title');
+        tip.textContent = `${bar.xl}: ${bar.yl}`;
+        rect.appendChild(tip);
+        marksGroup.appendChild(rect);
+
+        prevEndY = y1;
+        prevRightX = left + barW;
+    }
+
+    svg.appendChild(marksGroup);
+    return svg;
+}
+
+function paintBoxPlotChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const xAxis = plan.x!;
+    const yAxis = plan.y!;
+    const boxes = plan.boxes || [];
+    const width = Math.max(120, Math.round(opts.width));
+    const height = Math.max(64, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const tickFontSize = 11;
+    const titleFontSize = 11;
+
+    const longestYLabel = yAxis.ticks.reduce((m, t) => Math.max(m, tickText(t.l || '', yAxis).length), 0);
+    const hasYTitle = Boolean(yAxis.title);
+    const hasXTitle = Boolean(xAxis.title);
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * 6.5 + (hasYTitle ? 28 : 12)));
+    const marginRight = 16;
+    const marginTop = height < 115 ? 8 : 14;
+    const marginBottom = height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+
+    const plotLeft = marginLeft;
+    const plotTop = marginTop;
+    const plotWidth = Math.max(40, width - marginLeft - marginRight);
+    const plotHeight = Math.max(20, height - marginTop - marginBottom);
+    const plotRight = plotLeft + plotWidth;
+    const plotBottom = plotTop + plotHeight;
+
+    const svg = createRoot(width, height, plan.summary || 'Box plot');
+    const cats = xAxis.cats || [];
+    const bandCount = Math.max(1, cats.length, boxes.length);
+    const bandStep = plotWidth / bandCount;
+    const ySpan = yAxis.max - yAxis.min || 1;
+    const mapY = (v: number): number => {
+        const t = (v - yAxis.min) / ySpan;
+        return plotTop + (yAxis.rev ? t : 1 - t) * plotHeight;
+    };
+
+    const gridGroup = svgEl('g', { class: 'plot-grid' });
+    const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
+    const maxYTicks = Math.max(2, Math.floor(plotHeight / 28));
+    for (const tick of thinTicks(yAxis.ticks, maxYTicks)) {
+        const py = mapY(tick.v);
+        if (py < plotTop - 2 || py > plotBottom + 2) continue;
+        gridGroup.appendChild(svgEl('line', {
+            x1: fmt(plotLeft), y1: fmt(py), x2: fmt(plotRight), y2: fmt(py),
+            stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+        const label = svgEl('text', {
+            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
+            fill: palette.muted, 'font-size': tickFontSize,
+        });
+        label.textContent = tickText(tick.l, yAxis);
+        yAxisGroup.appendChild(label);
+    }
+    if (yAxis.title) {
+        const yTitle = svgEl('text', {
+            x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
+        });
+        yTitle.textContent = yAxis.title;
+        yAxisGroup.appendChild(yTitle);
+    }
+    svg.appendChild(gridGroup);
+    svg.appendChild(yAxisGroup);
+
+    const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
+    xAxisGroup.appendChild(svgEl('line', {
+        x1: fmt(plotLeft), y1: fmt(plotBottom), x2: fmt(plotRight), y2: fmt(plotBottom),
+        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+    }));
+    const avgXLabelWidth = Math.max(
+        32,
+        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
+    );
+    const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
+    for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
+        const px = plotLeft + (tick.v + 0.5) * bandStep;
+        const label = svgEl('text', {
+            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': tickFontSize,
+        });
+        label.textContent = truncate(tick.l, Math.max(28, bandStep * 1.15), 6.2);
+        xAxisGroup.appendChild(label);
+    }
+    if (xAxis.title) {
+        const xTitle = svgEl('text', {
+            x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+        });
+        xTitle.textContent = xAxis.title;
+        xAxisGroup.appendChild(xTitle);
+    }
+    svg.appendChild(xAxisGroup);
+
+    const marksGroup = svgEl('g', { class: 'plot-marks' });
+    const boxW = Math.max(10, Math.min(64, bandStep * 0.48));
+    const capW = boxW * 0.5;
+    const meanColor = plan.meanColor || '#dc2626';
+
+    for (const box of boxes) {
+        const cx = plotLeft + (box.x + 0.5) * bandStep;
+        const lowY = mapY(box.low);
+        const q1Y = mapY(box.q1);
+        const medY = mapY(box.med);
+        const q3Y = mapY(box.q3);
+        const highY = mapY(box.high);
+        const top = Math.min(q1Y, q3Y);
+        const boxH = Math.max(2, Math.abs(q1Y - q3Y));
+
+        const g = svgEl('g', {
+            class: 'plot-mark plot-box',
+            'data-row-index': box.r, 'data-label': box.xl,
+            role: 'graphics-symbol', tabindex: 0,
+            'aria-label': `${box.xl}: min ${box.low}, Q1 ${box.q1}, median ${box.med}, Q3 ${box.q3}, max ${box.high}`,
+        });
+        const tip = svgEl('title');
+        tip.textContent = `${box.xl}: ${box.low}, ${box.q1}, ${box.med}, ${box.q3}, ${box.high}`;
+        g.appendChild(tip);
+
+        // Whisker stem & caps
+        g.appendChild(svgEl('line', {
+            x1: fmt(cx), y1: fmt(lowY), x2: fmt(cx), y2: fmt(highY),
+            stroke: palette.axis, 'stroke-width': 1.25,
+        }));
+        g.appendChild(svgEl('line', {
+            x1: fmt(cx - capW / 2), y1: fmt(highY), x2: fmt(cx + capW / 2), y2: fmt(highY),
+            stroke: palette.axis, 'stroke-width': 1.25,
+        }));
+        g.appendChild(svgEl('line', {
+            x1: fmt(cx - capW / 2), y1: fmt(lowY), x2: fmt(cx + capW / 2), y2: fmt(lowY),
+            stroke: palette.axis, 'stroke-width': 1.25,
+        }));
+
+        // IQR box
+        g.appendChild(svgEl('rect', {
+            x: fmt(cx - boxW / 2), y: fmt(top), width: fmt(boxW), height: fmt(boxH),
+            rx: 2, fill: box.fill, 'fill-opacity': 0.78, stroke: box.stroke, 'stroke-width': 1.5,
+        }));
+
+        // Median line
+        g.appendChild(svgEl('line', {
+            x1: fmt(cx - boxW / 2), y1: fmt(medY), x2: fmt(cx + boxW / 2), y2: fmt(medY),
+            stroke: box.stroke, 'stroke-width': 2.25,
+        }));
+
+        if (plan.showMean && typeof box.mean === 'number') {
+            const meanY = mapY(box.mean);
+            const r = 4;
+            g.appendChild(svgEl('polygon', {
+                points: `${fmt(cx)},${fmt(meanY - r)} ${fmt(cx + r)},${fmt(meanY)} ${fmt(cx)},${fmt(meanY + r)} ${fmt(cx - r)},${fmt(meanY)}`,
+                fill: meanColor, class: 'plot-box-mean',
+            }));
+        }
+
+        marksGroup.appendChild(g);
+    }
+
+    svg.appendChild(marksGroup);
+    return svg;
+}
+
+function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const xAxis = plan.x!;
+    const yAxis = plan.y!;
+    const cells = plan.cells || [];
+    const width = Math.max(120, Math.round(opts.width));
+    const height = Math.max(64, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const tickFontSize = 11;
+    const titleFontSize = 11;
+
+    const xCats = xAxis.cats || [];
+    const yCats = yAxis.cats || [];
+    const longestY = yCats.reduce((m, c) => Math.max(m, c.length), 0);
+    const hasYTitle = Boolean(yAxis.title);
+    const hasXTitle = Boolean(xAxis.title);
+
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(44, longestY * 6.5 + 8 + (hasYTitle ? 24 : 6)));
+    const marginRight = 12;
+    const marginTop = 10;
+    const marginBottom = height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+
+    const plotLeft = marginLeft;
+    const plotTop = marginTop;
+    const plotWidth = Math.max(40, width - marginLeft - marginRight);
+    const plotHeight = Math.max(20, height - marginTop - marginBottom);
+    const plotBottom = plotTop + plotHeight;
+
+    const svg = createRoot(width, height, plan.summary || 'Heatmap');
+    const colCount = Math.max(1, xCats.length);
+    const rowCount = Math.max(1, yCats.length);
+    const cellW = plotWidth / colCount;
+    const cellH = plotHeight / rowCount;
+    const gap = plan.cellBorder ? 1 : 0;
+
+    const marksGroup = svgEl('g', { class: 'plot-marks' });
+    for (const cell of cells) {
+        const cx = plotLeft + cell.x * cellW;
+        const cy = plotTop + cell.y * cellH;
+        const w = Math.max(1, cellW - gap);
+        const h = Math.max(1, cellH - gap);
+        const attrs: Record<string, string | number> = {
+            x: fmt(cx), y: fmt(cy), width: fmt(w), height: fmt(h),
+            rx: cellW >= 18 && cellH >= 14 ? 2 : 0,
+            fill: cell.c, class: 'plot-mark plot-cell',
+        };
+        if (plan.cellBorder && plan.cellBorderColor) {
+            attrs.stroke = plan.cellBorderColor;
+            attrs['stroke-width'] = 1;
+        }
+        if (cell.r >= 0) {
+            attrs['data-row-index'] = cell.r;
+            attrs['data-label'] = `${cell.xl} / ${cell.yl}`;
+            attrs.role = 'graphics-symbol';
+            attrs.tabindex = 0;
+            attrs['aria-label'] = cell.vl ? `${cell.xl}, ${cell.yl}: ${cell.vl}` : `${cell.xl}, ${cell.yl}`;
+        }
+        const rect = svgEl('rect', attrs);
+        const tip = svgEl('title');
+        tip.textContent = cell.vl ? `${cell.xl} / ${cell.yl}: ${cell.vl}` : `${cell.xl} / ${cell.yl}`;
+        rect.appendChild(tip);
+        marksGroup.appendChild(rect);
+
+        if (plan.showLabels && cell.vl && cellW >= 26 && cellH >= 15) {
+            const text = svgEl('text', {
+                x: fmt(cx + w / 2), y: fmt(cy + h / 2 + 3.5), 'text-anchor': 'middle',
+                fill: inkOn(cell.c), 'font-size': cellH < 22 ? 9 : 10, 'font-weight': '600',
+                'pointer-events': 'none',
+            });
+            text.textContent = truncate(cell.vl, w - 4, 5.8);
+            marksGroup.appendChild(text);
+        }
+    }
+    svg.appendChild(marksGroup);
+
+    // X category labels
+    const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
+    const xStride = Math.max(1, Math.ceil(36 / Math.max(1, cellW)));
+    for (let i = 0; i < xCats.length; i += xStride) {
+        const px = plotLeft + (i + 0.5) * cellW;
+        const label = svgEl('text', {
+            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': tickFontSize,
+        });
+        label.textContent = truncate(xCats[i], Math.max(24, cellW * xStride - 4), 6.2);
+        xAxisGroup.appendChild(label);
+    }
+    if (xAxis.title) {
+        const xTitle = svgEl('text', {
+            x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+        });
+        xTitle.textContent = xAxis.title;
+        xAxisGroup.appendChild(xTitle);
+    }
+    svg.appendChild(xAxisGroup);
+
+    // Y category labels
+    const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
+    const yRoom = marginLeft - 8 - (hasYTitle ? 20 : 4);
+    const yStride = Math.max(1, Math.ceil(14 / Math.max(1, cellH)));
+    for (let i = 0; i < yCats.length; i += yStride) {
+        const py = plotTop + (i + 0.5) * cellH;
+        const label = svgEl('text', {
+            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
+            fill: palette.muted, 'font-size': tickFontSize,
+        });
+        label.textContent = truncate(yCats[i], yRoom, 6.2);
+        yAxisGroup.appendChild(label);
+    }
+    if (yAxis.title) {
+        const ty = plotTop + plotHeight / 2;
+        const yTitle = svgEl('text', {
+            x: fmt(12), y: fmt(ty), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 12 ${fmt(ty)})`,
+        });
+        yTitle.textContent = yAxis.title;
+        yAxisGroup.appendChild(yTitle);
+    }
+    svg.appendChild(yAxisGroup);
+
+    return svg;
+}
+
+function paintFunnelChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const stages = plan.slices || [];
+    const width = Math.max(140, Math.round(opts.width));
+    const height = Math.max(80, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const isPyramid = plan.fShape === 'pyramid';
+
+    const svg = createRoot(width, height, plan.summary || 'Funnel chart');
+    const padX = 12;
+    const padY = 10;
+    const longestLabel = stages.reduce((m, s) => Math.max(m, s.l.length + (plan.showPct ? 8 : 2)), 0);
+    const labelGutter = width >= 260
+        ? Math.min(Math.round(width * 0.40), Math.max(90, longestLabel * 6.2 + 16))
+        : 0;
+    const availW = Math.max(60, width - padX * 2 - labelGutter);
+    const center = padX + availW / 2;
+    const labelX = padX + availW + 12;
+    const availH = Math.max(30, height - padY * 2);
+    const rowH = availH / Math.max(1, stages.length);
+    const maxVal = stages.reduce((m, s) => Math.max(m, s.v), 0) || 1;
+
+    const marksGroup = svgEl('g', {
+        class: 'plot-marks plot-funnel',
+        'data-shape': isPyramid ? 'pyramid' : 'funnel',
+    });
+
+    for (let i = 0; i < stages.length; i++) {
+        const stage = stages[i];
+        const currentW = Math.max(12, availW * (stage.v / maxVal));
+        let topW: number;
+        let botW: number;
+        if (isPyramid) {
+            topW = i > 0 ? Math.max(12, availW * (stages[i - 1].v / maxVal)) : currentW * 0.28;
+            botW = currentW;
+        } else {
+            topW = currentW;
+            botW = i + 1 < stages.length ? Math.max(12, availW * (stages[i + 1].v / maxVal)) : currentW * 0.72;
+        }
+
+        const y1 = padY + i * rowH;
+        const y2 = y1 + Math.max(4, rowH - 2);
+        const pts = `${fmt(center - topW / 2)},${fmt(y1)} ${fmt(center + topW / 2)},${fmt(y1)} `
+            + `${fmt(center + botW / 2)},${fmt(y2)} ${fmt(center - botW / 2)},${fmt(y2)}`;
+
+        const pctStr = `${Math.round(stage.pct * 10) / 10}%`;
+        const aria = plan.showPct ? `${stage.l}: ${stage.vl} (${pctStr})` : `${stage.l}: ${stage.vl}`;
+
+        const poly = svgEl('polygon', {
+            points: pts, fill: stage.c, class: 'plot-mark plot-funnel-stage',
+            'data-row-index': stage.r, 'data-label': stage.l, 'data-percent': stage.pct,
+            role: 'graphics-symbol', tabindex: 0, 'aria-label': aria,
+        });
+        const tip = svgEl('title');
+        tip.textContent = aria;
+        poly.appendChild(tip);
+        marksGroup.appendChild(poly);
+
+        if ((plan.showVal || labelGutter === 0) && rowH >= 16) {
+            const innerText = plan.showVal
+                ? (plan.showPct ? `${stage.vl} (${pctStr})` : stage.vl)
+                : stage.l;
+            const inner = svgEl('text', {
+                x: fmt(center), y: fmt((y1 + y2) / 2 + 3.5), 'text-anchor': 'middle',
+                fill: inkOn(stage.c), 'font-size': 11, 'font-weight': '600',
+                'pointer-events': 'none',
+            });
+            inner.textContent = truncate(innerText, Math.min(topW, botW) - 8, 6.2);
+            if (inner.textContent) marksGroup.appendChild(inner);
+        }
+
+        if (labelGutter > 0) {
+            const sideText = plan.showPct ? `${stage.l} (${pctStr})` : stage.l;
+            const label = svgEl('text', {
+                x: fmt(labelX), y: fmt((y1 + y2) / 2 + 3.5), 'text-anchor': 'start',
+                fill: palette.text, 'font-size': 11,
+            });
+            label.textContent = truncate(sideText, labelGutter - 16, 6.2);
+            marksGroup.appendChild(label);
+        }
+    }
+
+    svg.appendChild(marksGroup);
     return svg;
 }
 

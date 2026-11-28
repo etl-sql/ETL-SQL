@@ -168,6 +168,118 @@ public sealed class FitPageSizingTests(DetailSurfaceHarnessFixture fixture) : ID
         Assert.Empty(session.PageErrors);
     }
 
+    [Fact]
+    public async Task Phase2Charts_WaterfallBoxPlotHeatMapFunnel_Paint1To1InChromium_AndRepaintOnResize()
+    {
+        var script =
+            """
+            SELECT 'Start' AS step, 100 AS delta INTO #wf;
+            INSERT INTO #wf VALUES ('Gain', 45), ('Loss', -20), ('End', 125);
+
+            SELECT 'North' AS grp, 10 AS val INTO #bx;
+            INSERT INTO #bx VALUES ('North', 22), ('North', 35), ('North', 48), ('South', 14), ('South', 28), ('South', 42), ('South', 60);
+
+            SELECT 'North' AS reg, 'A' AS cat, 120 AS amt INTO #hm;
+            INSERT INTO #hm VALUES ('North', 'B', 80), ('South', 'A', 150), ('South', 'B', 45);
+
+            SELECT 'Leads' AS stage, 1000 AS cnt INTO #fn;
+            INSERT INTO #fn VALUES ('Qualified', 450), ('Proposal', 220), ('Won', 95);
+
+            CREATE VISUAL WfChart AS WATERFALL (SOURCE = #wf, MAPPINGS (X = step, Y = delta), OPTIONS (TITLE = 'Waterfall'));
+            CREATE VISUAL BoxChart AS BOXPLOT (SOURCE = #bx, MAPPINGS (X = grp, Y = val), OPTIONS (TITLE = 'BoxPlot', SHOW_MEAN = ON));
+            CREATE VISUAL HeatChart AS HEATMAP (SOURCE = #hm, MAPPINGS (X = reg, Y = cat, VALUE = amt), OPTIONS (TITLE = 'HeatMap', SHOW_VALUES = ON));
+            CREATE VISUAL FunnelChart AS FUNNEL (SOURCE = #fn, MAPPINGS (X = stage, Y = cnt), OPTIONS (TITLE = 'Funnel', SHOW_PERCENT = ON, DATA_LABELS = ON));
+
+            CREATE PAGE Phase2 AS DASHBOARD (
+                LAYOUT (
+                    STRUCTURE = 'a b / c d',
+                    MAP ('a' = WfChart, 'b' = BoxChart, 'c' = HeatChart, 'd' = FunnelChart)
+                ),
+                OPTIONS (FIT = 'SCREEN')
+            );
+            """;
+
+        var scriptPath = Path.Combine(workDir, "phase2-painter.rptsql");
+        File.WriteAllText(scriptPath, script);
+
+        var provider = DependencyInjectionSetup.BuildServiceProvider();
+        await using var service = new DashboardService(scriptPath, provider.GetRequiredService<IServiceScopeFactory>());
+        var manifest = await service.GetManifestAsync();
+
+        var htmlPath = Path.Combine(workDir, "phase2-painter.html");
+        File.WriteAllText(htmlPath, OfflineSnapshotViewer.Build(manifest, DateTimeOffset.UnixEpoch));
+
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        var layoutRequests = 0;
+        page.Request += (_, req) =>
+        {
+            if (req.Url.Contains("/layout", StringComparison.OrdinalIgnoreCase)) layoutRequests++;
+        };
+
+        await page.SetViewportSizeAsync(1440, 900);
+        await page.GotoWithDiagnosticsAsync(new Uri(htmlPath).AbsoluteUri);
+        await page.WaitForTimeoutAsync(600);
+
+        Assert.Empty(session.PageErrors);
+        Assert.Empty(session.ConsoleErrors);
+
+        async Task<Dictionary<string, JsonElement>> MeasureAllAsync()
+        {
+            var raw = await page.EvaluateAsync<string>(
+                """
+                () => {
+                  const result = {};
+                  for (const name of ['WfChart', 'BoxChart', 'HeatChart', 'FunnelChart']) {
+                    const card = document.querySelector(`[data-visual-name="${name}"]`);
+                    const wrapper = card?.querySelector('.native-chart-wrapper');
+                    const svg = wrapper?.querySelector('svg[data-painter="1to1"]');
+                    const wRect = wrapper?.getBoundingClientRect();
+                    const sRect = svg?.getBoundingClientRect();
+                    result[name] = {
+                      hasPainter: Boolean(svg),
+                      svgW: sRect ? Math.round(sRect.width) : 0,
+                      svgH: sRect ? Math.round(sRect.height) : 0,
+                      wrapW: wRect ? Math.round(wRect.width) : 0,
+                      wrapH: wRect ? Math.round(wRect.height) : 0,
+                      interactiveMarks: svg ? svg.querySelectorAll('[data-row-index]').length : 0,
+                    };
+                  }
+                  return JSON.stringify(result);
+                }
+                """);
+            return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(raw)!;
+        }
+
+        var initial = await MeasureAllAsync();
+        foreach (var name in new[] { "WfChart", "BoxChart", "HeatChart", "FunnelChart" })
+        {
+            var m = initial[name];
+            Assert.True(m.GetProperty("hasPainter").GetBoolean(), $"{name} did not render with 1:1 painter.");
+            Assert.True(m.GetProperty("interactiveMarks").GetInt32() > 0, $"{name} missing [data-row-index] marks.");
+            var svgW = m.GetProperty("svgW").GetDouble();
+            var wrapW = m.GetProperty("wrapW").GetDouble();
+            var svgH = m.GetProperty("svgH").GetDouble();
+            var wrapH = m.GetProperty("wrapH").GetDouble();
+            Assert.True(Math.Abs(svgW - wrapW) <= Math.Max(4, wrapW * 0.02), $"{name} width mismatch: svg={svgW} vs wrap={wrapW}");
+            Assert.True(Math.Abs(svgH - wrapH) <= Math.Max(4, wrapH * 0.02), $"{name} height mismatch: svg={svgH} vs wrap={wrapH}");
+        }
+
+        // Resize viewport and verify 1:1 repaint with zero /layout round-trips.
+        await page.SetViewportSizeAsync(980, 720);
+        await page.WaitForTimeoutAsync(450);
+
+        var resized = await MeasureAllAsync();
+        foreach (var name in new[] { "WfChart", "BoxChart", "HeatChart", "FunnelChart" })
+        {
+            var beforeW = initial[name].GetProperty("svgW").GetDouble();
+            var afterW = resized[name].GetProperty("svgW").GetDouble();
+            Assert.True(afterW < beforeW - 40, $"{name} did not repaint narrower on resize ({beforeW} -> {afterW}).");
+        }
+        Assert.Equal(0, layoutRequests);
+        Assert.Empty(session.PageErrors);
+    }
+
     private static async Task<FitGeometry> MeasureAsync(IPage page) =>
         await page.EvaluateAsync<FitGeometry>(
             """

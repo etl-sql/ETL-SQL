@@ -180,7 +180,7 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   `@container` size breakpoints on `.visual-card` with fluid `clamp()` typography for Full
   (`>= 180×120`), Compact (`< 180w` or `< 110h`), and Micro (`< 120w` or `< 70h`) KPI density
   steps with zero clipping.
-- [ ] **1:1 Chart Painter — Phase 2 & host parity (M).** Verify 1:1 painter parity across Portal,
+- [x] **1:1 Chart Painter — Phase 2 & host parity (M).** Extended `ChartRenderPlan` / `ChartRenderPlanBuilder` (`ChartRenderPlan.cs`) and `rt-chart-painter.ts` to paint `WATERFALL`, `BOXPLOT`, `HEATMAP`, and `FUNNEL` 1:1 in CSS pixels with pre-resolved server colors, connectors, quartile/mean geometry, and funnel/pyramid percentages while keeping unsupported variants (horizontal waterfall/boxplot, notched/violin boxplots, stacked/faceted/geographic charts) on server `nativeSvg`. All four hosts (Portal, ReportPlayer, Studio Preview, VS Code `ReportTab`) share `rt-chart-painter.ts` via synced assets. Verified: 36/36 reporting unit tests (`ChartRenderPlanBuilderTests`, `BrowserDeliveryCompatBreakTests`, `ChartInteractionContractTests`), 5/5 Chromium tests (`FitPageSizingTests`, `ChartPainterPilotTests`), VS Code UI lint/build, and browser sync/type/lint gates. Originally: Verify 1:1 painter parity across Portal,
   ReportPlayer, Studio Preview and VS Code, and extend `ChartRenderPlan` + `rt-chart-painter.ts`
   to the next chart types (`WATERFALL`, `BOXPLOT`, `HEATMAP`, `FUNNEL`).
   [1:1 painter backlog](ROADMAP.md#reporting--presentation--client-side-11-gog-chart-painter-fluid-resize-without-letterboxing)
