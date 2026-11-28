@@ -1,6 +1,6 @@
 # ETL-SQL: AI Agent Instruction Manual
 
-Welcome, Agent. You are assisting in the development and operation of **ETL-SQL**, a hybrid engine that executes SQL-like syntax against diverse data sources (SQL, NoSQL, FlatFiles) with an emphasis on portability and "Zero-Trust" security.
+**ETL-SQL** is the script-first, SQL-first language and project for data orchestration. The Octocolee engine runs its scripts. [GOALS.md](GOALS.md) is the canonical source for the product's purpose, philosophy, and engineering priorities.
 
 **This file is the single standard for every agent working in this repo** — Claude, Codex, and Gemini all follow it. Harness-specific notes live in the sibling file for that tool (e.g. `CLAUDE.md`) and must never restate or contradict anything here.
 
@@ -27,20 +27,30 @@ Applies to chat responses, commit messages, docs, and code comments.
 
 ## 1. The Mental Model
 
-ETL-SQL is an orchestration engine, not a traditional database. It owns session variables and
-`#temp` tables, evaluates ETL-SQL language features, and coordinates reads and writes across
-heterogeneous connections.
+Octocolee orchestrates reads and writes across connections. It owns session variables and `#temp`
+tables and evaluates ETL-SQL language features. Each connected database has its own execution context.
 
 - **Engine context** — variables, `#temp` tables, control flow, portable transformations, validation,
   lineage, and cross-source work.
-- **Remote context** — SQL executed by a named database connection. An `EXECUTE ... BEGIN ... END`
-  block is passed to that connection in its native dialect.
+- **Remote context** — SQL executed by a named database connection. Use an `EXECUTE ... BEGIN ... END`
+  block for explicit native SQL. The optimizer can also push eligible query work to the connector.
 - **Data movement** — cross-source data flows through the engine. Stage it before transforming,
   validating, masking, or loading it elsewhere.
 
-When writing user-facing material, keep the product position clear: ETL-SQL is script-first and
-source-control friendly; it keeps transformation visible and portable instead of locking it into one
-warehouse; and lineage, tags, validation, and zero-trust operations are part of the execution model.
+Work in the same reviewable scripts as the developer, whether the task is one expression or a
+workflow scaffold. Surface assumptions about the data and requirements. Check generated work against
+the documented semantics and verify results with representative inputs. The developer owns the
+business decisions and acceptance. Apply the existing security and correctness rules to assisted work.
+
+For documentation, samples, tutorials, and product communication, follow the
+[product communication principles](GOALS.md#product-communication-principles):
+
+- Start with the developer problem and explain how the relevant ETL-SQL capability helps. Use examples
+  that show what ETL-SQL specifically does and what result the developer can inspect.
+- Identify which code runs in the engine and which code runs in a connected database. Scope claims to
+  the implementation, tests, and appropriate execution or release evidence. Mark limits and experiments.
+- Preserve the product and documentation architecture. Extend the relevant guide or reference and link
+  to its canonical home using the routing rules in [§6](#6-documentation-routing).
 
 ---
 

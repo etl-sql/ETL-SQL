@@ -4,66 +4,57 @@
   <img src="docs/assets/logo.png" alt="ETL-SQL Logo" width="160" />
 </p>
 
-![ETL-SQL Banner](https://img.shields.io/badge/ETL--SQL-v0.24.0-blue?style=for-the-badge&logo=dotnet)
-![Language](https://img.shields.io/badge/Language-C%23-green?style=for-the-badge)
-![Platform](https://img.shields.io/badge/Platform-Windows%20|%20Linux%20|%20macOS-lightgrey?style=for-the-badge)
-[![Build Status](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml/badge.svg)](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml)
+**You already know SQL. Do more with it.**
 
-> **Octocolee™** — an ETL-SQL engine. *Octocolee* is the product name; *ETL-SQL* is the engine and the name used throughout this documentation and the CLI (`etlsql`).
+ETL-SQL is a script-first, SQL-first language for building data workflows and reports.
 
-ETL-SQL is a SQL-first automation engine for moving, transforming, validating, scheduling, and reporting on data across mixed systems. A single script can connect to 25+ data source types (relational databases, cloud warehouses, NoSQL, Kafka, APIs, FlatFiles, SFTP, and Cloud Storage); stage data in engine-managed `#temp` tables; apply procedural logic; publish dashboards; and run headless, in a terminal IDE, in VS Code, or as a scheduled job.
+Designed for SQL developers, data engineers, and BI developers, ETL-SQL extends what you can accomplish using the SQL you already know.
 
-Use ETL-SQL when you want SQL to be the orchestration language, not just the query language.
+Connect to different data sources, combine and transform data, define quality rules, capture lineage, and deliver results through readable, version-controlled scripts.
+
+Powered by the **Octocolee™** orchestration engine, ETL-SQL brings these capabilities together across files, databases, and other connected systems.
 
 ## Why ETL-SQL?
 
-ETL-SQL is built around a simple idea: keep the **T** in the middle of ETL without giving up the portability, reviewability, and operational discipline that made ELT attractive. Data can still land in warehouses when that is the right destination, but transformation does not have to be trapped inside one warehouse engine or spread across Python scripts, schedulers, BI designer files, and undocumented handoffs.
+You know how to write the join. The orders are in a database, and the customer-to-region mapping arrives as a CSV. Before you can use SQL, you may find yourself loading a staging table into a warehouse or recoding the join in another tool. ETL-SQL lets you keep the logic in a plain-text script you can review in Git, and persist data when the workflow calls for it.
 
-### SQL Is the Orchestration Language
+### Join a CSV to database rows
 
-ETL-SQL uses a SQL-like language to coordinate databases, APIs, files, transfers, validation, scheduling, and reports. Data from different systems can be staged in engine-managed `#temp` tables, where portable transformations and control flow run before rows are written to a destination.
+This example assumes an existing SQLite `orders.db` with an `orders` table and a `customer_regions.csv` file with `customer_id` and `region` columns.
 
-Remote SQL remains dialect-aware. Queries pushed to SQL Server, PostgreSQL, Oracle, and other databases use the target system's native rules; cross-source work runs in the ETL-SQL engine.
+```sql
+CREATE CONNECTION sales AS SQLITE(DATABASE = 'orders.db');
+CREATE CONNECTION regions AS FLATFILE(PATH = 'customer_regions.csv', HEADER = ON);
 
-### One Script from Source to Dashboard
+SELECT customer_id, total INTO #orders FROM sales.orders;
+SELECT CAST(customer_id AS INT) AS customer_id, region
+INTO #regions
+FROM regions.FILE;
 
-A pipeline can extract, transform, validate, load, and then declare its report in the same plain-text workflow. Report-SQL (`.rptsql`) adds visuals, filters, pages, and navigation to normal data-preparation scripts. Reports can be previewed locally, built as static outputs, or published to Portal.
+SELECT o.customer_id, r.region, o.total
+FROM #orders AS o
+LEFT JOIN #regions AS r ON o.customer_id = r.customer_id;
+```
 
-### Script-First and Source-Control Native
+The database and CSV supply rows through separate connectors. `INTO #orders` and `INTO #regions` stage those rows in Octocolee, where the final join runs. The CSV stays out of the database, and unmatched orders stay visible with a `NULL` region. Eligible source operations can be pushed to a database connector. An `EXECUTE sales BEGIN … END` block is the explicit way to run native SQL on the named database. See [engine and database execution contexts](docs/guides/onboarding/getting-started.md#dialect-awareness).
 
-Pipelines and dashboards are reviewable text instead of opaque designer files. The same script can run headlessly, in the terminal IDE, in VS Code or notebooks, through Orchestrator, or as part of CI/CD. Changes can be diffed, reviewed, tested, packaged, and rolled back with the same source-control workflow used for application code.
+### Keep the rules with the data logic
 
-### AI Agent & CI/CD Native
+Put expected values and ownership beside the query with [`EXPECT` rules and metadata tags](docs/guides/data-quality/README.md). Inspect the lineage captured during execution. Use [secret references and operation previews](SECURITY.md) where applicable. When the result belongs in a report, [Report-SQL](docs/guides/feature-guides/report-sql.md) lets you use the same preparation and validation approach with report-specific visuals, filters, and pages.
 
-ETL-SQL pipelines and dashboards are plain-text artifacts with zero hidden state. Structured AST linter diagnostics, deterministic `WHAT_IF` pre-flight simulations, and rich LSP feedback make ETL-SQL exceptionally reliable for AI-assisted workflow authoring, automated code review, and self-healing CI/CD execution.
+### Human-friendly by design. AI-friendly by design.
 
-### Security and Lineage in the Execution Model
+Write, run, and validate ETL-SQL scripts with the CLI or editor. If you use an AI agent, it works with the same version-controlled source and language rules you do. It can draft a [`PIVOT`](docs/reference/statements/query-syntax/pivot.md), help with a [JSON or XML query](docs/reference/functions/json-xml/README.md), or scaffold a workflow from a reviewed specification. It can also help write tests and diagnose failures. You supply the requirements and data context, review the code, and verify the results.
 
-Runtime controls enforce path boundaries, protected-script immutability, encrypted credential handling, and limits on file operations. `SECRET` variables reduce credential lifetime, while `SET WHAT_IF ON` provides a dry-run path for side-effecting operations. Lineage metadata can follow data from source operations through transformations and into report assets.
+See [GOALS.md](GOALS.md) for the product philosophy and [Core Capabilities](#core-capabilities) for details on the language, tools, and specification workflow.
 
-### Why Not Just ELT?
+## Quick Start
 
-ELT is attractive because it centralizes execution in a warehouse, but it often leaves hard problems outside the model: file drops, SFTP, APIs, cross-system validation, operational recovery, governance metadata, dashboards, and source-controlled review. ETL-SQL keeps those concerns in one script while still allowing database pushdown where it is correct and useful.
+**First run in VS Code.** Install [ETL-SQL Tools](https://marketplace.visualstudio.com/items?itemName=Octocolee.etl-sql-vscode) from Octocolee and follow the [5-Minute Quickstart](docs/guides/onboarding/QUICKSTART.md). Press **F5** on its first script to see order counts and totals by region. The built-in `MOCKDB()` source needs no database server or credentials.
 
-### Standout Capabilities
+**From the terminal.** Get the CLI from [GitHub Releases](https://github.com/etl-sql/ETL-SQL/releases) and use the same [starter script](docs/guides/onboarding/QUICKSTART.md#step-1-run-your-first-pipeline-1-minute). Source-build instructions are below.
 
-| Capability | What it adds |
-| :--- | :--- |
-| Cross-source staging | Join, cleanse, validate, and enrich data from 25+ unrelated systems in engine-managed `#temp` tables. |
-| Transform-centered ETL | Stage data before load so validation, masking, enrichment, dedupe, lineage tagging, and quality gates happen before downstream systems are mutated. |
-| Native data quality & routing | Declare column rules (`EXPECT … ON FAILURE …`) directly in `SELECT` queries and route failures with `QUARANTINE`, `WARN`, or `THROW`. Gate the whole run with `ASSERT JOB` (row counts, quarantine rate, null rate, freshness, historical drift) and reprocess fixed rows with `REPLAY QUARANTINE`. |
-| Stateful incremental watermarks | Persist atomic high-water mark cursors across scheduled job runs using `GET_JOB_STATE` and `SET_JOB_STATE`. |
-| Source-control native pipelines | Plain-text `.etlsql` and `.rptsql` files are diffable, reviewable, testable, and runnable unchanged in CLI, VS Code, notebooks, Orchestrator, and CI/CD. |
-| Built-in lineage and tags | Attach metadata where transformations happen, then query, diagram, or export lineage instead of reconstructing it after the fact. |
-| Secure tool extensibility | Register and run external Python scripts or hardened OCI containers (`CREATE TOOL` / `EXECUTE TOOL`) with `EXPECT SCHEMA` validation and network isolation. |
-| Report-SQL | Define data preparation and interactive dashboards together in a `.rptsql` file. |
-| Native Grammar of Graphics | 100% managed C# visualization engine (`PlotPlan` -> native SVG / ANSI terminal) with layered marks, named scales, coordinates, and facets — zero external JavaScript charting runtimes (ECharts retired), zero ClearScript/V8 binaries, and zero browser automation dependencies. |
-| Resumable sessions | Use labels, `--session`, and `--resume` to continue checkpointed workflows after a failure. |
-| Fuzzy matching | Use `FUZZY JOIN`, `SIMILARITY`, `LEVENSHTEIN`, `SOUNDEX`, `METAPHONE`, and related engine functions. |
-| Relative dates | Express engine-side date parameters such as `D-7` and `M-1` without embedding a database-specific date function. |
-| Docker lifecycle commands | Start disposable services for development or testing with `USE DOCKER`, then release them with `CLOSE DOCKER`. |
-| Specification-driven scaffolding | Convert a reviewed JSON specification contract into a schema-validated starter script with lineage, validation, and quarantine scaffolding. This workflow is experimental and still requires developer review. |
-
+**Next, use real connectors.** The [end-to-end lineage recipe](docs/cookbooks/etl/end-to-end-lineage.md) uses a sample CSV and local SQLite. Its two scripts show how a load records provenance and how a separate report traces its data back to the file.
 
 ---
 
@@ -89,14 +80,14 @@ ELT is attractive because it centralizes execution in a warehouse, but it often 
 
 ---
 
-## Quick Start
+## Build From Source
 
 ### Prerequisites
 
 - [.NET 10.0 SDK](https://dotnet.microsoft.com/download)
 - [Node.js 22](https://nodejs.org/) — compiles and syncs the browser assets the .NET build verifies
 
-### Build From Source
+### Build the CLI and tools
 
 ```bash
 git clone https://github.com/etl-sql/ETL-SQL.git
@@ -332,7 +323,7 @@ etl-sql-report build sales_dashboard.rptsql --format pdf
 etl-sql-report build sales_dashboard.rptsql --format json
 ```
 
-Visuals compile into ETL-SQL's managed Grammar of Graphics engine (`PlotPlan`), rendering directly to native SVG vectors and ANSI terminal grids with zero external JavaScript charting runtimes or browser automation. For multi-layer marks and custom scales beyond standard chart shapes, use `CREATE VISUAL ... AS CUSTOM` (see [From Named Visuals to Custom Charts](docs/guides/reporting/custom-chart-learning-path.md)).
+The managed Grammar of Graphics engine (`PlotPlan`) renders supported charts directly to native SVG and terminal grids. Report PDF export has separate [rendering modes](docs/reference/visuals-reporting/report-cli.md), including an optional installed browser. For multi-layer marks and custom scales beyond standard chart shapes, see [From Named Visuals to Custom Charts](docs/guides/reporting/custom-chart-learning-path.md).
 
 ---
 
@@ -340,11 +331,13 @@ Visuals compile into ETL-SQL's managed Grammar of Graphics engine (`PlotPlan`), 
 
 ### Data Movement & Transformation
 
-- Read and write across 25+ connectors: relational databases (`MSSQL`, `POSTGRES`, `ORACLE`, `MYSQL`, `SQLITE`, `ODBC`), cloud warehouses (`SNOWFLAKE`, `BIGQUERY`), storage & files (`FLATFILE`/`CSV`, `EXCEL`, `JSON`, `XML`, `PARQUET`, `AVRO`, `S3`, `AZURE_BLOB`), NoSQL & messaging (`KAFKA`, `MONGODB`, `NEO4J`), and services (`API`/`REST`, `SFTP`, `FTP`, `SMTP`, `WEBHOOK`, `SHAREPOINT`, `ACTIVE_DIRECTORY`).
+- Connect to relational databases, cloud warehouses, files and object storage, NoSQL systems, message brokers, and services. Read, write, and operation support varies by connector. See the [connector reference](docs/reference/connectors/README.md).
 - Stage rows in engine-managed `#temp` tables for cross-source joins, validation, filtering, enrichment, lineage, and reporting.
 - Validate data at three levels: structure (`EXPECT SCHEMA`), rows (`EXPECT` column rules with `ON FAILURE QUARANTINE | WARN | THROW`), and the run (`ASSERT JOB` with historical baselines).
+- Reprocess eligible quarantined rows with `REPLAY QUARANTINE`. See the [quarantine and remediation guide](docs/guides/data-quality/quarantine-and-remediation.md) for its scope.
 - Manage atomic incremental watermarks across scheduled executions (`GET_JOB_STATE` / `SET_JOB_STATE`).
-- Run external Python scripts or hardened OCI containers with schema guarantees via `CREATE TOOL` and `EXECUTE TOOL`.
+- Use `FUZZY JOIN` and similarity functions for record matching. Use engine-side relative dates such as `D-7` and `M-1` in date parameters.
+- Register and run external tools with [`CREATE TOOL`](docs/reference/statements/ddl/create-tool.md) and [`EXECUTE TOOL`](docs/reference/statements/dml/execute-tool.md). Tool type and deployment policy determine the available isolation controls. Use `EXPECT SCHEMA` to validate tabular output where applicable.
 - Use procedural control flow: variables, `IF`, `WHILE`, `FOR`, `FOREACH`, `TRY...CATCH`, transactions, and `PARALLEL`.
 - Push compatible joins and filters to database connectors while keeping cross-source operations engine-side.
 
@@ -361,15 +354,15 @@ Visuals compile into ETL-SQL's managed Grammar of Graphics engine (`PlotPlan`), 
 - Resolve file paths through the engine security boundary.
 - Block script mutation of `.etlsql`, `.rptsql`, `.sql`, and other protected source files.
 - Encrypt credentials with `ENC:` values.
-- Use `SET WHAT_IF ON` to validate side-effecting operations before they run.
-- Tag columns inline (`@pii`, `@phi`, `@classification`, `@owner`, `@freshness`, …); protected-data tags inherit through every downstream table.
-- Query tags and provenance with `eng.tags`, `eng.lineage`, and `eng.missing_tags`; export with `EXPORT LINEAGE` as OpenLineage JSONL or Markdown/Mermaid.
+- Use [`SET WHAT_IF ON`](docs/reference/set-commands/set-what-if.md) to preview supported side effects. Ordinary `SELECT` statements still run.
+- Tag columns inline (`@pii`, `@phi`, `@classification`, `@owner`, `@freshness`, …). The lineage tracker carries tags through supported transformations.
+- Query tags and provenance with `eng.tags`, `eng.lineage`, and `eng.missing_tags`. Use `EXPORT LINEAGE` for OpenLineage JSONL or Markdown with Mermaid.
 
 ### Reporting & Portal
 
 - Build live dashboards from `.rptsql` scripts using `CREATE VISUAL`, `CREATE PAGE`, `CREATE CONTAINER`, `CREATE NAVIGATION`, and shared datasets.
 - Native Grammar of Graphics engine (`PlotPlan`): composite visual authoring via `CREATE VISUAL ... AS CUSTOM` with mark layers (`RECT`, `LINE`, `POINT`, `AREA`, `BAR`, `RULE`, `TEXT`), named scales, Cartesian/polar/transposed coordinate systems, and facets.
-- 100% managed rendering pipeline: renders directly to native SVG vector output and ANSI/Unicode terminal matrix grids with zero external JavaScript charting runtimes (ECharts retired) and zero headless browser requirements.
+- Render supported charts to native SVG and terminal output through the managed rendering path.
 - Render charts, tables, cards, text, filters, inputs, choropleth maps, Sankey, Sunburst, Network, Matrix, Gantt, and other visual types.
 - Use slicers, cascading filters, multi-select dropdowns, date pickers, sliders, search boxes, drill-downs, saved views, alerts, subscriptions, and portal administration commands.
 - Export report outputs as Markdown, JSON manifests, native SVG vector graphics, PDF documents, and multi-page paginated print reports.
@@ -389,6 +382,7 @@ Regenerate the images with `node scripts/update-readme-gallery.mjs <playwright-p
 - Use the terminal IDE for syntax highlighting, autocomplete, live result grids, compare mode, and profiling.
 - Use the VS Code extension for LSP diagnostics, hover docs, schema autocomplete, REPL execution, report preview, and `.etlnb` notebooks.
 - Use `LINT`, `EXPLAIN`, `EXPLAIN ANALYZE`, `SHOW PROFILE`, `SHOW CONNECTIONS`, and `SHOW VERSION` to inspect scripts and sessions.
+- Use labels, `--session`, and `--resume` for checkpointed workflows. Use [`USE DOCKER`](docs/reference/statements/use-docker.md) and `CLOSE DOCKER` to manage disposable services in approved development and test environments.
 - Turn LLM-reviewed vendor data specifications into validated ETL-SQL starter scripts (`gen-script`) with schema gates, review notes, lineage tags, validation summaries, and quarantine scaffolding; optionally trim large vendor PDFs to data-dictionary pages first (`extract-spec`).
 
 ---
@@ -417,7 +411,7 @@ Regenerate the images with `node scripts/update-readme-gallery.mjs <playwright-p
 | :--- | :--- |
 | [ETL-SQL Goals](GOALS.md) | Core product vision, language goals, and engineering principles. |
 | [Documentation Home](docs/README.md) | Main documentation map for guides, reference, cookbooks, architecture, and releases. |
-| [5-Minute Quickstart](docs/guides/onboarding/QUICKSTART.md) | Fast terminal setup and zero-dependency `MOCKDB` starter pipeline. |
+| [5-Minute Quickstart](docs/guides/onboarding/QUICKSTART.md) | First pipeline, quality check, and dashboard with built-in `MOCKDB()` data. |
 | [Getting Started](docs/guides/onboarding/getting-started.md) | Pipeline mental model, connections, variables, control flow, and debugging. |
 | [Report-SQL & Dashboards](docs/guides/reporting/README.md) | Focused guides: authoring dashboards, parameters, cascading slicers, RLS, and themes. |
 | [Data Quality & Governance](docs/guides/data-quality/README.md) | Value rules (`EXPECT`), quarantine remediation, cross-table checks, and impact analysis. |
@@ -456,6 +450,11 @@ Regenerate the images with `node scripts/update-readme-gallery.mjs <playwright-p
 ---
 
 ## Testing & Quality
+
+![Development target v0.24.0](https://img.shields.io/badge/ETL--SQL-v0.24.0-blue?style=for-the-badge&logo=dotnet)
+![Language](https://img.shields.io/badge/Language-C%23-green?style=for-the-badge)
+![Platform](https://img.shields.io/badge/Platform-Windows%20|%20Linux%20|%20macOS-lightgrey?style=for-the-badge)
+[![Build Status](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml/badge.svg)](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml)
 
 ETL-SQL moves and transforms real data, so we have tried to test as much of it as we reasonably can. No software is bug-free — but a great deal of effort goes into validating behavior, and the suite grows with every change:
 

@@ -2,9 +2,32 @@
 
 ## Vision
 
-ETL-SQL is a script-first, SQL-like language and runtime for building portable data workflows, paginated reports, and dashboards. It should feel familiar to users who know SQL, while remaining explicit that ETL-SQL is an orchestration engine rather than a traditional single-database SQL engine.
+ETL-SQL exists to remove the barriers between what data developers know and the problems they can solve. It gives SQL developers, data engineers, and BI developers a way to use the SQL they already know across more of their work, from reading a source to validating, delivering, and reporting on the result.
 
-The engine coordinates work across heterogeneous data sources, stages data through governed engine context when needed, and provides a source-control-friendly way to automate ETL, reporting, governance, and operational tasks without requiring a visual designer.
+ETL-SQL is the script-first, SQL-first language and project for building portable data workflows, paginated reports, and dashboards. The Octocolee orchestration engine coordinates work across data sources and stages data in a governed engine workspace when needed. Native databases retain their own SQL dialects, permissions, and execution contexts. Pipelines, reports, and operational tasks can be automated from reviewable source without requiring a visual designer.
+
+Design ETL-SQL for developers working independently or with AI assistance. The language and tools must support the full development workflow without AI.
+
+## Product Philosophy
+
+This order guides how we introduce ETL-SQL. The [Priority Principles](#priority-principles) govern engineering tradeoffs.
+
+### Immediate reasons to care
+
+- **Use the SQL you already know.** Apply familiar query and transformation skills across more of the data development lifecycle. Avoid translating a solution just to move it between tools.
+- **Keep data development in source control.** Use readable, searchable plain-text scripts as the source of truth for pipeline and report logic. Review changes with the same tools used for other code.
+- **Move data when the work calls for it.** Let developers query and prepare supported sources without first persisting them in a database or warehouse solely to use SQL.
+
+### Reasons to adopt
+
+- **Capture knowledge while developing.** Put data quality rules, meaning, ownership, classification, and provenance close to the queries where developers understand them best.
+- **Make safer development easier.** Build in ways to identify potentially sensitive data, govern capabilities, use secure defaults, and choose safer alternatives for risky operations.
+- **Use the same foundations for ETL and reporting.** Share the work of extracting, preparing, transforming, and validating data. Report-SQL adds the requirements of presenting results to the same script-first approach.
+
+### Reasons to explore further
+
+- **Bring useful SQL ideas together.** Adopt ideas from different dialects where they fit a cohesive language and can have clear, portable engine semantics.
+- **Make it easy for humans and AI to work together.** Familiar SQL syntax, plain-text scripts in source control, explicit language semantics, structured specifications, and automated execution give developers and AI agents a shared way to work. AI can help draft code, automate repetitive implementation, write checks, and troubleshoot failures. Developers bring business and data knowledge, decide what the workflow should do, and remain accountable for the result. Specification-driven development applies this approach to turning reviewed requirements into script scaffolding and validation rules.
 
 ## Product Goals
 
@@ -21,7 +44,7 @@ The engine coordinates work across heterogeneous data sources, stages data throu
 - Support full scripting constructs needed for real workflows, including variables, conditionals, loops, transactions, error handling, jobs, reusable scripts, and report definitions.
 - Be dialect-aware when interacting with remote systems, and distinguish clearly between engine-context behavior and remote-context behavior.
 - Prefer portable engine semantics for transformations that must work across sources.
-- Allow native pushdown only when it is explicit, safe, and appropriate for the target connector.
+- Make intentional native execution explicit through `EXECUTE <connection> BEGIN … END`, using the named database's dialect. Allow the optimizer to push eligible query work to a connector when its rules and the operation's semantics support it.
 - Keep scripts idempotent by giving users clear patterns for repeatable creates, loads, refreshes, publication, and cleanup.
 - Preserve script readability so changes can be reviewed effectively in source control.
 
@@ -45,9 +68,9 @@ The engine coordinates work across heterogeneous data sources, stages data throu
 
 ## Governance, Quality, and Stewardship Goals
 
-- Treat lineage (`TAG`, `LINEAGE`) and stewardship (`@owner`, `@steward`, `@classification`) as first-class language keywords that are declared inline in script source code.
+- Make tagging and provenance first-class through language constructs such as `TAG` and `LINEAGE`, and support stewardship through inline metadata annotations such as `@owner`, `@steward`, and `@classification`.
 - Enforce column-level data quality rules (`EXPECT` clauses) directly on data streams, supporting native stream routing (like `QUARANTINE` and `WARN`) without pipeline rebuilds.
-- Make compliance verifiable across all environments. The runtime must be able to reject script execution or report publication if declared policies (e.g., "all tables must have an `@owner` classification") are violated.
+- Make conformance to declared policies verifiable in each deployment environment. Support rejecting script execution or report publication when a required policy check fails at the applicable enforcement point. Document the scope, host, and configuration each check requires.
 - Keep data stewardship information fully portable. Lineage and stewardship must be inspectable and queryable via engine-context virtual tables (`eng.*`), regardless of the underlying database engine dialect.
 
 ## Security Goals
@@ -67,6 +90,8 @@ The engine coordinates work across heterogeneous data sources, stages data throu
 - Provide useful CLI behavior for running scripts, validating syntax, generating reports, and automating jobs.
 - Provide editor support through language services, syntax highlighting, diagnostics, completion, and documentation lookup.
 - Keep help, examples, grammar references, samples, and cookbook recipes aligned with parser and runtime behavior.
+- Give developers and agents access to the same language reference, diagnostics, and ways to run and test scripts. Support work from drafting a single expression or writing a `PIVOT`, JSON, or XML query through scaffolding, testing, and troubleshooting a complete workflow.
+- Support agent-assisted specification development and mechanical validation. Developers review extracted fields and assumptions, complete the source logic, and verify behavior against representative data before accepting the generated work.
 - Make error messages actionable without exposing sensitive details.
 - Support local infrastructure emulation (like disposable container management via `USE DOCKER`) to make pipelines self-contained and testable in isolated CI environments.
 - Preserve compatibility for existing scripts where practical, and document migration paths when breaking changes are necessary.
@@ -123,6 +148,13 @@ When goals conflict, use these principles to rank tradeoffs:
 4. Diagnostics, documentation, and tests come before broad feature claims.
 5. Performance claims must be backed by measurable behavior.
 6. Small, well-owned changes are preferred over broad rewrites.
+
+## Product Communication Principles
+
+- Lead with the developer's problem. Name what ETL-SQL is, then explain why the relevant capability matters before listing features.
+- Use examples that show what ETL-SQL contributes to the workflow. Point out the code and result that demonstrate it. Keep generic data engineering setup brief.
+- Label implemented behavior, known limits, experimental capabilities, and product goals accurately. Support technical claims with implementation, tests, and execution or release evidence appropriate to the claim.
+- Explain how inspectable source code, explicit rules, and runnable checks support collaboration. Back claims about development speed or comparisons with measured evidence.
 
 ## Success Criteria
 
