@@ -172,11 +172,13 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 
 ### 3.3 Sandbox metering semantics
 
-- [ ] **SA01 — Pin the meaning of scheduled sandbox counters.** Follow one scheduled attempt from
-  the CLI completion envelope to the Scheduler ledger event. Use
-  `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering` as the fixture and
-  inspect the terminal success, failure and cancellation paths locally. Record the attempt identity,
-  status mapping, CPU milliseconds, process peak-memory bytes, spill read/write bytes and how each
-  path handles unavailable counters. Produce a bounded proposal and estimates for any gaps before
-  SA02 or SA30. Estimate 1–2 engineering days for the review. Billing, authorization and hosted
-  certification remain outside this task. [Sandbox metering backlog](ROADMAP.md#sandbox-metering-producer)
+- [x] **SA01 — Pin the meaning of scheduled sandbox counters.** Traced one scheduled sandboxed
+  attempt end-to-end from the CLI `done` envelope (`EngineRunner.cs`) through
+  `DockerSandboxExecutionProvider` / `ProcessJobExecutor.ParseResult` / `SandboxExecutionCoordinator`
+  / `SandboxScheduledJobExecutor` to `SchedulerService` and `RelationalTenantMeteringLedger`,
+  verified locally against `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering`.
+  Recorded attempt identity, status mapping, CPU/peak-memory/spill counter semantics, unavailable-counter
+  behavior on timeout/OOM/cancel/missing-envelope paths, and bounded gap proposals with estimates for
+  SA02/SA03/SA30 in
+  [SA01 Scheduled Sandbox Metering Semantics](docs/architecture/decisions/sa01-scheduled-sandbox-metering-semantics.md).
+  [Sandbox metering backlog](ROADMAP.md#sandbox-metering-producer)
