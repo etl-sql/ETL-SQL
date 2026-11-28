@@ -1,10 +1,8 @@
 # ETL-SQL 5-Minute Quickstart
 
-Run a pipeline, add a data quality gate, and render a live dashboard in five minutes. Every step
-uses the built-in `MOCKDB()` connector, so there are no databases, credentials, or network access to
-set up.
-
-> **Applies to:** every deployment profile (Solo, Team, Enterprise, SaaS).
+Use the SQL you already know to run a pipeline, add a data quality gate, and preview a dashboard.
+Once the tools are installed, the built-in `MOCKDB()` example needs no database server, credentials,
+or network access.
 
 ---
 
@@ -25,7 +23,7 @@ ETL-SQL doctor
 
 ## Step 1: Run Your First Pipeline (1 minute)
 
-Create `hello_pipeline.etlsql` and press **F5**:
+Save this as `hello_pipeline.etlsql`:
 
 ```sql
 -- hello_pipeline.etlsql
@@ -57,14 +55,17 @@ FROM #regional_summary
 ORDER BY TotalRevenue DESC;
 ```
 
-The results open in the **ETL-SQL Results** panel. Highlight any single statement and press **F5**
-to run just that selection.
+Press **F5** with no selection in VS Code, or run `ETL-SQL run hello_pipeline.etlsql` in a terminal.
+Inspect the order count and revenue by region in the **ETL-SQL Results** panel or terminal.
+Octocolee reads the mock source into its own `#staged_orders` table, checks that rows arrived,
+and calculates the summary in engine context. Run the whole script so those stages share a session.
 
 ---
 
 ## Step 2: Add a Data Quality Gate (1 minute)
 
-`EXPECT` rules check every row as it streams in. Replace step 2 of the script with:
+`EXPECT` rules check rows as they enter staging, before the summary uses them. Replace the
+extraction statement (the block marked `2` in the script) with:
 
 ```sql
 SELECT
@@ -76,9 +77,10 @@ INTO #staged_orders
 FROM demo.Orders;
 ```
 
-Change `>= 0` to `>= 100` and run again — the pipeline stops and reports the failing rule. Swap
-`THROW` for `WARN` to log and continue, or `QUARANTINE` to route bad rows to a side table. The
-`@d:` and `@owner:` tags travel with the column into lineage; see what the engine captured with:
+Change `>= 0` to `>= 100` and rerun the whole script to see the rule fail. Restore `>= 0`,
+append the query below, and rerun to inspect the source columns behind the summary. The annotation
+tags describe the columns alongside the query. See [column quality rules](../data-quality/column-quality-rules.md)
+for warnings and for the additional target required when quarantining rows.
 
 ```sql
 SELECT target_column, source_tables, source_columns
@@ -127,14 +129,16 @@ CREATE PAGE SalesDashboard AS DASHBOARD (
 );
 ```
 
-`STRUCTURE` is the layout: each letter is a slot, `/` starts a new row, and a repeated letter
-stretches a visual across columns.
+Report-SQL prepares the data in the engine and uses that summary for a bar chart and two KPI cards.
+Inspect the chart and totals in the preview. Each letter in `STRUCTURE` is a layout slot.
+A slash starts a new row, and a repeated letter stretches a visual across columns.
 
 ---
 
 ## Step 4: Pass Parameters (1 minute)
 
-Mark a variable `INPUT` and callers can override it:
+Save this as `order_filter.etlsql`. An `INPUT` variable lets the caller change the threshold
+without editing the query:
 
 ```sql
 DECLARE @minTotal DECIMAL INPUT = 100.00;
@@ -150,7 +154,7 @@ ORDER BY Total DESC;
 From the command line:
 
 ```bash
-ETL-SQL run hello_pipeline.etlsql --var @minTotal=250.00
+ETL-SQL run order_filter.etlsql --var @minTotal=250.00
 ```
 
 In a report, the same `INPUT` variable can be bound to a slicer or date picker so viewers change it
@@ -162,14 +166,15 @@ from the dashboard.
 
 `MOCKDB()` seeds realistic sample tables, including `Orders` (`SaleID`, `OrderDate`, `CustomerID`,
 `ProductID`, `Quantity`, `UnitPrice`, `Total`, `Region`), `Products`, `Users`, `Employee`, and
-calendar tables such as `DimDate`. Swap `MOCKDB()` for a real connection — `MSSQL`, `POSTGRES`,
-`SNOWFLAKE`, a CSV file — and the rest of the script stays the same.
+calendar tables such as `DimDate`. Try a real source next and adapt the connection, permissions,
+and source schema. The staging and summary can keep the same shape when their input columns and
+types match.
 
 ---
 
 ## Next Steps
 
-- [Report Cookbook](../../cookbooks/report/README.md) — 15 complete, runnable dashboards: maps, Sankey, waterfall, forecasting, themed layouts.
+- [Report Cookbook](../../cookbooks/report/README.md) — runnable reports with example data.
 - [ETL Cookbook](../../cookbooks/etl/README.md) — production patterns: incremental loads, SCD Type 2, dead-letter queues, fuzzy matching.
 - [Thinking in Pipelines](getting-started.md) — the multi-context engine model.
 - [Data Quality Column Rules](../data-quality/column-quality-rules.md) — every `EXPECT` rule and failure action.

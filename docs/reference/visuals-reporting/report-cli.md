@@ -48,6 +48,7 @@ FORMAT PDF
 TO 'out/sales.pdf'
 WITH (
   PDF_MODE     = BROWSER,
+  HOST         = 'http://localhost:5050/',
   BROWSER_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 );
 ```
@@ -55,14 +56,15 @@ WITH (
 | Mode | Behavior |
 |---|---|
 | `STATIC` | Default. Uses the built-in PDFsharp/MigraDoc exporter; no browser is required. |
-| `AUTO` | Uses a configured high-fidelity path when available, otherwise falls back to `STATIC` with a warning. |
-| `HOSTED` | Reserved for Portal / `report serve` browser-backed export. Explicit mode fails if unavailable. |
-| `BROWSER` | Uses an optional installed Chrome, Edge, or Chromium executable. No browser is bundled or required. |
+| `AUTO` | Uses `STATIC` for paginated layouts. Otherwise attempts browser export when a host is configured and falls back to `STATIC` with a warning when unavailable. |
+| `HOSTED` | Uses the same browser-backed exporter as `BROWSER`. Supply an already running report URL and an installed browser. |
+| `BROWSER` | Opens a supplied report URL in an installed Chrome, Edge, or Chromium executable and prints it to PDF. |
 
 `HOST` and `BROWSER_PATH` are accepted only with `FORMAT PDF`. `HOST` must be an absolute `http` or
 `https` URL on an allowed host. `BROWSER_PATH` selects one of the installed browsers found on `PATH` or
-in a standard install location; any other file is refused. `HOSTED` and `BROWSER` are opt-in
-high-fidelity modes; `STATIC` remains the portable default.
+in a standard install location. In the example, start the report server and set `HOST` to the
+actual URL before exporting. Explicit browser-backed modes require `HOST` and surface exporter
+errors without a static fallback. Start the host and install the browser separately.
 
 ## `etl-sql-report refresh`
 

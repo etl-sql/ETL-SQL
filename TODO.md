@@ -16,8 +16,10 @@ Publication requires the owner's explicit instruction.
   SQLite orders and CSV regions. Record the candidate SHA and rows showing two matches and one
   unmatched order with a `NULL` region. Compare the result with the README explanation.
 - [ ] **RC-DOC2 · Quickstart and bundled editor.** On a fresh v0.24.0 VSIX install, run the Get Started
-  walkthrough. Verify the bundled `MOCKDB()` starter returns the expected aggregates in the editor
-  and released CLI, the dashboard opens, and cookbook links resolve. This carries forward DOC10.
+  walkthrough. Verify the bundled `MOCKDB()` starter returns 62 orders and 30373.67 total revenue
+  for North America in the editor and released CLI. Inspect lineage, open the dashboard, and verify
+  the links in the walkthrough. Run the five-minute guide's passing and failing quality checks and
+  parameterized filter with the candidate CLI. This carries forward DOC10.
 - [ ] **RC-DOC3 · End-to-end lineage.** Run both linked cookbook scripts on the candidate. Query the
   SQLite destination independently for five unique rows. Verify the report traces back to the CSV.
 - [ ] **RC-SPEC · Specification workflows.** On the candidate CLI, compile a reviewed synthetic
@@ -27,8 +29,9 @@ Publication requires the owner's explicit instruction.
   VSIX, use a controlled text provider to verify the compiler handoff, sanitized errors, cancellation,
   and temporary JSON cleanup. Depends on the specification work in §1.3.
 - [ ] **RC-CLAIMS · Release copy.** Compare README, onboarding, Marketplace, and release copy with
-  the tested artifacts and the scoped controls in §2.7. Record support, limitations, and evidence
-  for each release-facing claim. Obtain owner approval for public copy and the final package.
+  the tested artifacts and the scoped controls in §2.7. Record the mode, inputs, output, and version
+  for PDF exports and configured security and governance checks. Record support, limitations, and
+  evidence for each release-facing claim. Obtain owner approval for public copy and the final package.
 
 ## Tier 1 — release reliability
 
@@ -237,32 +240,49 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   priorities. [README.md](README.md) leads with familiar SQL and retains the cross-source example,
   `MOCKDB()` quickstart, and lineage recipe. [AGENTS.md](AGENTS.md) describes shared human and AI
   review, developer accountability, and execution boundaries. Candidate reruns are tracked above.
-- [ ] **DOC12 · Onboarding and Marketplace.** Align quickstart, onboarding, and VS Code descriptions
-  with the approved product introduction. Preserve `Octocolee.etl-sql-vscode`. Verify links and
-  walkthrough instructions against RC-DOC2. The owner reviews the Marketplace copy.
-- [ ] **DOC13 · Brand and GitHub About.** Reconcile the product, language, engine, and publisher wording
-  in `TRADEMARK.md` and `NOTICE.md`. Prepare a one-sentence GitHub About description. Owner approval
-  of the exact wording is required before any public update.
-- [ ] **DOC14 · Counts and scoped claims.** Reconcile connector and test counts by category and
-  publish them only with a candidate counting rule or omit them. Replace unrestricted claims about
-  portability, AI recovery, and isolation with supported paths and limits. RC-CLAIMS verifies copy.
-- [ ] **DOC15 · Spill encryption.** Align `SECURITY.md` with the standalone default and deployment or
-  enrolled `Security:RequireSpillEncryption` enforcement. Confirm the governed override rejection
-  with the spill-policy regression. Keep compression behavior distinct.
-- [ ] **DOC16 · Reporting and PDF.** Reconcile the reporting architecture and CLI reference on native
-  rendering and optional browser-backed PDF. Exercise each advertised export mode on the candidate
-  and record the optional browser prerequisites and failure path.
-- [ ] **DOC17 · `WHAT_IF` boundaries.** Align onboarding and examples with the documented default
-  and per-operation suppression. Use a read and supported mutation in a test workspace to show
-  which work executes and what state stays unchanged.
-- [ ] **DOC18 · PII identification and masking.** Describe metadata-based suggestions separately
-  from explicit masking. Use synthetic columns to verify what each workflow inspects and alters.
-- [ ] **DOC19 · Lineage and governance.** Document tracked operations, native execution boundaries,
-  standalone versus catalog persistence, and local versus enrolled publication policies. Verify
-  scoped examples and a configured publication denial. Use RC-DOC3 for the cross-run recipe.
-- [ ] **DOC20 · Media strategy handoff.** After owner approval of the product copy, align the Media
-  brief with the developer problem, specific ETL-SQL mechanism, and verified evidence. This is a
-  documentation handoff to the Media workspace. Media production has a separate approval gate.
+- [x] **DOC12 · Onboarding and Marketplace copy.** Updated the five-minute guide, Getting Started,
+  samples, and editor walkthrough and description. Preserved `Octocolee.etl-sql-vscode` and
+  command routing. The local CLI confirmed regional aggregates, the deliberate quality failure,
+  lineage, profiling, and the parameter override. Walkthrough and spec tests passed. The owner
+  approved the copy. RC-DOC2 still covers installed verification.
+- [x] **DOC13 · Brand and GitHub About copy.** Added descriptive identities to `TRADEMARK.md` and
+  `NOTICE.md` with the existing legal protections intact. The owner approved the About text:
+  “A script-first, SQL-first language for data integration, quality, lineage and reporting.
+  Human-friendly by design. AI-friendly by design. Powered by Octocolee.” Updating GitHub
+  settings requires separate authorization.
+- [x] **DOC14 · Counts and scoped claims.** Removed unstable counts from the root and extension
+  introductions. Retained test categories and the connector evidence matrix. Scoped claims about
+  script deployment, connector operations, AI assistance, and the sandbox. Final copy is RC-CLAIMS.
+- [x] **DOC15 · Spill encryption.** Updated the security and setting references. Verified
+  `SpillEncryptionTests.SetSpillEncryptionOff_BlockedByDeploymentAndEnterprisePolicy`. Compression
+  has a separate setting.
+- [ ] **DOC16 · Reporting and PDF.** Corrected the reporting architecture and CLI reference.
+  Local static export produced a PDF and mode-routing and option tests passed. On the candidate,
+  exercise `STATIC`, `AUTO` (including fallback), `BROWSER`, and `HOSTED` with a known report and
+  approved installed browser. Verify expected content and record the error and cancellation paths.
+  Check `BrowserReportPdfExporter` failure handling before accepting browser-backed results. It
+  does not inspect navigation and readiness response details before printing, and profile cleanup
+  starts after process launch. Acceptance: no PDF on failed navigation or readiness, sanitized
+  diagnostics, and no temporary profile left after a failed launch. Cover those paths in tests.
+- [x] **DOC17 · `WHAT_IF` boundaries.** Scoped the docs to guarded operations and live reads.
+  Ran the reference's guarded delete and confirmed the following read still returns two rows.
+  `WhatIfTests` passed. The independent engine follow-up below remains open.
+- [x] **DOC18 · PII identification and masking.** Separated schema suggestions, recorded tags, and
+  explicit value masking in the guides and reference. `PiiSchemaScannerTests` and
+  `TransformTr09Tests` passed with synthetic inputs.
+- [x] **DOC19 · Lineage and governance.** Documented supported capture, remote boundaries,
+  session and catalog persistence, and scoped enforcement. Local examples returned expected
+  source columns. `ReportPublishingPolicyTests` passed the signed-policy denial and acceptance.
+  RC-DOC3 remains open for the exact candidate cross-run recipe.
+- [ ] **DOC20 · Media strategy handoff.** Prepared the handoff for owner review. After approval,
+  align the separate Media strategy with [GOALS.md](GOALS.md), the [README](README.md), and the
+  verified onboarding examples. Media production has a separate approval gate.
+- [ ] **Preview result loading (P1, v0.24.0).** Review destination loading under `WHAT_IF` in
+  `ExecStatementHandler` and `ExecuteRemoteBlockStatementHandler`. Source review found load
+  calls outside the guard on local dynamic execution and the remote-block AST handler. The
+  syntax parser does not currently populate that remote block's optional destination.
+  Acceptance: both handlers leave existing targets unchanged in preview, verified by focused
+  tests with synthetic data; normal execution still loads fresh result rows.
 
 ## Tier 3 — if time allows
 

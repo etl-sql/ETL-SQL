@@ -8,7 +8,10 @@ This document covers the lineage and governance subsystem: what is tracked autom
 
 ## 1. What is tracked
 
-Every DML and transformation operation that the engine executes is recorded in the in-memory `LineageTracker`. Recording is automatic — scripts do not need to do anything to enable it.
+When tracking is enabled, supported statement handlers record lineage in the session's
+`LineageTracker`. Coverage depends on the operation and execution context. An explicit native
+`EXECUTE … BEGIN … END` can record its captured `INTO` result, with inferred source hints.
+It does not observe database-internal transformations, triggers, or other side effects.
 
 ### 1.1 Operations that generate lineage entries
 
@@ -75,10 +78,10 @@ Auto-export to an OpenLineage endpoint (e.g., Marquez) can be configured by sett
 ### 3.1 Current-run lineage (in-session)
 
 ```sql
--- Full lineage for every table touched in this run
+-- Lineage recorded in this run
 SELECT * FROM eng.lineage;
 
--- All operations that produced #CustomerSummary
+-- Recorded operations that produced #CustomerSummary
 SELECT * FROM eng.lineage WHERE TargetTable = '#CustomerSummary';
 
 -- Column-level trace: how was the Revenue column derived?
@@ -114,12 +117,21 @@ EXPORT LINEAGE FOR #Orders AS OPENLINEAGE TO 'exports/orders.openlineage.jsonl';
 
 ## 4. Cross-run history (lineage catalog)
 
-While in-session lineage covers the current run, the `ILineageCatalogStore` persists entries across runs in the Orchestrator state store. Single-node deployments use SQLite by default; HA deployments use the same PostgreSQL-backed `RelationalJobHistoryStore` selected by `Orchestrator:Database:Provider=Postgres`. This catalog is populated automatically whenever an Orchestrator-managed job completes. Portal executions also flush run lineage through the configured catalog store. For standalone `--run` executions the catalog is populated when `Engine:AuditAdHocRuns = true`.
+In-session lineage covers the current run. For cross-run history, Orchestrator and Portal can
+persist entries in a configured catalog. Orchestrator uses SQLite by default for a single node
+and supports the PostgreSQL-backed `RelationalJobHistoryStore` in HA deployments. A standalone
+CLI run can be recorded via `Engine:AuditAdHocRuns` or the CLI recording option, subject to its
+configuration. An explicit lineage export is another way to retain evidence.
+
+Use [stewardship queries](../guides/data-quality/data-stewardship-and-impact.md) to inspect
+recorded metadata. Enforcement occurs at specific boundaries. Workspace lint checks authoring
+requirements. Portal publication can deny missing required report or dataset metadata under an
+active signed organization policy, within the policy's configured scope.
 
 ### 4.1 Querying the catalog
 
 ```sql
--- All runs that ever wrote to or read from DW.FactSales
+-- Catalog entries whose recorded target is FactSales
 SELECT * FROM eng.lineage_history WHERE TargetTable = 'FactSales';
 
 -- Runs tagged @owner = 'finance'

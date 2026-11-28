@@ -64,7 +64,7 @@ The primary risks not fully solved by ETL-SQL are:
 | String result ceiling | 100 MiB | Configurable with `Security:MaxStringResultSize`. |
 | Regex timeout | 1000 ms | Configurable with `Security:RegexMatchTimeoutMs`. |
 | Plaintext connection secrets | Blocked | `Engine:AllowPlaintextSecrets` defaults to `false`. Prefer `SECRET:name`; use `ENC:` for portable encrypted literals. |
-| Disk spill encryption | Enabled | `Security:SpillEncryptionEnabled` defaults to `true`; standalone scripts can change it with `SET SPILL_ENCRYPTION`. |
+| Disk spill encryption | Enabled | `Security:SpillEncryptionEnabled` defaults to `true`. `Security:RequireSpillEncryption` can require encryption and reject script attempts to turn it off. |
 | Script file writes | Blocked | `.etlsql`, `.rptsql`, `.sql`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`, and `.etls` are write-blocked. |
 | Dangerous file types | Blocked | Executables, libraries, installers, shell/batch files, system files, and cert/key containers such as `.pfx` / `.cer`. |
 | Snapshot encryption at rest | AES-256-GCM | `.etlsnap` report packages are compressed and encrypted at rest with versioned key rotation. |
@@ -234,14 +234,15 @@ The engine enforces configurable ceilings for operations that can destabilize a 
 
 Overrides that increase risk are validated against safe-zone context where applicable and produce warning/audit entries. They should be treated as intentional exceptions, not normal script setup. `SET ALLOW_LARGE_STRING_RESULTS ON` is separate from the byte ceiling: it permits guarded oversized string results only when the current script/path is inside an approved safe zone.
 
-Spill encryption and compression are enabled by default. In a standalone execution, script-level
-`SET SPILL_ENCRYPTION OFF` and `SET SPILL_COMPRESSION OFF` can weaken those defaults. Enrolled
-policy can bound spill volume, but it does not currently make the encryption/compression toggles
-non-bypassable. Governed deployments must therefore reject those statements through script review
-and admission policy when encrypted spill is mandatory. The worker scratch volume still needs
-OS-level access control and lifecycle cleanup.
+Spill encryption and compression are enabled by default. A standalone script can turn encryption
+off when encryption is optional. When local deployment configuration or a verified signed
+organization policy requires `Security:RequireSpillEncryption = true`, the engine uses encrypted
+spill and rejects `SET SPILL_ENCRYPTION OFF`. Compression is configured separately. Keep
+OS-level access controls and lifecycle cleanup on the worker scratch volume.
 
-`SET WHAT_IF ON` provides dry-run behavior for many side-effecting statements, including DML, file operations, email, Docker, and remote execution paths that explicitly check `IsWhatIf`. It is a safety preview, not a full transaction simulator.
+[`SET WHAT_IF ON`](docs/reference/set-commands/set-what-if.md) previews operations with a
+dry-run branch in their handler. Ordinary reads can still execute. Check the statements your
+script uses and run the first validation in an isolated workspace with limited credentials.
 
 ### 6.1 Enterprise Policy Enforcement
 
@@ -339,7 +340,8 @@ To protect credentials from accidental exposure in logs, trace files, exception 
 Key features include:
 - **Last-Mile Redaction**: Strips raw secrets, API keys, tokens, Bearer authorization headers, and encrypted values (prefixed with `ENC:`, `DPAPI:`, `MACHINE:`, or `SECRET:`) and replaces them with a uniform mask (`********`).
 - **Exception Redaction**: Catches and wraps unhandled exceptions in a `RedactedException`, sanitizing credentials and sensitive values from both exception messages and raw stack traces before logging or displaying them.
-- **Diagnostics Masking**: Automatically masks known connection credential fields in connection string parsing, database options, and metadata diagnostics.
+- **Diagnostics Masking**: Redacts recognized credential fields in connection string parsing, database options, and metadata diagnostics.
+- **Data classification and masking**: [Schema scanning](docs/reference/cli/scan.md) suggests tags for review. Use [explicit column masking](docs/reference/transform/mask_pii.md) when the workflow needs transformed values.
 - **Linter Warning Gates**: Checks script composition at compile time, warning on common leak patterns (e.g. referencing sensitive variables directly inside `PRINT` or `SEND EMAIL` bodies).
 
 While ETL-SQL significantly reduces the risk of accidental secret leaks, a script author can still bypass these checks (e.g. by encoding secrets or obfuscating text). Security-sensitive deployments should combine these engine controls with repository access controls, script review, and least-privilege service account configurations.
@@ -398,9 +400,9 @@ ETL-SQL uses the Apache Arrow columnar format to keep large payloads out of the 
 ### 8.4 Native Vector Rendering
 
 Server-side chart generation uses a managed C# Grammar of Graphics pipeline (`PlotPlan` $\to$ SVG
-vector output). It does not embed V8, ClearScript, or a headless browser for server-side chart
-rendering. This narrows that rendering attack surface; it does not eliminate RCE, SSRF, browser, or
-connector risk elsewhere in the product.
+vector output). That renderer runs without an embedded JavaScript engine or a headless browser.
+Optional browser-backed PDF export is a separate path that launches an installed browser against a
+configured report URL. RCE, SSRF, browser, and connector risks remain elsewhere in the product.
 
 Generated SVG is limited to vector geometry and escaped text. The renderer does not emit inline
 `<script>` elements, external resource references, or HTML event handlers. The browser report runtime
@@ -506,7 +508,7 @@ AI agents working in this repository or generating ETL-SQL scripts must follow t
 | SaaS evidence is topology- and lane-specific. A passing profile lane does not certify unnamed transition, upgrade, or HA paths. | Medium | Check the release claims ledger and linked evidence bundle for the exact topology and operation being claimed. |
 | Audit logs are not inherently immutable. | Medium | Forward logs to protected external storage. |
 | `SET ALLOW_...` overrides are script-controlled once safe-zone conditions are met. | Medium | Limit safe zones and review scripts before scheduling. |
-| Scripts can disable spill encryption and compression; signed policy currently bounds spill volume but not these toggles. | Medium | Reject the disabling statements through governed script review/admission when encryption is mandatory, and protect worker scratch storage at the OS/container layer. |
+| Scripts can disable optional spill encryption. Compression has a separate setting. | Medium | Require spill encryption through deployment configuration or enrolled policy, and protect worker scratch storage at the OS/container layer. |
 | SMTP abuse can still occur within the configured send limit. | Medium | Keep `Security:MaxSmtpEmailsPerScript` conservative, restrict SMTP credentials, monitor send volume, and use provider-side throttles. |
 | Secrets can still be intentionally written into output by a script author. | High | Use linting, review, least-privilege accounts, and restricted output sinks. |
 | The engine permits `.sql` reads for lint/analysis even though writes are blocked. | Medium | Follow the stricter repository authoring rule; expose script content only through purpose-built, authorized host operations. |

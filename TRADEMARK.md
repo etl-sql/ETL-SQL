@@ -7,6 +7,10 @@ engine/technical name commonly used to refer to the same software (it describes 
 function — Extract, Transform, Load with SQL — and is therefore a weaker, descriptive mark).
 "Octocolee, an ETL-SQL engine" is the canonical phrasing.
 
+In project documentation, **ETL-SQL** is the project and language, **Octocolee™** is its
+orchestration engine, and **Report-SQL** is the script-first reporting language. **ETL-SQL Tools**
+is the VS Code extension published under the **Octocolee** Marketplace publisher identity.
+
 The goal of this policy is to keep the Octocolee name and brand trusted and associated exclusively
 with official releases of the software, while still allowing the community to discuss, build around,
 and promote the project.

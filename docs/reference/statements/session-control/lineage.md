@@ -1,6 +1,8 @@
 # LINEAGE
 
-Tracks column-level data provenance across all `SELECT`, `INSERT`, `UPDATE`, and `MERGE` operations in a script. Records how each output column was derived, including which source tables and columns it came from, what transformation was applied, and any governance tags attached along the way.
+Records provenance for supported operations, including engine-side staging and writes.
+Column-level entries can describe the source columns, applied expression, and metadata tags.
+Query `eng.lineage` during the same run to inspect the entries that were captured.
 
 ## Syntax
 
@@ -22,9 +24,13 @@ SELECT * INTO #lineage FROM eng.lineage;
 ## Semantics
 
 The engine automatically records provenance edges during script evaluation:
-- **Engine context** — Transformations across `#temp` tables and file sources capture fine-grained column lineage and applied expressions.
+- **Engine context** — Supported transformations across `#temp` tables and file sources can capture column lineage and applied expressions.
+- **Database context** — Explicit native SQL runs in the connected database. Octocolee can record the
+  captured output of supported native execution paths. The database's internal transformations and
+  side effects are outside engine lineage coverage.
 - **Node prefixes** — Tables appear as `#temp` or `db.table`, datasets as `dataset:&name`, and visuals as `report:Name`.
-- **Immutability** — Lineage generated during script execution is append-only and cannot be altered or deleted.
+- **Persistence** — Standalone lineage is available within the run. Use explicit export or a configured
+  catalog for cross-run history. See the [lineage architecture](../../../architecture/lineage.md#4-cross-run-history-lineage-catalog).
 
 ## Columns
 

@@ -1,6 +1,8 @@
 # MASK_PII
 
-Applies declarative PII masking across one or more columns (`REDACT_EMAIL`, `MASK_LAST_4`, `HASH_SHA256`, `PERTURB_DATE`) while preserving `NULL` semantics and never leaking unmasked values to logs, errors, or lineage.
+Applies a selected masking method to explicitly named columns and preserves `NULL` values.
+Use [schema scanning](../cli/scan.md) to suggest tags for review. Supply a separate target with
+`TRANSFORM target FROM source` to mask the transformed output while keeping the input unchanged.
 
 ## Syntax
 

@@ -8,7 +8,7 @@ SET SPILL_ENCRYPTION ON|OFF;
 
 ## Parameters
 - **ON** — Encrypt spilled buffers at rest (default).
-- **OFF** — Spill buffers are written unencrypted. Faster I/O but less secure.
+- **OFF** — Spill buffers are written unencrypted where deployment and enrolled organization policy permit it.
 
 ## Example
 ```sql
@@ -22,6 +22,8 @@ SET SPILL_ENCRYPTION ON;
 
 ## Notes
 - Corresponding `appsettings.json` key: `Security:SpillEncryptionEnabled`.
+- A deployment or enrolled policy can require encryption with `Security:RequireSpillEncryption`.
+  The engine then encrypts spills and rejects `OFF`. See [Resource governance](../../../SECURITY.md#6-resource-governance).
 - See also: `SET SPILL_COMPRESSION`, `SET SPILL_FORMAT`.
 - Default: ON.
 
