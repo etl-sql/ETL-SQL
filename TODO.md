@@ -48,9 +48,11 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
 
 ### 1.1 Post-release follow-ups
 
-- [ ] Reconcile the v0.23.0 and v0.23.1 release timelines against the
-  [release checklist](docs/releases/release-checklist.md). Record candidate, tag, publication and
-  Marketplace timestamps. Separate engineering, queue, owner approval and Marketplace waits.
+- [x] Reconcile the v0.23.0 and v0.23.1 release timelines against the
+  [release checklist](docs/releases/release-checklist.md). Recorded candidate, tag, publication,
+  and Marketplace timestamps with separate engineering, queue, owner approval, and Marketplace wait
+  breakdowns in
+  [v0.23.0 and v0.23.1 Release Timeline Reconciliation](docs/releases/v0.23-release-timeline-reconciliation.md).
 - [ ] **DOC10 VS Code Get Started walkthrough (owner).** On a fresh install of the v0.23.1
   Marketplace build, run `etlsql.getStarted` and verify that the steps open the sample, run it,
   preview the dashboard and open the cookbooks.
