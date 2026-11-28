@@ -473,6 +473,109 @@ public sealed class ConnectedMarkSvgTests(StudioSurfaceFixture fixture)
         Assert.Equal(0, await session.Page.Locator("svg script").CountAsync());
     }
 
+    [Theory]
+    [InlineData("AREA", false, false)]
+    [InlineData("AREA", true, true)]
+    [InlineData("RIBBON", false, false)]
+    [InlineData("RIBBON", true, true)]
+    public async Task ChromiumMovesConditionedAreaAndRibbonWithEmNudge(string form, bool reverse, bool resized)
+    {
+        var isRibbon = form == "RIBBON";
+        string BuildSql(bool nudged) => $$"""
+            CREATE VISUAL Route AS CUSTOM (SOURCE = #prepared, CHART (
+              COORDINATE (TYPE = CARTESIAN),
+              SCALES (horizontal = LINEAR (CHANNEL = X, MIN = 0, MAX = 10), vertical = LINEAR (CHANNEL = Y, MIN = -10, MAX = 10)),
+              LAYERS (route = AREA (
+                {{(isRibbon ? "" : "AREA_BASELINE = ZERO,")}}
+                {{(nudged ? "POSITION = NUDGE (X = 1.5, Y = -0.5, UNIT = EM)," : "")}}
+                NULL_HANDLING = GAP,
+                ENCODINGS (X = Distance (TYPE = QUANTITATIVE, SCALE = horizontal),
+                  {{(isRibbon ? "Y_START = Lower (TYPE = QUANTITATIVE, SCALE = vertical), Y_END = Upper (TYPE = QUANTITATIVE, SCALE = vertical)" : "Y = Estimate (TYPE = QUANTITATIVE, SCALE = vertical)")}}),
+                STYLE (INTERPOLATION = 'LINEAR', COLOR = '#112233'),
+                CONDITIONS (COLOR WHEN Flag = 'first' THEN '#ff0000' ELSE '#0000ff', OPACITY WHEN Flag = 'first' THEN 0.4 ELSE 0.85,
+                  SIZE WHEN Flag = 'first' THEN 7 ELSE 4,
+                  SHAPE WHEN Flag = 'first' THEN 'square' ELSE 'CIRCLE',
+                  TEXT WHEN Flag = 'first' THEN 'start', TEXT WHEN Flag = 'last' THEN 42)))
+            ));
+            """;
+
+        var manifest = new VisualManifest
+        {
+            Name = "Route",
+            Columns = ["Distance", "Estimate", "Lower", "Upper", "Flag"],
+            Rows = [["1", "2", "1", "3", "first"], ["4", "4", "2", "5", "middle"], ["7", "1", "0", "2", "last"], ["9", "5", "2", "6", "last"]]
+        };
+
+        static ChartSpec Lower(string sql, VisualManifest visual, bool rev)
+        {
+            var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+            Assert.Empty(script.Diagnostics);
+            var spec = new AdvancedChartLowerer(new SystemExecutionContext()).Lower(
+                Assert.Single(script.Statements.OfType<CreateVisualStatement>()), visual);
+            return spec with { Scales = spec.Scales.Select(s => s with { Reverse = rev }).ToImmutableArray() };
+        }
+
+        var baseSpec = Lower(BuildSql(false), manifest, reverse);
+        var nudgeSpec = Lower(BuildSql(true), manifest, reverse);
+        var data = new VisualChartDataBuilder().Build(baseSpec, manifest);
+        var resolver = new PlotPlanResolver();
+        var basePlan = resolver.Resolve(baseSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        var nudgePlan = resolver.Resolve(nudgeSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        if (resized)
+        {
+            basePlan = resolver.Relayout(baseSpec, data, basePlan, new PlotBounds(0m, 0m, 700m, 800m));
+            nudgePlan = resolver.Relayout(nudgeSpec, data, nudgePlan, new PlotBounds(0m, 0m, 700m, 800m));
+        }
+
+        await using var session = await fixture.NewSessionAsync();
+        await session.Page.SetContentAsync("<!doctype html><html><body>" + new SvgChartRenderer().Render(basePlan) + new SvgChartRenderer().Render(nudgePlan) + "</body></html>");
+        var views = await session.Page.EvaluateAsync<EmNudgeView[]>("""
+            () => Array.from(document.querySelectorAll('svg')).map(svg => ({
+              ariaLabel: svg.querySelector('.plot-connected-layer')?.getAttribute('aria-label') ?? '',
+              paths: Array.from(svg.querySelectorAll('.plot-conditional-area')).map(p => {
+                const b = p.getBBox();
+                return { x: b.x, y: b.y, width: b.width, height: b.height, length: p.getTotalLength(),
+                  paint: p.getAttribute('fill') ?? '', opacity: Number(getComputedStyle(p).opacity), title: p.querySelector('title')?.textContent ?? '' };
+              }),
+              symbols: Array.from(svg.querySelectorAll('.plot-connection-symbol')).map(s => {
+                const b = s.getBBox();
+                return { row: Number(s.dataset.rowIndex), shape: s.dataset.symbolShape, x: b.x, y: b.y, width: b.width, height: b.height,
+                  title: s.querySelector('title')?.textContent ?? '' };
+              }),
+              captions: Array.from(svg.querySelectorAll('.plot-smart-label, .plot-smart-label-occluded')).map(l => ({
+                row: Number(l.dataset.rowIndex), x: Number(l.getAttribute('x')), y: Number(l.getAttribute('y')), text: l.textContent ?? ''
+              }))
+            }))
+            """);
+
+        Assert.Equal(2, views.Length);
+        var before = views[0];
+        var after = views[1];
+        Assert.Contains("nudged 1.5em X, -0.5em Y", after.AriaLabel);
+        Assert.Equal(3, after.Paths.Length);
+        for (var i = 0; i < before.Paths.Length; i++)
+        {
+            Assert.InRange(Math.Abs(after.Paths[i].X - before.Paths[i].X - 18d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Y - before.Paths[i].Y - 6d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Width - before.Paths[i].Width), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Paths[i].Height - before.Paths[i].Height), 0d, 0.01d);
+            Assert.Equal(before.Paths[i].Paint, after.Paths[i].Paint);
+            Assert.Equal(before.Paths[i].Title, after.Paths[i].Title);
+        }
+        Assert.Equal(4, after.Symbols.Length);
+        for (var i = 0; i < before.Symbols.Length; i++)
+        {
+            Assert.InRange(Math.Abs(after.Symbols[i].X - before.Symbols[i].X - 18d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Symbols[i].Y - before.Symbols[i].Y - 6d), 0d, 0.01d);
+        }
+        Assert.Equal(before.Captions.Length, after.Captions.Length);
+        for (var i = 0; i < before.Captions.Length; i++)
+        {
+            Assert.InRange(Math.Abs(after.Captions[i].X - before.Captions[i].X - 18d), 0d, 0.01d);
+            Assert.InRange(Math.Abs(after.Captions[i].Y - before.Captions[i].Y - 6d), 0d, 0.01d);
+        }
+    }
+
     private sealed class EmNudgeView
     {
         public string AriaLabel { get; set; } = "";

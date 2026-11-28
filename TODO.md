@@ -320,12 +320,12 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   plus missing-coordinate handling, invalid-target rejection, authoring/designer/lineage, PDF,
   Markdown, terminal, conformance and Chromium checks.
   [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
-- [ ] **Zero-baseline AREA EM nudge (S).** Extend single-layer unstacked Cartesian conditioned
+- [x] **Zero-baseline AREA EM nudge (S).** Added guarded ChartSpec v15 / PlotPlan v18 support (`ChartContractVersions.cs`, `ChartSpec.cs`, `PlotPlan.cs`, `AdvancedChartSemanticValidator.cs`, `ConnectedMarkResolver.cs`, `PlotPlanSvgRenderer.cs`, `PlotPlanTerminalRenderer.cs`) for `POSITION = NUDGE (..., UNIT = EM)` on single-layer unstacked Cartesian conditioned zero-baseline `AREA` (`AREA_BASELINE = ZERO`, linear quantitative primary X/Y, `GAP`, `LINEAR`). Translates upper boundary, baseline, and decorations together across resize and axis reversal while keeping raw values, domains, and source ownership intact; rejects excluded forms. Verified in `ConnectedDecorationTests` (287/287 passed) and Chromium `ConnectedMarkSvgTests`. Originally: Extend single-layer unstacked Cartesian conditioned
   zero-baseline `AREA` (`AREA_BASELINE = ZERO`, linear quantitative primary X/Y, `GAP`, `LINEAR`)
   with `POSITION = NUDGE (..., UNIT = EM)`. Translate upper boundary, baseline and decorations
   together across resize and axis reversal while keeping raw values, domains and source ownership
   intact; reject excluded forms.
-- [ ] **Ribbon AREA EM nudge (S).** Extend single-layer unstacked Cartesian conditioned ribbon
+- [x] **Ribbon AREA EM nudge (S).** Added guarded ChartSpec v16 / PlotPlan v19 support (`ChartContractVersions.cs`, `ChartSpec.cs`, `PlotPlan.cs`, `AdvancedChartSemanticValidator.cs`, `ConnectedMarkResolver.cs`, `PlotPlanSvgRenderer.cs`, `PlotPlanTerminalRenderer.cs`) for `POSITION = NUDGE (..., UNIT = EM)` on single-layer unstacked Cartesian conditioned ribbon `AREA` (`Y_START`/`Y_END`, no baseline, linear quantitative primary X/Y, `GAP`, `LINEAR`). Translates both authored bounds and decorations together across resize and axis reversal while keeping raw values, domains, and source ownership intact; rejects excluded forms. Verified in `ConnectedDecorationTests` (287/287 passed) and Chromium `ConnectedMarkSvgTests`. Originally: Extend single-layer unstacked Cartesian conditioned ribbon
   `AREA` (`Y_START`/`Y_END`, no baseline, linear quantitative primary X/Y, `GAP`, `LINEAR`) with
   `POSITION = NUDGE (..., UNIT = EM)`. Translate both authored bounds and decorations together
   across resize and axis reversal while keeping raw values, domains and source ownership intact;

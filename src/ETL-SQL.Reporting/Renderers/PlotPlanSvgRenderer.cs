@@ -1454,12 +1454,12 @@ internal sealed class PlotPlanSvgRenderer
                 var destination = layer.Data[connection.DestinationIndex];
                 var sourceCoordinates = ResolvedMarkConnection.Coordinates(source, layer.AreaRibbon)!;
                 var destinationCoordinates = ResolvedMarkConnection.Coordinates(destination, layer.AreaRibbon)!;
-                var x0 = MapX(sourceCoordinates.X, xScale!, area);
-                var x1 = MapX(destinationCoordinates.X, xScale!, area);
-                var y0 = MapY((layer.AreaRibbon ? sourceCoordinates.YEnd : sourceCoordinates.Y)!.Value, scale, area.Height);
-                var y1 = MapY((layer.AreaRibbon ? destinationCoordinates.YEnd : destinationCoordinates.Y)!.Value, scale, area.Height);
-                var lower0 = layer.AreaRibbon ? MapY(sourceCoordinates.YStart!.Value, scale, area.Height) : baseline;
-                var lower1 = layer.AreaRibbon ? MapY(destinationCoordinates.YStart!.Value, scale, area.Height) : baseline;
+                var x0 = MapX(sourceCoordinates.X, xScale!, area) + source.DisplayOffsetX;
+                var x1 = MapX(destinationCoordinates.X, xScale!, area) + destination.DisplayOffsetX;
+                var y0 = MapY((layer.AreaRibbon ? sourceCoordinates.YEnd : sourceCoordinates.Y)!.Value, scale, area.Height) + source.DisplayOffsetY;
+                var y1 = MapY((layer.AreaRibbon ? destinationCoordinates.YEnd : destinationCoordinates.Y)!.Value, scale, area.Height) + destination.DisplayOffsetY;
+                var lower0 = (layer.AreaRibbon ? MapY(sourceCoordinates.YStart!.Value, scale, area.Height) : baseline) + source.DisplayOffsetY;
+                var lower1 = (layer.AreaRibbon ? MapY(destinationCoordinates.YStart!.Value, scale, area.Height) : baseline) + destination.DisplayOffsetY;
                 var paint = EncodingText(source, ConditionalEncodingChannel.Color) is { } candidate ? SafePaint(candidate, color) : color;
                 var opacity = Math.Clamp(EncodingNumber(source, ConditionalEncodingChannel.Opacity) ?? 1m, 0m, 1m);
                 if (layer.ConnectionDecorations)

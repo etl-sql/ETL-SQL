@@ -887,16 +887,27 @@ public static class AdvancedChartSemanticValidator
             Add(results, layerNode, message);
     }
 
-    private static bool IsSupportedConnectedEmNudge(AdvancedChartDefinition chart, AdvancedChartLayer layer, IReadOnlyList<AdvancedChartEncoding> bindings) =>
-        chart.Coordinate.Kind == AdvancedChartCoordinateKind.Cartesian &&
-        chart.Layers.Length == 1 &&
-        chart.Facet is null &&
-        layer.Mark == AdvancedChartMarkKind.Line &&
-        layer.Position is { Kind: AdvancedChartPositionKind.Nudge, Unit: AdvancedChartPositionUnit.Em } &&
-        string.Equals(layer.NullHandling, "GAP", StringComparison.OrdinalIgnoreCase) &&
-        layer.Styles.Any(style => style.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(LiteralText(style.Value)?.Trim(), "LINEAR", StringComparison.OrdinalIgnoreCase)) &&
-        !bindings.Any(binding => binding.Channel == AdvancedChartChannel.Color);
+    private static bool IsSupportedConnectedEmNudge(AdvancedChartDefinition chart, AdvancedChartLayer layer, IReadOnlyList<AdvancedChartEncoding> bindings)
+    {
+        if (chart.Coordinate.Kind != AdvancedChartCoordinateKind.Cartesian ||
+            chart.Layers.Length != 1 ||
+            chart.Facet is not null ||
+            layer.Position is not { Kind: AdvancedChartPositionKind.Nudge, Unit: AdvancedChartPositionUnit.Em } ||
+            !string.Equals(layer.NullHandling, "GAP", StringComparison.OrdinalIgnoreCase) ||
+            !layer.Styles.Any(style => style.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(LiteralText(style.Value)?.Trim(), "LINEAR", StringComparison.OrdinalIgnoreCase)) ||
+            bindings.Any(binding => binding.Channel == AdvancedChartChannel.Color))
+            return false;
+
+        if (layer.Mark == AdvancedChartMarkKind.Line) return true;
+        if (layer.Mark != AdvancedChartMarkKind.Area) return false;
+
+        var channels = bindings.Select(binding => binding.Channel).ToHashSet();
+        var isRibbon = channels.SetEquals([AdvancedChartChannel.X, AdvancedChartChannel.YStart, AdvancedChartChannel.YEnd]);
+        if (isRibbon) return layer.AreaBaseline is null;
+        return channels.SetEquals([AdvancedChartChannel.X, AdvancedChartChannel.Y]) &&
+            string.Equals(layer.AreaBaseline, "ZERO", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static void ValidateConditions(List<Diagnostic> results, AdvancedChartDefinition chart, AdvancedChartLayer layer, AstNode layerNode)
     {

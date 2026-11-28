@@ -767,7 +767,7 @@ internal static class PlotPlanTerminalRenderer
             Y: Math.Clamp(canvas.DotHeight - 1 - (int)(((values[index] - minimum) / (maximum - minimum) - (hasEmNudge ? item.Datum.DisplayOffsetY / plotHeight : 0m)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1)))
             .ToDictionary(item => item.Index);
         var baseline = transposed ? (int)((0m - minimumX) / (maximumX - minimumX) * (canvas.DotWidth - 1))
-            : canvas.DotHeight - 1 - (int)((0m - minimum) / (maximum - minimum) * (canvas.DotHeight - 1));
+            : Math.Clamp(canvas.DotHeight - 1 - (int)(((0m - minimum) / (maximum - minimum) - (hasEmNudge ? selected[0].Datum.DisplayOffsetY / plotHeight : 0m)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1);
         foreach (var item in selected)
         {
             var opacity = item.Datum.Encodings.FirstOrDefault(value => value.Channel == ConditionalEncodingChannel.Opacity)?.Value;

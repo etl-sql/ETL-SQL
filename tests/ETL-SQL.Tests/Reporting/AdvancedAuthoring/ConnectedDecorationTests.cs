@@ -546,8 +546,115 @@ public sealed class ConnectedDecorationTests
     }
 
     [Theory]
-    [InlineData("AREA", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
-    [InlineData("RIBBON", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("AREA", false, false)]
+    [InlineData("AREA", true, false)]
+    [InlineData("AREA", true, true)]
+    [InlineData("RIBBON", false, false)]
+    [InlineData("RIBBON", true, false)]
+    [InlineData("RIBBON", true, true)]
+    public void ConditionedAreaAndRibbonEmNudgeTranslatesBoundsAndDecorations(string form, bool decorated, bool reverse)
+    {
+        var isRibbon = form == "RIBBON";
+        var (baseSpec, data) = Lower(EmNudgeSql(includeNudge: false, decorated: decorated, form: form));
+        var (nudgeSpec, _) = Lower(EmNudgeSql(includeNudge: true, decorated: decorated, form: form));
+        if (reverse)
+        {
+            baseSpec = baseSpec with { Scales = baseSpec.Scales.Select(s => s with { Reverse = true }).ToImmutableArray() };
+            nudgeSpec = nudgeSpec with { Scales = nudgeSpec.Scales.Select(s => s with { Reverse = true }).ToImmutableArray() };
+        }
+
+        Assert.Equal(isRibbon ? ChartContractVersions.ConnectedAreaRibbonEmNudgeChartSpecVersion : ChartContractVersions.ConnectedAreaZeroEmNudgeChartSpecVersion, nudgeSpec.Version);
+        Assert.Equal(isRibbon ? ChartContractVersions.ConnectedAreaRibbonEmNudgeChartSpecSchema : ChartContractVersions.ConnectedAreaZeroEmNudgeChartSpecSchema, nudgeSpec.Schema);
+
+        var resolver = new PlotPlanResolver();
+        var basePlan = resolver.Resolve(baseSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+        var nudgePlan = resolver.Resolve(nudgeSpec, data, new PlotBounds(0m, 0m, 900m, 600m));
+
+        Assert.Equal(isRibbon ? ChartContractVersions.ConnectedAreaRibbonEmNudgePlotPlanVersion : ChartContractVersions.ConnectedAreaZeroEmNudgePlotPlanVersion, nudgePlan.Version);
+        Assert.Equal(isRibbon ? ChartContractVersions.ConnectedAreaRibbonEmNudgePlotPlanSchema : ChartContractVersions.ConnectedAreaZeroEmNudgePlotPlanSchema, nudgePlan.Schema);
+        Assert.Equal(basePlan.Scales.Length, nudgePlan.Scales.Length);
+        for (var s = 0; s < basePlan.Scales.Length; s++)
+        {
+            Assert.Equal(basePlan.Scales[s].Id, nudgePlan.Scales[s].Id);
+            Assert.Equal(basePlan.Scales[s].Domain.ToArray(), nudgePlan.Scales[s].Domain.ToArray());
+            Assert.Equal(basePlan.Scales[s].Ticks.ToArray(), nudgePlan.Scales[s].Ticks.ToArray());
+        }
+        Assert.Equal(basePlan.Layers[0].Connections.Select(c => (c.SourceIndex, c.DestinationIndex, c.SourceRowIndex, c.DestinationRowIndex)),
+            nudgePlan.Layers[0].Connections.Select(c => (c.SourceIndex, c.DestinationIndex, c.SourceRowIndex, c.DestinationRowIndex)));
+        Assert.All(nudgePlan.Layers[0].Data, datum =>
+        {
+            Assert.Equal(18m, datum.DisplayOffsetX);
+            Assert.Equal(6m, datum.DisplayOffsetY);
+        });
+
+        static void AssertAreaShifted(PlotPlan before, PlotPlan after, bool hasDecorations)
+        {
+            var beforeDoc = XDocument.Parse(new SvgChartRenderer().Render(before));
+            var afterDoc = XDocument.Parse(new SvgChartRenderer().Render(after));
+            var beforePaths = Elements(beforeDoc, "plot-conditional-area");
+            var afterPaths = Elements(afterDoc, "plot-conditional-area");
+            Assert.NotEmpty(beforePaths);
+            Assert.Equal(beforePaths.Length, afterPaths.Length);
+            for (var i = 0; i < beforePaths.Length; i++)
+            {
+                var bTokens = beforePaths[i].Attribute("d")!.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var aTokens = afterPaths[i].Attribute("d")!.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                Assert.Equal(bTokens.Length, aTokens.Length);
+                for (var t = 0; t < bTokens.Length; t++)
+                {
+                    if (bTokens[t] is "M" or "L" or "Z")
+                    {
+                        Assert.Equal(bTokens[t], aTokens[t]);
+                        continue;
+                    }
+                    var bVal = decimal.Parse(bTokens[t], CultureInfo.InvariantCulture);
+                    var aVal = decimal.Parse(aTokens[t], CultureInfo.InvariantCulture);
+                    // Coordinates appear as X Y pairs after M/L (index % 3 == 1 is X, index % 3 == 2 is Y).
+                    var expectedDelta = (t % 3) == 1 ? 18m : 6m;
+                    Assert.Equal(N(bVal + expectedDelta), N(aVal));
+                }
+            }
+            if (hasDecorations)
+            {
+                var beforeSymbols = Elements(beforeDoc, "plot-connection-symbol");
+                var afterSymbols = Elements(afterDoc, "plot-connection-symbol");
+                Assert.Equal(beforeSymbols.Length, afterSymbols.Length);
+                for (var i = 0; i < beforeSymbols.Length; i++)
+                {
+                    var b = SymbolAnchor(beforeSymbols[i]);
+                    var a = SymbolAnchor(afterSymbols[i]);
+                    Assert.Equal(N(b.X + 18m), N(a.X));
+                    Assert.Equal(N(b.Y + 6m), N(a.Y));
+                }
+                Assert.Contains("nudged 1.5em X, -0.5em Y", afterPaths[0].Parent!.Attribute("aria-label")!.Value);
+            }
+        }
+
+        AssertAreaShifted(basePlan, nudgePlan, decorated);
+
+        var baseResized = resolver.Relayout(baseSpec, data, basePlan, new PlotBounds(0m, 0m, 700m, 800m));
+        var nudgeResized = resolver.Relayout(nudgeSpec, data, nudgePlan, new PlotBounds(0m, 0m, 700m, 800m));
+        Assert.Equal(ChartContractSerializer.Serialize(resolver.Resolve(nudgeSpec, data, nudgeResized.Bounds)), ChartContractSerializer.Serialize(nudgeResized));
+        AssertAreaShifted(baseResized, nudgeResized, decorated);
+
+        var serialized = ChartContractSerializer.Serialize(nudgePlan);
+        Assert.Equal(new SvgChartRenderer().Render(nudgePlan), new SvgChartRenderer().Render(ChartContractSerializer.DeserializePlotPlan(serialized)));
+        Assert.Contains(PlotPlanConformanceHarness.Evaluate(nudgePlan, [new LostEmNudgeBackend()]).Issues, issue => issue.SemanticArea == "layers");
+
+        // Guarded envelope downgrades and tampered display offsets are rejected.
+        Assert.Throws<InvalidDataException>((nudgeSpec with { Version = ChartContractVersions.ConnectedLineEmNudgeChartSpecVersion, Schema = ChartContractVersions.ConnectedLineEmNudgeChartSpecSchema }).Validate);
+        Assert.Throws<InvalidDataException>((nudgePlan with { Version = ChartContractVersions.ConnectedLineEmNudgePlotPlanVersion, Schema = ChartContractVersions.ConnectedLineEmNudgePlotPlanSchema }).Validate);
+        var tamperedLayer = nudgePlan.Layers[0] with { Data = nudgePlan.Layers[0].Data.SetItem(0, nudgePlan.Layers[0].Data[0] with { DisplayOffsetX = 0m }) };
+        Assert.Throws<InvalidDataException>((nudgePlan with { Layers = nudgePlan.Layers.SetItem(0, tamperedLayer) }).Validate);
+    }
+
+    [Theory]
+    [InlineData("AREA", "CONNECT", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("AREA", "GAP", "CARTESIAN", "SMOOTH", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("AREA", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 0.2, Y = 0.1, UNIT = BAND)", false)]
+    [InlineData("RIBBON", "GAP", "TRANSPOSED_CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("RIBBON", "ZERO", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 1.5, Y = -0.5, UNIT = EM)", false)]
+    [InlineData("RIBBON", "GAP", "CARTESIAN", "LINEAR", false, false, "JITTER (X = 0.1, Y = 0.1, KEY = Flag, SEED = 7)", false)]
     [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 0.2, Y = 0.1, UNIT = BAND)", false)]
     [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "NUDGE (X = 0.5, Y = -0.5, UNIT = DATA)", false)]
     [InlineData("LINE", "GAP", "CARTESIAN", "LINEAR", false, false, "JITTER (X = 0.1, Y = 0.1, KEY = Flag, SEED = 7)", false)]
