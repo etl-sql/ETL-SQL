@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-11-28T17:24:15.4790838+00:00",
+  "updatedAt": "2026-11-28T23:50:10.758506+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -363,24 +363,6 @@
       "codeSnippet": "catch { /* Suppress errors for schema discovery */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.478053+00:00"
-    },
-    {
-      "hash": "a912e972469478e0",
-      "ruleId": "SW021",
-      "filePath": "src/ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.cs",
-      "lineNumber": 448,
-      "codeSnippet": "20:CompilationUnit#1of1/64:NamespaceDeclaration namespace ETL_SQL . Connectors . Oracle { }/68:ClassDeclaration public class OracleDataSource : IDatabaseSource { }/73:MethodDeclaration private static object ? MapOracleValue ( object value )/10:Block#1of1/81:IfStatement#6of7@1EB77FA3DD57A9EBB9B56BC86753B4BD446EF8D3B8D6DEA9C3DB45EC80E01947/10:Block#1of1/20:ReturnStatement#1of1/19:CastExpression#1of1/19:CastExpression#1of1/84:IdentifierName#1of2@50DD897E2B5F8411A5240EE42087E5B83553CCFBA30C9432231639B1A6FFD5F3: return (decimal)(dynamic)value;",
-      "message": "Use of 'dynamic' bypasses compile-time type checking",
-      "baselinedAt": "2026-11-28T17:24:15.4780545+00:00"
-    },
-    {
-      "hash": "08f5da6d8c449f64",
-      "ruleId": "SW021",
-      "filePath": "src/ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.cs",
-      "lineNumber": 452,
-      "codeSnippet": "20:CompilationUnit#1of1/64:NamespaceDeclaration namespace ETL_SQL . Connectors . Oracle { }/68:ClassDeclaration public class OracleDataSource : IDatabaseSource { }/73:MethodDeclaration private static object ? MapOracleValue ( object value )/10:Block#1of1/81:IfStatement#7of7@1EB77FA3DD57A9EBB9B56BC86753B4BD446EF8D3B8D6DEA9C3DB45EC80E01947/10:Block#1of1/20:ReturnStatement#1of1/19:CastExpression#1of1/19:CastExpression#1of1/84:IdentifierName#1of2@50DD897E2B5F8411A5240EE42087E5B83553CCFBA30C9432231639B1A6FFD5F3: return (TimeSpan)(dynamic)value;",
-      "message": "Use of 'dynamic' bypasses compile-time type checking",
-      "baselinedAt": "2026-11-28T17:24:15.4780561+00:00"
     },
     {
       "hash": "5e3acabd6e56ad47",
@@ -1461,15 +1443,6 @@
       "codeSnippet": "catch (OperationCanceledException) { /* debounced */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782276+00:00"
-    },
-    {
-      "hash": "1f483b8624800f0b",
-      "ruleId": "SW021",
-      "filePath": "src/ETL-SQL.LanguageServer/TextDocumentHandler.cs",
-      "lineNumber": 277,
-      "codeSnippet": "20:CompilationUnit#1of1/48:NamespaceDeclaration namespace ETL_SQL . LSP { }/110:ClassDeclaration public class TextDocumentHandler : TextDocumentSyncHandlerBase , IOnLanguageServerStarted { }/110:MethodDeclaration public async Task < List < Diagnostic > > FastAnalyzeAsync ( DocumentUri uri , string text )/10:Block#1of1/17:TryStatement#1of1/10:Block#1of1/89:ExpressionStatement#4of9@BF9AF95AF7F7A5FE3DDBDFC3E2C0948EFDC17C78263CD241A35A1A1C18A65701/32:ConditionalAccessExpression#1of1/25:InvocationExpression#1of1/17:ArgumentList#1of1/78:Argument#2of2@9CDC9CAE63AF21B39A8C0AF1AF580F77ADFAC47042F947AC2EC47C9021856A69/38:AnonymousObjectCreationExpression#1of1/101:AnonymousObjectMemberDeclarator#2of2@37ACB5DA1DDDB6AE7507D2EDAD517F399522442DA34715FE0049182301567F15/25:InvocationExpression#1of1/33:SimpleMemberAccessExpression#1of1/25:InvocationExpression#1of1/33:SimpleMemberAccessExpression#1of1/25:InvocationExpression#1of1/17:ArgumentList#1of1/13:Argument#1of1/27:SimpleLambdaExpression#1of1/33:SimpleMemberAccessExpression#1of1/28:ParenthesizedExpression#1of1/19:CastExpression#1of1/84:IdentifierName#1of2@BB7AFAB2764EB6AB37D9ED5D86D49CBEBF8402B943CC9D13B2EEB2152321051B: _server?.SendNotification(\"etlsql/scriptVariables\", new\r\n                {\r\n                    uri = uri.ToString(),\r\n                    variables = scriptVariables.GroupBy(v => ((dynamic)v).name).Select(g => g.First()).ToList()\r\n                });",
-      "message": "Use of 'dynamic' bypasses compile-time type checking",
-      "baselinedAt": "2026-11-28T17:24:15.4782299+00:00"
     },
     {
       "hash": "26a5fe647ba215bd",
@@ -2687,15 +2660,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4784166+00:00"
     },
     {
-      "hash": "47efb4bec02aab94",
-      "ruleId": "SW005",
-      "filePath": "tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj",
-      "lineNumber": 5,
-      "codeSnippet": "<Nullable>disable</Nullable>",
-      "message": "Nullable reference types are disabled",
-      "baselinedAt": "2026-11-28T17:24:15.4784178+00:00"
-    },
-    {
       "hash": "65815f118586590b",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.LanguageServer.Tests/ProviderRobustnessTests.cs",
@@ -2703,15 +2667,6 @@
       "codeSnippet": "Task.Delay(200)",
       "message": "Test uses Task.Delay(200) which may indicate a timing-dependent test",
       "baselinedAt": "2026-11-28T17:24:15.4784193+00:00"
-    },
-    {
-      "hash": "eb45cbfa2218957d",
-      "ruleId": "SW005",
-      "filePath": "tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj",
-      "lineNumber": 6,
-      "codeSnippet": "<Nullable>disable</Nullable>",
-      "message": "Nullable reference types are disabled",
-      "baselinedAt": "2026-11-28T17:24:15.4784203+00:00"
     },
     {
       "hash": "a5036a1c81a173f6",
@@ -3983,15 +3938,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4786121+00:00"
     },
     {
-      "hash": "40f8a9dbdc47e3b7",
-      "ruleId": "SW005",
-      "filePath": "tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj",
-      "lineNumber": 8,
-      "codeSnippet": "<Nullable>disable</Nullable>",
-      "message": "Nullable reference types are disabled",
-      "baselinedAt": "2026-11-28T17:24:15.4786129+00:00"
-    },
-    {
       "hash": "3018c475ee96a6b6",
       "ruleId": "SW003",
       "filePath": "tests/ETL-SQL.Scale.Tests/ScaleCertificationTests.cs",
@@ -4044,15 +3990,6 @@
       "codeSnippet": "<NoWarn>CS8632;CS0105</NoWarn>",
       "message": "Setting NoWarn to suppress warnings: CS8632;CS0105",
       "baselinedAt": "2026-11-28T17:24:15.4786209+00:00"
-    },
-    {
-      "hash": "df1664cce297df0b",
-      "ruleId": "SW005",
-      "filePath": "tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj",
-      "lineNumber": 6,
-      "codeSnippet": "<Nullable>disable</Nullable>",
-      "message": "Nullable reference types are disabled",
-      "baselinedAt": "2026-11-28T17:24:15.4786216+00:00"
     },
     {
       "hash": "7567c011672281ec",

@@ -442,15 +442,8 @@ namespace ETL_SQL.Connectors.Oracle
                     OracleTimeStampLTZ.GetLocalTimeZoneOffset());
             if (value is OracleTimeStamp timestamp) return timestamp.Value;
             if (value is OracleDate date) return date.Value;
-            var typeName = value.GetType().FullName;
-            if (typeName == "Oracle.ManagedDataAccess.Types.OracleDecimal")
-            {
-                return (decimal)(dynamic)value;
-            }
-            if (typeName == "Oracle.ManagedDataAccess.Types.OracleIntervalDS")
-            {
-                return (TimeSpan)(dynamic)value;
-            }
+            if (value is OracleDecimal oracleDecimal) return oracleDecimal.Value;
+            if (value is OracleIntervalDS intervalDs) return intervalDs.Value;
             return value;
         }
 

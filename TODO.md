@@ -366,7 +366,7 @@ shifts, but a copied finding fails as new.
 - [ ] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
   exception can hide a wrong answer (AGENTS.md §18). Handle, log, or narrow the exception type; keep
   genuine best-effort cleanup with a suppression that says why. Batch by project.
-- [ ] **SB02 — `dynamic` in production (3 SW021) (S).** `OracleDataSource.cs:448`, `:452` and
+- [x] **SB02 — `dynamic` in production (3 SW021) (S).** Replaced `(decimal)(dynamic)value` / `(TimeSpan)(dynamic)value` in `OracleDataSource.cs` with typed `OracleDecimal` / `OracleIntervalDS` pattern matching and replaced `List<object>` / `((dynamic)v).name` in `TextDocumentHandler.cs` with `ScriptVariableNotification` (updated reflection test in `SystemIntegrationTests.cs`). Refreshed `.slopwatch/baseline.json` (`807 -> 800`, 0 new findings). Verified: `ETL-SQL.LanguageServer.Tests` 476/476 passed, Oracle unit tests 30/30 passed, `dotnet slopwatch analyze --fail-on warning` clean. Originally: `OracleDataSource.cs:448`, `:452` and
   `LanguageServer/TextDocumentHandler.cs:277`. Replace with typed access or document why the
   provider API forces it.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

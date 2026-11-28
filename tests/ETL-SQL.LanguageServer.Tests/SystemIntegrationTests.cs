@@ -50,7 +50,7 @@ SET @normal = 'still-visible';
                 BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.NotNull(method);
 
-            var variables = new List<object>();
+            var variables = Activator.CreateInstance(method!.GetParameters()[1].ParameterType)!;
             var sensitive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var statement in script.Statements)
             {
