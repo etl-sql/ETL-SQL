@@ -676,6 +676,85 @@ public class DesignerScriptPatcherTests
         Assert.Equal(["#2563eb", "#dc2626"], actual.Formatting.Palette);
     }
 
+    [Fact]
+    public void PatchPage_ExcludesContainerChildren_AndPreservesMultiRowColumnAlignment()
+    {
+        const string original = """
+            CREATE VISUAL KpiA AS CARD (
+                SOURCE = #kpis,
+                MAPPINGS (VALUE = Revenue)
+            );
+            CREATE VISUAL KpiB AS CARD (
+                SOURCE = #kpis,
+                MAPPINGS (VALUE = Qty)
+            );
+            CREATE CONTAINER KpiStrip AS BOX (
+                LAYOUT (
+                    STRUCTURE = 'A B',
+                    MAP ('A' = KpiA, 'B' = KpiB)
+                )
+            );
+            CREATE VISUAL BarChart AS BAR (
+                SOURCE = #sales,
+                MAPPINGS (X = Region, Y = Revenue)
+            );
+            CREATE VISUAL RegionSlicer AS SLICER (
+                SOURCE = #regions,
+                MAPPINGS (VALUE = Region)
+            );
+            CREATE VISUAL LineChart AS LINE (
+                SOURCE = #sales,
+                MAPPINGS (X = Period, Y = Revenue)
+            );
+            CREATE VISUAL DrillChart AS BAR (
+                SOURCE = #sales,
+                MAPPINGS (X = Category, Y = Revenue)
+            );
+            CREATE VISUAL DetailTable AS TABLE (
+                SOURCE = #sales
+            );
+            CREATE PAGE Overview AS DASHBOARD (
+                TITLE = 'Overview',
+                STRUCTURE = 'A A A / B B C / D F C / E E E',
+                MAP (
+                    'A' = KpiStrip,
+                    'B' = BarChart,
+                    'C' = RegionSlicer,
+                    'D' = LineChart,
+                    'F' = DrillChart,
+                    'E' = DetailTable
+                ),
+                OPTIONS (FIT = 'SCREEN', ROW_WEIGHTS = 'auto, 2, 2, 1.5')
+            );
+            """;
+
+        var parsed = new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(original).Tokenize(), original).Parse();
+        Assert.DoesNotContain(parsed.Diagnostics, d => d.Severity == ETL_SQL.Core.Common.DiagnosticSeverity.Error);
+
+        var parsedState = new ETL_SQL.Reporting.Authoring.DesignerScriptParsingService().Parse(original);
+        var page = Assert.Single(parsedState.Pages);
+        var line = page.Visuals.Single(v => v.Name == "LineChart");
+        var drill = page.Visuals.Single(v => v.Name == "DrillChart");
+        var swapped = page with
+        {
+            Visuals = page.Visuals.Select(v => v.Name switch
+            {
+                "LineChart" => v with { GridCol = drill.GridCol },
+                "DrillChart" => v with { GridCol = line.GridCol },
+                _ => v
+            }).ToList()
+        };
+
+        var patched = new ETL_SQL.Reporting.Authoring.DesignerScriptPatcher()
+            .Patch(original, parsedState with { Pages = [swapped] });
+
+        Assert.True(patched.Contains("STRUCTURE = 'A / B B C / E D C / F'", StringComparison.Ordinal), patched);
+        Assert.Contains("'A' = KpiStrip", patched, StringComparison.Ordinal);
+        Assert.DoesNotContain("= KpiA", patched.Split("CREATE PAGE Overview")[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("= KpiB", patched.Split("CREATE PAGE Overview")[1], StringComparison.Ordinal);
+        Assert.Contains("FIT = 'SCREEN'", patched, StringComparison.Ordinal);
+    }
+
     private static DesignerStateDto State(params DesignerPageDto[] pages) =>
         new(pages.ToList(), []);
 

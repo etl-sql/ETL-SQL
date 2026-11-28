@@ -114,12 +114,16 @@ Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
 Use the [kitchen-sink report](samples/10_Kitchen_Sinks/report_kitchen_sink.rptsql) as the v0.24.0
 acceptance fixture. Start with Overview and use the rest of the report to check for regressions.
 
-- [ ] **Arrange the Overview page in Studio.** Use the KPI strip, region slicer, bar and line
-  charts, drill-down and transaction table to test chart placement, row sizing and even spacing.
-  Keep the table scrolling inside its tile on a screen-fit page. Preview the layout at
-  1440 × 900 and 1280 × 800, then save and reopen the report to verify the arrangement survives
-  and the slicer, cross-filter and drill-down still work. Extend the existing
-  [screen-fit browser fixture](tests/ETL-SQL.Portal.BrowserTests/FitPageSizingTests.cs).
+- [x] **Arrange the Overview page in Studio.** Extended
+  [FitPageSizingTests.cs](tests/ETL-SQL.Portal.BrowserTests/FitPageSizingTests.cs) with
+  `KitchenSinkOverviewStudioLayoutTests` against `samples/10_Kitchen_Sinks/report_kitchen_sink.rptsql`.
+  Fixed two `DesignerScriptGenerationService` bugs uncovered by arranging Overview in Studio:
+  `GeneratePage` now excludes container children (`KpiRevenue`..`KpiAvgTxn`) from top-level page
+  slots, and `BuildStructure` now collapses columns only when identical across all rows so multi-row
+  slots (`RegionSlicer`) keep rectangular CSS `grid-template-areas` (`DesignerScriptPatcherTests`).
+  Verified save/reopen persistence, screen-fit geometry and internal `TxnTable` scrolling at both
+  1440 × 900 and 1280 × 800, live `RegionSlicer` filtering, `BarByRegion` drill-down/cross-filter,
+  and non-Overview page regression check (`Trends`).
 - [ ] **Pilot the 1:1 painter on BarByRegion and LineTrend.** Once the layout is verified,
   compare the pilot with the current SVGs across those same layouts. Measure unused tile space,
   label readability, resize requests and compressed payload size. Check interactions and dark

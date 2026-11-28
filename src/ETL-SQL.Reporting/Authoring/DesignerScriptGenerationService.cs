@@ -368,7 +368,13 @@ public sealed class DesignerScriptGenerationService
         var modeKeyword = string.Equals(mode, "Paginated", StringComparison.OrdinalIgnoreCase)
             ? "PAGINATED"
             : "DASHBOARD";
-        if (visuals.Count == 0 && printLayout is null)
+        var visualIds = new HashSet<string>(
+            visuals.Select(v => v.Id).Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.OrdinalIgnoreCase);
+        var topLevelVisuals = visuals
+            .Where(v => string.IsNullOrWhiteSpace(v.ContainerId) || !visualIds.Contains(v.ContainerId))
+            .ToList();
+        if (topLevelVisuals.Count == 0 && printLayout is null)
             return $"CREATE PAGE [{pageName}] AS {modeKeyword} ( LAYOUT ( STRUCTURE = '.' ) );";
 
         var sb = new StringBuilder();
@@ -377,19 +383,19 @@ public sealed class DesignerScriptGenerationService
         // A page with no visuals has nothing to map. Emitting an empty MAP () is not just noise: the
         // patcher copies desired clauses into the author's statement one by one, so it would write a
         // meaningless empty clause into a page that never had one.
-        if (visuals.Count == 0)
+        if (topLevelVisuals.Count == 0)
         {
-            AppendLine(sb, $"        STRUCTURE = '{EscapeStr(BuildStructure(visuals))}'", nl);
+            AppendLine(sb, $"        STRUCTURE = '{EscapeStr(BuildStructure(topLevelVisuals))}'", nl);
         }
         else
         {
-            AppendLine(sb, $"        STRUCTURE = '{EscapeStr(BuildStructure(visuals))}',", nl);
+            AppendLine(sb, $"        STRUCTURE = '{EscapeStr(BuildStructure(topLevelVisuals))}',", nl);
             AppendLine(sb, "        MAP (", nl);
-            for (var index = 0; index < visuals.Count; index++)
+            for (var index = 0; index < topLevelVisuals.Count; index++)
             {
-                var suffix = index < visuals.Count - 1 ? "," : string.Empty;
+                var suffix = index < topLevelVisuals.Count - 1 ? "," : string.Empty;
                 AppendLine(sb,
-                    $"            '{GetSlotLetter(index)}' = {SanitizeName(visuals[index].Name, visuals[index].Id)}{suffix}", nl);
+                    $"            '{GetSlotLetter(index)}' = {SanitizeName(topLevelVisuals[index].Name, topLevelVisuals[index].Id)}{suffix}", nl);
             }
             AppendLine(sb, "        )", nl);
         }
@@ -441,14 +447,38 @@ public sealed class DesignerScriptGenerationService
                     grid[row, column] = slot;
         }
 
+        // Collapse adjacent columns only when EVERY row is identical across those columns.
+        // Per-row deduplication shifts multi-row slots (e.g. a right-side slicer spanning rows 2–3)
+        // into different column indices on each row, producing non-rectangular CSS grid-template-areas.
+        var keptColumns = new List<int>(usedColumns);
+        for (var column = 0; column < usedColumns; column++)
+        {
+            if (column == 0)
+            {
+                keptColumns.Add(column);
+                continue;
+            }
+            var identicalAcrossAllRows = true;
+            for (var row = 0; row < maxRow; row++)
+            {
+                if (grid[row, column] != grid[row, column - 1])
+                {
+                    identicalAcrossAllRows = false;
+                    break;
+                }
+            }
+            if (!identicalAcrossAllRows)
+                keptColumns.Add(column);
+        }
+
         var rows = new List<string>(maxRow);
         for (var row = 0; row < maxRow; row++)
         {
-            var slots = new List<string>();
-            for (var column = 0; column < usedColumns; column++)
-                if (slots.Count == 0 || slots[^1] != grid[row, column])
-                    slots.Add(grid[row, column]);
-            var value = string.Join(" ", slots);
+            var first = grid[row, keptColumns[0]];
+            var allSame = keptColumns.All(col => grid[row, col] == first);
+            var value = allSame
+                ? first
+                : string.Join(" ", keptColumns.Select(col => grid[row, col]));
             if (rows.Count == 0 || rows[^1] != value)
                 rows.Add(value);
         }

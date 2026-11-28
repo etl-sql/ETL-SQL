@@ -1,8 +1,12 @@
+using System.Text.Json;
 using ETL_SQL.App;
+using ETL_SQL.Portal.Data;
 using ETL_SQL.ReportHosting;
 using ETL_SQL.Reporting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
 
 namespace ETL_SQL.Portal.BrowserTests;
 
@@ -195,6 +199,438 @@ public sealed class FitPageSizingTests(DetailSurfaceHarnessFixture fixture) : ID
               };
             }
             """);
+
+    private static string FindRepoFile(string relativePath)
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "ETL-SQL.slnx")))
+                return Path.Combine(current.FullName, relativePath);
+            current = current.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate repository root.");
+    }
+}
+
+/// <summary>
+/// End-to-end kitchen-sink Overview layout acceptance fixture in Studio and live Portal viewer:
+/// arrange Overview visuals in Studio, save and reopen, verify screen-fit geometry and internal
+/// table scrolling at 1440 × 900 and 1280 × 800, verify slicer/cross-filter/drill-down, and
+/// confirm the remaining pages render without regressions.
+/// </summary>
+[Trait("Category", "Browser")]
+[Collection(StudioAuthoringCollection.Name)]
+public sealed class KitchenSinkOverviewStudioLayoutTests(StudioAuthoringFixture fixture)
+{
+    private sealed class OverviewViewportGeometry
+    {
+        public double ViewportWidth { get; set; }
+        public double ViewportHeight { get; set; }
+        public double PageHeight { get; set; }
+        public double GridHeight { get; set; }
+        public double GridScrollHeight { get; set; }
+        public string GridRows { get; set; } = string.Empty;
+        public double TableCardHeight { get; set; }
+        public double TableWrapperClientHeight { get; set; }
+        public double TableWrapperScrollHeight { get; set; }
+        public string TableWrapperOverflowY { get; set; } = string.Empty;
+        public List<TileRect> Tiles { get; set; } = [];
+    }
+
+    private sealed class TileRect
+    {
+        public string Name { get; set; } = string.Empty;
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public double SvgHeight { get; set; }
+        public double Right => Left + Width;
+        public double Bottom => Top + Height;
+    }
+
+    [Fact]
+    public async Task KitchenSinkOverview_ArrangeInStudio_SurvivesReopen_FitsBothViewports_AndKeepsInteractionsWorking()
+    {
+        var scriptPath = FindRepoFile(Path.Combine("samples", "10_Kitchen_Sinks", "report_kitchen_sink.rptsql"));
+        var originalScript = await File.ReadAllTextAsync(scriptPath);
+
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await page.SetViewportSizeAsync(1440, 900);
+        await fixture.SignInAsync(page);
+
+        var reportId = await CreateKitchenSinkReportAsync(page, originalScript);
+
+        // ── 1. Open in Studio and inspect Overview canvas ────────────────────
+        await page.GotoWithDiagnosticsAsync($"/studio.html?reportId={reportId}");
+        await page.WaitForFunctionAsync("() => Boolean(window.__STUDIO__)", null, new() { Timeout = 20_000 });
+        await page.Locator("[data-projection='canvas']").ClickAsync();
+
+        var barCard = page.Locator(".etlsql-dsgn-visual-card[data-vid*='BarByRegion']");
+        var lineCard = page.Locator(".etlsql-dsgn-visual-card[data-vid*='LineTrend']");
+        var drillCard = page.Locator(".etlsql-dsgn-visual-card[data-vid*='DrillRegionDetail']");
+        var slicerCard = page.Locator(".etlsql-dsgn-visual-card[data-vid*='RegionSlicer']");
+        var tableCard = page.Locator(".etlsql-dsgn-visual-card[data-vid*='TxnTable']");
+
+        await barCard.WaitForAsync(new() { Timeout = 20_000 });
+        await lineCard.WaitForAsync(new() { Timeout = 15_000 });
+        await drillCard.WaitForAsync(new() { Timeout = 15_000 });
+        await slicerCard.WaitForAsync(new() { Timeout = 15_000 });
+        await tableCard.WaitForAsync(new() { Timeout = 15_000 });
+
+        var lineBefore = await PlacementAsync(page, "LineTrend");
+        var drillBefore = await PlacementAsync(page, "DrillRegionDetail");
+        Assert.False(string.IsNullOrWhiteSpace(lineBefore));
+        Assert.False(string.IsNullOrWhiteSpace(drillBefore));
+
+        // ── 2. Arrange Overview in Studio (swap LineTrend and DrillRegionDetail) ─
+        // Use the inspector's numeric grid column control on both charts so the arrangement
+        // goes through the real Studio canvas/inspector + canonical patcher pipeline.
+        var (lineCol, _, _, _) = ParsePlacement(lineBefore);
+        var (drillCol, _, _, _) = ParsePlacement(drillBefore);
+        Assert.NotEqual(lineCol, drillCol);
+
+        await SetVisualGridColAsync(page, lineCard, drillCol);
+        await SetVisualGridColAsync(page, drillCard, lineCol);
+
+        await page.WaitForFunctionAsync(
+            """
+            ([expectedLineCol, expectedDrillCol]) => {
+                const visuals = window.__STUDIO__.state.designerInstance.getState().pages[0]?.visuals || [];
+                const line = visuals.find(v => v.name === 'LineTrend');
+                const drill = visuals.find(v => v.name === 'DrillRegionDetail');
+                return line?.gridCol === expectedLineCol && drill?.gridCol === expectedDrillCol;
+            }
+            """,
+            new[] { drillCol, lineCol },
+            new() { Timeout = 15_000 });
+
+        // ── 3. Save, reload, and verify arrangement + all pages survive ──────
+        await page.WaitForFunctionAsync("() => window.__STUDIO__.state.documents[0].isDirty === true",
+            null, new() { Timeout = 15_000 });
+        var preSaveScript = await page.EvaluateAsync<string>(
+            "() => window.__STUDIO__.state.editorInstance.getValue()");
+        await page.Locator("[data-action='save']").ClickAsync();
+        await page.WaitForFunctionAsync("() => window.__STUDIO__.state.documents[0].isDirty === false",
+            null, new() { Timeout = 20_000 });
+
+        var savedScript = await page.EvaluateAsync<string>(
+            """
+            async id => {
+                const { auth } = await import('/js/api.js');
+                const response = await fetch(`/api/reports/${id}/script-content`, {
+                    headers: { Authorization: `Bearer ${auth.getToken()}` }
+                });
+                if (!response.ok) throw new Error(`script-content returned ${response.status}`);
+                const payload = await response.json();
+                return payload.scriptText ?? payload.script ?? payload.content ?? '';
+            }
+            """, reportId);
+
+        Assert.Equal(NormalizeEndings(preSaveScript), NormalizeEndings(savedScript));
+
+        // Reopen in Studio and confirm the arranged positions persisted.
+        await page.GotoWithDiagnosticsAsync($"/studio.html?reportId={reportId}");
+        await page.WaitForFunctionAsync("() => Boolean(window.__STUDIO__)", null, new() { Timeout = 20_000 });
+        await page.Locator("[data-projection='canvas']").ClickAsync();
+        await lineCard.WaitForAsync(new() { Timeout = 20_000 });
+
+        var reopenedScript = await page.EvaluateAsync<string>(
+            "() => window.__STUDIO__.state.editorInstance.getValue()");
+        Assert.Equal(NormalizeEndings(preSaveScript), NormalizeEndings(reopenedScript));
+        var reopenedLine = ParsePlacement(await PlacementAsync(page, "LineTrend"));
+        var reopenedDrill = ParsePlacement(await PlacementAsync(page, "DrillRegionDetail"));
+        Assert.Equal(reopenedLine.Row, reopenedDrill.Row);
+        Assert.True(reopenedDrill.Col < reopenedLine.Col,
+            $"Expected DrillRegionDetail (col={reopenedDrill.Col}) to stay left of LineTrend (col={reopenedLine.Col}) after reopen.");
+
+        // Confirm screen-fit options and all other kitchen-sink pages survived untouched.
+        Assert.Contains("FIT = 'SCREEN'", savedScript, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ROW_WEIGHTS", savedScript, StringComparison.OrdinalIgnoreCase);
+        foreach (var pageName in new[] { "Overview", "Trends", "Composition", "Controls", "Detail", "FeatureLab", "BusinessSignals", "MapCharts", "FlowPlanning", "Drilldown" })
+            Assert.Contains($"CREATE PAGE {pageName}", savedScript, StringComparison.OrdinalIgnoreCase);
+
+        // ── 4. Preview reopened report at 1440 × 900 and 1280 × 800 ──────────
+        await page.GotoWithDiagnosticsAsync($"/index.html#report-{reportId}");
+        var execute = page.Locator("#execBtn");
+        var refresh = page.Locator("#refreshBtn");
+        await Expect(execute.Or(refresh).First).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        if (await execute.IsVisibleAsync()) await execute.ClickAsync();
+        else await refresh.ClickAsync();
+
+        var report = page.FrameLocator("#reportFrame iframe");
+        await Expect(report.Locator(".page[data-fit='SCREEN'].active [data-visual-name='BarByRegion'] svg").First)
+            .ToBeVisibleAsync(new() { Timeout = 60_000 });
+        await Expect(report.Locator(".page[data-fit='SCREEN'].active [data-visual-name='TxnTable'] tbody tr").First)
+            .ToBeVisibleAsync(new() { Timeout = 30_000 });
+
+        foreach (var (width, height) in new[] { (1440, 900), (1280, 800) })
+        {
+            await page.SetViewportSizeAsync(width, height);
+            await page.WaitForTimeoutAsync(500);
+            var geom = await MeasureOverviewAsync(report);
+            AssertOverviewGeometry(geom, $"{width}x{height}");
+        }
+
+        // Restore 1440 × 900 for interaction checks.
+        await page.SetViewportSizeAsync(1440, 900);
+        await page.WaitForTimeoutAsync(400);
+
+        // ── 5. Verify live slicer, cross-filter, and drill-down ──────────────
+        var initialRegions = await TxnTableRegionsAsync(report);
+        Assert.True(initialRegions.Count > 1,
+            $"Expected TxnTable to start with multiple regions, got: {string.Join(", ", initialRegions)}");
+
+        // 5a. Region slicer narrows TxnTable to North, then resets to All.
+        var regionSelect = report.Locator("[data-visual-name='RegionSlicer'] select").First;
+        if (await regionSelect.CountAsync() > 0 && await regionSelect.IsVisibleAsync())
+        {
+            await regionSelect.SelectOptionAsync("North");
+        }
+        else
+        {
+            await report.Locator("[data-visual-name='RegionSlicer']").GetByText("North", new() { Exact = true }).ClickAsync();
+        }
+        await WaitForTxnRegionsAsync(report, regions => regions.SetEquals(["North"]),
+            "RegionSlicer selecting North should narrow TxnTable to North only");
+
+        if (await regionSelect.CountAsync() > 0 && await regionSelect.IsVisibleAsync())
+        {
+            await regionSelect.SelectOptionAsync("All");
+        }
+        else
+        {
+            await report.Locator("[data-visual-name='RegionSlicer']").GetByText("All", new() { Exact = true }).ClickAsync();
+        }
+        await WaitForTxnRegionsAsync(report, regions => regions.Count > 1,
+            "RegionSlicer resetting to All should restore multiple regions in TxnTable");
+
+        // 5b. Cross-filter / drill-down on BarByRegion filters TxnTable to the clicked region.
+        var firstBar = report.Locator("[data-visual-name='BarByRegion'] [data-row-index]").First;
+        await firstBar.WaitForAsync(new() { Timeout = 15_000 });
+        var clickedRegion = await report.Locator("[data-visual-name='BarByRegion']").EvaluateAsync<string>(
+            """
+            el => {
+                const mark = el.querySelector('[data-row-index]');
+                return mark?.getAttribute('data-label')
+                    || mark?.getAttribute('data-category')
+                    || mark?.getAttribute('data-x')
+                    || '';
+            }
+            """);
+        await firstBar.ClickAsync();
+        await WaitForTxnRegionsAsync(
+            report,
+            regions => regions.Count == 1 && (string.IsNullOrEmpty(clickedRegion) || regions.Contains(clickedRegion)),
+            $"Clicking a bar in BarByRegion (region='{clickedRegion}') should drill down / filter TxnTable to that region");
+
+        // ── 6. Spot-check another page to verify no regressions ──────────────
+        var trendsTab = report.Locator(".page-tab, [data-page-tab]").Filter(new() { HasText = "Trends" }).First;
+        if (await trendsTab.CountAsync() > 0)
+        {
+            await trendsTab.ClickAsync();
+            await Expect(report.Locator(".page.active svg").First).ToBeVisibleAsync(new() { Timeout = 15_000 });
+        }
+
+        Assert.Empty(session.PageErrors);
+    }
+
+    private static void AssertOverviewGeometry(OverviewViewportGeometry geom, string label)
+    {
+        Assert.True(geom.GridScrollHeight <= geom.PageHeight + 4,
+            $"[{label}] Screen-fit Overview overflowed: gridScrollHeight={geom.GridScrollHeight} > pageHeight={geom.PageHeight}");
+
+        var byName = geom.Tiles.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var tileName in new[] { "BarByRegion", "RegionSlicer", "LineTrend", "DrillRegionDetail", "TxnTable" })
+        {
+            Assert.True(byName.TryGetValue(tileName, out var rect), $"[{label}] Missing Overview tile '{tileName}'. Found: {string.Join(", ", byName.Keys)}");
+            Assert.True(rect!.Width >= 120 && rect.Height >= 60,
+                $"[{label}] Tile '{tileName}' collapsed: {rect.Width}x{rect.Height}");
+        }
+
+        // Arranged row order: DrillRegionDetail was moved to the left of LineTrend on the same row.
+        var drillRect = byName["DrillRegionDetail"];
+        var lineRect = byName["LineTrend"];
+        Assert.True(drillRect.Left < lineRect.Left,
+            $"[{label}] Expected rearranged DrillRegionDetail (left={drillRect.Left}) to the left of LineTrend (left={lineRect.Left}).");
+        Assert.True(Math.Abs(drillRect.Top - lineRect.Top) <= 6,
+            $"[{label}] Expected DrillRegionDetail (top={drillRect.Top}) and LineTrend (top={lineRect.Top}) aligned on the same row.");
+
+        // Non-overlapping tiles on Overview.
+        for (var i = 0; i < geom.Tiles.Count; i++)
+        {
+            for (var j = i + 1; j < geom.Tiles.Count; j++)
+            {
+                var a = geom.Tiles[i];
+                var b = geom.Tiles[j];
+                var overlapX = Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left);
+                var overlapY = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+                Assert.False(overlapX > 2 && overlapY > 2,
+                    $"[{label}] Tiles '{a.Name}' and '{b.Name}' overlap by {overlapX:F1}x{overlapY:F1}px.");
+            }
+        }
+
+        // Charts render visible SVGs.
+        foreach (var chart in new[] { "BarByRegion", "LineTrend", "DrillRegionDetail" })
+        {
+            var svgH = byName[chart].SvgHeight;
+            Assert.True(svgH >= 80,
+                $"[{label}] Expected chart '{chart}' SVG height >= 80px, got {svgH}.");
+        }
+
+        // TxnTable scrolls inside its tile rather than expanding the page.
+        Assert.True(geom.TableWrapperOverflowY is "auto" or "scroll",
+            $"[{label}] Expected TxnTable wrapper overflow-y auto/scroll, got '{geom.TableWrapperOverflowY}'.");
+        Assert.True(geom.TableWrapperScrollHeight > geom.TableWrapperClientHeight,
+            $"[{label}] Expected TxnTable to scroll inside its tile (scrollHeight={geom.TableWrapperScrollHeight} <= clientHeight={geom.TableWrapperClientHeight}).");
+    }
+
+    private static readonly JsonSerializerOptions GeometryJsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private static async Task<OverviewViewportGeometry> MeasureOverviewAsync(IFrameLocator report)
+    {
+        var json = await report.Locator(".page[data-fit='SCREEN'].active").EvaluateAsync<string>(
+            """
+            p => {
+                const grid = p.querySelector('.page-grid');
+                const pRect = p.getBoundingClientRect();
+                const gRect = grid.getBoundingClientRect();
+                const tiles = [];
+                for (const name of ['BarByRegion', 'RegionSlicer', 'LineTrend', 'DrillRegionDetail', 'TxnTable']) {
+                    const el = p.querySelector(`[data-visual-name="${name}"]`);
+                    if (!el) continue;
+                    const r = el.getBoundingClientRect();
+                    const svg = el.querySelector('.native-chart-wrapper svg');
+                    tiles.push({
+                        name,
+                        left: r.left,
+                        top: r.top,
+                        width: r.width,
+                        height: r.height,
+                        svgHeight: svg ? svg.getBoundingClientRect().height : 0,
+                    });
+                }
+                const tableCard = p.querySelector('[data-visual-name="TxnTable"]');
+                const wrapper = tableCard?.querySelector('.table-wrapper');
+                const wrapperStyle = wrapper ? getComputedStyle(wrapper) : null;
+                return JSON.stringify({
+                    viewportWidth: window.innerWidth,
+                    viewportHeight: window.innerHeight,
+                    pageHeight: pRect.height,
+                    gridHeight: gRect.height,
+                    gridScrollHeight: grid.scrollHeight,
+                    gridRows: grid.style.gridTemplateRows || '',
+                    tableCardHeight: tableCard ? tableCard.getBoundingClientRect().height : 0,
+                    tableWrapperClientHeight: wrapper ? wrapper.clientHeight : 0,
+                    tableWrapperScrollHeight: wrapper ? wrapper.scrollHeight : 0,
+                    tableWrapperOverflowY: wrapperStyle ? wrapperStyle.overflowY : '',
+                    tiles,
+                });
+            }
+            """);
+        return JsonSerializer.Deserialize<OverviewViewportGeometry>(json, GeometryJsonOptions)!;
+    }
+
+    private static async Task<HashSet<string>> TxnTableRegionsAsync(IFrameLocator report)
+    {
+        var values = await report.Locator("[data-visual-name='TxnTable']").EvaluateAsync<string[]>(
+            """
+            el => {
+                const headers = [...el.querySelectorAll('thead th')].map(th => (th.textContent || '').trim().toLowerCase());
+                const col = headers.findIndex(h => h === 'region');
+                if (col < 0) return [];
+                return [...el.querySelectorAll('tbody tr')]
+                    .map(tr => (tr.children[col]?.textContent || '').trim())
+                    .filter(Boolean);
+            }
+            """);
+        return new HashSet<string>(values, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static async Task WaitForTxnRegionsAsync(IFrameLocator report, Func<HashSet<string>, bool> done, string because)
+    {
+        await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync<HashSet<string>?>(
+            because,
+            async cancellationToken =>
+            {
+                try
+                {
+                    return await TxnTableRegionsAsync(report).WaitAsync(cancellationToken);
+                }
+                catch (PlaywrightException)
+                {
+                    return null;
+                }
+            },
+            regions => regions is not null && done(regions),
+            TimeSpan.FromSeconds(30),
+            pollInterval: TimeSpan.FromMilliseconds(250),
+            describe: regions => regions is null ? "TxnTable re-rendering" : $"Regions: {string.Join(", ", regions)}");
+    }
+
+    private static async Task SetVisualGridColAsync(IPage page, ILocator card, int newCol)
+    {
+        await card.ClickAsync();
+        var colInput = page.Locator("#pp-col");
+        await colInput.WaitForAsync(new() { Timeout = 10_000 });
+        var generateResponse = page.WaitForResponseAsync(
+            response => response.Url.EndsWith("/api/designer/generate", StringComparison.Ordinal)
+                && response.Request.Method == "POST",
+            new() { Timeout = 15_000 });
+        await colInput.FillAsync(newCol.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        await colInput.DispatchEventAsync("change");
+        var resp = await generateResponse;
+        Assert.True(resp.Ok, $"Generate failed with HTTP {resp.Status}: {await resp.TextAsync()}");
+    }
+
+    private static Task<string> PlacementAsync(IPage page, string visualName) =>
+        page.EvaluateAsync<string>(
+            """
+            name => {
+                const visual = window.__STUDIO__.state.designerInstance.getState().pages
+                    .flatMap(page => page.visuals || [])
+                    .find(item => item.name === name);
+                return visual ? `${visual.gridCol}/${visual.gridRow}/${visual.gridColSpan}/${visual.gridRowSpan}` : '';
+            }
+            """, visualName);
+
+    private static (int Col, int Row, int ColSpan, int RowSpan) ParsePlacement(string raw)
+    {
+        var parts = raw.Split('/');
+        return (int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]));
+    }
+
+    private static string NormalizeEndings(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    private async Task<int> CreateKitchenSinkReportAsync(IPage page, string scriptText)
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var adminId = await db.Users.Where(user => user.UserName == PortalBrowserFixture.AdminUsername)
+            .Select(user => user.Id)
+            .SingleAsync();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var folder = new Folder { Name = $"KitchenSink {suffix}", Path = $"/KitchenSink-{suffix}", OwnerId = adminId };
+        db.Folders.Add(folder);
+        await db.SaveChangesAsync();
+
+        var report = await page.EvaluateAsync<JsonElement>(
+            """
+            async request => {
+                const { studioApi } = await import('/js/api.js');
+                return studioApi.createReport(request);
+            }
+            """,
+            new
+            {
+                folderId = folder.Id,
+                name = $"Kitchen Sink Overview {suffix}",
+                scriptText
+            });
+        return report.GetProperty("id").GetInt32();
+    }
 
     private static string FindRepoFile(string relativePath)
     {
