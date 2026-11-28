@@ -124,6 +124,131 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
             $"Expected 1:1 painter max unused space ({pilotMaxUnused:F1}%) <= server SVG ({serverMaxUnused:F1}%).");
     }
 
+    [Fact]
+    public async Task Phase1Painter_TrendsAndComposition_PaintComboScatterHBarAndPie1to1WithZeroLayoutRequests()
+    {
+        var scriptPath = FindRepoFile(Path.Combine("samples", "10_Kitchen_Sinks", "report_kitchen_sink.rptsql"));
+        var scriptText = await File.ReadAllTextAsync(scriptPath);
+
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await page.SetViewportSizeAsync(1440, 900);
+        await fixture.SignInAsync(page);
+        var reportId = await CreateReportAsync(page, scriptText);
+
+        var layoutRequests = 0;
+        var countingResizes = false;
+        page.Request += (_, req) =>
+        {
+            if (!countingResizes) return;
+            if (req.Method == "POST" && req.Url.Contains("/layout", StringComparison.OrdinalIgnoreCase))
+            {
+                var body = req.PostData ?? string.Empty;
+                if (body.Contains("ComboRevenueReturns", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("ScatterQtyRev", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("HBarRep", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("PieUnits", StringComparison.OrdinalIgnoreCase))
+                {
+                    layoutRequests++;
+                }
+            }
+        };
+
+        await page.GotoWithDiagnosticsAsync($"/index.html?pilot=phase1#report-{reportId}");
+        var execute = page.Locator("#execBtn");
+        var refresh = page.Locator("#refreshBtn");
+        await Expect(execute.Or(refresh).First).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        if (await execute.IsVisibleAsync()) await execute.ClickAsync();
+        else await refresh.ClickAsync();
+
+        var report = page.FrameLocator("#reportFrame iframe");
+        await Expect(report.Locator(".page.active .native-chart-wrapper svg").First)
+            .ToBeVisibleAsync(new() { Timeout = 60_000 });
+
+        // Switch to Trends and verify COMBO, SCATTER, and HBAR paint 1:1.
+        await report.Locator("[data-page='Trends']").First.ClickAsync();
+        await Expect(report.Locator(".page.active [data-visual-name='ScatterQtyRev'] svg[data-painter='1to1']").First)
+            .ToBeVisibleAsync(new() { Timeout = 15_000 });
+
+        countingResizes = true;
+        foreach (var (w, h) in new[] { (1440, 900), (1280, 800) })
+        {
+            await page.SetViewportSizeAsync(w, h);
+            await page.WaitForTimeoutAsync(450);
+            var metrics = await MeasureNamedChartsAsync(report, ["ComboRevenueReturns", "ScatterQtyRev", "HBarRep"]);
+            Assert.Equal(3, metrics.Count);
+            foreach (var m in metrics)
+            {
+                output.WriteLine($"PHASE1_TRENDS [{w}x{h}] {m.Name}: wrapper={m.WrapperWidth:F0}x{m.WrapperHeight:F0}, unused={m.UnusedTilePercent:F1}%, tickFont={m.EffectiveTickFontPx:F1}px, marks={m.InteractiveMarkCount}");
+                Assert.Equal("1to1", m.Painter);
+                Assert.True(m.UnusedTilePercent <= 2.0, $"[{w}x{h}] {m.Name} had {m.UnusedTilePercent:F1}% unused space.");
+                Assert.InRange(m.EffectiveTickFontPx, 10.5, 11.5);
+                Assert.True(m.InteractiveMarkCount > 0, $"[{w}x{h}] {m.Name} emitted no interactive marks.");
+            }
+        }
+
+        // Switch to Composition and verify PIE paints 1:1.
+        await report.Locator("[data-page='Composition']").First.ClickAsync();
+        await Expect(report.Locator(".page.active [data-visual-name='PieUnits'] svg[data-painter='1to1']").First)
+            .ToBeVisibleAsync(new() { Timeout = 15_000 });
+        await page.SetViewportSizeAsync(1440, 900);
+        await page.WaitForTimeoutAsync(400);
+        var pieMetrics = await MeasureNamedChartsAsync(report, ["PieUnits"]);
+        var pie = Assert.Single(pieMetrics);
+        output.WriteLine($"PHASE1_COMP [1440x900] {pie.Name}: wrapper={pie.WrapperWidth:F0}x{pie.WrapperHeight:F0}, unused={pie.UnusedTilePercent:F1}%, marks={pie.InteractiveMarkCount}");
+        Assert.Equal("1to1", pie.Painter);
+        Assert.True(pie.UnusedTilePercent <= 2.0, $"PieUnits had {pie.UnusedTilePercent:F1}% unused space.");
+        Assert.True(pie.InteractiveMarkCount >= 3);
+        countingResizes = false;
+
+        Assert.Equal(0, layoutRequests);
+        Assert.Empty(session.PageErrors);
+    }
+
+    private static async Task<List<ChartMetric>> MeasureNamedChartsAsync(IFrameLocator report, string[] names)
+    {
+        var json = await report.Locator(".page.active").EvaluateAsync<string>(
+            """
+            (p, names) => {
+                const results = [];
+                for (const name of names) {
+                    const card = p.querySelector(`[data-visual-name="${name}"]`);
+                    const wrapper = card?.querySelector('.native-chart-wrapper');
+                    const svg = wrapper?.querySelector('svg');
+                    if (!wrapper || !svg) continue;
+                    const wRect = wrapper.getBoundingClientRect();
+                    const sRect = svg.getBoundingClientRect();
+                    const vb = (svg.getAttribute('viewBox') || '').trim().split(/\s+/).map(Number);
+                    const vbW = vb.length === 4 && vb[2] > 0 ? vb[2] : sRect.width;
+                    const vbH = vb.length === 4 && vb[3] > 0 ? vb[3] : sRect.height;
+                    const scale = Math.min(sRect.width / vbW, sRect.height / vbH);
+                    const effW = vbW * scale;
+                    const effH = vbH * scale;
+                    const wrapperArea = Math.max(1, wRect.width * wRect.height);
+                    const unusedPct = Math.max(0, (1 - (effW * effH) / wrapperArea) * 100);
+                    const tickText = svg.querySelector('.plot-axis text, text');
+                    const declaredFont = tickText ? (parseFloat(tickText.getAttribute('font-size') || getComputedStyle(tickText).fontSize) || 11) : 11;
+                    results.push({
+                        name,
+                        painter: svg.getAttribute('data-painter') || 'server-svg',
+                        wrapperWidth: wRect.width,
+                        wrapperHeight: wRect.height,
+                        viewBoxWidth: vbW,
+                        viewBoxHeight: vbH,
+                        effectiveContentWidth: effW,
+                        effectiveContentHeight: effH,
+                        unusedTilePercent: unusedPct,
+                        effectiveTickFontPx: declaredFont * scale,
+                        hasWhiteBgRect: false,
+                        interactiveMarkCount: svg.querySelectorAll('[data-row-index]').length,
+                    });
+                }
+                return JSON.stringify(results);
+            }
+            """, names);
+        return JsonSerializer.Deserialize<List<ChartMetric>>(json, JsonOpts)!;
+    }
+
     private sealed record ViewerRunResult(
         Dictionary<string, List<ChartMetric>> ByViewport,
         int ResizeLayoutRequests);

@@ -2,7 +2,7 @@
  * Copyright 2026 Charles Clemens and ETL-SQL contributors
  * Licensed under the Apache License, Version 2.0.
  *
- * Client-side 1:1 GoG chart painter (pilot: Cartesian BAR and LINE).
+ * Client-side 1:1 GoG chart painter (Phase 1: BAR, HBAR, LINE, AREA, SCATTER, COMBO, PIE, DONUT).
  * Stateless coordinate mapper over the server-resolved ChartRenderPlan DTO.
  */
 
@@ -35,16 +35,26 @@ export interface ChartRenderPoint {
 }
 
 export interface ChartRenderLayer {
-    mark: 'rect' | 'line' | 'rule';
+    mark: 'rect' | 'line' | 'area' | 'point' | 'rule';
     pts: ChartRenderPoint[];
     series?: string;
     color?: string;
     dash?: string;
     smooth?: boolean;
     overlay?: boolean;
+    y2?: boolean;
     label?: string;
     dlPos?: string;
     dlColor?: string;
+}
+
+export interface ChartRenderSlice {
+    r: number;
+    l: string;
+    v: number;
+    vl: string;
+    pct: number;
+    c: string;
 }
 
 export interface ChartRenderLegendItem {
@@ -58,9 +68,13 @@ export interface ChartRenderPlan {
     kind: string;
     dark: boolean;
     summary: string;
-    x: ChartRenderAxis;
-    y: ChartRenderAxis;
-    layers: ChartRenderLayer[];
+    t?: boolean;
+    x?: ChartRenderAxis;
+    y?: ChartRenderAxis;
+    y2?: ChartRenderAxis;
+    layers?: ChartRenderLayer[];
+    ir?: number;
+    slices?: ChartRenderSlice[];
     legend?: ChartRenderLegendItem[];
 }
 
@@ -90,14 +104,17 @@ function fmt(n: number): string {
 export function canPaintRenderPlan(plan: unknown): plan is ChartRenderPlan {
     if (!plan || typeof plan !== 'object') return false;
     const candidate = plan as Partial<ChartRenderPlan>;
-    if (candidate.v !== 1 || candidate.kind !== 'cartesian') return false;
-    if (!candidate.x || !candidate.y || !Array.isArray(candidate.layers) || candidate.layers.length === 0) {
-        return false;
-    }
+    if (candidate.v !== 1) return false;
     if ((window as unknown as Record<string, unknown>).__ETLSQL_DISABLE_1TO1_PAINTER__ === true) {
         return false;
     }
-    return true;
+    if (candidate.kind === 'polar') {
+        return Array.isArray(candidate.slices) && candidate.slices.length > 0;
+    }
+    if (candidate.kind === 'cartesian') {
+        return Boolean(candidate.x && candidate.y && Array.isArray(candidate.layers) && candidate.layers.length > 0);
+    }
+    return false;
 }
 
 /**
@@ -105,41 +122,62 @@ export function canPaintRenderPlan(plan: unknown): plan is ChartRenderPlan {
  * keeping typography crisp and eliminating viewBox letterboxing.
  */
 export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
-    const width = Math.max(120, Math.round(opts.width));
-    const height = Math.max(48, Math.round(opts.height));
-    const dark = opts.isDark;
+    if (plan.kind === 'polar') {
+        return paintPolarChart(plan, opts);
+    }
+    if (plan.t) {
+        return paintTransposedBarChart(plan, opts);
+    }
+    return paintStandardCartesian(plan, opts);
+}
 
-    const palette = dark
+function getPalette(dark: boolean) {
+    return dark
         ? {
             text: '#cbd5e1',
             muted: '#94a3b8',
             axis: '#475569',
             grid: '#334155',
-            labelBg: '#1e293b',
             pointStroke: '#0f172a',
+            arcBorder: '#1e293b',
         }
         : {
             text: '#444444',
             muted: '#666666',
             axis: '#bbbbbb',
             grid: '#e5e7eb',
-            labelBg: '#ffffff',
             pointStroke: '#ffffff',
+            arcBorder: '#ffffff',
         };
+}
+
+function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const xAxis = plan.x!;
+    const yAxis = plan.y!;
+    const y2Axis = plan.y2;
+    const layers = plan.layers || [];
+
+    const width = Math.max(120, Math.round(opts.width));
+    const height = Math.max(48, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
 
     const tickFontSize = 11;
     const titleFontSize = 11;
 
-    // Dynamic margins derived from actual tick label lengths and titles.
-    const longestYLabel = plan.y.ticks.reduce((max, t) => Math.max(max, (t.l || '').length), 0);
-    const hasYTitle = Boolean(plan.y.title);
-    const hasXTitle = Boolean(plan.x.title);
-    const hasOverlayLabels = plan.layers.some(l => l.overlay && Boolean(l.label));
+    const longestYLabel = yAxis.ticks.reduce((max, t) => Math.max(max, (t.l || '').length), 0);
+    const longestY2Label = y2Axis ? y2Axis.ticks.reduce((max, t) => Math.max(max, (t.l || '').length), 0) : 0;
+    const hasYTitle = Boolean(yAxis.title);
+    const hasY2Title = Boolean(y2Axis?.title);
+    const hasXTitle = Boolean(xAxis.title);
+    const hasOverlayLabels = layers.some(l => l.overlay && Boolean(l.label));
+    const hasLegend = Array.isArray(plan.legend) && plan.legend.length > 1 && height >= 120;
 
     const marginLeft = Math.min(Math.round(width * 0.28), Math.max(44, longestYLabel * 6.5 + (hasYTitle ? 26 : 12)));
-    const marginRight = hasOverlayLabels ? Math.min(110, Math.max(16, Math.round(width * 0.16))) : 16;
+    const rightForY2 = y2Axis ? Math.max(44, longestY2Label * 6.5 + (hasY2Title ? 24 : 12)) : 0;
+    const rightForOverlay = hasOverlayLabels ? Math.min(110, Math.max(16, Math.round(width * 0.16))) : 0;
+    const marginRight = Math.max(16, rightForY2, rightForOverlay);
     const isShort = height < 115;
-    const marginTop = isShort ? 8 : 14;
+    const marginTop = (hasLegend ? 26 : 0) + (isShort ? 8 : 14);
     const marginBottom = isShort ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
 
     const plotLeft = marginLeft;
@@ -161,55 +199,52 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
     svg.style.width = '100%';
     svg.style.height = '100%';
 
-    // Scale mappers
-    const xCats = plan.x.cats || [];
+    if (hasLegend && plan.legend) {
+        appendTopLegend(svg, plan.legend, plotLeft, 13, plotWidth, palette.text);
+    }
+
+    const xCats = xAxis.cats || [];
     const bandCount = Math.max(1, xCats.length);
     const bandStep = plotWidth / bandCount;
 
     const mapX = (value: number): number => {
-        if (plan.x.kind === 'band') {
-            const idx = plan.x.rev ? (bandCount - 1 - value) : value;
+        if (xAxis.kind === 'band') {
+            const idx = xAxis.rev ? (bandCount - 1 - value) : value;
             return plotLeft + (idx + 0.5) * bandStep;
         }
-        const span = plan.x.max - plan.x.min || 1;
-        const t = (value - plan.x.min) / span;
-        const frac = plan.x.rev ? 1 - t : t;
+        const span = xAxis.max - xAxis.min || 1;
+        const t = (value - xAxis.min) / span;
+        const frac = xAxis.rev ? 1 - t : t;
         return plotLeft + frac * plotWidth;
     };
 
-    const ySpan = plan.y.max - plan.y.min || 1;
-    const mapY = (value: number): number => {
-        const t = (value - plan.y.min) / ySpan;
-        const frac = plan.y.rev ? t : 1 - t;
+    const mapAxisY = (axis: ChartRenderAxis, value: number): number => {
+        const span = axis.max - axis.min || 1;
+        const t = (value - axis.min) / span;
+        const frac = axis.rev ? t : 1 - t;
         return plotTop + frac * plotHeight;
     };
 
-    const baselineY = mapY(Math.max(plan.y.min, Math.min(plan.y.max, 0)));
+    const mapY = (value: number): number => mapAxisY(yAxis, value);
+    const mapYForLayer = (layer: ChartRenderLayer, value: number): number =>
+        layer.y2 && y2Axis ? mapAxisY(y2Axis, value) : mapY(value);
 
-    // ── Gridlines & Y ticks ──────────────────────────────────────────────
+    // ── Gridlines & Y axis ───────────────────────────────────────────────
     const gridGroup = svgEl('g', { class: 'plot-grid' });
     const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
     const maxYTicks = Math.max(2, Math.floor(plotHeight / 28));
-    const yTicks = thinTicks(plan.y.ticks, maxYTicks);
+    const yTicks = thinTicks(yAxis.ticks, maxYTicks);
 
     for (const tick of yTicks) {
         const py = mapY(tick.v);
         if (py < plotTop - 2 || py > plotBottom + 2) continue;
         gridGroup.appendChild(svgEl('line', {
-            x1: fmt(plotLeft),
-            y1: fmt(py),
-            x2: fmt(plotRight),
-            y2: fmt(py),
-            stroke: palette.grid,
-            'stroke-width': 1,
-            'shape-rendering': 'crispEdges',
+            x1: fmt(plotLeft), y1: fmt(py), x2: fmt(plotRight), y2: fmt(py),
+            stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
         }));
         const label = svgEl('text', {
-            x: fmt(plotLeft - 6),
-            y: fmt(py + 3.5),
-            'text-anchor': 'end',
-            fill: palette.muted,
-            'font-size': tickFontSize,
+            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
+            fill: palette.muted, 'font-size': tickFontSize,
             'font-family': 'system-ui, -apple-system, sans-serif',
         });
         label.textContent = tick.l;
@@ -217,94 +252,108 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
     }
 
     yAxisGroup.appendChild(svgEl('line', {
-        x1: fmt(plotLeft),
-        y1: fmt(plotTop),
-        x2: fmt(plotLeft),
-        y2: fmt(plotBottom),
-        stroke: palette.axis,
-        'stroke-width': 1,
-        'shape-rendering': 'crispEdges',
+        x1: fmt(plotLeft), y1: fmt(plotTop), x2: fmt(plotLeft), y2: fmt(plotBottom),
+        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
     }));
 
-    if (plan.y.title) {
+    if (yAxis.title) {
         const yTitle = svgEl('text', {
-            x: fmt(12),
-            y: fmt(plotTop + plotHeight / 2),
-            'text-anchor': 'middle',
-            fill: palette.text,
-            'font-size': titleFontSize,
-            'font-weight': '600',
+            x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
+            fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
             'font-family': 'system-ui, -apple-system, sans-serif',
             transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
         });
-        yTitle.textContent = plan.y.title;
+        yTitle.textContent = yAxis.title;
         yAxisGroup.appendChild(yTitle);
     }
 
     svg.appendChild(gridGroup);
     svg.appendChild(yAxisGroup);
 
+    // ── Optional secondary Y2 axis (COMBO) ───────────────────────────────
+    if (y2Axis) {
+        const y2Group = svgEl('g', { class: 'plot-axis plot-axis-y2' });
+        y2Group.appendChild(svgEl('line', {
+            x1: fmt(plotRight), y1: fmt(plotTop), x2: fmt(plotRight), y2: fmt(plotBottom),
+            stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+        for (const tick of thinTicks(y2Axis.ticks, maxYTicks)) {
+            const py = mapAxisY(y2Axis, tick.v);
+            if (py < plotTop - 2 || py > plotBottom + 2) continue;
+            const label = svgEl('text', {
+                x: fmt(plotRight + 6), y: fmt(py + 3.5), 'text-anchor': 'start',
+                fill: palette.muted, 'font-size': tickFontSize,
+                'font-family': 'system-ui, -apple-system, sans-serif',
+            });
+            label.textContent = tick.l;
+            y2Group.appendChild(label);
+        }
+        if (y2Axis.title) {
+            const tx = width - 10;
+            const ty = plotTop + plotHeight / 2;
+            const y2Title = svgEl('text', {
+                x: fmt(tx), y: fmt(ty), 'text-anchor': 'middle',
+                fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
+                'font-family': 'system-ui, -apple-system, sans-serif',
+                transform: `rotate(90 ${fmt(tx)} ${fmt(ty)})`,
+            });
+            y2Title.textContent = y2Axis.title;
+            y2Group.appendChild(y2Title);
+        }
+        svg.appendChild(y2Group);
+    }
+
     // ── X axis & ticks ───────────────────────────────────────────────────
     const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
     xAxisGroup.appendChild(svgEl('line', {
-        x1: fmt(plotLeft),
-        y1: fmt(plotBottom),
-        x2: fmt(plotRight),
-        y2: fmt(plotBottom),
-        stroke: palette.axis,
-        'stroke-width': 1,
-        'shape-rendering': 'crispEdges',
+        x1: fmt(plotLeft), y1: fmt(plotBottom), x2: fmt(plotRight), y2: fmt(plotBottom),
+        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
     }));
 
     const avgXLabelWidth = Math.max(
         32,
-        plan.x.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, plan.x.ticks.length)
+        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
     );
     const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
-    const xTicks = thinTicks(plan.x.ticks, maxXTicks);
-
-    for (const tick of xTicks) {
+    for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
         const px = mapX(tick.v);
         if (px < plotLeft - 2 || px > plotRight + 2) continue;
         const label = svgEl('text', {
-            x: fmt(px),
-            y: fmt(plotBottom + 15),
-            'text-anchor': 'middle',
-            fill: palette.muted,
-            'font-size': tickFontSize,
+            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': tickFontSize,
             'font-family': 'system-ui, -apple-system, sans-serif',
         });
         label.textContent = tick.l;
         xAxisGroup.appendChild(label);
     }
 
-    if (plan.x.title) {
+    if (xAxis.title) {
         const xTitle = svgEl('text', {
-            x: fmt(plotLeft + plotWidth / 2),
-            y: fmt(height - 6),
-            'text-anchor': 'middle',
-            fill: palette.text,
-            'font-size': titleFontSize,
-            'font-weight': '600',
+            x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
+            fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
             'font-family': 'system-ui, -apple-system, sans-serif',
         });
-        xTitle.textContent = plan.x.title;
+        xTitle.textContent = xAxis.title;
         xAxisGroup.appendChild(xTitle);
     }
-
     svg.appendChild(xAxisGroup);
 
-    // ── Marks (rect, line, rule) ─────────────────────────────────────────
+    // ── Marks (rect, area, line, point, rule) ────────────────────────────
     const marksGroup = svgEl('g', { class: 'plot-marks' });
     const overlayLabels: Array<{ y: number; text: string; color: string }> = [];
 
-    const barLayers = plan.layers.filter(l => l.mark === 'rect' && !l.overlay);
+    const barLayers = layers.filter(l => l.mark === 'rect' && !l.overlay);
     const barGroupCount = Math.max(1, barLayers.length);
     let barLayerIdx = 0;
 
-    for (const layer of plan.layers) {
+    for (const layer of layers) {
+        const layerAxis = layer.y2 && y2Axis ? y2Axis : yAxis;
+        const baselineY = mapAxisY(layerAxis, Math.max(layerAxis.min, Math.min(layerAxis.max, 0)));
+
         if (layer.mark === 'rect') {
-            const slotWidth = plan.x.kind === 'band' ? bandStep * 0.72 : Math.max(12, (plotWidth / Math.max(1, layer.pts.length)) * 0.65);
+            const slotWidth = xAxis.kind === 'band'
+                ? bandStep * 0.72
+                : Math.max(12, (plotWidth / Math.max(1, layer.pts.length)) * 0.65);
             const singleBarWidth = Math.max(6, slotWidth / barGroupCount);
             const offset = -slotWidth / 2 + barLayerIdx * singleBarWidth;
             barLayerIdx++;
@@ -312,24 +361,16 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
             for (const pt of layer.pts) {
                 if (pt.g) continue;
                 const cx = mapX(pt.x);
-                const py = mapY(pt.y);
+                const py = mapYForLayer(layer, pt.y);
                 const top = Math.min(py, baselineY);
                 const barH = Math.max(1, Math.abs(baselineY - py));
                 const fill = pt.c || layer.color || '#6366f1';
 
                 const rectAttrs: Record<string, string | number> = {
-                    x: fmt(cx + offset),
-                    y: fmt(top),
-                    width: fmt(singleBarWidth),
-                    height: fmt(barH),
-                    rx: 3,
-                    fill,
-                    class: 'plot-mark plot-bar',
-                    'data-row-index': pt.r,
-                    'data-extent-axis': 'y',
-                    'data-extent-anchor': 'end',
-                    role: 'graphics-symbol',
-                    tabindex: 0,
+                    x: fmt(cx + offset), y: fmt(top), width: fmt(singleBarWidth), height: fmt(barH),
+                    rx: 3, fill, class: 'plot-mark plot-bar',
+                    'data-row-index': pt.r, 'data-extent-axis': 'y', 'data-extent-anchor': 'end',
+                    role: 'graphics-symbol', tabindex: 0,
                     'aria-label': `${pt.xl ?? ''}: ${pt.yl ?? pt.y}`,
                 };
                 if (pt.xl) rectAttrs['data-label'] = pt.xl;
@@ -340,14 +381,10 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
                     const inside = layer.dlPos === 'INSIDE_TOP' && barH >= 20;
                     const labelY = inside ? top + 14 : Math.max(plotTop + 10, top - 5);
                     const dl = svgEl('text', {
-                        x: fmt(cx + offset + singleBarWidth / 2),
-                        y: fmt(labelY),
-                        'text-anchor': 'middle',
+                        x: fmt(cx + offset + singleBarWidth / 2), y: fmt(labelY), 'text-anchor': 'middle',
                         fill: inside ? (layer.dlColor || '#ffffff') : palette.text,
-                        'font-size': 11,
-                        'font-weight': '600',
-                        'font-family': 'system-ui, -apple-system, sans-serif',
-                        'pointer-events': 'none',
+                        'font-size': 11, 'font-weight': '600',
+                        'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
                     });
                     dl.textContent = pt.l;
                     marksGroup.appendChild(dl);
@@ -356,23 +393,33 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
         } else if (layer.mark === 'rule') {
             const first = layer.pts.find(p => !p.g);
             if (!first) continue;
-            const py = mapY(first.y);
+            const py = mapYForLayer(layer, first.y);
             const stroke = layer.color || '#ef4444';
             const lineAttrs: Record<string, string | number> = {
-                x1: fmt(plotLeft),
-                y1: fmt(py),
-                x2: fmt(plotRight),
-                y2: fmt(py),
-                stroke,
-                'stroke-width': 1.75,
-                class: 'plot-overlay-rule',
+                x1: fmt(plotLeft), y1: fmt(py), x2: fmt(plotRight), y2: fmt(py),
+                stroke, 'stroke-width': 1.75, class: 'plot-overlay-rule',
             };
             if (layer.dash) lineAttrs['stroke-dasharray'] = layer.dash;
             marksGroup.appendChild(svgEl('line', lineAttrs));
-            if (layer.label) {
-                overlayLabels.push({ y: py, text: layer.label, color: stroke });
+            if (layer.label) overlayLabels.push({ y: py, text: layer.label, color: stroke });
+        } else if (layer.mark === 'point') {
+            for (const pt of layer.pts) {
+                if (pt.g) continue;
+                const px = mapX(pt.x);
+                const py = mapYForLayer(layer, pt.y);
+                const fill = pt.c || layer.color || '#6366f1';
+                const circleAttrs: Record<string, string | number> = {
+                    cx: fmt(px), cy: fmt(py), r: 4.5, fill, 'fill-opacity': 0.82,
+                    stroke: palette.pointStroke, 'stroke-width': 1,
+                    class: 'plot-mark plot-point', 'data-row-index': pt.r,
+                    role: 'graphics-symbol', tabindex: 0,
+                    'aria-label': `${pt.xl ?? pt.x}: ${pt.yl ?? pt.y}`,
+                };
+                if (pt.xl) circleAttrs['data-label'] = pt.xl;
+                if (layer.series) circleAttrs['data-series'] = layer.series;
+                marksGroup.appendChild(svgEl('circle', circleAttrs));
             }
-        } else if (layer.mark === 'line') {
+        } else if (layer.mark === 'line' || layer.mark === 'area') {
             const stroke = layer.color || '#6366f1';
             const segments: Array<Array<{ px: number; py: number; pt: ChartRenderPoint }>> = [];
             let current: Array<{ px: number; py: number; pt: ChartRenderPoint }> = [];
@@ -381,20 +428,25 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
                     if (current.length) { segments.push(current); current = []; }
                     continue;
                 }
-                current.push({ px: mapX(pt.x), py: mapY(pt.y), pt });
+                current.push({ px: mapX(pt.x), py: mapYForLayer(layer, pt.y), pt });
             }
             if (current.length) segments.push(current);
 
             for (const seg of segments) {
                 if (seg.length >= 2) {
                     const d = layer.smooth ? buildSmoothPath(seg) : buildLinearPath(seg);
+                    if (layer.mark === 'area') {
+                        const first = seg[0];
+                        const last = seg[seg.length - 1];
+                        const areaD = `${d} L${fmt(last.px)},${fmt(baselineY)} L${fmt(first.px)},${fmt(baselineY)} Z`;
+                        marksGroup.appendChild(svgEl('path', {
+                            d: areaD, fill: stroke, 'fill-opacity': 0.22,
+                            stroke: 'none', class: 'plot-area',
+                        }));
+                    }
                     const pathAttrs: Record<string, string | number> = {
-                        d,
-                        fill: 'none',
-                        stroke,
-                        'stroke-width': layer.overlay ? 1.75 : 2.25,
-                        'stroke-linejoin': 'round',
-                        'stroke-linecap': 'round',
+                        d, fill: 'none', stroke, 'stroke-width': layer.overlay ? 1.75 : 2.25,
+                        'stroke-linejoin': 'round', 'stroke-linecap': 'round',
                         class: layer.overlay ? 'plot-overlay-line' : 'plot-mark plot-line',
                     };
                     if (layer.dash) pathAttrs['stroke-dasharray'] = layer.dash;
@@ -405,16 +457,10 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
                 if (!layer.overlay) {
                     for (const item of seg) {
                         const circleAttrs: Record<string, string | number> = {
-                            cx: fmt(item.px),
-                            cy: fmt(item.py),
-                            r: 4,
-                            fill: stroke,
-                            stroke: palette.pointStroke,
-                            'stroke-width': 1.5,
-                            class: 'plot-mark plot-point',
-                            'data-row-index': item.pt.r,
-                            role: 'graphics-symbol',
-                            tabindex: 0,
+                            cx: fmt(item.px), cy: fmt(item.py), r: 4, fill: stroke,
+                            stroke: palette.pointStroke, 'stroke-width': 1.5,
+                            class: 'plot-mark plot-point', 'data-row-index': item.pt.r,
+                            role: 'graphics-symbol', tabindex: 0,
                             'aria-label': `${item.pt.xl ?? ''}: ${item.pt.yl ?? item.pt.y}`,
                         };
                         if (item.pt.xl) circleAttrs['data-label'] = item.pt.xl;
@@ -426,29 +472,23 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
 
             if (layer.overlay && layer.label && segments.length > 0) {
                 const lastSeg = segments[segments.length - 1];
-                const lastPt = lastSeg[lastSeg.length - 1];
-                overlayLabels.push({ y: lastPt.py, text: layer.label, color: stroke });
+                overlayLabels.push({ y: lastSeg[lastSeg.length - 1].py, text: layer.label, color: stroke });
             }
         }
     }
 
-    // De-overlap right-edge overlay callouts
-    if (overlayLabels.length > 0) {
+    if (overlayLabels.length > 0 && !y2Axis) {
         overlayLabels.sort((a, b) => a.y - b.y);
-        const minGap = 13;
         for (let i = 1; i < overlayLabels.length; i++) {
-            if (overlayLabels[i].y - overlayLabels[i - 1].y < minGap) {
-                overlayLabels[i].y = overlayLabels[i - 1].y + minGap;
+            if (overlayLabels[i].y - overlayLabels[i - 1].y < 13) {
+                overlayLabels[i].y = overlayLabels[i - 1].y + 13;
             }
         }
         for (const callout of overlayLabels) {
             const clampedY = Math.max(plotTop + 10, Math.min(plotBottom - 4, callout.y));
             const label = svgEl('text', {
-                x: fmt(plotRight + 6),
-                y: fmt(clampedY + 3.5),
-                fill: callout.color,
-                'font-size': 10,
-                'font-weight': '600',
+                x: fmt(plotRight + 6), y: fmt(clampedY + 3.5), fill: callout.color,
+                'font-size': 10, 'font-weight': '600',
                 'font-family': 'system-ui, -apple-system, sans-serif',
             });
             label.textContent = callout.text;
@@ -458,6 +498,270 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
 
     svg.appendChild(marksGroup);
     return svg;
+}
+
+function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const catAxis = plan.x!;
+    const valAxis = plan.y!;
+    const layers = plan.layers || [];
+
+    const width = Math.max(120, Math.round(opts.width));
+    const height = Math.max(64, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+    const tickFontSize = 11;
+    const titleFontSize = 11;
+
+    const cats = catAxis.cats || [];
+    const longestCat = cats.reduce((m, c) => Math.max(m, c.length), 0);
+    const hasCatTitle = Boolean(catAxis.title);
+    const hasValTitle = Boolean(valAxis.title);
+
+    const marginLeft = Math.min(Math.round(width * 0.30), Math.max(54, longestCat * 6.5 + (hasCatTitle ? 24 : 14)));
+    const marginRight = 24;
+    const marginTop = 12;
+    const marginBottom = hasValTitle ? 38 : 24;
+
+    const plotLeft = marginLeft;
+    const plotTop = marginTop;
+    const plotWidth = Math.max(40, width - marginLeft - marginRight);
+    const plotHeight = Math.max(24, height - marginTop - marginBottom);
+    const plotRight = plotLeft + plotWidth;
+    const plotBottom = plotTop + plotHeight;
+
+    const svg = svgEl('svg', {
+        width, height, viewBox: `0 0 ${width} ${height}`,
+        role: 'img', 'aria-label': plan.summary || 'Horizontal bar chart',
+        'data-painter': '1to1',
+    });
+    svg.style.display = 'block';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+
+    const bandCount = Math.max(1, cats.length);
+    const bandStep = plotHeight / bandCount;
+    const valSpan = valAxis.max - valAxis.min || 1;
+    const mapValX = (v: number): number => plotLeft + ((v - valAxis.min) / valSpan) * plotWidth;
+    const baselineX = mapValX(Math.max(valAxis.min, Math.min(valAxis.max, 0)));
+
+    // Vertical gridlines & X ticks (quantitative value axis)
+    const gridGroup = svgEl('g', { class: 'plot-grid' });
+    const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
+    const maxXTicks = Math.max(2, Math.floor(plotWidth / 72));
+    for (const tick of thinTicks(valAxis.ticks, maxXTicks)) {
+        const px = mapValX(tick.v);
+        if (px < plotLeft - 2 || px > plotRight + 2) continue;
+        gridGroup.appendChild(svgEl('line', {
+            x1: fmt(px), y1: fmt(plotTop), x2: fmt(px), y2: fmt(plotBottom),
+            stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+        const label = svgEl('text', {
+            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
+            fill: palette.muted, 'font-size': tickFontSize,
+            'font-family': 'system-ui, -apple-system, sans-serif',
+        });
+        label.textContent = tick.l;
+        xAxisGroup.appendChild(label);
+    }
+    xAxisGroup.appendChild(svgEl('line', {
+        x1: fmt(plotLeft), y1: fmt(plotBottom), x2: fmt(plotRight), y2: fmt(plotBottom),
+        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+    }));
+    if (valAxis.title) {
+        const xTitle = svgEl('text', {
+            x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
+            fill: palette.text, 'font-size': titleFontSize, 'font-weight': '600',
+            'font-family': 'system-ui, -apple-system, sans-serif',
+        });
+        xTitle.textContent = valAxis.title;
+        xAxisGroup.appendChild(xTitle);
+    }
+    svg.appendChild(gridGroup);
+    svg.appendChild(xAxisGroup);
+
+    // Y axis (categories)
+    const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
+    yAxisGroup.appendChild(svgEl('line', {
+        x1: fmt(plotLeft), y1: fmt(plotTop), x2: fmt(plotLeft), y2: fmt(plotBottom),
+        stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+    }));
+    for (let i = 0; i < cats.length; i++) {
+        const cy = plotTop + (i + 0.5) * bandStep;
+        const label = svgEl('text', {
+            x: fmt(plotLeft - 6), y: fmt(cy + 3.5), 'text-anchor': 'end',
+            fill: palette.muted, 'font-size': tickFontSize,
+            'font-family': 'system-ui, -apple-system, sans-serif',
+        });
+        label.textContent = cats[i];
+        yAxisGroup.appendChild(label);
+    }
+    svg.appendChild(yAxisGroup);
+
+    // Horizontal bars
+    const marksGroup = svgEl('g', { class: 'plot-marks' });
+    const barH = Math.max(8, bandStep * 0.68);
+    for (const layer of layers) {
+        if (layer.mark !== 'rect') continue;
+        for (const pt of layer.pts) {
+            if (pt.g) continue;
+            const cy = plotTop + (pt.x + 0.5) * bandStep;
+            const vx = mapValX(pt.y);
+            const left = Math.min(baselineX, vx);
+            const barW = Math.max(2, Math.abs(vx - baselineX));
+            const fill = pt.c || layer.color || '#6366f1';
+
+            const rectAttrs: Record<string, string | number> = {
+                x: fmt(left), y: fmt(cy - barH / 2), width: fmt(barW), height: fmt(barH),
+                rx: 3, fill, class: 'plot-mark plot-bar',
+                'data-row-index': pt.r, 'data-extent-axis': 'x', 'data-extent-anchor': 'start',
+                role: 'graphics-symbol', tabindex: 0,
+                'aria-label': `${pt.xl ?? ''}: ${pt.yl ?? pt.y}`,
+            };
+            if (pt.xl) rectAttrs['data-label'] = pt.xl;
+            marksGroup.appendChild(svgEl('rect', rectAttrs));
+
+            if (pt.l) {
+                const inside = barW >= 54;
+                const lx = inside ? left + barW - 8 : left + barW + 6;
+                const dl = svgEl('text', {
+                    x: fmt(lx), y: fmt(cy + 3.5), 'text-anchor': inside ? 'end' : 'start',
+                    fill: inside ? (layer.dlColor || '#ffffff') : palette.text,
+                    'font-size': 11, 'font-weight': '600',
+                    'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
+                });
+                dl.textContent = pt.l;
+                marksGroup.appendChild(dl);
+            }
+        }
+    }
+    svg.appendChild(marksGroup);
+    return svg;
+}
+
+function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
+    const slices = plan.slices || [];
+    const width = Math.max(140, Math.round(opts.width));
+    const height = Math.max(100, Math.round(opts.height));
+    const palette = getPalette(opts.isDark);
+
+    const svg = svgEl('svg', {
+        width, height, viewBox: `0 0 ${width} ${height}`,
+        role: 'img', 'aria-label': plan.summary || 'Pie chart',
+        'data-painter': '1to1',
+    });
+    svg.style.display = 'block';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+
+    const longestLabel = slices.reduce((m, s) => Math.max(m, s.l.length + 7), 0);
+    const legendWidth = width >= 300 ? Math.min(Math.round(width * 0.42), Math.max(110, longestLabel * 6.5 + 22)) : 0;
+    const chartAreaW = width - legendWidth;
+    const cx = chartAreaW / 2;
+    const cy = height / 2;
+    const outerR = Math.max(24, Math.min(chartAreaW, height) / 2 - 12);
+    const innerR = (plan.ir || 0) * outerR;
+
+    const marksGroup = svgEl('g', { class: 'plot-marks' });
+    const total = slices.reduce((sum, s) => sum + s.v, 0) || 1;
+    let angle = -Math.PI / 2;
+
+    for (const slice of slices) {
+        const sweep = (slice.v / total) * Math.PI * 2;
+        const nextAngle = angle + sweep;
+        const d = buildArcPath(cx, cy, outerR, innerR, angle, nextAngle);
+
+        marksGroup.appendChild(svgEl('path', {
+            d, fill: slice.c, stroke: palette.arcBorder, 'stroke-width': 1.5,
+            class: 'plot-mark plot-arc', 'data-row-index': slice.r, 'data-label': slice.l,
+            role: 'graphics-symbol', tabindex: 0,
+            'aria-label': `${slice.l}: ${slice.vl} (${slice.pct}%)`,
+        }));
+
+        if (slice.pct >= 7 && outerR >= 44) {
+            const mid = angle + sweep / 2;
+            const labelR = innerR > 0 ? (innerR + outerR) / 2 : outerR * 0.65;
+            const lx = cx + Math.cos(mid) * labelR;
+            const ly = cy + Math.sin(mid) * labelR;
+            const pctLabel = svgEl('text', {
+                x: fmt(lx), y: fmt(ly + 3.5), 'text-anchor': 'middle',
+                fill: '#ffffff', 'font-size': 11, 'font-weight': '600',
+                'font-family': 'system-ui, -apple-system, sans-serif', 'pointer-events': 'none',
+            });
+            pctLabel.textContent = `${Math.round(slice.pct)}%`;
+            marksGroup.appendChild(pctLabel);
+        }
+
+        angle = nextAngle;
+    }
+    svg.appendChild(marksGroup);
+
+    if (legendWidth > 0) {
+        const legendGroup = svgEl('g', { class: 'plot-legend' });
+        const rowH = 18;
+        const startY = Math.max(16, (height - slices.length * rowH) / 2 + 10);
+        const lx = chartAreaW + 8;
+        slices.forEach((slice, idx) => {
+            const ly = startY + idx * rowH;
+            if (ly > height - 6) return;
+            legendGroup.appendChild(svgEl('rect', {
+                x: fmt(lx), y: fmt(ly - 9), width: 10, height: 10, rx: 2, fill: slice.c,
+            }));
+            const text = svgEl('text', {
+                x: fmt(lx + 15), y: fmt(ly), fill: palette.text, 'font-size': 11,
+                'font-family': 'system-ui, -apple-system, sans-serif',
+            });
+            text.textContent = `${slice.l} (${Math.round(slice.pct)}%)`;
+            legendGroup.appendChild(text);
+        });
+        svg.appendChild(legendGroup);
+    }
+
+    return svg;
+}
+
+function appendTopLegend(
+    svg: SVGSVGElement,
+    items: ChartRenderLegendItem[],
+    startX: number,
+    y: number,
+    maxWidth: number,
+    textColor: string
+): void {
+    const group = svgEl('g', { class: 'plot-legend' });
+    let x = startX;
+    for (const item of items) {
+        const itemWidth = item.label.length * 6.5 + 24;
+        if (x + itemWidth > startX + maxWidth && x > startX) break;
+        group.appendChild(svgEl('rect', {
+            x: fmt(x), y: fmt(y - 8), width: 10, height: 10, rx: 2, fill: item.color,
+        }));
+        const label = svgEl('text', {
+            x: fmt(x + 14), y: fmt(y + 1), fill: textColor, 'font-size': 11,
+            'font-family': 'system-ui, -apple-system, sans-serif',
+        });
+        label.textContent = item.label;
+        group.appendChild(label);
+        x += itemWidth + 8;
+    }
+    svg.appendChild(group);
+}
+
+function buildArcPath(cx: number, cy: number, outerR: number, innerR: number, start: number, end: number): string {
+    const sweep = Math.min(end - start, Math.PI * 1.9999);
+    const e = start + sweep;
+    const largeArc = sweep > Math.PI ? 1 : 0;
+    const ox1 = cx + Math.cos(start) * outerR;
+    const oy1 = cy + Math.sin(start) * outerR;
+    const ox2 = cx + Math.cos(e) * outerR;
+    const oy2 = cy + Math.sin(e) * outerR;
+    if (innerR <= 0.5) {
+        return `M${fmt(cx)},${fmt(cy)} L${fmt(ox1)},${fmt(oy1)} A${fmt(outerR)},${fmt(outerR)} 0 ${largeArc} 1 ${fmt(ox2)},${fmt(oy2)} Z`;
+    }
+    const ix1 = cx + Math.cos(e) * innerR;
+    const iy1 = cy + Math.sin(e) * innerR;
+    const ix2 = cx + Math.cos(start) * innerR;
+    const iy2 = cy + Math.sin(start) * innerR;
+    return `M${fmt(ox1)},${fmt(oy1)} A${fmt(outerR)},${fmt(outerR)} 0 ${largeArc} 1 ${fmt(ox2)},${fmt(oy2)} `
+        + `L${fmt(ix1)},${fmt(iy1)} A${fmt(innerR)},${fmt(innerR)} 0 ${largeArc} 0 ${fmt(ix2)},${fmt(iy2)} Z`;
 }
 
 function thinTicks(ticks: ChartRenderTick[], maxCount: number): ChartRenderTick[] {

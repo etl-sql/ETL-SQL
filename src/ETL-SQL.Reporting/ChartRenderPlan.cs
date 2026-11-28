@@ -16,15 +16,48 @@ public sealed record ChartRenderPlan(
     [property: JsonPropertyName("v")] int Version,
     [property: JsonPropertyName("kind")] string Kind,
     [property: JsonPropertyName("dark")] bool IsDark,
-    [property: JsonPropertyName("summary")] string AccessibleSummary,
-    [property: JsonPropertyName("x")] ChartRenderAxis XAxis,
-    [property: JsonPropertyName("y")] ChartRenderAxis YAxis,
-    [property: JsonPropertyName("layers")] IReadOnlyList<ChartRenderLayer> Layers)
+    [property: JsonPropertyName("summary")] string AccessibleSummary)
 {
+    [JsonPropertyName("t")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Transposed { get; init; }
+
+    [JsonPropertyName("x")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChartRenderAxis? XAxis { get; init; }
+
+    [JsonPropertyName("y")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChartRenderAxis? YAxis { get; init; }
+
+    [JsonPropertyName("y2")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChartRenderAxis? Y2Axis { get; init; }
+
+    [JsonPropertyName("layers")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderLayer>? Layers { get; init; }
+
+    [JsonPropertyName("ir")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double InnerRadius { get; init; }
+
+    [JsonPropertyName("slices")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderSlice>? Slices { get; init; }
+
     [JsonPropertyName("legend")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ChartRenderLegendItem>? Legend { get; init; }
 }
+
+public sealed record ChartRenderSlice(
+    [property: JsonPropertyName("r")] int RowIndex,
+    [property: JsonPropertyName("l")] string Label,
+    [property: JsonPropertyName("v")] double Value,
+    [property: JsonPropertyName("vl")] string ValueLabel,
+    [property: JsonPropertyName("pct")] double Percent,
+    [property: JsonPropertyName("c")] string Color);
 
 public sealed record ChartRenderTick(
     [property: JsonPropertyName("v")] double Value,
@@ -99,6 +132,10 @@ public sealed record ChartRenderLayer(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsOverlay { get; init; }
 
+    [JsonPropertyName("y2")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseY2 { get; init; }
+
     [JsonPropertyName("label")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Label { get; init; }
@@ -118,8 +155,9 @@ public sealed record ChartRenderLegendItem(
     [property: JsonPropertyName("color")] string Color);
 
 /// <summary>
-/// Projects eligible Cartesian <see cref="PlotPlan"/> instances (pilot: unstacked <c>BAR</c> and
-/// <c>LINE</c> visuals) into a compact <see cref="ChartRenderPlan"/> for the 1:1 browser painter.
+/// Projects eligible Phase 1 <see cref="PlotPlan"/> instances (<c>BAR</c>, <c>HBAR</c>, <c>LINE</c>,
+/// <c>AREA</c>, <c>SCATTER</c>, <c>COMBO</c>, <c>PIE</c>, <c>DONUT</c>) into a compact
+/// <see cref="ChartRenderPlan"/> for the 1:1 browser painter.
 /// Unsupported visual types return <see langword="null"/> and continue using <c>nativeSvg</c>.
 /// </summary>
 internal static class ChartRenderPlanBuilder
@@ -131,58 +169,51 @@ internal static class ChartRenderPlanBuilder
     {
         var plan = visual.PlotPlan;
         if (plan is null) return null;
+        if (!plan.Facets.IsDefaultOrEmpty || plan.Layers.IsDefaultOrEmpty) return null;
 
         var visualType = (visual.VisualType ?? string.Empty).ToUpperInvariant();
-        if (visualType is not ("BAR" or "LINE")) return null;
-        if (plan.Coordinate is not null && plan.Coordinate.Kind != CoordinateKind.Cartesian) return null;
-        if (!plan.Facets.IsDefaultOrEmpty) return null;
-        if (plan.Layers.IsDefaultOrEmpty) return null;
+        if (visualType is "PIE" or "DONUT")
+            return TryBuildPolar(visual, plan, visualType == "DONUT");
 
-        // Pilot scope: unstacked Rect / Line / Rule layers without connected decorations or ribbons.
+        if (visualType is not ("BAR" or "HBAR" or "HORIZONTALBAR" or "LINE" or "AREA" or "SCATTER" or "COMBO"))
+            return null;
+
+        var transposed = visualType is "HBAR" or "HORIZONTALBAR"
+            || plan.Coordinate?.Kind == CoordinateKind.TransposedCartesian;
+        if (plan.Coordinate is not null && plan.Coordinate.Kind is not (CoordinateKind.Cartesian or CoordinateKind.TransposedCartesian))
+            return null;
+
+        // Phase 1 scope: unstacked Rect / Line / Area / Point / Rule layers without connected decorations or ribbons.
         foreach (var layer in plan.Layers)
         {
-            if (layer.Mark is not (MarkKind.Rect or MarkKind.Line or MarkKind.Rule)) return null;
+            if (layer.Mark is not (MarkKind.Rect or MarkKind.Line or MarkKind.Area or MarkKind.Point or MarkKind.Rule))
+                return null;
             if (layer.Stack != StackMode.None) return null;
             if (!layer.Connections.IsDefaultOrEmpty || layer.ConnectionDecorations || layer.AreaRibbon) return null;
         }
 
         var xScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.X);
         var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
+        var y2Scale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y2);
         if (xScale is null || yScale is null) return null;
         if (xScale.Kind is not (ScaleKind.Band or ScaleKind.Linear)) return null;
         if (yScale.Kind != ScaleKind.Linear) return null;
+        if (y2Scale is not null && y2Scale.Kind != ScaleKind.Linear) return null;
 
         var xAxis = BuildAxis(xScale);
         var yAxis = BuildAxis(yScale);
+        var y2Axis = y2Scale is not null ? BuildAxis(y2Scale) : null;
         if (xAxis is null || yAxis is null) return null;
 
-        var paletteByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!plan.Palette.IsDefaultOrEmpty)
-        {
-            foreach (var entry in plan.Palette)
-                paletteByKey[entry.SeriesKey] = entry.Color;
-        }
-        if (visual.Options.Count > 0)
-        {
-            foreach (var (key, value) in visual.Options)
-            {
-                if (key.StartsWith("color:", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(value))
-                    paletteByKey[key["color:".Length..]] = value.Trim();
-            }
-        }
-
+        var paletteByKey = BuildPaletteMap(plan, visual);
         var isDark = IsDarkTheme(plan);
         var smoothLine = IsStyleOn(plan, "SMOOTH");
         var showDataLabels = IsStyleOn(plan, "DATA_LABELS");
         var dataLabelPos = showDataLabels
-            ? (GetStyle(plan, "DATA_LABELS:POSITION") ?? "OUTSIDE_TOP").ToUpperInvariant()
+            ? (GetStyle(plan, "DATA_LABELS:POSITION") ?? (transposed ? "INSIDE_END" : "OUTSIDE_TOP")).ToUpperInvariant()
             : null;
-        var dataLabelColor = showDataLabels
-            ? GetStyle(plan, "DATA_LABELS:COLOR")
-            : null;
-        var dataLabelFormat = showDataLabels
-            ? GetStyle(plan, "DATA_LABELS:FORMAT")
-            : null;
+        var dataLabelColor = showDataLabels ? GetStyle(plan, "DATA_LABELS:COLOR") : null;
+        var dataLabelFormat = showDataLabels ? GetStyle(plan, "DATA_LABELS:FORMAT") : null;
 
         var layers = new List<ChartRenderLayer>(plan.Layers.Length);
         var seriesIndex = 0;
@@ -194,16 +225,17 @@ internal static class ChartRenderPlanBuilder
             var overlayColor = GetLayerStyle(layer, "color");
             var overlayLineStyle = GetLayerStyle(layer, "lineStyle");
             var overlayLabel = GetLayerStyle(layer, "label");
+            var overlayType = GetLayerStyle(layer, "overlayType");
+            var usesY2 = y2Axis is not null && layer.Data.Any(d => d.Channels.Any(c => c.Channel == FieldChannel.Y2));
 
             var mark = layer.Mark switch
             {
                 MarkKind.Rect => "rect",
+                MarkKind.Area => "area",
+                MarkKind.Point => "point",
                 MarkKind.Rule => "rule",
                 _ => "line"
             };
-
-            // Horizontal goal/average overlays sometimes arrive as Line layers with constant Y and overlayType.
-            var overlayType = GetLayerStyle(layer, "overlayType");
             if (isOverlay && overlayType is "Goal" or "ReferenceLine" or "Average")
                 mark = "rule";
 
@@ -217,7 +249,10 @@ internal static class ChartRenderPlanBuilder
             {
                 var datum = layer.Data[i];
                 var xChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.X);
-                var yChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y);
+                var yChan = usesY2
+                    ? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y2) ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y)
+                    : datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y) ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y2);
+                var colorChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Color);
 
                 double xVal;
                 string? xLabel = null;
@@ -242,18 +277,17 @@ internal static class ChartRenderPlanBuilder
                 if (!TryToDouble(yChan?.Value, out var yVal))
                 {
                     if (datum.IsGap)
-                    {
                         points.Add(new ChartRenderPoint(datum.RowIndex, xVal, 0) { IsGap = true, XLabel = xLabel });
-                    }
                     continue;
                 }
 
                 var yLabel = yChan?.DisplayValue ?? FormatPlainNumber(yVal);
                 string? pointColor = null;
-                if (mark == "rect")
+                if (mark is "rect" or "point")
                 {
+                    var colorKey = colorChan?.Value.Text ?? colorChan?.DisplayValue ?? (mark == "rect" ? xLabel : null);
                     pointColor = datum.SegmentColor
-                        ?? (!string.IsNullOrWhiteSpace(xLabel) && paletteByKey.TryGetValue(xLabel, out var catColor) ? catColor : null)
+                        ?? (!string.IsNullOrWhiteSpace(colorKey) && paletteByKey.TryGetValue(colorKey, out var catColor) ? catColor : null)
                         ?? defaultColor;
                 }
 
@@ -289,8 +323,9 @@ internal static class ChartRenderPlanBuilder
                 SeriesKey = layer.SeriesKey,
                 Color = defaultColor,
                 StrokeDash = dash,
-                Smooth = !isOverlay && mark == "line" && smoothLine,
+                Smooth = !isOverlay && mark is "line" or "area" && smoothLine,
                 IsOverlay = isOverlay,
+                UseY2 = usesY2,
                 Label = overlayLabel,
                 DataLabelPosition = !isOverlay ? dataLabelPos : null,
                 DataLabelColor = !isOverlay ? dataLabelColor : null
@@ -314,13 +349,92 @@ internal static class ChartRenderPlanBuilder
             Version: 1,
             Kind: "cartesian",
             IsDark: isDark,
-            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name,
-            XAxis: xAxis,
-            YAxis: yAxis,
-            Layers: layers)
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
         {
+            Transposed = transposed,
+            XAxis = xAxis,
+            YAxis = yAxis,
+            Y2Axis = y2Axis,
+            Layers = layers,
             Legend = legend
         };
+    }
+
+    private static ChartRenderPlan? TryBuildPolar(VisualManifest visual, PlotPlan plan, bool isDonut)
+    {
+        var arcLayer = plan.Layers.FirstOrDefault(l => l.Mark == MarkKind.Arc);
+        if (arcLayer is null || arcLayer.Data.IsDefaultOrEmpty) return null;
+        if (arcLayer.Stack != StackMode.None) return null;
+
+        var paletteByKey = BuildPaletteMap(plan, visual);
+        var rawSlices = new List<(int RowIndex, string Label, double Value, string ValueLabel, string Color)>();
+        double total = 0;
+
+        for (var i = 0; i < arcLayer.Data.Length; i++)
+        {
+            var datum = arcLayer.Data[i];
+            if (datum.IsGap) continue;
+            var labelChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Theta)
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Color)
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.X);
+            var valChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Radius)
+                ?? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Y);
+            if (!TryToDouble(valChan?.Value, out var val) || val <= 0) continue;
+
+            var label = labelChan?.Value.Text ?? labelChan?.DisplayValue ?? $"Slice {i + 1}";
+            var valueLabel = valChan?.DisplayValue ?? FormatPlainNumber(val);
+            var color = datum.SegmentColor
+                ?? (paletteByKey.TryGetValue(label, out var mapped) ? mapped : null)
+                ?? DefaultPalette[i % DefaultPalette.Length];
+
+            rawSlices.Add((datum.RowIndex, label, val, valueLabel, color));
+            total += val;
+        }
+
+        if (rawSlices.Count == 0 || total <= 0) return null;
+
+        var slices = rawSlices
+            .Select(s => new ChartRenderSlice(
+                s.RowIndex,
+                s.Label,
+                s.Value,
+                s.ValueLabel,
+                Math.Round(s.Value / total * 100.0, 1),
+                s.Color))
+            .ToList();
+
+        var innerRadius = isDonut
+            ? Math.Clamp((double)(plan.Coordinate?.InnerRadius ?? 0.55m), 0.2, 0.85)
+            : 0.0;
+
+        return new ChartRenderPlan(
+            Version: 1,
+            Kind: "polar",
+            IsDark: IsDarkTheme(plan),
+            AccessibleSummary: plan.AccessibleSummary ?? plan.Title ?? visual.Name)
+        {
+            InnerRadius = innerRadius,
+            Slices = slices
+        };
+    }
+
+    private static Dictionary<string, string> BuildPaletteMap(PlotPlan plan, VisualManifest visual)
+    {
+        var paletteByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!plan.Palette.IsDefaultOrEmpty)
+        {
+            foreach (var entry in plan.Palette)
+                paletteByKey[entry.SeriesKey] = entry.Color;
+        }
+        if (visual.Options.Count > 0)
+        {
+            foreach (var (key, value) in visual.Options)
+            {
+                if (key.StartsWith("color:", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(value))
+                    paletteByKey[key["color:".Length..]] = value.Trim();
+            }
+        }
+        return paletteByKey;
     }
 
     private static ChartRenderAxis? BuildAxis(ResolvedScale scale)
