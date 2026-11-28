@@ -222,13 +222,16 @@ namespace ETL_SQL.Connectors
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, Cancellation);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             try
             {
                 var client = await EnsureConnectedAsync();
                 var existsMode = overwrite ? FtpLocalExists.Overwrite : FtpLocalExists.Skip;
-                var status = await client.DownloadFile(localPath, remotePath, existsMode, token: Cancellation);
+                var status = await client.DownloadFile(localPath, remotePath, existsMode, token: cancellationToken);
                 if (status == FtpStatus.Skipped && !overwrite) throw new ExecutionException($"Local file already exists (overwrite=OFF): {localPath}");
                 if (status == FtpStatus.Failed) throw new ExecutionException($"Failed to download file from FTP: {remotePath}");
             }

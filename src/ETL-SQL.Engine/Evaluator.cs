@@ -428,7 +428,13 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public AdaptiveAdvisor? AdaptiveAdvisor => _adaptiveAdvisor;
     public AdaptiveRuntimeMetrics AdaptiveMetrics => _adaptiveMetrics;
     public long SubquerySpillThresholdRows { get => _options.SubquerySpillThresholdRows; set => _options.SubquerySpillThresholdRows = value; }
-    public bool SpillEncryptionEnabled { get => _options.SpillEncryptionEnabled; set => _options.SpillEncryptionEnabled = value; }
+    public bool SpillEncryptionEnabled
+    {
+        get => _options.SpillEncryptionEnabled || (ExecutionPolicy is { IsEnrolled: true } snapshot
+            && snapshot.GovernedValues.TryGetValue("Security:RequireSpillEncryption", out var governed)
+            && bool.TryParse(governed, out var required) && required);
+        set => _options.SpillEncryptionEnabled = value;
+    }
     public bool SpillCompressionEnabled { get => _options.SpillCompressionEnabled; set => _options.SpillCompressionEnabled = value; }
     public string SpillCompressionLevel { get => _options.SpillCompressionLevel; set => _options.SpillCompressionLevel = value; }
     public string SpillFormat { get => _options.SpillFormat; set => _options.SpillFormat = value; }
@@ -744,10 +750,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _options.BatchTargetBytes = BatchTargetBytes;
         _options.SubqueryCacheSize = DefaultThresholds.SubqueryCacheSize(config);
         _options.TempTableSpillThresholdRows = TempTableSpillThresholdRows;
-        SpillEncryptionEnabled = (ExecutionPolicy?.IsEnrolled == true
-            && ExecutionPolicy.GovernedValues.TryGetValue("Security:RequireSpillEncryption", out var reqSpillEnc)
-            && bool.TryParse(reqSpillEnc, out var reqSpillBool) && reqSpillBool)
-            || DefaultThresholds.SpillEncryptionEnabled(config);
+        SpillEncryptionEnabled = DefaultThresholds.SpillEncryptionEnabled(config);
         SpillCompressionEnabled = DefaultThresholds.SpillCompressionEnabled(config);
         SpillCompressionLevel = DefaultThresholds.SpillCompressionLevel(config);
         SpillFormat = DefaultThresholds.SpillFormat(config);

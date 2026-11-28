@@ -273,7 +273,7 @@ public class FileTransferStatementHandler : IStatementHandler
     {
         if (!verify)
         {
-            await remoteFs.DownloadFileAsync(remotePath, localPath, overwrite);
+            await remoteFs.DownloadFileAsync(remotePath, localPath, overwrite, cancellationToken);
             return;
         }
 
@@ -283,8 +283,9 @@ public class FileTransferStatementHandler : IStatementHandler
         string stagePath = $"{localPath}.etlsql-{Guid.NewGuid():N}.part";
         try
         {
-            await remoteFs.DownloadFileAsync(remotePath, stagePath, overwrite: true);
+            await remoteFs.DownloadFileAsync(remotePath, stagePath, overwrite: false, cancellationToken);
             await VerifyTransferAsync(remoteFs, remotePath, stagePath, deleteLocalOnMismatch: true, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(stagePath, localPath, overwrite);
         }
         catch

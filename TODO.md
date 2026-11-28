@@ -99,6 +99,14 @@ Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
   `DECLARE`-before-`CREATE DATASET` ordering in `DesignerScriptPatcher`, and ordinary-author
   Playwright proof (`StudioPaginatedJourneyTests`, zero `editor.setValue` rewrites).
 
+- [ ] **R16 — Verify paginated detail rows and totals after reopening.** Depends on R15. Extend
+  `StudioPaginatedJourneyTests` for a Portal Publisher with read access to the fixture connection,
+  and use the desktop Studio host with a disposable workspace. Give both hosts the same seeded
+  Products data with two categories and known prices. Build the group summary, detail table and
+  grand total through the helpers, then save and reopen. Verify the bindings, every expected detail
+  row, each group total and the grand total for `All` and one category. Estimate 3–5 engineering days.
+  [Studio acceptance fixtures](docs/architecture/decisions/studio-report-authoring-inventory.md#missing-acceptance-fixtures)
+
 ### 2.5 Kitchen-sink dashboard layout
 
 Use the [kitchen-sink report](samples/10_Kitchen_Sinks/report_kitchen_sink.rptsql) as the v0.24.0
@@ -136,6 +144,29 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   -28%; Standard `CubeGroupingSets` 1,441.4–1,442.2 MB, -29%, 0.05% spread, byte-identical
   `spillReadBytes`) and operator-scoped `PackedBuildTable.Pools` in `ExternalJoinEngine` (Smoke
   `ExternalJoin` 76.9–77.6 MB, 0.7 MB spread).
-- [ ] **Hosted scale baseline recalibration (after push).** Set `DOTNET_GCDynamicAdaptationMode=0`
-  in `scripts/Test-ScaleCertification.ps1` and run `perf-calibration.yml` to capture matching hosted
-  baselines for the DATAS fix and the -28%/-29% aggregate/cube allocation reductions.
+- [ ] **Hosted scale baseline recalibration (after push).** `DOTNET_GCDynamicAdaptationMode=0` is
+  now set in `scripts/Test-ScaleCertification.ps1`; run `perf-calibration.yml` after push to capture
+  matching hosted baselines for the DATAS fix and the -28%/-29% aggregate/cube allocation reductions.
+
+### 3.2 Conditioned LINE EM nudge
+
+- [ ] Extend the single-layer Cartesian LINE report fixture in `ConnectedDecorationTests` and run
+  its browser counterpart in `ConnectedMarkSvgTests` with Chromium. Support `EM` nudge on one
+  unstacked conditioned LINE with linear quantitative primary X/Y scales, `GAP` and `LINEAR`
+  interpolation. Prove that the path, symbols and captions move together through resize and axis
+  reversal while raw values, domains and source ownership stay intact. Include a missing coordinate
+  and invalid targets. Keep AREA, other placement units, transposition, other null/interpolation
+  policies, series and facets out of this increment. Apply the roadmap's validation, authoring,
+  browser, PDF, terminal and accessibility checks. Estimate 3–5 engineering days using the existing
+  connected-mark and placement contracts. [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
+
+### 3.3 Sandbox metering semantics
+
+- [ ] **SA01 — Pin the meaning of scheduled sandbox counters.** Follow one scheduled attempt from
+  the CLI completion envelope to the Scheduler ledger event. Use
+  `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering` as the fixture and
+  inspect the terminal success, failure and cancellation paths locally. Record the attempt identity,
+  status mapping, CPU milliseconds, process peak-memory bytes, spill read/write bytes and how each
+  path handles unavailable counters. Produce a bounded proposal and estimates for any gaps before
+  SA02 or SA30. Estimate 1–2 engineering days for the review. Billing, authorization and hosted
+  certification remain outside this task. [Sandbox metering backlog](ROADMAP.md#sandbox-metering-producer)

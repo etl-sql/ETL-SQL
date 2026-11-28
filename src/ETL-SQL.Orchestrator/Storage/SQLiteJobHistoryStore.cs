@@ -1855,7 +1855,7 @@ namespace ETL_SQL.Orchestrator.Storage
             using var command = connection.CreateCommand();
             command.CommandText = @"
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
-                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id
+                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id, h.job_id
                 FROM job_data_quality_failures f
                 INNER JOIN job_history h ON h.id = f.job_history_id
                 ORDER BY h.start_time DESC, h.id DESC, f.target_table, f.column_name, f.rule_text, f.action
@@ -1873,7 +1873,10 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.GetString(6), reader.GetString(7),
                     reader.GetString(8), reader.GetInt64(9),
                     reader.IsDBNull(10) ? null : reader.GetString(10),
-                    reader.IsDBNull(11) ? null : reader.GetString(11)));
+                    reader.IsDBNull(11) ? null : reader.GetString(11))
+                {
+                    JobId = JobId.From(ReadOptionalString(reader, "job_id"))
+                });
             }
             return results;
         }
@@ -1957,7 +1960,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        h.rows_processed, h.rows_warned, h.rows_quarantined, h.error_message,
                        (SELECT COUNT(*) FROM job_data_quality_failures f WHERE f.job_history_id = h.id) AS FailedRuleCount,
                        (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc,
-                       h.tenant_id
+                       h.tenant_id, h.job_id
                 FROM job_history h
                 ORDER BY h.start_time DESC, h.id DESC
                 LIMIT @limit;";
@@ -1974,7 +1977,10 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.GetString(4), reader.GetInt64(5), ReadInt64(reader, 6), ReadInt64(reader, 7),
                     Convert.ToInt32(reader.GetValue(9)), freshest, freshest.HasValue ? "OBSERVED" : "NOT_TRACKED",
                     reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8)),
-                    reader.IsDBNull(11) ? null : reader.GetString(11)));
+                    reader.IsDBNull(11) ? null : reader.GetString(11))
+                {
+                    JobId = JobId.From(ReadOptionalString(reader, "job_id"))
+                });
             }
             return results;
         }
@@ -1988,7 +1994,7 @@ namespace ETL_SQL.Orchestrator.Storage
             using var command = connection.CreateCommand();
             command.CommandText = @"
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
-                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id
+                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id, h.job_id
                 FROM job_data_quality_failures f
                 INNER JOIN job_history h ON h.id = f.job_history_id
                 WHERE h.tenant_id = @tenantId
@@ -2008,7 +2014,10 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.GetString(6), reader.GetString(7),
                     reader.GetString(8), reader.GetInt64(9),
                     reader.IsDBNull(10) ? null : reader.GetString(10),
-                    reader.IsDBNull(11) ? null : reader.GetString(11)));
+                    reader.IsDBNull(11) ? null : reader.GetString(11))
+                {
+                    JobId = JobId.From(ReadOptionalString(reader, "job_id"))
+                });
             }
             return results;
         }
@@ -2025,7 +2034,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        h.rows_processed, h.rows_warned, h.rows_quarantined, h.error_message,
                        (SELECT COUNT(*) FROM job_data_quality_failures f WHERE f.job_history_id = h.id) AS FailedRuleCount,
                        (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc,
-                       h.tenant_id
+                       h.tenant_id, h.job_id
                 FROM job_history h
                 WHERE h.tenant_id = @tenantId
                 ORDER BY h.start_time DESC, h.id DESC
@@ -2044,7 +2053,10 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.GetString(4), reader.GetInt64(5), ReadInt64(reader, 6), ReadInt64(reader, 7),
                     Convert.ToInt32(reader.GetValue(9)), freshest, freshest.HasValue ? "OBSERVED" : "NOT_TRACKED",
                     reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8)),
-                    reader.IsDBNull(11) ? null : reader.GetString(11)));
+                    reader.IsDBNull(11) ? null : reader.GetString(11))
+                {
+                    JobId = JobId.From(ReadOptionalString(reader, "job_id"))
+                });
             }
             return results;
         }

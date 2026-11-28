@@ -149,11 +149,12 @@ function applyPageOptions(pageDiv: HTMLElement, contentDiv: HTMLElement, page: L
         const raw = String(backgroundImage).trim();
         // Authors may write either a bare URL/path or the CSS url(...) form. Extract any url(...)
         // wrapper and validate the inner URL through safeImageSrc before emitting CSS.
-        const urlMatch = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)$/i.exec(raw);
-        const candidate = urlMatch ? (urlMatch[1] ?? urlMatch[2] ?? urlMatch[3] ?? '') : raw;
+        const urlMatch = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"'\\]+))\s*\)$/i.exec(raw);
+        const candidate = urlMatch ? (urlMatch[1] ?? urlMatch[2] ?? urlMatch[3]) : /^url\(/i.test(raw) ? '' : raw;
         const safe = safeImageSrc(candidate);
         if (safe && safe !== '#') {
-            pageDiv.style.backgroundImage = `url("${safe.replace(/["'();\\\r\n]/g, '')}")`;
+            const cssUrl = safe.replace(/["\\]/g, '\\$&').replace(/\r/g, '\\d ').replace(/\n/g, '\\a ').replace(/\f/g, '\\c ');
+            pageDiv.style.backgroundImage = `url("${cssUrl}")`;
             pageDiv.style.backgroundRepeat = 'no-repeat';
             pageDiv.style.backgroundPosition = 'center';
             pageDiv.style.backgroundSize = (getOption(opts, 'BACKGROUND_SIZE') as string || 'cover').toLowerCase();

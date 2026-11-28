@@ -164,23 +164,8 @@ namespace ETL_SQL.ReportHosting
         public Task<ReportManifest> GetManifestAsync() => GetManifestAsync(CancellationToken.None);
 
         /// <summary>Returns the cached manifest, building it on first call.</summary>
-        public async Task<ReportManifest> GetManifestAsync(CancellationToken ct)
-        {
-            await _lock.WaitAsync(ct);
-            try
-            {
-                if (_manifest != null)
-                {
-                    StampDefaultLayouts(_manifest);
-                    return _manifest;
-                }
-            }
-            finally
-            {
-                _lock.Release();
-            }
-            return await RebuildAsync(ct);
-        }
+        public Task<ReportManifest> GetManifestAsync(CancellationToken ct) =>
+            RebuildAsync(ct, onlyIfMissing: true);
 
         /// <summary>Compact single-visual layout patch returned by the responsive /layout endpoint.</summary>
         public sealed record VisualLayoutPatch(
@@ -628,12 +613,21 @@ namespace ETL_SQL.ReportHosting
         public Task<ReportManifest> RebuildAsync() => RebuildAsync(CancellationToken.None);
 
         /// <summary>Full rebuild: re-evaluate the script and re-snapshot all visuals.</summary>
-        public async Task<ReportManifest> RebuildAsync(CancellationToken ct)
+        public Task<ReportManifest> RebuildAsync(CancellationToken ct) =>
+            RebuildAsync(ct, onlyIfMissing: false);
+
+        private async Task<ReportManifest> RebuildAsync(CancellationToken ct, bool onlyIfMissing)
         {
             await _lock.WaitAsync(ct);
             try
             {
                 ct.ThrowIfCancellationRequested();
+                if (onlyIfMissing && _manifest != null)
+                {
+                    StampDefaultLayouts(_manifest);
+                    // HTTP callers serialize after this lock is released, when interactions can mutate the live manifest.
+                    return CloneManifest(_manifest);
+                }
                 _drillStates.Clear();
                 var source = await File.ReadAllTextAsync(_scriptPath, ct);
 
@@ -726,7 +720,7 @@ namespace ETL_SQL.ReportHosting
                     _manifest = await failBuilder.BuildAsync(_scriptPath);
                     _manifest.Error = ex.Message;
                     StampDefaultLayouts(_manifest);
-                    return _manifest;
+                    return onlyIfMissing ? CloneManifest(_manifest) : _manifest;
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -736,7 +730,7 @@ namespace ETL_SQL.ReportHosting
                 _manifest = await builder.BuildAsync(_scriptPath, runPages: runPages);
                 StampDefaultLayouts(_manifest);
 
-                return _manifest;
+                return onlyIfMissing ? CloneManifest(_manifest) : _manifest;
             }
             finally
             {

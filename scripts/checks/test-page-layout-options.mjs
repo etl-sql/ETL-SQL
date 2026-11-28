@@ -34,6 +34,7 @@ function lift(name) {
 // helpers depend on it, so it is lifted too rather than reimplemented here.
 const evaluated = new Function(
     `const FIT_MIN_HEIGHT_PX = 520; const FIT_COMPACT_ROW_PX = 260; const fitObserved = new WeakSet(); const resizeChartsIn = () => {};\n` +
+    `const document = { baseURI: 'https://reports.example/report' };\n${lift('safeUrl')}\n${lift('safeImageSrc')}\n` +
     `${lift('getOption')}\n${lift('toCssLength')}\n${lift('toPixels')}\n${lift('normalizePageFit')}\n` +
     `${lift('parseRowWeights')}\n${lift('updatePageFit')}\n${lift('measureGridRows')}\n${lift('applyPageFit')}\n${lift('applyPageOptions')}\n` +
     'return { toCssLength, toPixels, applyPageOptions, normalizePageFit, updatePageFit };'
@@ -70,7 +71,7 @@ applyPageOptions(pageDiv, contentDiv, {
     },
 });
 
-assert.equal(pageDiv.style.backgroundImage, 'url("/assets/bg.png")');
+assert.equal(pageDiv.style.backgroundImage, 'url("https://reports.example/assets/bg.png")');
 assert.equal(pageDiv.style.backgroundSize, 'contain');
 assert.equal(pageDiv.style.overflow, 'scroll');
 assert.equal(contentDiv.style.maxWidth, '1280px');
@@ -79,16 +80,21 @@ assert.equal(contentDiv.style.maxWidth, '1280px');
 assert.equal(contentDiv.style.marginLeft, 'auto');
 assert.equal(contentDiv.style.marginRight, 'auto');
 
-// The CSS url(...) form is passed through as written rather than wrapped a second time.
+// Wrapped URLs go through the same validation and resolution as bare URLs.
 const wrapped = fakeElement();
-applyPageOptions(wrapped, fakeElement(), { options: { BACKGROUND_IMAGE: "url('/a/b.png')" } });
-assert.equal(wrapped.style.backgroundImage, "url('/a/b.png')");
+applyPageOptions(wrapped, fakeElement(), { options: { BACKGROUND_IMAGE: "url('/a/b(2).png?v=a;b')" } });
+assert.equal(wrapped.style.backgroundImage, 'url("https://reports.example/a/b(2).png?v=a;b")');
 
-// A bare path cannot close url() and open a second declaration: the result is always exactly one
-// url("…") token whose interior holds no quote, parenthesis or semicolon to break out with.
-const hostile = fakeElement();
-applyPageOptions(hostile, fakeElement(), { options: { BACKGROUND_IMAGE: '/a.png"); background: red; x:("' } });
-assert.match(hostile.style.backgroundImage, /^url\("[^"'();\s]*"\)$/);
+const inline = fakeElement();
+const inlineImage = 'data:image/png;base64,iVBORw0KGgo=';
+applyPageOptions(inline, fakeElement(), { options: { BACKGROUND_IMAGE: inlineImage } });
+assert.equal(inline.style.backgroundImage, 'url("data:image/png;base64,iVBORw0KGgo=")');
+
+for (const backgroundImage of ["url('data:text/plain,note')", 'url(/a.png), url(/b.png)']) {
+    const rejected = fakeElement();
+    applyPageOptions(rejected, fakeElement(), { options: { BACKGROUND_IMAGE: backgroundImage } });
+    assert.equal(rejected.style.backgroundImage, undefined);
+}
 
 // BACKGROUND_SIZE without BACKGROUND_IMAGE paints nothing, and a page with no OPTIONS is untouched.
 const bare = fakeElement();

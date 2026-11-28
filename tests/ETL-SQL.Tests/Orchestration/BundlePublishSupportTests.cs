@@ -2,8 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using ETL_SQL.App;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Engine;
 using ETL_SQL.Engine.Handlers;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ETL_SQL.Tests.Orchestration
@@ -25,6 +28,7 @@ namespace ETL_SQL.Tests.Orchestration
         [Fact]
         public async Task PreflightAsync_DirectorySource_IncludesIndependentScripts()
         {
+            await using var context = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
             await File.WriteAllTextAsync(Path.Combine(_root, "main.etlsql"), "PRINT 'main';");
             await File.WriteAllTextAsync(Path.Combine(_root, "append.etlsql"), "PRINT 'append';");
             await File.WriteAllTextAsync(Path.Combine(_root, "report.rptsql"), "SET REPORT TITLE = 'Integration';");
@@ -35,7 +39,8 @@ namespace ETL_SQL.Tests.Orchestration
                 _root,
                 "main.etlsql",
                 publishPassword: null,
-                encryptionPassword: "machine-key");
+                encryptionPassword: "machine-key",
+                context);
 
             var paths = result.Files.Select(f => f.VirtualPath).OrderBy(p => p).ToArray();
             Assert.Equal(new[] { "append.etlsql", "main.etlsql", "report.rptsql" }, paths);
@@ -44,6 +49,7 @@ namespace ETL_SQL.Tests.Orchestration
         [Fact]
         public async Task PreflightAsync_CapturesLineageForPackagedScripts()
         {
+            await using var context = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
             await File.WriteAllTextAsync(Path.Combine(_root, "main.etlsql"), @"
 SELECT OrderId /* @owner: SalesOps; */
 INTO #stage
@@ -62,7 +68,8 @@ CREATE VISUAL SalesCard AS CARD (
                 Path.Combine(_root, "main.etlsql"),
                 "main.etlsql",
                 publishPassword: null,
-                encryptionPassword: "machine-key");
+                encryptionPassword: "machine-key",
+                context);
 
             Assert.Contains(result.LineageEntries, e =>
                 e.TargetTable == "#stage" &&
@@ -81,6 +88,7 @@ CREATE VISUAL SalesCard AS CARD (
         [Fact]
         public async Task PreflightAsync_RejectsEntryThatEscapesRootThroughSiblingPrefix()
         {
+            await using var context = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
             var sibling = _root + "-sibling";
             Directory.CreateDirectory(sibling);
             await File.WriteAllTextAsync(Path.Combine(sibling, "escape.etlsql"), "PRINT 'escape';");
@@ -95,7 +103,8 @@ CREATE VISUAL SalesCard AS CARD (
                         _root,
                         entry,
                         publishPassword: null,
-                        encryptionPassword: "machine-key"));
+                        encryptionPassword: "machine-key",
+                        context));
 
                 Assert.Contains("escapes bundle root", ex.Message);
             }
@@ -108,6 +117,7 @@ CREATE VISUAL SalesCard AS CARD (
         [Fact]
         public async Task PreflightAsync_RejectsRunScriptDependencyThatEscapesRootThroughSiblingPrefix()
         {
+            await using var context = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
             var sibling = _root + "-sibling";
             Directory.CreateDirectory(sibling);
             await File.WriteAllTextAsync(Path.Combine(sibling, "child.etlsql"), "PRINT 'child';");
@@ -123,7 +133,8 @@ CREATE VISUAL SalesCard AS CARD (
                         _root,
                         "main.etlsql",
                         publishPassword: null,
-                        encryptionPassword: "machine-key"));
+                        encryptionPassword: "machine-key",
+                        context));
 
                 Assert.Contains("escapes bundle root", ex.Message);
             }

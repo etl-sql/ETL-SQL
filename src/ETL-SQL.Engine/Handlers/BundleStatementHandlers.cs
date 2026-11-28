@@ -42,9 +42,12 @@ public static partial class BundlePublishSupport
         string entryPath,
         string? publishPassword,
         string encryptionPassword,
+        IExecutionContext context,
         bool rewriteSecrets = true)
     {
-        var resolvedSource = Path.GetFullPath(sourcePath);
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        var resolvedSource = authorizer.Authorize(context, context.ResolvePath(sourcePath),
+            FileSystemAccessKind.Enumerate, validateFileType: false).CanonicalPath;
         var root = Directory.Exists(resolvedSource)
             ? resolvedSource
             : Path.GetDirectoryName(resolvedSource) ?? Directory.GetCurrentDirectory();
@@ -58,19 +61,18 @@ public static partial class BundlePublishSupport
         if (!IsWithinRoot(root, entryFullPath))
             throw new ExecutionException($"Bundle publish failed: entry script escapes bundle root: {entryPath}");
 
-        if (!File.Exists(entryFullPath))
-            throw new ExecutionException($"Bundle publish failed: entry script not found: {entryFullPath}");
-
         var isDirectoryPublish = Directory.Exists(resolvedSource);
         var visited = new Dictionary<string, BundlePublishFile>(StringComparer.OrdinalIgnoreCase);
         var dependencies = new List<BundleDependencyInfo>();
         var lineageEntries = new List<LineageEntry>();
         var removedPasswords = 0;
-        await VisitAsync(bundleName, 0, root, entryFullPath, publishPassword, encryptionPassword, rewriteSecrets, visited, dependencies, lineageEntries, () => removedPasswords++);
+        await VisitAsync(bundleName, 0, root, entryFullPath, publishPassword, encryptionPassword, rewriteSecrets,
+            visited, dependencies, lineageEntries, () => removedPasswords++, context, authorizer);
         if (isDirectoryPublish)
         {
             foreach (var scriptPath in EnumerateScriptFiles(root))
-                await VisitAsync(bundleName, 0, root, scriptPath, publishPassword, encryptionPassword, rewriteSecrets, visited, dependencies, lineageEntries, () => removedPasswords++);
+                await VisitAsync(bundleName, 0, root, scriptPath, publishPassword, encryptionPassword, rewriteSecrets,
+                    visited, dependencies, lineageEntries, () => removedPasswords++, context, authorizer);
         }
 
         var ordered = visited.Values.OrderBy(f => f.VirtualPath, StringComparer.OrdinalIgnoreCase).ToList();
@@ -111,12 +113,27 @@ public static partial class BundlePublishSupport
         Dictionary<string, BundlePublishFile> visited,
         List<BundleDependencyInfo> dependencies,
         List<LineageEntry> lineageEntries,
-        Action passwordRemoved)
+        Action passwordRemoved,
+        IExecutionContext context,
+        FileSystemPolicyAuthorizer authorizer)
     {
+        context.CancellationToken.ThrowIfCancellationRequested();
         var virtualPath = GetVirtualPath(root, fullPath);
         if (visited.ContainsKey(virtualPath)) return;
 
-        var source = await File.ReadAllTextAsync(fullPath);
+        var authorized = authorizer.Authorize(context, fullPath, FileSystemAccessKind.Read, validateFileType: false);
+        if (!SafePath.IsWithinRoot(root, authorized.CanonicalPath))
+            throw new ExecutionException($"Bundle publish failed: script escapes bundle root: {virtualPath}");
+        if (!File.Exists(authorized.CanonicalPath))
+            throw new ExecutionException($"Bundle publish failed: script not found: {virtualPath}");
+
+        context.IncrementOperationCount(OperationType.FileSystem, authorized.CanonicalPath);
+        string source;
+        await using (var stream = authorizer.OpenValidatedRead(context, authorized))
+        using (var reader = new StreamReader(stream))
+        {
+            source = await reader.ReadToEndAsync(context.CancellationToken);
+        }
         var tokens = new Lexer(source).Tokenize();
         var script = new Parser(tokens, source).Parse();
         lineageEntries.AddRange(AnalyzeLineage(script, bundleName, virtualPath));
@@ -149,13 +166,44 @@ public static partial class BundlePublishSupport
             var childFullPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(fullPath) ?? root, childRaw));
             if (!IsWithinRoot(root, childFullPath))
                 throw new ExecutionException($"Bundle publish failed: RUN SCRIPT dependency escapes bundle root: {childRaw}");
-            if (!File.Exists(childFullPath))
-                throw new ExecutionException($"Bundle publish failed: RUN SCRIPT dependency not found: {childRaw}");
-
             var childVirtual = GetVirtualPath(root, childFullPath);
             dependencies.Add(new BundleDependencyInfo(bundleName, version, virtualPath, childVirtual));
-            await VisitAsync(bundleName, version, root, childFullPath, publishPassword, encryptionPassword, rewriteSecrets, visited, dependencies, lineageEntries, passwordRemoved);
+            await VisitAsync(bundleName, version, root, childFullPath, publishPassword, encryptionPassword, rewriteSecrets,
+                visited, dependencies, lineageEntries, passwordRemoved, context, authorizer);
         }
+    }
+
+    public static async Task<string> ExportFilesAsync(
+        IExecutionContext context, string target, IEnumerable<BundleFileInfo> files)
+    {
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        var targetDir = authorizer.Authorize(context, context.ResolvePath(target),
+            FileSystemAccessKind.Write, validateFileType: false).CanonicalPath;
+        var outputs = new List<(BundleFileInfo File, AuthorizedFileSystemPath Path)>();
+        foreach (var file in files)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            var path = Path.GetFullPath(Path.Combine(targetDir, file.VirtualPath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!SafePath.IsWithinRoot(targetDir, path))
+                throw new ExecutionException($"EXPORT SCRIPT refused path outside target directory: {file.VirtualPath}");
+            var authorized = authorizer.Authorize(context, path, FileSystemAccessKind.Write, validateFileType: false);
+            if (!SafePath.IsWithinRoot(targetDir, authorized.CanonicalPath))
+                throw new ExecutionException($"EXPORT SCRIPT refused path outside target directory: {file.VirtualPath}");
+            context.IncrementOperationCount(OperationType.FileSystem, authorized.CanonicalPath);
+            outputs.Add((file, authorized));
+        }
+
+        if (context.IsWhatIf) return targetDir;
+
+        foreach (var (file, authorized) in outputs)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(Path.GetDirectoryName(authorized.CanonicalPath)!);
+            await using var stream = authorizer.OpenValidatedWrite(context, authorized);
+            await using var writer = new StreamWriter(stream);
+            await writer.WriteAsync(file.Content.AsMemory(), context.CancellationToken);
+        }
+        return targetDir;
     }
 
     private static IReadOnlyList<LineageEntry> AnalyzeLineage(Script script, string bundleName, string virtualPath)
@@ -269,7 +317,11 @@ public static partial class BundlePublishSupport
         };
 
     private static IEnumerable<string> EnumerateScriptFiles(string root)
-        => Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
+        => Directory.EnumerateFiles(root, "*.*", new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        })
             .Where(path =>
             {
                 var ext = Path.GetExtension(path);
@@ -313,11 +365,8 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
             throw new ExecutionException($"Unsupported PUBLISH BUNDLE encryption mode: {stmt.EncryptionMode}");
         }
 
-        var sourceRoot = new FileSystemPolicyAuthorizer(context.SecurityService)
-            .Authorize(context, context.ResolvePath(source), FileSystemAccessKind.Enumerate, validateFileType: false)
-            .CanonicalPath;
-        var preflight = await BundlePublishSupport.PreflightAsync(stmt.BundleName, sourceRoot,
-            stmt.EntryPath, publishPassword, encryptionPassword);
+        var preflight = await BundlePublishSupport.PreflightAsync(stmt.BundleName, source,
+            stmt.EntryPath, publishPassword, encryptionPassword, context);
         var version = await BundleStoreAccessor.PublishBundleAsync(store, context, new BundlePublishRequest(
             stmt.BundleName,
             preflight.EntryPath,
@@ -347,11 +396,8 @@ public class ValidateBundleStatementHandler : IStatementHandler
             : stmt.Password;
         var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
             ?? throw new ExecutionException("VALIDATE BUNDLE source path evaluated to null.");
-        var sourceRoot = new FileSystemPolicyAuthorizer(context.SecurityService)
-            .Authorize(context, context.ResolvePath(source), FileSystemAccessKind.Enumerate, validateFileType: false)
-            .CanonicalPath;
-        var result = await BundlePublishSupport.PreflightAsync(stmt.BundleName, sourceRoot,
-            stmt.EntryPath, publishPassword, SecurityService.GetMachineKey());
+        var result = await BundlePublishSupport.PreflightAsync(stmt.BundleName, source,
+            stmt.EntryPath, publishPassword, SecurityService.GetMachineKey(), context);
         context.Log($"Bundle '{stmt.BundleName}' validated: {result.Files.Count} file(s), {result.Dependencies.Count} dependency edge(s).", ConsoleColor.Green);
     }
 
@@ -384,18 +430,7 @@ public class ExportScriptStatementHandler(IBundleStore store) : IStatementHandle
         if (files.Count == 0)
             throw new ExecutionException($"Bundle '{uri.BundleName}' version {version} has no files.");
 
-        var targetDir = new FileSystemPolicyAuthorizer(context.SecurityService)
-            .Authorize(context, context.ResolvePath(target), FileSystemAccessKind.Write, validateFileType: false)
-            .CanonicalPath;
-        Directory.CreateDirectory(targetDir);
-        foreach (var file in files)
-        {
-            var outPath = Path.GetFullPath(Path.Combine(targetDir, file.VirtualPath.Replace('/', Path.DirectorySeparatorChar)));
-            if (!SafePath.IsWithinRoot(targetDir, outPath))
-                throw new ExecutionException($"EXPORT SCRIPT refused path outside target directory: {file.VirtualPath}");
-            Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
-            await File.WriteAllTextAsync(outPath, file.Content);
-        }
+        var targetDir = await BundlePublishSupport.ExportFilesAsync(context, target, files);
 
         context.Log($"Exported bundle '{uri.BundleName}' version {version} to {targetDir}. Re-enter any secrets before running recovered scripts.", ConsoleColor.Green);
     }

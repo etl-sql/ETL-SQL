@@ -73,11 +73,13 @@ public sealed class P1ReviewRegressionTests
             Assert.Single(failuresB);
             Assert.Equal("public_b_table", failuresB[0].TargetTable);
             Assert.Equal("tenant-b", failuresB[0].TenantId);
+            Assert.Equal(savedB.Id, failuresB[0].JobId);
 
             var statusesB = await store.GetDataQualityStatusesAsync(tenantB, 100);
             Assert.Single(statusesB);
             Assert.Equal(runB.ToString(), statusesB[0].RunId);
             Assert.Equal("tenant-b", statusesB[0].TenantId);
+            Assert.Equal(savedB.Id, statusesB[0].JobId);
         }
         finally
         {
@@ -207,8 +209,8 @@ public sealed class P1ReviewRegressionTests
             var dsMock = new Mock<IDataSource>();
             var fsMock = dsMock.As<IRemoteFileSystem>();
             fsMock
-                .Setup(r => r.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Returns((string _, string dest, bool _) => File.WriteAllTextAsync(dest, "corrupted-short"));
+                .Setup(r => r.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), false, It.IsAny<CancellationToken>()))
+                .Returns((string _, string dest, bool _, CancellationToken ct) => File.WriteAllTextAsync(dest, "corrupted-short", ct));
             fsMock
                 .Setup(r => r.GetFileVerificationInfoAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new RemoteFileVerificationInfo(9999, "deadbeef"));

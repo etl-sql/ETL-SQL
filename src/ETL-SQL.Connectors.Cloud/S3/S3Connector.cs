@@ -308,7 +308,10 @@ namespace ETL_SQL.Connectors.S3
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, _context?.CancellationToken ?? default);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             var client = GetClient();
             if (!overwrite && File.Exists(localPath))
@@ -326,7 +329,7 @@ namespace ETL_SQL.Connectors.S3
 
             try
             {
-                using var response = await client.GetObjectAsync(request);
+                using var response = await client.GetObjectAsync(request, cancellationToken);
 
                 string? dir = System.IO.Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
@@ -334,8 +337,9 @@ namespace ETL_SQL.Connectors.S3
                     System.IO.Directory.CreateDirectory(dir);
                 }
 
-                using var fileStream = File.Create(localPath);
-                await response.ResponseStream.CopyToAsync(fileStream);
+                await using var fileStream = new FileStream(localPath,
+                    overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+                await response.ResponseStream.CopyToAsync(fileStream, cancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

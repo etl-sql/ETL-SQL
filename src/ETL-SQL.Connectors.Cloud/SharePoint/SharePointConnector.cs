@@ -423,11 +423,14 @@ namespace ETL_SQL.Connectors
         }
 
         public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
-            Guard(() => DownloadFileCoreAsync(remotePath, localPath, overwrite));
+            DownloadFileAsync(remotePath, localPath, overwrite, _context?.CancellationToken ?? default);
 
-        private async Task DownloadFileCoreAsync(string remotePath, string localPath, bool overwrite)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken) =>
+            Guard(() => DownloadFileCoreAsync(remotePath, localPath, overwrite, cancellationToken));
+
+        private async Task DownloadFileCoreAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
-            await AuthenticateAsync();
+            await AuthenticateAsync(cancellationToken);
 
             if (!overwrite && File.Exists(localPath))
             {
@@ -436,14 +439,15 @@ namespace ETL_SQL.Connectors
 
             string relativeUrl = GetServerRelativeUrl(remotePath);
             string requestUrl = $"{_siteUrl.TrimEnd('/')}/_api/web/GetFileByServerRelativeUrl('{ODataPath(relativeUrl)}')/$value";
-            using var response = await _httpClient.GetAsync(requestUrl);
+            using var response = await _httpClient.GetAsync(requestUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 throw new ExecutionException($"Failed to download file from SharePoint: {response.StatusCode}");
             }
 
-            using var destStream = File.Create(localPath);
-            await response.Content.CopyToAsync(destStream);
+            await using var destStream = new FileStream(localPath,
+                overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+            await response.Content.CopyToAsync(destStream, cancellationToken);
         }
 
         public Task DeleteFileAsync(string remotePath) => Guard(() => DeleteFileCoreAsync(remotePath));

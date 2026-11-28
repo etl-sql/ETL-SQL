@@ -606,14 +606,13 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 var requestTenant = RequestTenant(ctx, cfg);
                 var history = await store.GetHistoryEntryAsync(historyId);
-                if (history is null
-                    || !OrchestratorObjectAuthorizationService.TenantsMatch(requestTenant, history.TenantId))
+                if (history is null || !history.JobId.IsAssigned
+                    || !string.Equals(history.TenantId, requestTenant, StringComparison.Ordinal))
                     return Results.NotFound(new { Error = $"Run '{historyId}' not found." });
 
-                var job = history.JobId.IsAssigned
-                    ? await store.GetJobByIdAsync(history.JobId)
-                    : await store.GetJobAsync(requestTenant, history.JobName);
-                if (job is null || !CanAccessJobTenant(job, requestTenant))
+                var job = await store.GetJobByIdAsync(history.JobId);
+                if (job is null || job.Id != history.JobId
+                    || !string.Equals(job.TenantId, requestTenant, StringComparison.Ordinal))
                     return Results.NotFound(new { Error = $"Job '{history.JobName}' not found." });
 
                 var caller = RequestCaller(ctx);
@@ -626,7 +625,7 @@ namespace ETL_SQL.Orchestrator.Service
                                      caller.SubjectId.Equals("legacy-api-key", StringComparison.OrdinalIgnoreCase)
                     ? null
                     : ToExecutionIdentity(caller);
-                var result = await scheduler.ResumeJobAsync(historyId, resumeIdentity, requestTenant);
+                var result = await scheduler.ResumeJobAsync(historyId, resumeIdentity, requestTenant, job.Id);
                 if (result.Status == ResumeTriggerStatus.RunNotFound)
                     return Results.NotFound(new { Error = result.Reason });
                 if (result.Status == ResumeTriggerStatus.JobNotFound)
@@ -689,7 +688,7 @@ namespace ETL_SQL.Orchestrator.Service
                     rows => FilterReadableJobRowsAsync(
                         rows.Where(row => !string.IsNullOrWhiteSpace(row.JobName)).ToList(),
                         row => row.JobName!, caller, tenant, store, authorization, ctx.RequestAborted,
-                        rowTenantId: row => row.TenantId),
+                        rowTenantId: row => row.TenantId, rowJobId: row => row.JobId),
                     Math.Clamp(limit, 1, 10000)));
             }).WithName("getDataQualityStatus");
 
@@ -708,7 +707,7 @@ namespace ETL_SQL.Orchestrator.Service
                         : store.GetDataQualityFailuresAsync(take),
                     rows => FilterReadableJobRowsAsync(
                         rows, row => row.JobName, caller, tenant, store, authorization, ctx.RequestAborted,
-                        rowTenantId: row => row.TenantId),
+                        rowTenantId: row => row.TenantId, rowJobId: row => row.JobId),
                     Math.Clamp(limit, 1, 10000)));
             }).WithName("getDataQualityFailures");
 

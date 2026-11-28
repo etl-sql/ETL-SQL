@@ -2498,10 +2498,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         string? indexCol,
         bool keepEmpty)
     {
-        var parsedRows = new List<(Row Source, List<Dictionary<string, object?>>? Objects, List<object?>? Scalars)>(staged.Rows.Count);
+        var parsedRows = new List<(Row Source, List<object?>? Elements)>(staged.Rows.Count);
         var objectKeys = new List<string>();
         var seenObjKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool hasObjects = false;
+        bool hasScalars = false;
         int observedMax = 0;
 
         foreach (var row in staged.Rows)
@@ -2509,14 +2510,14 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             var raw = GetValue(row[sourceCol]);
             if (raw == null)
             {
-                parsedRows.Add((row, null, null));
+                parsedRows.Add((row, null));
                 continue;
             }
 
             var jsonText = Convert.ToString(raw, CultureInfo.InvariantCulture);
             if (string.IsNullOrWhiteSpace(jsonText))
             {
-                parsedRows.Add((row, null, null));
+                parsedRows.Add((row, null));
                 continue;
             }
 
@@ -2534,7 +2535,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 if (!TryNavigateJsonPath(doc.RootElement, jsonPath, out var target) || target.ValueKind == System.Text.Json.JsonValueKind.Null)
                 {
-                    parsedRows.Add((row, null, null));
+                    parsedRows.Add((row, null));
                     continue;
                 }
 
@@ -2543,21 +2544,12 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     throw new ExecutionException($"{algoName} JSON_PATH '{jsonPath}' in column '{sourceCol}' resolved to {target.ValueKind}, expected a JSON array.");
                 }
 
-                var objs = new List<Dictionary<string, object?>>();
-                var scalars = new List<object?>();
-                int nullElements = 0;
-                bool rowHasObjects = false;
+                var elements = new List<object?>(target.GetArrayLength());
                 foreach (var elem in target.EnumerateArray())
                 {
-                    if (elem.ValueKind == System.Text.Json.JsonValueKind.Null)
-                    {
-                        nullElements++;
-                        continue;
-                    }
                     if (mode == "ROWS" && elem.ValueKind == System.Text.Json.JsonValueKind.Object)
                     {
                         hasObjects = true;
-                        rowHasObjects = true;
                         var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                         foreach (var prop in elem.EnumerateObject())
                         {
@@ -2565,31 +2557,18 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                             if (seenObjKeys.Add(colName)) objectKeys.Add(colName);
                             dict[colName] = ExtractJsonScalar(prop.Value);
                         }
-                        objs.Add(dict);
+                        elements.Add(dict);
                     }
                     else
                     {
-                        scalars.Add(ExtractJsonScalar(elem));
+                        var value = ExtractJsonScalar(elem);
+                        hasScalars |= value is not null;
+                        elements.Add(value);
                     }
                 }
 
-                if (nullElements > 0 && keepEmpty)
-                {
-                    if (rowHasObjects || (hasObjects && scalars.Count == 0))
-                    {
-                        for (int n = 0; n < nullElements; n++)
-                            objs.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase));
-                    }
-                    else
-                    {
-                        for (int n = 0; n < nullElements; n++)
-                            scalars.Add(null);
-                    }
-                }
-
-                int count = hasObjects ? objs.Count : scalars.Count;
-                if (count > observedMax) observedMax = count;
-                parsedRows.Add((row, objs.Count > 0 ? objs : null, scalars.Count > 0 ? scalars : null));
+                observedMax = Math.Max(observedMax, elements.Count);
+                parsedRows.Add((row, elements));
             }
         }
 
@@ -2597,7 +2576,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         if (mode == "ROWS")
         {
             // Objects become columns and scalars become one value column; a mix would drop the scalars.
-            if (hasObjects && parsedRows.Any(p => p.Scalars is { Count: > 0 }))
+            if (hasObjects && hasScalars)
                 throw new ExecutionException(
                     $"{algoName} JSON_PATH '{jsonPath}' in column '{sourceCol}' mixes JSON objects and scalar values; " +
                     "split them with separate statements so no value is dropped.");
@@ -2619,53 +2598,45 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
             var scalarTargetCol = outputCol ?? sourceCol;
 
-            foreach (var (row, objs, scalars) in parsedRows)
+            foreach (var (row, elements) in parsedRows)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                if (hasObjects)
+                if (elements is not { Count: > 0 })
                 {
-                    if (objs == null || objs.Count == 0)
+                    if (!keepEmpty) continue;
+                    var emptyRow = new Row(sink.Schema);
+                    foreach (var col in staged.Columns) emptyRow[col] = GetValue(row[col]);
+                    if (hasObjects)
                     {
-                        if (!keepEmpty) continue;
-                        var emptyRow = new Row(sink.Schema);
-                        foreach (var col in staged.Columns) emptyRow[col] = GetValue(row[col]);
                         foreach (var key in objectKeys) emptyRow[key] = null;
-                        if (!string.IsNullOrEmpty(indexCol)) emptyRow[indexCol] = null;
-                        await sink.WriteRowAsync(emptyRow);
-                        continue;
                     }
-
-                    for (int i = 0; i < objs.Count; i++)
+                    else
                     {
-                        var outRow = new Row(sink.Schema);
-                        foreach (var col in staged.Columns) outRow[col] = GetValue(row[col]);
-                        foreach (var key in objectKeys)
-                            outRow[key] = objs[i].TryGetValue(key, out var v) ? v : null;
-                        if (!string.IsNullOrEmpty(indexCol)) outRow[indexCol] = (decimal)(i + 1);
-                        await sink.WriteRowAsync(outRow);
-                    }
-                }
-                else
-                {
-                    if (scalars == null || scalars.Count == 0)
-                    {
-                        if (!keepEmpty) continue;
-                        var emptyRow = new Row(sink.Schema);
-                        foreach (var col in staged.Columns) emptyRow[col] = GetValue(row[col]);
                         emptyRow[scalarTargetCol] = null;
-                        if (!string.IsNullOrEmpty(indexCol)) emptyRow[indexCol] = null;
-                        await sink.WriteRowAsync(emptyRow);
-                        continue;
                     }
+                    if (!string.IsNullOrEmpty(indexCol)) emptyRow[indexCol] = null;
+                    await sink.WriteRowAsync(emptyRow);
+                    continue;
+                }
 
-                    for (int i = 0; i < scalars.Count; i++)
+                for (int i = 0; i < elements.Count; i++)
+                {
+                    var value = elements[i];
+                    if (value is null && !keepEmpty) continue;
+                    var outRow = new Row(sink.Schema);
+                    foreach (var col in staged.Columns) outRow[col] = GetValue(row[col]);
+                    if (hasObjects)
                     {
-                        var outRow = new Row(sink.Schema);
-                        foreach (var col in staged.Columns) outRow[col] = GetValue(row[col]);
-                        outRow[scalarTargetCol] = scalars[i];
-                        if (!string.IsNullOrEmpty(indexCol)) outRow[indexCol] = (decimal)(i + 1);
-                        await sink.WriteRowAsync(outRow);
+                        var fields = (Dictionary<string, object?>?)value;
+                        foreach (var key in objectKeys)
+                            outRow[key] = fields?.GetValueOrDefault(key);
                     }
+                    else
+                    {
+                        outRow[scalarTargetCol] = value;
+                    }
+                    if (!string.IsNullOrEmpty(indexCol)) outRow[indexCol] = (decimal)(i + 1);
+                    await sink.WriteRowAsync(outRow);
                 }
             }
             await sink.CompleteAsync();
@@ -2683,13 +2654,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             EnsureSplitColumnsDoNotOverwrite(staged.Columns, sourceCol, Enumerable.Range(1, colCount).Select(i => $"{colPrefix}{i}"), algoName);
 
             await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
-            foreach (var (row, _, scalars) in parsedRows)
+            foreach (var (row, elements) in parsedRows)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 var outRow = new Row(sink.Schema);
                 foreach (var col in staged.Columns) outRow[col] = GetValue(row[col]);
                 for (int i = 0; i < colCount; i++)
-                    outRow[$"{colPrefix}{i + 1}"] = scalars != null && i < scalars.Count ? scalars[i] : null;
+                    outRow[$"{colPrefix}{i + 1}"] = elements != null && i < elements.Count ? elements[i] : null;
                 await sink.WriteRowAsync(outRow);
             }
             await sink.CompleteAsync();
@@ -3096,6 +3067,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         private readonly ILogger _logger;
         private readonly IDataSource? _target;
         private DataTable _batch;
+        private bool _replaceOnNextWrite;
 
         public TableSchema Schema => _batch.Schema;
         public int ProducedRows { get; private set; }
@@ -3107,7 +3079,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             List<string> targetColumns,
             ILogger logger,
             IDataSource? target,
-            DataTable batch)
+            DataTable batch,
+            bool replaceOnNextWrite = false)
         {
             _targetTable = targetTable;
             _context = context;
@@ -3116,6 +3089,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             _logger = logger;
             _target = target;
             _batch = batch;
+            _replaceOnNextWrite = replaceOnNextWrite;
         }
 
         public static Task<TransformOutputSink> CreateAsync(
@@ -3163,9 +3137,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             var target = await context.ResolveDataSourceAsync(targetTable)
                 ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
-            if (target is InMemoryDataSource or AppendOnlyColumnDataSource
-                || (target is IDatabaseSource dbTarget && dbTarget.SupportsSqlPushdown))
+            var truncateTarget = target is InMemoryDataSource or AppendOnlyColumnDataSource
+                || target is IDatabaseSource { SupportsSqlPushdown: true };
+            if (truncateTarget)
             {
+                context.CancellationToken.ThrowIfCancellationRequested();
                 await target.TruncateAsync();
             }
 
@@ -3190,7 +3166,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 inMemoryTarget.SetSchema(targetColumnDefs);
             }
 
-            return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target, initialBatch);
+            return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target, initialBatch,
+                replaceOnNextWrite: !truncateTarget);
         }
 
         private static bool SchemaDiffers(
@@ -3218,11 +3195,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             await _batch.AddRowAsync(row);
             if (_batch.Rows.Count >= _context.EffectiveBatchSize)
-            {
-                await _target!.WriteBatches(new[] { _batch }.ToAsyncEnumerable(), append: true, _context.CancellationToken);
-                _batch = new DataTable();
-                _batch.SetColumns(_targetColumns);
-            }
+                await FlushAsync();
         }
 
         public async Task CompleteAsync()
@@ -3235,16 +3208,20 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 return;
             }
 
-            if (_batch.Rows.Count > 0)
-            {
-                await _target!.WriteBatches(new[] { _batch }.ToAsyncEnumerable(), append: true, _context.CancellationToken);
-                _batch = new DataTable();
-                _batch.SetColumns(_targetColumns);
-            }
+            if (_batch.Rows.Count > 0 || _replaceOnNextWrite)
+                await FlushAsync();
 
             _context.Telemetry.RowsProcessed += ProducedRows;
             _logger.Info("TRANSFORM {Algorithm} complete: {RowCount} rows staged into {Target}",
                 _algorithm, ProducedRows, _targetTable.TableName);
+        }
+
+        private async Task FlushAsync()
+        {
+            await _target!.WriteBatches(new[] { _batch }.ToAsyncEnumerable(), append: !_replaceOnNextWrite, _context.CancellationToken);
+            _replaceOnNextWrite = false;
+            _batch = new DataTable();
+            _batch.SetColumns(_targetColumns);
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

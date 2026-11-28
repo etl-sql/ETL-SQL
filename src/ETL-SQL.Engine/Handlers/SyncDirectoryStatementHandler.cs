@@ -347,7 +347,8 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                 remoteFiles.Add((entry.RelativePath.Replace('\\', '/'), entry.Meta));
             }
 
-            var localFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+            var localComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var localFiles = new Dictionary<string, string>(localComparer);
             if (Directory.Exists(localDest))
             {
                 var searchOption = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
@@ -358,11 +359,12 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             }
 
             var toCopy = new List<(string RemotePath, string LocalPath)>();
-            var sourceSeen = new HashSet<string>(StringComparer.Ordinal);
+            var sourceSeen = new HashSet<string>(localComparer);
 
             foreach (var (rel, meta) in remoteFiles)
             {
-                sourceSeen.Add(rel);
+                if (!sourceSeen.Add(rel))
+                    throw new ExecutionException($"Multiple remote files map to the same local path: {rel}", null, stmt.Line, stmt.Column);
                 string targetFile = pathAuthorizer.Authorize(context,
                     Path.Combine(localDest, rel.Replace('/', Path.DirectorySeparatorChar)),
                     FileSystemAccessKind.Write).CanonicalPath;
@@ -422,7 +424,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                 var parent = Path.GetDirectoryName(item.LocalPath);
                 if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
                     Directory.CreateDirectory(parent);
-                await remoteFs.DownloadFileAsync(item.RemotePath, item.LocalPath, overwrite: true);
+                await remoteFs.DownloadFileAsync(item.RemotePath, item.LocalPath, overwrite: true, context.CancellationToken);
             }
 
             foreach (var del in toDelete)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data; // For DataSet
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -720,6 +721,7 @@ namespace ETL_SQL.Connectors.Excel
             ct.ThrowIfCancellationRequested();
 
             XDocument generatedSheetDoc;
+            XDocument generatedStyles;
             using (var genArchive = new ZipArchive(generatedSingleSheetXlsx, ZipArchiveMode.Read, leaveOpen: true))
             {
                 var genSheetEntry = genArchive.GetEntry("xl/worksheets/sheet1.xml")
@@ -729,6 +731,8 @@ namespace ETL_SQL.Connectors.Excel
                     ?? throw new ExecutionException("EXCEL writer could not locate generated worksheet XML.");
                 using var genSheetStream = genSheetEntry.Open();
                 generatedSheetDoc = XDocument.Load(genSheetStream, LoadOptions.PreserveWhitespace);
+                using var styleStream = genArchive.GetEntry("xl/styles.xml")!.Open();
+                generatedStyles = XDocument.Load(styleStream);
             }
 
             XNamespace ssNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -738,21 +742,6 @@ namespace ETL_SQL.Connectors.Excel
 
             using var archiveStream = new FileStream(targetWorkbookPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             using var archive = new ZipArchive(archiveStream, ZipArchiveMode.Update);
-
-            // Clamp out-of-range MiniExcel style indices against the target workbook's styles.xml
-            // so untouched formatting stays intact and Excel never flags invalid style indexes.
-            int targetStyleCount = ReadCellXfsCount(archive, ssNs);
-            if (targetStyleCount > 0)
-            {
-                foreach (var cell in generatedSheetDoc.Descendants(ssNs + "c"))
-                {
-                    var sAttr = cell.Attribute("s");
-                    if (sAttr != null && int.TryParse(sAttr.Value, out int styleIdx) && styleIdx >= targetStyleCount)
-                    {
-                        sAttr.Remove();
-                    }
-                }
-            }
 
             var workbookEntry = archive.GetEntry("xl/workbook.xml")
                 ?? throw new ExecutionException("EXCEL workbook is missing xl/workbook.xml.");
@@ -788,6 +777,36 @@ namespace ETL_SQL.Connectors.Excel
             bool relsModified = false;
             bool contentTypesModified = false;
 
+            // The generated drawing element refers to a part in the temporary package.
+            // ETL-SQL writes cell values, so there is no drawing to import.
+            generatedSheetDoc.Descendants(ssNs + "drawing").Remove();
+            const string stylesRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+            var stylesRel = relationships.FirstOrDefault(r => (string?)r.Attribute("Type") == stylesRelationship);
+            var stylesPath = stylesRel is null
+                ? "xl/styles.xml"
+                : NormalizeWorkbookPartPath((string?)stylesRel.Attribute("Target")
+                    ?? throw new ExecutionException("EXCEL styles relationship is missing Target."));
+            var date1904 = (string?)workbookDoc.Root?.Element(ssNs + "workbookPr")?.Attribute("date1904") is "1" or "true";
+            CopyWorksheetNumberFormats(archive, stylesPath, generatedSheetDoc, generatedStyles, ssNs, date1904);
+            if (stylesRel is null)
+            {
+                var styleRelationship = new XElement(pkgRelNs + "Relationship",
+                    new XAttribute("Id", NextWorkbookRelationshipId(relationships)),
+                    new XAttribute("Type", stylesRelationship),
+                    new XAttribute("Target", "styles.xml"));
+                relsDoc.Root!.Add(styleRelationship);
+                relationships.Add(styleRelationship);
+                relsModified = true;
+                if (!contentTypesDoc.Root!.Elements(ctNs + "Override")
+                    .Any(el => (string?)el.Attribute("PartName") == "/xl/styles.xml"))
+                {
+                    contentTypesDoc.Root.Add(new XElement(ctNs + "Override",
+                        new XAttribute("PartName", "/xl/styles.xml"),
+                        new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml")));
+                    contentTypesModified = true;
+                }
+            }
+
             if (matchedIndex >= 0)
             {
                 var sheetEl = sheetElements[matchedIndex];
@@ -810,12 +829,7 @@ namespace ETL_SQL.Connectors.Excel
                         maxSheetId = sid;
                 }
 
-                var existingRelIds = new HashSet<string>(
-                    relationships.Select(r => r.Attribute("Id")?.Value).Where(v => !string.IsNullOrEmpty(v))!,
-                    StringComparer.Ordinal);
-                int nextRelNum = relationships.Count + 1;
-                string newRelId;
-                do { newRelId = $"rId{nextRelNum++}"; } while (!existingRelIds.Add(newRelId));
+                var newRelId = NextWorkbookRelationshipId(relationships);
 
                 var existingEntries = new HashSet<string>(archive.Entries.Select(e => e.FullName), StringComparer.OrdinalIgnoreCase);
                 int nextSheetNum = sheetElements.Count + 1;
@@ -875,20 +889,68 @@ namespace ETL_SQL.Connectors.Excel
             if (contentTypesModified) ReplaceZipEntryWithXml(archive, "[Content_Types].xml", contentTypesDoc);
         }
 
-        private static int ReadCellXfsCount(ZipArchive archive, XNamespace ssNs)
+        private static string NextWorkbookRelationshipId(List<XElement> relationships)
         {
-            var stylesEntry = archive.GetEntry("xl/styles.xml");
-            if (stylesEntry == null) return 0;
-            try
+            var used = relationships.Select(r => (string?)r.Attribute("Id")).ToHashSet(StringComparer.Ordinal);
+            var next = relationships.Count + 1;
+            while (used.Contains($"rId{next}")) next++;
+            return $"rId{next}";
+        }
+
+        private static void CopyWorksheetNumberFormats(
+            ZipArchive archive, string stylesPath, XDocument sheet, XDocument generatedStyles, XNamespace ssNs, bool date1904)
+        {
+            var sourceFormats = generatedStyles.Root!.Element(ssNs + "cellXfs")!.Elements(ssNs + "xf")
+                .Select(el => (int?)el.Attribute("numFmtId") ?? 0).ToArray();
+            var originalEntry = archive.GetEntry(stylesPath);
+            XDocument targetStyles;
+            if (originalEntry is null)
             {
-                using var s = stylesEntry.Open();
-                var doc = XDocument.Load(s);
-                return doc.Root?.Element(ssNs + "cellXfs")?.Elements(ssNs + "xf").Count() ?? 0;
+                targetStyles = generatedStyles;
             }
-            catch
+            else
             {
-                return 0;
+                using var stream = originalEntry.Open();
+                targetStyles = XDocument.Load(stream);
             }
+
+            var sameStyles = XNode.DeepEquals(targetStyles, generatedStyles);
+            var targetFormats = targetStyles.Root!.Element(ssNs + "cellXfs")
+                ?? throw new ExecutionException("EXCEL workbook styles are missing cell formats.");
+            var formats = targetFormats.Elements(ssNs + "xf").Select(el => (int?)el.Attribute("numFmtId") ?? 0).ToList();
+            var oldFormatCount = formats.Count;
+            foreach (var cell in sheet.Descendants(ssNs + "c"))
+            {
+                var style = cell.Attribute("s");
+                if (style is null) continue;
+                var id = (int)style;
+                var numberFormat = sourceFormats[id];
+                if (!sameStyles)
+                {
+                    var targetId = formats.IndexOf(numberFormat);
+                    if (targetId < 0)
+                    {
+                        targetId = formats.Count;
+                        targetFormats.Add(new XElement(ssNs + "xf", new XAttribute("numFmtId", numberFormat),
+                            new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0),
+                            new XAttribute("xfId", 0), new XAttribute("applyNumberFormat", 1)));
+                        formats.Add(numberFormat);
+                    }
+                    style.SetValue(targetId);
+                }
+
+                // MiniExcel emits dates using the 1900 workbook's built-in date format (14).
+                if (date1904 && numberFormat == 14 && cell.Element(ssNs + "v") is { } dateValue)
+                {
+                    var serial = decimal.Parse(dateValue.Value, NumberStyles.Float, CultureInfo.InvariantCulture);
+                    dateValue.SetValue(serial - 1462m);
+                }
+            }
+
+            if (formats.Count != oldFormatCount)
+                targetFormats.SetAttributeValue("count", formats.Count);
+            if (originalEntry is null || formats.Count != oldFormatCount)
+                ReplaceZipEntryWithXml(archive, stylesPath, targetStyles);
         }
 
         private static string NormalizeWorkbookPartPath(string target)

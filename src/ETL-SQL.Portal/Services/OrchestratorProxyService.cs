@@ -77,10 +77,10 @@ public class OrchestratorProxyService(
         catch (Exception ex) { logger.LogDebug(ex, "Orchestrator status unavailable."); return null; }
     }
 
-    public async Task<List<JobDefinitionDto>> GetJobsAsync(int limit = 1000, int offset = 0)
+    public async Task<List<JobDefinitionDto>> GetJobsAsync(int limit = 1000, int offset = 0, CancellationToken ct = default)
     {
-        try { return await GetJsonAsync<List<JobDefinitionDto>>($"api/scheduled-jobs?limit={Math.Clamp(limit, 1, 1000)}&offset={Math.Max(0, offset)}") ?? []; }
-        catch (Exception ex) { logger.LogDebug(ex, "Orchestrator job list unavailable."); return []; }
+        try { return await GetJsonAsync<List<JobDefinitionDto>>($"api/scheduled-jobs?limit={Math.Clamp(limit, 1, 1000)}&offset={Math.Max(0, offset)}", ct) ?? []; }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { logger.LogDebug(ex, "Orchestrator job list unavailable."); return []; }
     }
 
     public async Task<HttpResponseMessage?> GetJobActivityAsync(

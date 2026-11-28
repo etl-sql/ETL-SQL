@@ -30,14 +30,14 @@ internal sealed class JobDependencyGraphBuilder(OrchestratorProxyService proxy)
         for (int offset = 0; ; offset += JobPageSize)
         {
             ct.ThrowIfCancellationRequested();
-            var page = await proxy.GetJobsAsync(limit: JobPageSize, offset: offset);
-            if (page.Count == 0) break;
+            var page = await proxy.GetJobsAsync(limit: JobPageSize, offset: offset, ct);
+            var countBeforePage = allJobs.Count;
             foreach (var job in page)
             {
                 if (seen.Add(job.Name))
                     allJobs.Add(job);
             }
-            if (page.Count < JobPageSize) break;
+            if (page.Count < JobPageSize || allJobs.Count == countBeforePage) break;
         }
         return allJobs;
     }

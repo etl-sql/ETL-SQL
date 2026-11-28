@@ -51,24 +51,50 @@ public sealed class P2ReviewRegressionTests
         Assert.Equal(12m, Convert.ToDecimal(eval.LastResult!.Rows[0]["cnt"]));
     }
 
-    [Fact]
-    public async Task TransformSplit_JsonObjectArrayWithNullElements_DoesNotThrowMixedTypes()
+    [Theory]
+    [InlineData("ON")]
+    [InlineData("OFF")]
+    public async Task TransformSplit_JsonObjectArrayWithNullElements_PreservesElementPositions(string keepEmpty)
     {
-        const string sql = """
+        var sql = $$"""
             CREATE TABLE #src (id INT, payload VARCHAR(200));
+            INSERT INTO #src VALUES (0, '[null, null]');
             INSERT INTO #src VALUES (1, '[{"a": 10}, null, {"a": 20}]');
-            TRANSFORM #out_skip FROM #src USING SPLIT (SOURCE_COL = 'payload', JSON_PATH = '$', MODE = 'ROWS', KEEP_EMPTY = OFF);
-            TRANSFORM #out_keep FROM #src USING SPLIT (SOURCE_COL = 'payload', JSON_PATH = '$', MODE = 'ROWS', KEEP_EMPTY = ON);
-            SELECT
-                (SELECT COUNT(*) FROM #out_skip) AS skip_cnt,
-                (SELECT COUNT(*) FROM #out_keep) AS keep_cnt;
+            TRANSFORM #out FROM #src USING SPLIT (
+                SOURCE_COL = 'payload', JSON_PATH = '$', MODE = 'ROWS', KEEP_EMPTY = '{{keepEmpty}}', INDEX_COL = 'pos'
+            );
+            SELECT id, pos, a FROM #out ORDER BY id, pos;
             """;
 
         await using var eval = await RunScriptAsync(sql);
         Assert.NotNull(eval.LastResult);
-        Assert.Single(eval.LastResult!.Rows);
-        Assert.Equal(2m, Convert.ToDecimal(eval.LastResult.Rows[0]["skip_cnt"]));
-        Assert.Equal(3m, Convert.ToDecimal(eval.LastResult.Rows[0]["keep_cnt"]));
+        var actual = eval.LastResult!.Rows.Select(row => (
+            Convert.ToDecimal(row["id"]),
+            Convert.ToDecimal(row["pos"]),
+            row["a"] is null or DBNull ? (decimal?)null : Convert.ToDecimal(row["a"])));
+        (decimal Id, decimal Position, decimal? Value)[] expected = keepEmpty == "ON"
+            ? [(0m, 1m, null), (0m, 2m, null), (1m, 1m, 10m), (1m, 2m, null), (1m, 3m, 20m)]
+            : [(1m, 1m, 10m), (1m, 3m, 20m)];
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task TransformSplit_JsonColumns_PreservesNullSlots()
+    {
+        const string sql = """
+            CREATE TABLE #src (payload VARCHAR(200));
+            INSERT INTO #src VALUES ('[10, null, 20]');
+            TRANSFORM #out FROM #src USING SPLIT (
+                SOURCE_COL = 'payload', JSON_PATH = '$', MODE = 'COLUMNS', KEEP_EMPTY = 'OFF'
+            );
+            SELECT payload_1, payload_2, payload_3 FROM #out;
+            """;
+
+        await using var eval = await RunScriptAsync(sql);
+        var row = Assert.Single(eval.LastResult!.Rows);
+        Assert.Equal(10m, Convert.ToDecimal(row["payload_1"]));
+        Assert.True(row["payload_2"] is null or DBNull);
+        Assert.Equal(20m, Convert.ToDecimal(row["payload_3"]));
     }
 
     [Fact]
@@ -79,18 +105,19 @@ public sealed class P2ReviewRegressionTests
         var csvPath = Path.Combine(tempDir, "out.csv");
         try
         {
+            await File.WriteAllTextAsync(csvPath, "k,v\nold,99\n");
             var escaped = csvPath.Replace("'", "''");
             var sql = $"""
                 CREATE CONNECTION csv_out AS CSV('{escaped}');
                 CREATE TABLE #src (k VARCHAR(10), v INT);
                 INSERT INTO #src VALUES ('a', 1), ('a', 2), ('b', 3);
                 TRANSFORM csv_out FROM #src USING DEDUPLICATE (KEY_COLS = 'k');
-                SELECT COUNT(*) AS cnt FROM csv_out;
+                SELECT k FROM csv_out ORDER BY k;
                 """;
 
-            await using var eval = await RunScriptAsync(sql);
+            await using var eval = await RunScriptAsync(sql, eval => eval.BatchSize = 1);
             Assert.NotNull(eval.LastResult);
-            Assert.Equal(2m, Convert.ToDecimal(eval.LastResult!.Rows[0]["cnt"]));
+            Assert.Equal(new[] { "a", "b" }, eval.LastResult!.Rows.Select(row => row["k"]?.ToString()));
         }
         finally
         {

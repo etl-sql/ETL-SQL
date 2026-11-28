@@ -600,13 +600,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
         public async Task<ResumeTriggerResult> ResumeJobAsync(
             long historyId,
             ExecutionIdentity? callerIdentity = null,
-            string? expectedTenantId = null)
+            string? expectedTenantId = null,
+            JobId? expectedJobId = null)
         {
             var history = await _store.GetHistoryEntryAsync(historyId);
             if (history is null)
                 return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
-            if (expectedTenantId is not null
+            if ((expectedTenantId is not null || expectedJobId.HasValue)
                 && !string.Equals(history.TenantId, expectedTenantId, StringComparison.Ordinal))
+                return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
+            if (expectedJobId.HasValue && history.JobId != expectedJobId.Value)
                 return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
 
             if (!IsResumeFailureStatus(history.Status))
@@ -635,9 +638,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
             var job = history.JobId.IsAssigned
                 ? await _store.GetJobByIdAsync(history.JobId)
                 : null;
-            if (job is null
-                || (expectedTenantId is not null
-                    && !string.Equals(job.TenantId, expectedTenantId, StringComparison.Ordinal)))
+            if (job is null || job.Id != history.JobId
+                || !string.Equals(job.TenantId, history.TenantId, StringComparison.Ordinal))
                 return new(ResumeTriggerStatus.JobNotFound,
                     history.CheckpointLabel,
                     "The saved job no longer exists.");

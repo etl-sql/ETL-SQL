@@ -848,7 +848,6 @@ public class ExternalWindowEngine
         private decimal _sum;
         private object? _min;
         private object? _max;
-        private bool _allIntegers = true;
 
         public void Add(string functionName, object? value, IExecutionContext context, bool countStar)
         {
@@ -868,7 +867,6 @@ public class ExternalWindowEngine
                 case "SUM":
                 case "AVG":
                     _sum += Convert.ToDecimal(value);
-                    _allIntegers &= IsIntegerValue(value);
                     break;
                 case "MIN":
                     if (_min == null || context.CompareConstants(value, _min) < 0)
@@ -897,14 +895,7 @@ public class ExternalWindowEngine
         private object? GetAverage()
         {
             if (_nonNullCount == 0) return null;
-            var avg = _sum / _nonNullCount;
-            return _allIntegers ? Math.Truncate(avg) : avg;
-        }
-
-        public static bool IsIntegerValue(object value)
-        {
-            return value is sbyte or byte or short or ushort or int or uint or long or ulong
-                or System.Numerics.BigInteger;
+            return _sum / _nonNullCount;
         }
     }
 
@@ -916,7 +907,6 @@ public class ExternalWindowEngine
         private long _sequence;
         private long _count;
         private long _nonNullCount;
-        private long _nonIntegerCount;
         private decimal _sum;
 
         public void Add(string functionName, object? value, bool included, bool countStar, int windowSize, IExecutionContext context)
@@ -974,16 +964,13 @@ public class ExternalWindowEngine
             }
             if (value is null or DBNull) return;
             _nonNullCount += direction;
-            if (!StreamingWindowAggregate.IsIntegerValue(value))
-                _nonIntegerCount += direction;
             _sum += direction * Convert.ToDecimal(value);
         }
 
         private object? GetAverage()
         {
             if (_nonNullCount == 0) return null;
-            var average = _sum / _nonNullCount;
-            return _nonIntegerCount == 0 ? Math.Truncate(average) : average;
+            return _sum / _nonNullCount;
         }
     }
 

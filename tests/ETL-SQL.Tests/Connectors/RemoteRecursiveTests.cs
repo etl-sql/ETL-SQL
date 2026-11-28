@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -138,8 +139,8 @@ public sealed class RemoteRecursiveTests : IDisposable
             new FileMetaData { Name = "nested", FullPath = "/in/nested", IsDirectory = true, IsSymlink = false }));
         fs.Setup(r => r.ListFilesAsync("/in/nested")).Returns(() => AsAsync(
             new FileMetaData { Name = "child.txt", FullPath = "/in/nested/child.txt", IsDirectory = false, IsSymlink = false }));
-        fs.Setup(r => r.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .Callback<string, string, bool>((remote, local, _) => File.WriteAllText(local, "from:" + remote))
+        fs.Setup(r => r.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, bool, CancellationToken>((remote, local, _, _) => File.WriteAllText(local, "from:" + remote))
             .Returns(Task.CompletedTask);
 
         ((IExecutionContext)evaluator).Connections["rem_rx"] = dsMock.Object;

@@ -267,7 +267,11 @@ public sealed record JobDataQualityFailure(
     string Action,
     long FailureCount,
     string? Owner = null,
-    [property: JsonIgnore] string? TenantId = null);
+    [property: JsonIgnore] string? TenantId = null)
+{
+    [JsonIgnore]
+    public JobId JobId { get; init; }
+}
 
 /// <summary>
 /// Counts-only tenant usage attributed at the trusted scheduler boundary. This is billing/operations
@@ -300,7 +304,11 @@ public sealed record JobDataQualityStatus(
     DateTimeOffset? FreshestValueUtc,
     string FreshnessState,
     string? ErrorSummary,
-    [property: JsonIgnore] string? TenantId = null);
+    [property: JsonIgnore] string? TenantId = null)
+{
+    [JsonIgnore]
+    public JobId JobId { get; init; }
+}
 
 /// <summary>Daily-aggregated job execution for one job, retained far longer than raw history.</summary>
 public sealed record JobHistoryDailySummary(

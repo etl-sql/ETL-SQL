@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ETL_SQL.Core.Governance;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ETL_SQL.Portal.Tests;
@@ -263,11 +264,18 @@ public class OrchestratorConnectionCatalogApiTests : IDisposable
             (await SendAsAsync(client, admin, HttpMethod.Delete, "/api/admin/connections/probe", null)).StatusCode);
     }
 
-    [Fact]
-    public async Task FederatedConnectionCatalogEntry_EnforcesOwnerAndAclAgainstExecutionIdentity()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TenantAdmin_ConnectionCatalogAdministration_RequiresDedicatedOrchestrator(bool dedicated)
     {
         using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true);
-        using var client = factory.CreateClient();
+        using var dedicatedFactory = dedicated
+            ? factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?> { ["Orchestrator:TenantId"] = "tenant-a" })))
+            : null;
+        var activeFactory = dedicatedFactory ?? factory;
+        using var client = activeFactory.CreateClient();
         var alice = new OrchestratorCaller(
             "user", "alice", "Alice", ["Admin"], ["g1"], "tenant-a",
             ["orchestrator.admin"], ["Finance"]);
@@ -281,6 +289,17 @@ public class OrchestratorConnectionCatalogApiTests : IDisposable
             options = new Dictionary<string, string>(),
             allowedGroups = new[] { "Engineering" }
         });
+        if (!dedicated)
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await SendAsAsync(client, alice, HttpMethod.Get, "/api/admin/secrets", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await SendAsAsync(client, alice, HttpMethod.Get, "/api/admin/connections/tenant_a_conn/impact", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await SendAsAsync(client, alice, HttpMethod.Post, "/management/stop", null)).StatusCode);
+            return;
+        }
         Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
 
         var detail = await SendAsAsync(client, alice, HttpMethod.Get, "/api/admin/connections/tenant_a_conn", null);
@@ -290,7 +309,7 @@ public class OrchestratorConnectionCatalogApiTests : IDisposable
         Assert.Equal("tenant-a", body["tenantId"]!.GetValue<string>());
         Assert.True(body["requireAcl"]!.GetValue<bool>());
 
-        var provider = factory.Services.GetRequiredService<IConnectionCatalogProvider>();
+        var provider = activeFactory.Services.GetRequiredService<IConnectionCatalogProvider>();
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             provider.ResolveAsync("tenant_a_conn", identity: null));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>

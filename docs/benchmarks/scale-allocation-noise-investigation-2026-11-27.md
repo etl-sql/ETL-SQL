@@ -72,7 +72,7 @@ The same bimodal split (`74.4–74.5 MB` vs. `76.9–77.6 MB`) reproduces under 
 
 ## Recommended Remediations
 
-1. **Disable DATAS in the scale harness + recalibrate hosted baselines (pending hosted run):** Set `$env:DOTNET_GCDynamicAdaptationMode = '0'` in [Test-ScaleCertification.ps1](../../scripts/Test-ScaleCertification.ps1) and run `perf-calibration.yml` to capture matching hosted baselines. Eliminates the ~1,150 vs. ~2,010 MB bimodal cube jump.
+1. **Disable DATAS in the scale harness (shipped) + recalibrate hosted baselines (pending hosted run):** `$env:DOTNET_GCDynamicAdaptationMode = '0'` is set in [Test-ScaleCertification.ps1](../../scripts/Test-ScaleCertification.ps1); run `perf-calibration.yml` after push to capture matching hosted baselines. Eliminates the ~1,150 vs. ~2,010 MB bimodal cube jump.
 2. **Isolate `PackedBuildTable` pooling across partitions (shipped):** `ExternalJoinEngine` now uses operator-scoped `PackedBuildTable.Pools` (`ArrayPool<T>.Create(1 << 20, 2)`) per `ApplyHashJoinExternal` call so consecutive partitions reuse arrays deterministically without leaking warm-up buffers across runs via `ArrayPool<T>.Shared`.
 3. **Deterministic partition hash + pre-built `__SET_IDX` schema in `ExternalAggregateEngine` (shipped):** Replaced `CompoundKey.GetHashCode()` partition routing with deterministic 64-bit FNV-1a + SplitMix64 (`ComputeDeterministicPartitionIndex`) and replaced `row.Clone(); row["__SET_IDX"] = sIdx` with schema-backed `WithSetIndex`.
 

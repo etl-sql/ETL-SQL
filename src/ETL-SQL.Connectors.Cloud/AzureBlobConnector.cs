@@ -239,7 +239,10 @@ namespace ETL_SQL.Connectors
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, _context?.CancellationToken ?? default);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             try
             {
@@ -249,7 +252,7 @@ namespace ETL_SQL.Connectors
                 }
                 var container = GetContainer();
                 var blobClient = container.GetBlobClient(remotePath);
-                await blobClient.DownloadToAsync(localPath);
+                await blobClient.DownloadToAsync(localPath, cancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

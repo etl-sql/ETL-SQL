@@ -533,7 +533,10 @@ namespace ETL_SQL.Connectors
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, CancellationToken.None);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             try
             {
@@ -543,11 +546,12 @@ namespace ETL_SQL.Connectors
                     throw new ExecutionException($"Local file already exists: {localPath}");
                 }
 
-                await RunClientOperationAsync(client =>
+                await RunClientOperationAsync(async client =>
                 {
-                    using var fileStream = File.Open(localPath, overwrite ? FileMode.Create : FileMode.CreateNew);
-                    client.DownloadFile(remotePath, fileStream);
-                });
+                    await using var fileStream = new FileStream(localPath,
+                        overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+                    await client.DownloadFileAsync(remotePath, fileStream, cancellationToken);
+                }, cancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

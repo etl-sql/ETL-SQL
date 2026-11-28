@@ -35,7 +35,7 @@ public class EvaluatorOptions
     public bool AllowLargeFileOperationCount { get; set; }
     public bool AllowDeepRecursion { get; set; }
     public bool AllowLargeStringResults { get; set; }
-    public HashSet<string> AllowedFileTypeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> AllowedFileTypeOverrides { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // --- Engine Thresholds ---
     public int BatchSize { get; set; } = 10000;
@@ -101,11 +101,7 @@ public class EvaluatorOptions
     public EvaluatorOptions Clone()
     {
         var copy = (EvaluatorOptions)MemberwiseClone();
-        // Replace the mutable HashSet reference so forks cannot race on AllowedFileTypeOverrides.
-        var overridesField = typeof(EvaluatorOptions).GetField(
-            "<AllowedFileTypeOverrides>k__BackingField",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        overridesField?.SetValue(copy, new HashSet<string>(AllowedFileTypeOverrides, StringComparer.OrdinalIgnoreCase));
+        copy.AllowedFileTypeOverrides = new HashSet<string>(AllowedFileTypeOverrides, AllowedFileTypeOverrides.Comparer);
         return copy;
     }
 }

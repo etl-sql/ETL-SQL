@@ -151,7 +151,8 @@ existing ribbon form. Retain the corresponding current decoration semantics.
 **Dependencies:** Existing connected geometry and ordinary placement arithmetic; BAND and JITTER
 also need fitted plot dimensions, and DATA needs a scale-mapped anchor contract.
 
-- [ ] **LINE EM nudge.** One display displacement for the path and its decorations.
+The [LINE EM nudge](TODO.md#32-conditioned-line-em-nudge) is an optional v0.24.0 pickup.
+
 - [ ] **Zero-baseline AREA EM nudge.** Translate upper boundary, baseline and decorations together.
 - [ ] **Ribbon AREA EM nudge.** Translate both authored bounds and decorations together.
 - [ ] **LINE BAND nudge.** Use fitted plot dimensions; prove resize behavior.
@@ -400,7 +401,9 @@ browser journey that authors a mobile layout and checks the rendered page at a n
 
 **Status:** Incremental
 **Horizon:** Next
-**Scheduling:** v0.24.0 development includes the [Portal catalog follow-ups](TODO.md#22-portal-catalog), [hosted client work](TODO.md#23-hosted-client-execution) and [paginated parameter-binding assessment](TODO.md#24-paginated-report-authoring).
+**Scheduling:** The [v0.24.0 ledger](TODO.md#tier-2--next) records the verified Portal catalog and
+hosted client work. Guided parameter binding (R15) is verified. The next paginated-authoring pickup
+is [R16, detail rows and totals after reopening](TODO.md#24-paginated-report-authoring).
 **Authoritative design:** [ETL-SQL Studio](docs/architecture/decisions/etl-sql-studio.md) and
 [Portal ETL documents](docs/architecture/decisions/portal-etl-documents.md).
 
@@ -418,7 +421,7 @@ an author gets stuck. Support both production hosts without requiring VS Code or
 including ordinary capability-scoped authors and readers. Learning must not require publishing or
 administration rights.
 
-**Why next:** Finish the selected Studio follow-ups and determine the next paginated-authoring slice.
+**Why next:** Verify that paginated reports keep their detail rows and totals after reopening in both hosts.
 Completeness is measured by successful report and ETL journeys across both hosts, with visual helpers and code
 editing working together. Once Studio is feature complete, it replaces the Portal's older designer
 (`designer.html`); the owner confirmed this direction on 2026-11-04, and the timing is a separate
@@ -590,7 +593,8 @@ claiming universal SSIS parity. Schedule any resulting feature separately.
 
 **Status:** Incremental
 **Horizon:** Launch Gate
-**Scheduling:** Backlog; outside the current sprint. Required before the corresponding hosted-production claims.
+**Scheduling:** The metering semantics review is optional for v0.24.0. Implementation and certification
+remain launch-gate backlog for the corresponding hosted-production claims.
 **Authoritative design:** [SaaS Tenant Isolation Architecture](docs/architecture/saas-tenant-isolation.md), [Deployment Profile Certification](docs/administration/platform/deployment-profile-certification.md), and [Provider-Neutral Fault Certification](docs/architecture/decisions/provider-neutral-fault-certification.md)
 
 Managed Dedicated and Shared SaaS profile lanes have passed their topology-specific isolation gates,
@@ -628,9 +632,11 @@ instances when another topology is selected.
 
 #### Sandbox metering producer
 
+[SA01, the metering semantics review](TODO.md#33-sandbox-metering-semantics), is the prerequisite
+for SA02 and SA30.
+
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA01 | **Review and pin sandbox measurement semantics.** Map the existing Scheduler event and completion envelope to attempt identity, terminal statuses, CPU/process-peak-memory/spill-I/O units and unavailable-counter behavior; identify gaps and estimate their fixes. No billing prices or authorization changes. | — | D |
 | SA02 | **Completed-attempt sandbox metering evidence.** Exercise the existing wiring on one declared runtime for success, failure and cancellation. Verify tenant/history identity, approved counters and the agreed unavailable-counter behavior; correct only identified gaps. Do not add a duplicate producer/event. | SA01 | M |
 | SA03 | **Meter interrupted attempts.** Record worker loss or termination with an explicit incomplete/ambiguous outcome; recovery never invents counters or attributes a stale attempt to a new run. | SA02 | M |
 | SA30 | **Decide metering delivery failure/retry policy.** Specify observable ledger-outage behavior, retry ownership, retention and delivery identity; estimate implementation using the existing ledger. Preserve execution admission, authority and reported workload outcome. No retry implementation. | SA01 | D |

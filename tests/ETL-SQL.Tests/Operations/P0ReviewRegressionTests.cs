@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using ETL_SQL.App;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
@@ -247,6 +249,24 @@ public sealed class P0ReviewRegressionTests
         fork.AllowedFileTypeOverrides.Add(".forkonly");
         Assert.True(eval.CaseSensitiveComparison);
         Assert.DoesNotContain(".forkonly", eval.AllowedFileTypeOverrides);
+        await fork.DisposeForkAsync();
+
+        eval.ExecutionPolicy = ExecutionPolicySnapshot.Capture(
+            EffectiveEnterprisePolicy.Standalone, "test", ScriptExecutionMode.Batch, "hash") with
+        {
+            IsEnrolled = true,
+            GovernedValues = new Dictionary<string, string?> { ["Security:RequireSpillEncryption"] = "true" }
+        };
+        var governedFork = (Evaluator)eval.Fork();
+        try
+        {
+            Assert.Same(eval.ExecutionPolicy, governedFork.ExecutionPolicy);
+            Assert.True(governedFork.SpillEncryptionEnabled);
+        }
+        finally
+        {
+            await governedFork.DisposeForkAsync();
+        }
 
         const string sql = """
             SET CASE_SENSITIVE ON;
@@ -308,8 +328,7 @@ public sealed class P0ReviewRegressionTests
         var xlsxPath = System.IO.Path.Combine(tempDir, "workbook.xlsx");
         try
         {
-            // Seed a workbook with a first sheet containing blank Row-1 cells, duplicate headers,
-            // a leading dash string "- N/A", and a formula cell (=SUM(B2:B3)).
+            // Seed duplicate headers and a leading dash in a sheet that will be preserved.
             await MiniExcelLibs.MiniExcel.SaveAsAsync(xlsxPath, new Dictionary<string, object>
             {
                 ["KeepMe"] = new[]
@@ -319,20 +338,34 @@ public sealed class P0ReviewRegressionTests
                 }
             }, printHeader: false);
 
-            // Inject a real formula and blank Row-1 cell into KeepMe's worksheet XML to verify
-            // untouched sheet XML stays byte-for-byte identical after writing another sheet.
+            // Add a formula and make the destination workbook use different cell style indices.
             byte[] originalKeepMeBytes;
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             using (var zip = System.IO.Compression.ZipFile.Open(xlsxPath, System.IO.Compression.ZipArchiveMode.Update))
             {
                 var entry = zip.GetEntry("xl/worksheets/sheet1.xml")!;
-                string xml;
-                using (var sr = new System.IO.StreamReader(entry.Open()))
-                    xml = await sr.ReadToEndAsync();
-                xml = xml.Replace("</sheetData>", "<row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t>- N/A</t></is></c><c r=\"B3\"><f>SUM(B2:B2)</f><v>10</v></c></row></sheetData>");
+                XDocument sheet;
+                using (var stream = entry.Open()) sheet = XDocument.Load(stream);
+                sheet.Root!.Element(ns + "sheetData")!.Add(
+                    new XElement(ns + "row", new XAttribute("r", 3),
+                        new XElement(ns + "c", new XAttribute("r", "B3"),
+                            new XElement(ns + "f", "SUM(B2:B2)"), new XElement(ns + "v", 10))));
                 entry.Delete();
-                var updated = zip.CreateEntry("xl/worksheets/sheet1.xml");
-                using (var sw = new System.IO.StreamWriter(updated.Open()))
-                    await sw.WriteAsync(xml);
+                using (var stream = zip.CreateEntry("xl/worksheets/sheet1.xml").Open()) sheet.Save(stream);
+
+                var styleEntry = zip.GetEntry("xl/styles.xml")!;
+                XDocument styles;
+                using (var stream = styleEntry.Open()) styles = XDocument.Load(stream);
+                styles.Root!.Element(ns + "cellXfs")!.Elements(ns + "xf").ElementAt(3).SetAttributeValue("numFmtId", 0);
+                styleEntry.Delete();
+                using (var stream = zip.CreateEntry("xl/styles.xml").Open()) styles.Save(stream);
+
+                var workbookEntry = zip.GetEntry("xl/workbook.xml")!;
+                XDocument workbook;
+                using (var stream = workbookEntry.Open()) workbook = XDocument.Load(stream);
+                workbook.Root!.AddFirst(new XElement(ns + "workbookPr", new XAttribute("date1904", 1)));
+                workbookEntry.Delete();
+                using (var stream = zip.CreateEntry("xl/workbook.xml").Open()) workbook.Save(stream);
             }
 
             using (var zip = System.IO.Compression.ZipFile.OpenRead(xlsxPath))
@@ -345,9 +378,9 @@ public sealed class P0ReviewRegressionTests
             var escapedPath = xlsxPath.Replace("'", "''");
             var sql = $"""
                 CREATE CONNECTION xl AS EXCEL(PATH = '{escapedPath}', SHEET = 'Added', OVERWRITE_WORKBOOK = OFF);
-                CREATE TABLE #t (id INT, label VARCHAR(20));
-                INSERT INTO #t VALUES (1, 'hello');
-                INSERT INTO xl SELECT id, label FROM #t;
+                CREATE TABLE #t (id INT, label VARCHAR(20), stamp DATETIME);
+                INSERT INTO #t VALUES (1, 'hello', CAST('2026-02-05T12:00:00' AS DATETIME));
+                INSERT INTO xl SELECT id, label, stamp FROM #t;
                 """;
 
             await using var eval = await RunScriptAsync(sql);
@@ -358,19 +391,21 @@ public sealed class P0ReviewRegressionTests
                 using var ms = new System.IO.MemoryStream();
                 zip.GetEntry("xl/worksheets/sheet1.xml")!.Open().CopyTo(ms);
                 Assert.Equal(originalKeepMeBytes, ms.ToArray());
-                Assert.NotNull(zip.GetEntry("xl/worksheets/sheet2.xml"));
+                using var added = zip.GetEntry("xl/worksheets/sheet2.xml")!.Open();
+                Assert.Empty(XDocument.Load(added).Descendants(ns + "drawing"));
             }
 
             // Read back the newly added sheet through ETL-SQL to verify it is valid OpenXML.
             var readSql = $"""
                 CREATE CONNECTION xl_read AS EXCEL(PATH = '{escapedPath}', SHEET = 'Added');
-                SELECT id, label FROM xl_read;
+                SELECT id, label, stamp FROM xl_read;
                 """;
             await using var readEval = await RunScriptAsync(readSql);
             Assert.NotNull(readEval.LastResult);
             Assert.Single(readEval.LastResult!.Rows);
             Assert.Equal(1m, Convert.ToDecimal(readEval.LastResult.Rows[0]["id"]));
             Assert.Equal("hello", readEval.LastResult.Rows[0]["label"]);
+            Assert.Equal(new DateTime(2026, 2, 5, 12, 0, 0), Assert.IsType<DateTime>(readEval.LastResult.Rows[0]["stamp"]));
         }
         finally
         {

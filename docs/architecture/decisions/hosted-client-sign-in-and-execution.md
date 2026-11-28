@@ -1,11 +1,12 @@
 # Hosted Client Sign-In and Execution Contract
 
-**Status:** Proposed for the next release (ST55). First implementation target is VS Code (ST56), with
-TUI (ST57) and desktop Studio (ST58) reusing the same server contract.
+**Status** — Implemented in v0.24.0. VS Code, TUI, and desktop Studio share the Portal native-client
+contract. The [Portal authentication reference](../portal.md#authentication) describes the endpoints
+in use. The design baseline and alternatives below record how the contract was chosen.
 
-## 1. Current State and Reuse Inventory
+## 1. Design Baseline and Reuse Inventory
 
-### What exists today
+### What existed before v0.24.0
 
 - **VS Code execution ([extension.ts](../../../src/etl-sql-vscode/src/extension.ts), [ReplManager.ts](../../../src/etl-sql-vscode/src/ReplManager.ts)).**
   `etlsql.runScript`, `etlsql.runSelection`, and `etlsql.stopScript` run locally only. `ReplManager`
@@ -363,7 +364,7 @@ dotnet test tests\ETL-SQL.Portal.Tests\ETL-SQL.Portal.Tests.csproj --filter 'Ful
 
 ---
 
-## 5. Proposed ST56 Scope, Estimate, and Open Decisions
+## 5. Implementation Plan and Recorded Decisions
 
 ### ST56 implementation slices and estimate
 
@@ -374,18 +375,12 @@ dotnet test tests\ETL-SQL.Portal.Tests\ETL-SQL.Portal.Tests.csproj --filter 'Ful
 | 3. VS Code hosted execution & fixture | Saved server list, in-memory session manager (defaulting to Local on startup and revoking on close), loopback browser sign-in, status-bar target picker, saved-revision link/save-and-run prompt, `ResultsPanel` polling + Stop, full ST56 acceptance fixture | 2–3 engineering days |
 | **Total (ST56)** | End-to-end VS Code hosted sign-in, execution, Stop, lost-response recovery, and offline local path | **5–8 engineering days** |
 
-### Decisions requiring owner approval before coding
+### Decisions implemented in v0.24.0
 
-1. **Saved catalog revision as the initial ST56 execution path** (Option A) vs. adding a new
-   raw-editor-text hosted runner endpoint (Option B).
-2. **Bounded client scopes** (`studio.read`, `studio.run`, `studio.save`) on tokens minted via
-   `POST /api/auth/client/exchange` so workstation tokens cannot call `/api/admin/*`, vs. issuing
-   the full interactive browser JWT.
-3. **Single-session logout** (`POST /api/auth/client/logout` revoking only the client's refresh
-   token) vs. reusing `POST /api/auth/logout` (which revokes all browser and client sessions for
-   the user).
-4. **Loopback-only callback** (`http://127.0.0.1:<port>/callback`) for ST56 vs. also supporting
-   VS Code's custom URI handler (`vscode://...`) in ST56 for remote/SSH/Codespaces users.
-5. **Migration scope for `StudioRunIdempotency`:** Persist idempotency keys in the Portal DB
-   (survives Portal restart, rolling-expand additive table) vs. in-memory cache only (simpler,
-   loses recovery across a Portal restart).
+1. Hosted execution submits a saved catalog revision and its version.
+2. The native code exchange issues credentials with bounded Studio scopes and a dedicated audience.
+3. Clients retain credentials in memory. Native logout revokes the selected native session.
+4. Browser sign-in returns a short-lived authorization code to a loopback callback. The client
+   exchanges it using its PKCE verifier.
+5. Portal persists pipeline idempotency receipts in the catalog database so a caller can recover
+   the original run after a lost response or a Portal restart.
