@@ -14,14 +14,18 @@ internal static class MatrixPivotBuilder
     public static string Build(VisualManifest visual)
     {
         var rowColumns = Roles(visual, "row", "row1", "row2", "row3");
-        if (rowColumns.Count == 0 && visual.Columns.Count > 0) rowColumns.Add(visual.Columns[0]);
-
         var columnColumns = Roles(visual, "col", "col1", "columns", "col2", "col3");
-        if (columnColumns.Count == 0 && visual.Columns.Count > 1) columnColumns.Add(visual.Columns[1]);
-
         var valueColumns = Roles(visual, "value", "value2", "value3", "value4", "value5")
             .Select(column => (Column: column, Index: ColumnIndex(visual, column)))
             .ToList();
+
+        // Only fall back to positional columns when the author did not declare explicit roles.
+        // A group-summary MATRIX with `MAPPINGS (ROW = Category, VALUE = Price)` intentionally
+        // omits COL and must aggregate into a single summary column rather than pivoting on an
+        // unrelated positional column (which could even duplicate ROW).
+        var hasExplicitRoles = rowColumns.Count > 0 || columnColumns.Count > 0 || valueColumns.Count > 0;
+        if (rowColumns.Count == 0 && visual.Columns.Count > 0) rowColumns.Add(visual.Columns[0]);
+        if (!hasExplicitRoles && columnColumns.Count == 0 && visual.Columns.Count > 1) columnColumns.Add(visual.Columns[1]);
         if (valueColumns.Count == 0 && visual.Columns.Count > 2)
             valueColumns.Add((visual.Columns[2], 2));
 
@@ -59,7 +63,9 @@ internal static class MatrixPivotBuilder
             ? columnOrder.OrderByDescending(key => groups.Values.Sum(group =>
                 group.TryGetValue(key, out var values) ? values[0].Sum() : 0d))
             : columnOrder.OrderBy(key => key, StringComparer.OrdinalIgnoreCase)).ToList();
-        var columnParts = columnKeys.Select(key => key.Split(Separator).ToList()).ToList();
+        var columnParts = columnColumns.Count == 0
+            ? new List<List<string>> { new() { valueColumns.Count == 1 ? valueColumns[0].Column : aggregate } }
+            : columnKeys.Select(key => key.Split(Separator).ToList()).ToList();
         var rows = rowOrder.Select(rowKey => rowKey.Split(Separator).Cast<string?>()
             .Concat(columnKeys.SelectMany(key => Enumerable.Range(0, valueCount).Select(index =>
                 Aggregate(groups[rowKey].GetValueOrDefault(key)?.ElementAtOrDefault(index), aggregate))))

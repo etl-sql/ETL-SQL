@@ -99,13 +99,15 @@ Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
   `DECLARE`-before-`CREATE DATASET` ordering in `DesignerScriptPatcher`, and ordinary-author
   Playwright proof (`StudioPaginatedJourneyTests`, zero `editor.setValue` rewrites).
 
-- [ ] **R16 — Verify paginated detail rows and totals after reopening.** Depends on R15. Extend
-  `StudioPaginatedJourneyTests` for a Portal Publisher with read access to the fixture connection,
-  and use the desktop Studio host with a disposable workspace. Give both hosts the same seeded
-  Products data with two categories and known prices. Build the group summary, detail table and
-  grand total through the helpers, then save and reopen. Verify the bindings, every expected detail
-  row, each group total and the grand total for `All` and one category. Estimate 3–5 engineering days.
-  [Studio acceptance fixtures](docs/architecture/decisions/studio-report-authoring-inventory.md#missing-acceptance-fixtures)
+- [x] **R16 — Verify paginated detail rows and totals after reopening.** Depends on R15.
+  Extended `StudioPaginatedJourneyTests` with both a Portal `Publisher` (with explicit connection
+  grant) and Desktop Studio (`WorkstationEditorApp` + disposable `StudioTempWorkspace`) running
+  against the same seeded SQLite `Products` fixture (2 categories, 5 rows, known prices: `Hardware`
+  = 105, `Electronics` = 180, grand total = 285). Fixed `MatrixPivotBuilder` so row-only group
+  summaries (`ROW = Category, VALUE = Price`) aggregate into a single summary column instead of
+  falling back to positional column 1 as a `COL` pivot (`MatrixPivotBuilderTests`). Verified
+  pre-save/saved/reopened text parity, bindings, every detail row, each group total, and the grand
+  total for `All` and `Hardware` after reopening on both hosts.
 
 ### 2.5 Kitchen-sink dashboard layout
 

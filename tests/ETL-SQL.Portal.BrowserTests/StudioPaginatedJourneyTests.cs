@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 using ETL_SQL.Portal.Data;
+using ETL_SQL.WorkstationEditor;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
@@ -27,8 +30,20 @@ namespace ETL_SQL.Portal.BrowserTests;
 /// </summary>
 [Trait("Category", "Browser")]
 [Collection(StudioAuthoringCollection.Name)]
-public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture)
+public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) : IDisposable
 {
+    private sealed record SeededProduct(string ProductName, string Category, decimal Price);
+
+    private static readonly SeededProduct[] R16Products =
+    [
+        new("Widget Alpha", "Hardware", 12.50m),
+        new("Widget Beta", "Hardware", 27.50m),
+        new("Widget Gamma", "Hardware", 65.00m),
+        new("Gadget Delta", "Electronics", 45.25m),
+        new("Gadget Epsilon", "Electronics", 134.75m),
+    ];
+
+    public void Dispose() => SqliteConnection.ClearAllPools();
     [Fact]
     public async Task Certifies_TheSsrsLikePaginatedJourney()
     {
@@ -397,8 +412,404 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture)
         Assert.Empty(session.PageErrors);
     }
 
+    [Fact]
+    public async Task PortalPublisher_PaginatedDetailRowsAndTotals_PersistAcrossReopenForAllAndFilteredCategory()
+    {
+        var dbPath = Path.Combine(fixture.Factory.TempDir, $"r16-products-{Guid.NewGuid():N}.db");
+        var target = await SeedR16ProductsDatabaseAsync(dbPath);
+        var alias = $"paginated_r16_{Guid.NewGuid():N}";
+
+        await using (var setup = await fixture.NewSessionAsync())
+        {
+            await fixture.SignInAsync(setup.Page);
+            await CreateSharedSqliteConnectionAsync(setup.Page, alias, target);
+        }
+
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        var authorId = await SignInAsPublisherAsync(page);
+        await GrantConnectionUseAsync(alias, authorId);
+        var reportId = await CreateMinimalPaginatedReportAsync(page, authorId);
+
+        await page.GotoWithDiagnosticsAsync($"/studio.html?reportId={reportId}");
+        await WaitForStudioAsync(page);
+        await page.Locator("[data-workflow-step='parameter']").WaitForAsync(
+            new LocatorWaitForOptions { Timeout = 20_000 });
+
+        await AuthorR16PaginatedReportAsync(session, alias);
+
+        // Save, verify host-persisted bytes, then reopen the report in Studio.
+        var preSaveScript = await ScriptAsync(page);
+        await page.Locator("[data-action='save']").ClickAsync();
+        await page.WaitForFunctionAsync("() => window.__STUDIO__.state.documents[0].isDirty === false");
+
+        var savedScript = await FetchPortalReportScriptAsync(page, reportId);
+        Assert.Equal(NormalizeEndings(preSaveScript), NormalizeEndings(savedScript));
+
+        await page.GotoWithDiagnosticsAsync($"/studio.html?reportId={reportId}");
+        await WaitForStudioAsync(page);
+        await page.Locator("[data-workflow-step='preview']").WaitForAsync(
+            new LocatorWaitForOptions { Timeout = 20_000 });
+
+        var reopenedScript = await ScriptAsync(page);
+        Assert.Equal(NormalizeEndings(preSaveScript), NormalizeEndings(reopenedScript));
+        AssertR16Bindings(reopenedScript);
+
+        // Verify group summary, detail rows, and grand total after reopening for All and Hardware.
+        await VerifyR16PreviewAndPdfAsync(session, "All", R16Products);
+        await VerifyR16PreviewAndPdfAsync(session, "Hardware",
+            R16Products.Where(p => p.Category == "Hardware").ToArray());
+
+        StudioCertification.Certify(
+            new CertifiedArtifact("R16 paginated detail rows and totals", StudioHost.Portal, $"report-{reportId}.rptsql", preSaveScript),
+            savedScript);
+        Assert.Empty(session.PageErrors);
+    }
+
+    [Fact]
+    public async Task DesktopStudio_PaginatedDetailRowsAndTotals_PersistAcrossReopenForAllAndFilteredCategory()
+    {
+        using var workspace = new StudioTempWorkspace();
+        var dbPath = Path.Combine(workspace.Root, "r16-products.db");
+        var target = await SeedR16ProductsDatabaseAsync(dbPath);
+        const string alias = "r16_products";
+        var file = Path.Combine(workspace.Root, "paginated-r16.rptsql");
+        var initialScript = $"""
+            CREATE CONNECTION {alias} AS SQLITE('{target.Replace("'", "''", StringComparison.Ordinal)}', ENCRYPT=OFF);
+            CREATE PAGE [Main] AS PAGINATED (
+              LAYOUT (STRUCTURE = '.')
+            );
+            """;
+        await File.WriteAllTextAsync(file, initialScript);
+
+        var token = $"r16-desktop-{Guid.NewGuid():N}";
+        await using var host = WorkstationEditorApp.Create(
+            [],
+            new WorkstationEditorOptions(workspace.Root, file, 0, false, token,
+                StudioMode: true, InstanceId: Guid.NewGuid().ToString("D")));
+        await host.StartAsync();
+
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        var studioUrl = $"{WorkstationEditorApp.GetListeningUrl(host)}/studio?token={token}";
+        await page.GotoWithDiagnosticsAsync(studioUrl);
+        await WaitForStudioAsync(page);
+        await page.Locator("[data-workflow-step='parameter']").WaitForAsync(
+            new LocatorWaitForOptions { Timeout = 20_000 });
+
+        await AuthorR16PaginatedReportAsync(session, alias);
+
+        // Save, verify file on disk, then reopen the report in Desktop Studio.
+        var preSaveScript = await ScriptAsync(page);
+        await page.Locator("[data-action='save']").ClickAsync();
+        try
+        {
+            await page.WaitForFunctionAsync("() => window.__STUDIO__.state.documents[0].isDirty === false",
+                null, new PageWaitForFunctionOptions { Timeout = 15_000 });
+        }
+        catch (TimeoutException ex)
+        {
+            var toasts = await page.Locator(".etlsql-feedback-toast").AllInnerTextsAsync();
+            var modal = await page.Locator("[data-modal-box]").InnerTextAsync();
+            var docInfo = await page.EvaluateAsync<string>(
+                "() => JSON.stringify({ path: window.__STUDIO__.state.documents[0]?.path, isDirty: window.__STUDIO__.state.documents[0]?.isDirty, canSave: window.__STUDIO__.state.documents[0]?.canSave })");
+            throw new Xunit.Sdk.XunitException(
+                $"Desktop save did not clear isDirty. Doc={docInfo}{Environment.NewLine}"
+                + $"Toasts: {string.Join(" | ", toasts)}{Environment.NewLine}"
+                + $"Modal: {modal[..Math.Min(modal.Length, 800)]}{Environment.NewLine}"
+                + $"FailedRequests: {string.Join(" | ", session.FailedRequests)}{Environment.NewLine}"
+                + $"PageErrors: {string.Join(" | ", session.PageErrors)}", ex);
+        }
+
+        var savedScript = await File.ReadAllTextAsync(file);
+        Assert.Equal(NormalizeEndings(preSaveScript), NormalizeEndings(savedScript));
+
+        await page.ReloadAsync();
+        await WaitForStudioAsync(page);
+        await page.Locator("[data-workflow-step='preview']").WaitForAsync(
+            new LocatorWaitForOptions { Timeout = 20_000 });
+
+        var reopenedScript = await ScriptAsync(page);
+        Assert.Equal(NormalizeEndings(preSaveScript), NormalizeEndings(reopenedScript));
+        AssertR16Bindings(reopenedScript);
+
+        // Verify group summary, detail rows, and grand total after reopening for All and Hardware.
+        await VerifyR16PreviewAndPdfAsync(session, "All", R16Products);
+        await VerifyR16PreviewAndPdfAsync(session, "Hardware",
+            R16Products.Where(p => p.Category == "Hardware").ToArray());
+
+        StudioCertification.Certify(
+            new CertifiedArtifact("R16 paginated detail rows and totals", StudioHost.Desktop, "paginated-r16.rptsql", preSaveScript),
+            savedScript);
+        Assert.Empty(session.PageErrors);
+    }
+
+    private static async Task<string> SeedR16ProductsDatabaseAsync(string dbPath)
+    {
+        await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString()))
+        {
+            await connection.OpenAsync();
+            await using var create = connection.CreateCommand();
+            create.CommandText = """
+                CREATE TABLE Products (
+                    ProductName TEXT NOT NULL,
+                    Category TEXT NOT NULL,
+                    Price REAL NOT NULL
+                );
+                """;
+            await create.ExecuteNonQueryAsync();
+
+            foreach (var product in R16Products)
+            {
+                await using var insert = connection.CreateCommand();
+                insert.CommandText = "INSERT INTO Products (ProductName, Category, Price) VALUES ($name, $category, $price);";
+                insert.Parameters.AddWithValue("$name", product.ProductName);
+                insert.Parameters.AddWithValue("$category", product.Category);
+                insert.Parameters.AddWithValue("$price", (double)product.Price);
+                await insert.ExecuteNonQueryAsync();
+            }
+        }
+        SqliteConnection.ClearAllPools();
+        return new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadOnly }.ToString();
+    }
+
+    private static async Task AuthorR16PaginatedReportAsync(BrowserSession session, string alias)
+    {
+        var page = session.Page;
+
+        // ── Step 1 · Choose data ─────────────────────────────────────────────
+        await page.Locator("[data-activity='catalog']").ClickAsync();
+        var connection = page.Locator($"[data-connection='{alias}']");
+        await connection.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        await connection.ClickAsync();
+        await page.Locator("[data-table='Products']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "expected => window.__STUDIO__.state.documents[0].studioContext.snapshot?.rowCount === expected",
+            R16Products.Length,
+            new PageWaitForFunctionOptions { Timeout = 20_000 });
+
+        // ── Step 2 · Define @category parameter bound to Category ────────────
+        await page.Locator("[data-workflow-step='parameter']").ClickAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await page.Locator("[data-parameter-name]").FillAsync("category");
+        await page.Locator("[data-parameter-filter-column]").SelectOptionAsync("Category");
+        Assert.True(await page.Locator("[data-parameter-all-wildcard]").IsCheckedAsync());
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+
+        await WaitForScriptAsync(page, "DECLARE @category", "the @category parameter");
+        await WaitForScriptAsync(page, "CREATE DATASET &filtered_products", "the parameter-filtered dataset");
+        await WaitForScriptAsync(page, "Category = @category", "the parameter filter predicate");
+        await CloseDialogAsync(page);
+
+        // ── Step 3 · Group summary (MATRIX) and detail table (TABLE) ─────────
+        await page.Locator("[data-workflow-step='details']").ClickAsync();
+        var matrix = page.Locator("[data-details-matrix]");
+        await matrix.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        Assert.Equal("&filtered_products", await page.Locator("[data-details-source]").InputValueAsync());
+        await matrix.CheckAsync();
+        await page.Locator("[data-details-group]").SelectOptionAsync("Category");
+        await page.Locator("[data-details-measure]").SelectOptionAsync("Price");
+        foreach (var column in new[] { "ProductName", "Category", "Price" })
+            await page.Locator($"[data-detail-column='{column}']").CheckAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await WaitForScriptAsync(page, "CREATE VISUAL", "the group summary and detail table");
+        await WaitForDialogClosedAsync(page);
+
+        // ── Step 4 · Grand total ─────────────────────────────────────────────
+        await page.Locator("[data-workflow-step='totals']").ClickAsync();
+        await page.Locator("[data-dialog-action='add']").ClickAsync();
+        await WaitForScriptAsync(page, "GRAND_TOTAL", "the grand total");
+        await WaitForDialogClosedAsync(page);
+    }
+
+    private static void AssertR16Bindings(string script)
+    {
+        Assert.Contains("DECLARE @category", script, StringComparison.Ordinal);
+        Assert.Contains("CREATE DATASET &filtered_products", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Category = @category", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("AS MATRIX", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("AS TABLE", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SOURCE = &filtered_products", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Matches(@"GRAND_TOTAL\s*=\s*'?SUM'?", script);
+        Assert.DoesNotContain("SOURCE = (SELECT", script, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Task WaitForDialogClosedAsync(IPage page) =>
+        page.WaitForFunctionAsync(
+            "() => { const backdrop = document.querySelector('[data-modal-backdrop]'); return !backdrop || backdrop.hidden; }",
+            null, new PageWaitForFunctionOptions { Timeout = 15_000 });
+
+    private static async Task VerifyR16PreviewAndPdfAsync(
+        BrowserSession session,
+        string categoryAnswer,
+        SeededProduct[] expectedProducts)
+    {
+        var page = session.Page;
+        var expectedGroups = expectedProducts
+            .GroupBy(p => p.Category, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Sum(p => p.Price), StringComparer.Ordinal);
+        var expectedGrandTotal = expectedProducts.Sum(p => p.Price);
+        var excludedProducts = R16Products
+            .Where(p => !expectedProducts.Contains(p))
+            .ToArray();
+
+        // ── Step 7 · Preview pagination (inspect real host manifest) ─────────
+        await page.Locator("[data-workflow-step='preview']").ClickAsync();
+        var previewAnswer = page.Locator("[data-parameter-answer='@category']");
+        await previewAnswer.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        await previewAnswer.FillAsync(categoryAnswer);
+
+        var previewResponseTask = page.WaitForResponseAsync(
+            response => response.Url.EndsWith("/api/designer/preview", StringComparison.Ordinal)
+                && response.Request.Method == "POST",
+            new PageWaitForResponseOptions { Timeout = 60_000 });
+        await page.Locator("[data-dialog-action='accept']").ClickAsync();
+
+        var previewResponse = await previewResponseTask;
+        Assert.True(previewResponse.Ok, $"Preview returned HTTP {previewResponse.Status} for @category='{categoryAnswer}'.");
+        var manifest = await previewResponse.JsonAsync();
+        Assert.NotNull(manifest);
+
+        // Wait for the Step 7 breakdown dialog to render, then dismiss it cleanly.
+        await page.Locator(".etlsql-studio-guided-list").WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
+        await CloseDialogAsync(page);
+
+        var visuals = manifest.Value
+            .GetProperty("visuals")
+            .EnumerateArray()
+            .ToList();
+
+        // 1. Group summary (MATRIX)
+        var matrixVisual = visuals.Single(v =>
+            string.Equals(v.GetProperty("visualType").GetString(), "MATRIX", StringComparison.OrdinalIgnoreCase));
+        var matrixJson = matrixVisual.TryGetProperty("chartConfig", out var chartConfigProp) && chartConfigProp.ValueKind == JsonValueKind.String
+            ? chartConfigProp.GetString()
+            : null;
+        Assert.False(string.IsNullOrWhiteSpace(matrixJson), $"MATRIX visual payload missing for @category='{categoryAnswer}'. Raw: {matrixVisual.GetRawText()}");
+        using (var matrixDoc = JsonDocument.Parse(matrixJson!))
+        {
+            var actualGroups = new Dictionary<string, decimal>(StringComparer.Ordinal);
+            foreach (var row in matrixDoc.RootElement.GetProperty("rows").EnumerateArray())
+            {
+                var cells = row.EnumerateArray().ToArray();
+                Assert.True(cells.Length >= 2, $"Unexpected MATRIX row shape: {row.GetRawText()}");
+                var category = cells[0].GetString()!;
+                var total = ParseDecimal(cells[1].GetString()!);
+                actualGroups[category] = total;
+            }
+            Assert.Equal(expectedGroups.Count, actualGroups.Count);
+            foreach (var (category, expectedTotal) in expectedGroups)
+            {
+                Assert.True(actualGroups.TryGetValue(category, out var actualTotal),
+                    $"Missing group '{category}' in MATRIX for @category='{categoryAnswer}'. Actual: {string.Join(", ", actualGroups)}");
+                Assert.Equal(expectedTotal, actualTotal);
+            }
+        }
+
+        // 2. Detail table (TABLE) — every expected row + grand total
+        var tableVisual = visuals.Single(v =>
+            string.Equals(v.GetProperty("visualType").GetString(), "TABLE", StringComparison.OrdinalIgnoreCase));
+        var columns = tableVisual.GetProperty("columns").EnumerateArray().Select(c => c.GetString()!).ToList();
+        var nameIdx = columns.FindIndex(c => c.Equals("ProductName", StringComparison.OrdinalIgnoreCase));
+        var catIdx = columns.FindIndex(c => c.Equals("Category", StringComparison.OrdinalIgnoreCase));
+        var priceIdx = columns.FindIndex(c => c.Equals("Price", StringComparison.OrdinalIgnoreCase));
+        Assert.True(nameIdx >= 0 && catIdx >= 0 && priceIdx >= 0, $"Unexpected TABLE columns: {string.Join(", ", columns)}");
+
+        var actualRows = tableVisual.GetProperty("rows").EnumerateArray()
+            .Select(row =>
+            {
+                var cells = row.EnumerateArray().ToArray();
+                return new SeededProduct(
+                    cells[nameIdx].GetString()!,
+                    cells[catIdx].GetString()!,
+                    ParseDecimal(cells[priceIdx].GetString()!));
+            })
+            .ToList();
+
+        Assert.Equal(expectedProducts.Length, actualRows.Count);
+        foreach (var expected in expectedProducts)
+            Assert.Contains(expected, actualRows);
+        foreach (var excluded in excludedProducts)
+            Assert.DoesNotContain(excluded, actualRows);
+
+        var grandTotals = tableVisual.GetProperty("summaryData").GetProperty("grandTotals");
+        var priceTotalKey = grandTotals.EnumerateObject()
+            .Select(p => p.Name)
+            .FirstOrDefault(n => n.Equals("Price", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(priceTotalKey);
+        Assert.Equal(expectedGrandTotal, ParseDecimal(grandTotals.GetProperty(priceTotalKey!).GetString()!));
+
+        // ── Step 8 · Export PDF and verify rendered detail rows & grand total ─
+        // Note: MATRIX renders to PNG in static PDF export, so its group totals are verified
+        // from the live preview manifest above; TABLE detail rows and GRAND_TOTAL are PDF text.
+        var (_, pdfText) = await ExportAndReadPdfAsync(
+            session, "@category", categoryAnswer, assertCustomHeaderFooter: false);
+
+        foreach (var expected in expectedProducts)
+        {
+            Assert.Contains(expected.ProductName, pdfText, StringComparison.Ordinal);
+            Assert.Contains(expected.Category, pdfText, StringComparison.Ordinal);
+            Assert.Contains(FormatWholeOrDecimal(expected.Price), pdfText, StringComparison.Ordinal);
+        }
+        Assert.Contains(FormatWholeOrDecimal(expectedGrandTotal), pdfText, StringComparison.Ordinal);
+
+        foreach (var excluded in excludedProducts)
+        {
+            Assert.DoesNotContain(excluded.ProductName, pdfText, StringComparison.Ordinal);
+            Assert.DoesNotContain(excluded.Category, pdfText, StringComparison.Ordinal);
+        }
+    }
+
+    private static decimal ParseDecimal(string raw) =>
+        decimal.Parse(raw.Replace(",", string.Empty, StringComparison.Ordinal).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture);
+
+    private static string FormatWholeOrDecimal(decimal value) =>
+        value == Math.Truncate(value)
+            ? decimal.Truncate(value).ToString(CultureInfo.InvariantCulture)
+            : value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static Task<string> ScriptAsync(IPage page) =>
+        page.EvaluateAsync<string>("() => window.__STUDIO__.state.editorInstance.getValue()");
+
+    private static string NormalizeEndings(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    private static Task<string> FetchPortalReportScriptAsync(IPage page, int reportId) =>
+        page.EvaluateAsync<string>(
+            """
+            async id => {
+                const { auth } = await import('/js/api.js');
+                const response = await fetch(`/api/reports/${id}/script-content`, {
+                    headers: { Authorization: `Bearer ${auth.getToken()}` }
+                });
+                if (!response.ok) throw new Error(`script-content returned ${response.status}`);
+                const payload = await response.json();
+                return payload.scriptText ?? payload.script ?? payload.content ?? '';
+            }
+            """, reportId);
+
+    private static async Task CreateSharedSqliteConnectionAsync(IPage page, string alias, string target)
+    {
+        var status = await page.EvaluateAsync<int>(
+            """
+            async data => {
+                const { auth } = await import('/js/api.js');
+                const response = await fetch(`/api/admin/connections/${encodeURIComponent(data.alias)}`, {
+                    method: 'PUT',
+                    headers: {
+                        Authorization: `Bearer ${auth.getToken()}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ connectorType: 'SQLITE', target: data.target, options: {} })
+                });
+                return response.status;
+            }
+            """, new { alias, target });
+        Assert.InRange(status, 200, 299);
+    }
+
     private static async Task<(int Pages, string FullText)> ExportAndReadPdfAsync(
-        BrowserSession session, string parameterName, string parameterValue)
+        BrowserSession session, string parameterName, string parameterValue, bool assertCustomHeaderFooter = true)
     {
         var page = session.Page;
         await page.Locator("[data-workflow-step='export']").ClickAsync();
@@ -443,8 +854,11 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture)
                 var text = PageText(document.Pages[index]);
                 Assert.Matches($@"Page ?{index + 1} ?of ?{document.PageCount}", text);
                 Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
-                Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
-                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
+                if (assertCustomHeaderFooter)
+                {
+                    Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
+                    Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
+                }
                 combined.AppendLine(text);
             }
             return (pages, combined.ToString());
