@@ -10,6 +10,26 @@ At candidate freeze, record evidence for the exact commit using the
 [enterprise evidence checklist](docs/architecture/decisions/enterprise-release-evidence-checklist.md).
 Publication requires the owner's explicit instruction.
 
+### Product communication acceptance on v0.24.0
+
+- [ ] **RC-DOC1 · README cross-source example.** Execute the exact fenced example with synthetic
+  SQLite orders and CSV regions. Record the candidate SHA and rows showing two matches and one
+  unmatched order with a `NULL` region. Compare the result with the README explanation.
+- [ ] **RC-DOC2 · Quickstart and bundled editor.** On a fresh v0.24.0 VSIX install, run the Get Started
+  walkthrough. Verify the bundled `MOCKDB()` starter returns the expected aggregates in the editor
+  and released CLI, the dashboard opens, and cookbook links resolve. This carries forward DOC10.
+- [ ] **RC-DOC3 · End-to-end lineage.** Run both linked cookbook scripts on the candidate. Query the
+  SQLite destination independently for five unique rows. Verify the report traces back to the CSV.
+- [ ] **RC-SPEC · Specification workflows.** On the candidate CLI, compile a reviewed synthetic
+  contract with date and fixed-width hints. Complete extraction and independently compare accepted
+  output and quarantine rows with expected results. Verify rejection without writes for invalid
+  single and multi-dataset contracts and verify that PDF trimming produces a PDF. On the installed
+  VSIX, use a controlled text provider to verify the compiler handoff, sanitized errors, cancellation,
+  and temporary JSON cleanup. Depends on the specification work in §1.3.
+- [ ] **RC-CLAIMS · Release copy.** Compare README, onboarding, Marketplace, and release copy with
+  the tested artifacts and the scoped controls in §2.7. Record support, limitations, and evidence
+  for each release-facing claim. Obtain owner approval for public copy and the final package.
+
 ## Tier 1 — release reliability
 
 ### 1.0 v0.24.0 code review findings
@@ -53,9 +73,8 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
   and Marketplace timestamps with separate engineering, queue, owner approval, and Marketplace wait
   breakdowns in
   [v0.23.0 and v0.23.1 Release Timeline Reconciliation](docs/releases/v0.23-release-timeline-reconciliation.md).
-- [ ] **DOC10 VS Code Get Started walkthrough (owner).** On a fresh install of the v0.23.1
-  Marketplace build, run `etlsql.getStarted` and verify that the steps open the sample, run it,
-  preview the dashboard and open the cookbooks.
+- **DOC10 VS Code Get Started walkthrough (owner).** The v0.23.1 follow-up is covered by
+  [RC-DOC2](#product-communication-acceptance-on-v0240) for the v0.24.0 candidate.
 - [ ] **README demo GIFs (owner).** Replace or re-record `docs/assets/report-demo.gif`,
   `tui-demo.gif` and `vscode-demo.gif` at README-friendly size with smooth, scripted navigation.
   The current captures are hard to size and read as choppy. Tutorial videos are tracked separately in
@@ -78,6 +97,33 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | :--- | :--- | :--- | :--- |
 | RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. | — | S |
 | RG04 | Verify the first dependency and Action update PRs pass RG01. | RG01 | S |
+
+### 1.3 Specification-driven development — v0.24.0
+
+- [x] **SDD1 · Generator correctness.** Date and fixed-width hints remain in source layout comments.
+  [PipelineGeneratorTests](tests/ETL-SQL.Tests/App/PipelineGeneratorTests.cs) generated a starter,
+  added the extraction query, and independently checked accepted record 101 in the CSV and rejected
+  record 202 in `#rejected_data`. The local generator and PDF test selection passed 33/33.
+- [x] **SDD2 · Contract parity and compatibility.** Aligned required nullability, single versus multiple
+  datasets, enum values, supported connector fields, and evidence objects. The schema and local CLI
+  agreed on four accepted and seven rejected fixtures. Regression tests confirmed rejected inputs
+  leave new and existing outputs untouched, including a syntax failure in a later module. Recorded canonical
+  JSON, tolerated CLI syntax, and migration expectations in the [guide](docs/spec-import/spec-driven-development.md)
+  and [Breaking Changes](BREAKING_CHANGES.md).
+- [x] **SDD3 · Editor privacy and cleanup.** Per-invocation temporary JSON is removed after the
+  compiler closes. [Controlled-provider tests](src/etl-sql-vscode/src/test/generateScriptFromSpec.test.ts)
+  passed 16/16 and covered success, failure, cancellation, and sanitized diagnostics. A compiled
+  command with bundled instructions also invoked the local CLI against a synthetic provider reply.
+  It validated three rows, quarantined two, and produced the expected CSV row. Fresh VSIX installation
+  remains part of RC-SPEC.
+- [x] **SDD4 · Specification documentation.** The [guide](docs/spec-import/spec-driven-development.md)
+  requires developer review, lists editor formats, and describes the provider and sensitive-data
+  boundary. It and the [historical release notes](docs/releases/v0.10.0.md) identify `extract-spec`
+  output as a best-effort trimmed PDF.
+- [x] **SDD5 · Capability wording.** The [README](README.md) and [guide](docs/spec-import/spec-driven-development.md)
+  use “Specification-driven development with AI assistance” for the supported workflow. They explain
+  best-effort PDF trimming and developer review of AI interpretation. Historical beta changelog entries
+  remain. RC-SPEC and RC-CLAIMS own candidate and publication acceptance.
 
 ## Tier 2 — next
 
@@ -184,6 +230,39 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   ReportPlayer, Studio Preview and VS Code, and extend `ChartRenderPlan` + `rt-chart-painter.ts`
   to the next chart types (`WATERFALL`, `BOXPLOT`, `HEATMAP`, `FUNNEL`).
   [1:1 painter backlog](ROADMAP.md#reporting--presentation--client-side-11-gog-chart-painter-fluid-resize-without-letterboxing)
+
+### 2.7 Product communication and technical documentation — v0.24.0
+
+- [x] **DOC11 · Pass 1 alignment.** [GOALS.md](GOALS.md) owns the eight pillars and engineering
+  priorities. [README.md](README.md) leads with familiar SQL and retains the cross-source example,
+  `MOCKDB()` quickstart, and lineage recipe. [AGENTS.md](AGENTS.md) describes shared human and AI
+  review, developer accountability, and execution boundaries. Candidate reruns are tracked above.
+- [ ] **DOC12 · Onboarding and Marketplace.** Align quickstart, onboarding, and VS Code descriptions
+  with the approved product introduction. Preserve `Octocolee.etl-sql-vscode`. Verify links and
+  walkthrough instructions against RC-DOC2. The owner reviews the Marketplace copy.
+- [ ] **DOC13 · Brand and GitHub About.** Reconcile the product, language, engine, and publisher wording
+  in `TRADEMARK.md` and `NOTICE.md`. Prepare a one-sentence GitHub About description. Owner approval
+  of the exact wording is required before any public update.
+- [ ] **DOC14 · Counts and scoped claims.** Reconcile connector and test counts by category and
+  publish them only with a candidate counting rule or omit them. Replace unrestricted claims about
+  portability, AI recovery, and isolation with supported paths and limits. RC-CLAIMS verifies copy.
+- [ ] **DOC15 · Spill encryption.** Align `SECURITY.md` with the standalone default and deployment or
+  enrolled `Security:RequireSpillEncryption` enforcement. Confirm the governed override rejection
+  with the spill-policy regression. Keep compression behavior distinct.
+- [ ] **DOC16 · Reporting and PDF.** Reconcile the reporting architecture and CLI reference on native
+  rendering and optional browser-backed PDF. Exercise each advertised export mode on the candidate
+  and record the optional browser prerequisites and failure path.
+- [ ] **DOC17 · `WHAT_IF` boundaries.** Align onboarding and examples with the documented default
+  and per-operation suppression. Use a read and supported mutation in a test workspace to show
+  which work executes and what state stays unchanged.
+- [ ] **DOC18 · PII identification and masking.** Describe metadata-based suggestions separately
+  from explicit masking. Use synthetic columns to verify what each workflow inspects and alters.
+- [ ] **DOC19 · Lineage and governance.** Document tracked operations, native execution boundaries,
+  standalone versus catalog persistence, and local versus enrolled publication policies. Verify
+  scoped examples and a configured publication denial. Use RC-DOC3 for the cross-run recipe.
+- [ ] **DOC20 · Media strategy handoff.** After owner approval of the product copy, align the Media
+  brief with the developer problem, specific ETL-SQL mechanism, and verified evidence. This is a
+  documentation handoff to the Media workspace. Media production has a separate approval gate.
 
 ## Tier 3 — if time allows
 

@@ -28,165 +28,150 @@ export function cleanJsonResponse(text: string): string {
     return cleaned.trim();
 }
 
-/**
- * Sends the parser instructions and the spec to a chat model from an installed VS Code chat
- * extension (GitHub Copilot, Claude, ...). That extension signs in and chooses where the request
- * goes; ETL-SQL holds no key and calls no AI endpoint itself.
- */
-async function askChatModel(prompt: string, filePath: string, family: string, token: vscode.CancellationToken): Promise<string> {
-    if (typeof vscode.lm === 'undefined') {
-        throw new Error('This version of VS Code has no Language Model API. Upgrade VS Code to use spec generation.');
-    }
+// Only messages defined here reach the UI or log. Provider and compiler errors may contain
+// the specification or model reply.
+class SpecCommandError extends Error {}
 
+async function askChatModel(prompt: string, filePath: string, family: string, token: vscode.CancellationToken): Promise<string | undefined> {
+    if (typeof vscode.lm === 'undefined') {
+        throw new SpecCommandError('Upgrade VS Code to use the Language Model API for spec generation.');
+    }
     const models = await vscode.lm.selectChatModels(family ? { family } : undefined);
+    if (token.isCancellationRequested) {return undefined;}
     if (models.length === 0) {
-        throw new Error(family
-            ? `No chat model of family "${family}" is available. Clear etlsql.ai.model or install a chat extension that provides it.`
-            : 'No chat model is available. Install and sign in to a VS Code chat extension such as GitHub Copilot.');
+        throw new SpecCommandError(family
+            ? 'The configured chat model is unavailable. Check etlsql.ai.model or install a chat extension that provides it.'
+            : 'No chat model is available. Install and sign in to a VS Code chat extension.');
     }
 
     const specText = await fs.promises.readFile(filePath, 'utf8');
-    const content = `${prompt}\n\n--- INPUT SPECIFICATION FILE CONTENT (${path.basename(filePath)}) ---\n${specText}`;
+    if (token.isCancellationRequested) {return undefined;}
     const response = await models[0].sendRequest(
-        [vscode.LanguageModelChatMessage.User(content)],
+        [vscode.LanguageModelChatMessage.User(prompt + '\n\n--- INPUT SPECIFICATION FILE CONTENT ---\n' + specText)],
         { justification: 'ETL-SQL sends the specification file to a chat model to draft a load script.' },
-        token
+        token,
     );
-
     let responseText = '';
     for await (const chunk of response.text) {
+        if (token.isCancellationRequested) {return undefined;}
         responseText += chunk;
     }
-    return responseText;
+    return token.isCancellationRequested ? undefined : responseText;
 }
 
-/**
- * Main command handler. Prompts for the spec, asks a chat model for the JSON contract, compiles it
- * with gen-script and opens the result.
- */
-export async function generateScriptFromSpec(context: vscode.ExtensionContext, exePath: string, fileUri?: vscode.Uri) {
+async function compileSpec(exePath: string, json: string, outputPath: string, token: vscode.CancellationToken): Promise<boolean> {
+    if (token.isCancellationRequested) {return false;}
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'etlsql-spec-'));
+    const input = path.join(tempDir, 'spec.json');
     try {
-        let targetUri = fileUri;
-        if (!targetUri) {
-            const selected = await vscode.window.showOpenDialog({
-                canSelectFiles: true,
-                canSelectFolders: false,
-                canSelectMany: false,
-                title: 'Select Specification File',
-                filters: {
-                    'Text Specifications': TEXT_SPEC_EXTENSIONS
-                }
+        await fs.promises.writeFile(input, json, { encoding: 'utf8', mode: 0o600 });
+        if (token.isCancellationRequested) {return false;}
+        const controller = new AbortController();
+        const cancellation = token.onCancellationRequested(() => controller.abort());
+        try {
+            if (token.isCancellationRequested) {return false;}
+            const code = await new Promise<number | null>((resolve) => {
+                const child = cp.spawn(exePath, ['gen-script', '-s', input, '-o', outputPath], {
+                    shell: false, stdio: 'ignore', windowsHide: true, signal: controller.signal,
+                });
+                let launchFailed = false;
+                child.on('error', () => { launchFailed = true; });
+                // Wait for close so the compiler has released the JSON before cleanup.
+                child.once('close', (exitCode) => resolve(launchFailed ? null : exitCode));
             });
-            if (!selected || selected.length === 0) {
-                return;
+            if (token.isCancellationRequested) {return false;}
+            if (code === null) {
+                throw new SpecCommandError('The ETL-SQL compiler could not run. Check your ETL-SQL installation.');
             }
-            targetUri = selected[0];
+            if (code !== 0) {
+                throw new SpecCommandError('The ETL-SQL compiler failed (exit ' + code + '). Check the specification contract and output location.');
+            }
+            return true;
+        } finally {
+            cancellation.dispose();
+        }
+    } finally {
+        try {
+            await fs.promises.rm(input, { force: true });
+            await fs.promises.rmdir(tempDir);
+        } catch {
+            const message = 'The temporary specification could not be removed. Check your system temporary directory for folders starting with etlsql-spec-.';
+            log(message, 'error');
+            void vscode.window.showWarningMessage(message);
+        }
+    }
+}
+
+export async function generateScriptFromSpec(context: vscode.ExtensionContext, exePath: string, fileUri?: vscode.Uri) {
+    let failure = 'Could not open the specification picker.';
+    try {
+        const target = fileUri ?? (await vscode.window.showOpenDialog({
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            title: 'Select Specification File',
+            filters: { 'Text Specifications': TEXT_SPEC_EXTENSIONS },
+        }))?.[0];
+        if (!target) {return;}
+        if (!isTextSpec(target.fsPath)) {
+            throw new SpecCommandError('The editor command accepts CSV, TSV, JSON, XML, TXT, and Markdown. Use the manual workflow for PDF, Excel, or Word.');
         }
 
-        const filePath = targetUri.fsPath;
-        if (!isTextSpec(filePath)) {
-            vscode.window.showErrorMessage(
-                `ETL-SQL: ${path.basename(filePath)} is not a text file. VS Code chat models read text only `
-                + `(${TEXT_SPEC_EXTENSIONS.join(', ')}). For a PDF, Excel or Word spec, follow the manual path in the `
-                + 'Spec-Driven Development guide: extract-spec, your AI assistant, then gen-script.'
-            );
-            return;
-        }
-
+        failure = 'Could not load the bundled specification instructions. Check the ETL-SQL Tools installation.';
+        const prompt = await fs.promises.readFile(path.join(context.extensionPath, 'resources', 'data_spec_parser_instructions.md'), 'utf8');
         const model = vscode.workspace.getConfiguration('etlsql').get<string>('ai.model') || '';
 
-        // Load Prompt Instructions
-        const instructionsPath = path.join(context.extensionPath, 'resources', 'data_spec_parser_instructions.md');
-        let prompt = '';
-        try {
-            prompt = await fs.promises.readFile(instructionsPath, 'utf8');
-        } catch {
-            // fallback if not found in resources (e.g. during dev)
-            try {
-                const fallbackPath = path.resolve(context.extensionPath, '../../Docs/data_spec_parser_instructions.md');
-                prompt = await fs.promises.readFile(fallbackPath, 'utf8');
-            } catch {
-                throw new Error(`Could not load prompt instructions from resources/data_spec_parser_instructions.md or fallback Docs/data_spec_parser_instructions.md.`);
-            }
-        }
-
-        const responseJsonText = await vscode.window.withProgress<string>({
+        failure = 'Could not read the specification or complete the chat request. Check the file and selected chat provider.';
+        const response = await vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification,
             title: 'Sending spec to the VS Code chat model...',
-            cancellable: true
-        }, async (_progress, token) => askChatModel(prompt, filePath, model, token));
-        if (!responseJsonText) {
-            throw new Error('The chat model returned an empty response.');
-        }
-
-        const cleanedJson = cleanJsonResponse(responseJsonText);
-
-        // Pre-validate JSON
-        let defaultName = 'load_script.etlsql';
-        try {
-            const parsed = JSON.parse(cleanedJson) as { pipeline_name?: unknown };
-            if (typeof parsed.pipeline_name === 'string' && parsed.pipeline_name.length > 0) {
-                defaultName = `load_${parsed.pipeline_name}.etlsql`;
+            cancellable: true,
+        }, async (_progress, token) => {
+            try {
+                return await askChatModel(prompt, target.fsPath, model, token);
+            } catch (error) {
+                if (token.isCancellationRequested) {return undefined;}
+                throw error;
             }
-        } catch (e: unknown) {
-            const message = e instanceof Error ? e.message : String(e);
-            // eslint-disable-next-line preserve-caught-error
-            throw new Error(`AI response was not valid JSON: ${message}\nRaw response:\n${responseJsonText}`);
-        }
-
-        // Choose save location
-        let defaultUri: vscode.Uri | undefined;
-        const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-        if (workspaceFolder) {
-            defaultUri = vscode.Uri.file(path.join(workspaceFolder.uri.fsPath, defaultName));
-        } else {
-            defaultUri = vscode.Uri.file(defaultName);
-        }
-
-        const saveUri = await vscode.window.showSaveDialog({
-            defaultUri,
-            filters: {
-                'ETL-SQL Scripts': ['etlsql', 'rptsql']
-            },
-            title: 'Save Generated ETL-SQL Script'
         });
+        if (response === undefined) {return;}
+        if (!response.trim()) {throw new SpecCommandError('The chat model returned an empty response.');}
 
-        if (!saveUri) {
-            return;
+        const cleanedJson = cleanJsonResponse(response);
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(cleanedJson) as unknown;
+        } catch {
+            throw new SpecCommandError('The chat model returned invalid JSON. Try again or prepare the contract manually.');
+        }
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new SpecCommandError('The chat model must return a JSON object for the specification contract.');
         }
 
-        // Save temp JSON
-        const tempDir = path.join(os.tmpdir(), 'etlsql_temp');
-        await fs.promises.mkdir(tempDir, { recursive: true });
-        const tempJsonPath = path.join(tempDir, `spec_${Date.now()}.json`);
-        await fs.promises.writeFile(tempJsonPath, cleanedJson, 'utf8');
+        failure = 'Could not open the output picker.';
+        const outputFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.dirname(target.fsPath);
+        const output = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file(path.join(outputFolder, 'load_script.etlsql')),
+            filters: { 'ETL-SQL Scripts': ['etlsql'] },
+            title: 'Save Generated ETL-SQL Script',
+        });
+        if (!output) {return;}
 
-        const genScriptArgs = ['gen-script', '-s', tempJsonPath, '-o', saveUri.fsPath];
-
-        await vscode.window.withProgress({
+        failure = 'Could not compile the specification. Check access to the temporary and output directories.';
+        const generated = await vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification,
             title: 'Compiling specification to ETL-SQL script...',
-            cancellable: false
-        }, async () => {
-            return new Promise<void>((resolve, reject) => {
-                cp.execFile(exePath, genScriptArgs, { shell: false }, (err, stdout, stderr) => {
-                    if (err) {
-                        reject(new Error(stdout || stderr || err.message));
-                    } else {
-                        resolve();
-                    }
-                });
-            });
-        });
+            cancellable: true,
+        }, (_progress, token) => compileSpec(exePath, cleanedJson, output.fsPath, token));
+        if (!generated) {return;}
 
-        // Open in editor
-        const doc = await vscode.workspace.openTextDocument(saveUri);
+        failure = 'The script was generated. Open it from the selected output location to review it.';
+        const doc = await vscode.workspace.openTextDocument(output);
         await vscode.window.showTextDocument(doc);
-        vscode.window.showInformationMessage(`Successfully generated ETL-SQL script: ${path.basename(saveUri.fsPath)}`);
-
-    } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        log(`Failed to generate script: ${message}`, 'error');
-        vscode.window.showErrorMessage(`ETL-SQL Script Generation Failed: ${message}`);
+        vscode.window.showInformationMessage('Review the generated starter script against the source specification before running it.');
+    } catch (error) {
+        const message = error instanceof SpecCommandError ? error.message : failure;
+        log('Failed to generate script: ' + message, 'error');
+        vscode.window.showErrorMessage('ETL-SQL Script Generation Failed: ' + message);
     }
 }

@@ -383,7 +383,7 @@ Regenerate the images with `node scripts/update-readme-gallery.mjs <playwright-p
 - Use the VS Code extension for LSP diagnostics, hover docs, schema autocomplete, REPL execution, report preview, and `.etlnb` notebooks.
 - Use `LINT`, `EXPLAIN`, `EXPLAIN ANALYZE`, `SHOW PROFILE`, `SHOW CONNECTIONS`, and `SHOW VERSION` to inspect scripts and sessions.
 - Use labels, `--session`, and `--resume` for checkpointed workflows. Use [`USE DOCKER`](docs/reference/statements/use-docker.md) and `CLOSE DOCKER` to manage disposable services in approved development and test environments.
-- Turn LLM-reviewed vendor data specifications into validated ETL-SQL starter scripts (`gen-script`) with schema gates, review notes, lineage tags, validation summaries, and quarantine scaffolding; optionally trim large vendor PDFs to data-dictionary pages first (`extract-spec`).
+- **Specification-driven development with AI assistance.** *Let AI write the checks. You write the query.* Prepare a [reviewed JSON specification](docs/spec-import/spec-driven-development.md) by hand or with an AI draft, then use `gen-script` to validate it and generate schema checks, casts, tags, and data quality rules. You complete the extraction query and test the workflow. PDF trimming is best-effort, and the optional VS Code action sends supported text specs to the selected chat provider.
 
 ---
 

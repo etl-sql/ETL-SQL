@@ -1,133 +1,61 @@
-# Specification-Driven Pipeline Development
+# Specification-driven development with AI assistance
 
-This guide describes how to use specification files (PDFs, Excel workbooks, Word documents, or CSVs) to generate structured ETL-SQL starter scripts.
+*Let AI write the checks. You write the query.*
 
-By leveraging an AI to parse unstructured documents into a standard JSON schema model, and compiling that model with the `etl-sql gen-script` command, you can save the transcription and boilerplate time in pipeline creation while keeping schema validation, governance tagging, validation summaries, and quarantine scaffolding in the generated output. This workflow still expects a developer to review the JSON, complete the source extraction query, and test with real vendor data.
+Write a structured JSON specification by hand or ask an AI agent to draft it from a source document. ETL-SQL validates the structured contract and generates schema checks, casts, tags, and data quality rules from it. Review the draft against the source, complete the extraction query, and test the workflow against representative data.
 
-There are two paths through this workflow: the **VS Code extension path** (automated, recommended) and the **manual CLI path**. Both paths produce identical output because the VS Code extension drives `gen-script` internally.
+## The workflow
 
----
+1. Prepare the JSON contract from the original requirements.
+2. Review fields, types, keys, and rules against the original. With the editor shortcut, review these in the generated starter script. Use the manual path to review and retain the JSON itself before generation.
+3. Complete the source query that populates `#staging` and verify the intended output.
+4. Test accepted and rejected rows against expected results. The developer decides whether the workflow is ready.
 
-## The Workflow
+## Path A — VS Code extension
 
-```
-┌─────────────────────────┐
-│ 1. Data Spec File       │ (Unstructured: PDF/Excel/CSV/Word)
-└────────────┬────────────┘
-             │
-             │  PATH A — VS Code Extension           PATH B — Manual CLI
-             │  Right-click → Generate Script   OR   Paste prompt + file into LLM
-             ▼                                        ▼
-┌─────────────────────────┐               ┌─────────────────────────┐
-│ 2. Spec JSON Contract   │               │ 2. Spec JSON Contract   │
-│  (generated & saved     │               │  (manually saved as     │
-│   by extension)         │               │   my_spec.json)         │
-└────────────┬────────────┘               └────────────┬────────────┘
-             │                                         │
-             │  Extension runs gen-script              │  etl-sql gen-script
-             ▼                                         ▼
-┌──────────────────────────────────────────────────────────────────┐
-│ 3. ETL-SQL Template  (casting, validation, lineage tags)         │
-└────────────┬─────────────────────────────────────────────────────┘
-             │
-             │ Developer writes extraction query into #staging
-             ▼
-┌─────────────────────────┐
-│ 4. Executable Pipeline  │ (Deterministic, schema-safe execution)
-└─────────────────────────┘
-```
+### A.1 Have an approved VS Code chat provider
 
----
+The command uses the VS Code Language Model API to send the file contents and bundled instructions to an installed chat provider. The provider controls sign-in, service routing, and data handling. Check your organization's permissions and the provider's policies before sending a specification. Use synthetic or redacted files for shared examples. Author the JSON locally when the source needs to stay private.
 
-## Path A — VS Code Extension (Recommended)
+Use the `etlsql.ai.model` setting to choose an installed model family, or leave it blank to use the first available model. The editor command accepts CSV, TSV, JSON, XML, TXT, and Markdown. Use the manual path for PDF, Excel, or Word and choose an approved tool for the format.
 
-The ETL-SQL VS Code extension integrates the entire spec-to-script workflow into the Explorer context menu. You do not need to manually call any AI or save intermediate JSON files — the extension handles all of that automatically.
+### A.2 Select the specification
 
-### A.1 Have a VS Code Chat Model
+Right-click a supported file in Explorer and select **ETL-SQL: Generate Script from Spec**, or run the command from the Command Palette to choose a file.
 
-The command sends the spec to a chat model from a VS Code chat extension you have installed and
-signed in to, such as GitHub Copilot. That extension decides which service receives the spec.
-ETL-SQL stores no API key and calls no AI service itself. VS Code asks once for permission to let
-ETL-SQL use the model.
+### A.3 Compile the draft
 
-To pick a model, set `etlsql.ai.model` to a model family (for example `gpt-4o` or
-`claude-sonnet-4`). Leave it blank to use the first available model.
+The extension checks that the reply parses as a JSON object, then asks where to save the starter script. It invokes the same `gen-script` compiler as the manual route and removes the temporary JSON after the compiler closes, including after errors or cancellation.
 
-Chat models read text only. The command accepts `.csv`, `.tsv`, `.json`, `.xml`, `.txt` and `.md`
-specs. For a PDF, Excel or Word spec, use [Path B](#path-b--manual-cli): trim the PDF with
-`extract-spec` and give it to an AI assistant that reads documents.
+Errors identify the failed stage. Editor notifications and extension logs omit file contents, provider replies, and compiler output. The generated script may contain data-derived metadata and source evidence by design. Review those details before committing or sharing it.
 
-### A.2 Right-Click the Spec File
+### A.4 Review the starter script
 
-1. In the VS Code **Explorer**, locate your specification file.
-2. Right-click the file and select **ETL-SQL: Generate Script from Spec**.
-
-> [!NOTE]
-> The command is only shown in the context menu for files with a supported extension. It is also available via the VS Code Command Palette (`Ctrl+Shift+P` → `ETL-SQL: Generate Script from Spec`), which opens a file picker so you can select the spec manually.
-
-### A.3 AI Extraction and JSON Compilation
-
-The extension:
-
-1. Sends the spec file to the chat model along with the bundled `data_spec_parser_instructions.md` prompt.
-2. Receives the structured JSON contract back from the AI.
-3. Validates that the JSON parses correctly.
-4. Prompts you to **choose a save location** for the output script (defaulting to your workspace root with a name derived from `pipeline_name` in the JSON).
-5. Runs `gen-script` internally against the JSON to produce the final `.etlsql` file.
-6. Opens the generated script in the editor automatically.
-
-If the JSON produced by the AI is invalid, or if `gen-script` finds schema contract violations (missing required fields, bad enum values, duplicate column names, malformed `validation_regex`, etc.), the extension surfaces the error in a VS Code error notification.
-
-### A.4 Complete the Extraction Query
-
-Once the script is open in the editor, proceed to [Step 3: Complete the Extraction Query](#step-3-complete-the-extraction-query) below — the instructions are identical regardless of which path you used.
-
----
+Compare its assumptions, inferred fields, and generated rules against the original specification. Then complete the extraction query in [Step 3](#step-3-complete-the-extraction-query).
 
 ## Path B — Manual CLI
 
-Use this path if you prefer to control each step directly, work outside VS Code, or need to script the generation process in a pipeline.
+### Step 0 · Trim large PDFs (optional)
 
-### Step 0: Extract Schema from Large PDFs (Optional)
+Run `etl-sql extract-spec --input vendor.pdf --output trimmed.pdf` to keep likely data-dictionary pages. The output is a trimmed PDF. Page selection uses text heuristics and is best-effort, especially for scanned or unusual layouts. Inspect what was retained and check for sensitive content before sharing the PDF.
 
-If you are dealing with a large vendor PDF specification (e.g., 50+ pages containing API credentials, security whitelists, and introduction fluff), you should trim the PDF first. This ensures the LLM's context window focuses exclusively on the data dictionary tables, preventing token limits and extraction drift.
+### Step 1 · Prepare and review JSON
 
-Run the `extract-spec` command:
+1. Author the JSON using the [contract schema](spec_pipeline.schema.json), or give an approved AI assistant the [drafting instructions](../../src/etl-sql-vscode/resources/data_spec_parser_instructions.md) and the source material it is permitted to receive.
+2. Compare every field and rule with the source. Correct interpretations, document uncertainty, and confirm keys, formats, bounds, and failure behavior.
+3. Save the reviewed contract as `my_spec.json` in a location appropriate to its sensitivity.
 
-```powershell
-etl-sql extract-spec --input ./Specs/large_vendor_spec.pdf --output ./Specs/trimmed_spec.pdf
-```
+### Step 2 · Compile the reviewed contract
 
-The C# extraction engine uses heuristic analysis (scanning for database type keywords and column header terms while penalizing API/connectivity jargon) to isolate likely schema pages and output them to the trimmed PDF.
+Run `etl-sql gen-script --schema my_spec.json --output load_feed.etlsql`.
 
-### Step 1: Generate the Intermediate JSON
+`gen-script` checks structure and values with its typed validator and parses the generated templates before writing script files. Validation includes cross-field and platform constraints such as duplicate names, reserved module names, scale versus precision, and .NET regular expression syntax. A rejected contract exits with code 1 before creating or overwriting script files.
 
-1. Copy the contents of the prompt instructions in [data_spec_parser_instructions.md](../../src/etl-sql-vscode/resources/data_spec_parser_instructions.md).
-2. Paste the prompt text into your AI assistant (e.g. Gemini, ChatGPT, or Claude) and upload the specification document (use the `trimmed_spec.pdf` if you ran Step 0).
-3. Save the resulting JSON block in your local repository as `my_spec.json`.
-4. (Optional) Review the JSON file. If the AI misunderstood any columns or custom types, edit them directly in the JSON file.
+The output includes the extraction scaffold, schema gates, casts, metadata and source-evidence comments, and the specified validation and reject routing. Supply and review the source logic before running it.
 
-### Step 2: Compile the JSON to ETL-SQL Boilerplate
+#### Contract compatibility
 
-Run the CLI command `gen-script` to compile the JSON schema definition:
-
-```powershell
-etl-sql gen-script --schema ./my_spec.json --output ./Scripts/load_feed.etlsql
-```
-
-Before writing any `.etlsql` file, `gen-script` validates the JSON against the specification contract. The machine-readable contract is checked in at [spec_pipeline.schema.json](spec_pipeline.schema.json). If the AI output is missing required fields, mixes root-level `schema` with `datasets`, has unsupported enum values, duplicate column names, invalid numeric bounds, or a malformed `validation_regex`, the command prints the validation errors and stops.
-
-The command generates a pre-formatted ETL-SQL script containing:
-*   Header blocks with metadata descriptions, owner information, and security classifications.
-*   AI extraction review notes for confidence scores and source evidence when the JSON includes them.
-*   Source layout notes for file format, headers, skipped rows, null tokens, keys, duplicate policy, fixed-width positions, date formats, and allowed values when the vendor spec provides them.
-*   Outbound connection declarations (e.g. `CREATE CONNECTION ... AS FLATFILE`) mapped from the spec.
-*   Cleansing and casting statements (e.g. `TRY_CAST`, `SUBSTRING`) for every target column.
-*   Declarative inline Data Quality rules (`EXPECT <rule> ON FAILURE <action>`) and statement-level `ON FAILURE` routing (e.g. `ON FAILURE QUARANTINE TO #rejected_data;`).
-*   Lineage tagging declarations using `TAG` (see [Lineage.md](../reference/statements/session-control/lineage.md)).
-*   An `EXPECT SCHEMA` constraint validator (see [EXPECT SCHEMA](../reference/statements/ddl/expect-schema.md)).
-
----
+Use the [JSON Schema](spec_pipeline.schema.json) from the same ETL-SQL release as the compiler. Keep reviewed contracts and record the CLI or extension version used to generate the output. Use canonical property names, enum spelling, and integer notation for interchange. The CLI also accepts case-insensitive property names and enum values, comments, and trailing commas. Omit absent optional values and set `nullable` explicitly for every column. Use root-level `destination` and `schema` for one dataset or a non-empty `datasets` array. See [Breaking Changes](../../BREAKING_CHANGES.md) for migration notes. Review the generated diff and rerun verification before adopting output from a new version.
 
 ## Step 3: Complete the Extraction Query
 

@@ -7,7 +7,7 @@ Use this pattern when a vendor gives you a PDF, Excel workbook, or data dictiona
 
 The example contract is checked in at [realworld_12_spec_driven_customer_feed.json](../../../samples/07_Real_World/realworld_12_spec_driven_customer_feed.json). It captures source layout, destination naming, column types, evidence, confidence, PII tags, regex checks, allowed values, and reject policy.
 
-For a real vendor document, copy [data_spec_parser_instructions.md](../../../src/etl-sql-vscode/resources/data_spec_parser_instructions.md) into your AI assistant with the vendor spec. Save the returned JSON and review low-confidence fields before generating a script.
+For a real vendor document, author the JSON locally or use the [drafting instructions and provider guidance](../../spec-import/spec-driven-development.md) with an approved AI assistant. Compare all fields and rules with the source, paying particular attention to low-confidence fields. Save the reviewed JSON before generating a script.
 
 ### Step 2: Generate the script template
 

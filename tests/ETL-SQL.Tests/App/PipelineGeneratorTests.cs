@@ -3,14 +3,18 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Parser;
+using ETL_SQL.Engine;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ETL_SQL.Tests.App
 {
+    [Trait("CompatBreak", "0.24")]
     public class PipelineGeneratorTests : IDisposable
     {
         private readonly string _tempDir;
@@ -68,6 +72,106 @@ namespace ETL_SQL.Tests.App
 
             Assert.Equal(1, result);
             Assert.False(File.Exists(outputPath));
+        }
+
+        private const string ReviewedSpec = """
+            {
+              "pipeline_name": "orders",
+              "metadata": { "description": "Synthetic orders", "classification": "internal", "owner": "Demo" },
+              "source": { "connector_type": "FLATFILE", "format": "CSV", "reject_policy": "quarantine" },
+              "destination": { "connector_type": "FLATFILE", "format": "CSV", "path": "out", "naming_pattern": "accepted.csv", "has_header": true },
+              "schema": [
+                { "column_name": "RecordId", "type_family": "INT", "nullable": false },
+                { "column_name": "OrderDate", "type_family": "DATE", "nullable": false, "date_format": "yyyy-MM-dd", "start_position": 1, "width": 10 },
+                { "column_name": "Status", "type_family": "VARCHAR", "max_length": 20, "nullable": false, "allowed_values": ["OPEN"] }
+              ]
+            }
+            """;
+
+        [Fact]
+        public async Task Generate_DateAndPositionHints_CompletedScriptWritesAcceptedRowsAndQuarantinesOthers()
+        {
+            var specPath = Path.Combine(_tempDir, "orders.json");
+            var scriptPath = Path.Combine(_tempDir, "orders.etlsql");
+            await File.WriteAllTextAsync(specPath, ReviewedSpec);
+            Directory.CreateDirectory(Path.Combine(_tempDir, "out"));
+            Assert.Equal(0, await PipelineGenerator.Generate(specPath, scriptPath, NullLogger.Instance));
+
+            var generated = await File.ReadAllTextAsync(scriptPath);
+            Assert.Contains("date_format=yyyy-MM-dd", generated);
+            Assert.Contains("position=1", generated);
+            var completed = generated.Replace("BEGIN TRY", """
+                CREATE TABLE #staging (RecordId INT, OrderDate DATE, Status VARCHAR(20));
+                INSERT INTO #staging VALUES (101, CAST('2026-01-01' AS DATE), 'OPEN');
+                INSERT INTO #staging VALUES (202, CAST('2026-01-02' AS DATE), 'OTHER');
+                BEGIN TRY
+                """);
+            var script = new Parser(new Lexer(completed).Tokenize(), completed).Parse();
+            Assert.Empty(script.Diagnostics);
+
+            await using var provider = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+            var evaluator = provider.GetRequiredService<Evaluator>();
+            evaluator.CurrentScriptPath = scriptPath;
+            await evaluator.Evaluate(script);
+
+            var csv = await File.ReadAllLinesAsync(Path.Combine(_tempDir, "out", "accepted.csv"));
+            Assert.Equal(2, csv.Length);
+            Assert.StartsWith("101,", csv[1]);
+            Assert.EndsWith(",OPEN", csv[1]);
+            var rejectedIds = new List<decimal>();
+            await foreach (var batch in evaluator.Connections["#rejected_data"].ReadBatches(10))
+                rejectedIds.AddRange(batch.Rows.Select(row => Convert.ToDecimal(row["RecordId"])));
+            Assert.Equal(new[] { 202m }, rejectedIds);
+        }
+
+        [Theory]
+        [InlineData("empty-datasets")]
+        [InlineData("mixed-with-empty-schema")]
+        [InlineData("missing-nullable")]
+        [InlineData("explicit-null")]
+        [InlineData("invalid-action")]
+        [InlineData("blank-enum")]
+        [InlineData("blank-rule")]
+        [InlineData("unknown-evidence-field")]
+        [InlineData("invalid-module-rule")]
+        public async Task Generate_InvalidContract_DoesNotCreateOrOverwriteOutput(string invalidCase)
+        {
+            var spec = JsonNode.Parse(ReviewedSpec)!.AsObject();
+            var column = spec["schema"]![0]!.AsObject();
+            switch (invalidCase)
+            {
+                case "empty-datasets": spec["datasets"] = new JsonArray(); break;
+                case "mixed-with-empty-schema":
+                    spec["datasets"] = JsonNode.Parse(BuildMultiDatasetSpecJson("orders", "returns"))!["datasets"]!.DeepClone();
+                    spec.Remove("source");
+                    spec.Remove("destination");
+                    spec["schema"] = new JsonArray();
+                    break;
+                case "missing-nullable": column.Remove("nullable"); break;
+                case "explicit-null": spec["source"] = null; break;
+                case "invalid-action": column["fail_action"] = "unsupported"; break;
+                case "blank-enum": spec["source"]!["format"] = ""; break;
+                case "blank-rule": column["expect_rules"] = new JsonArray(JsonValue.Create("")); break;
+                case "unknown-evidence-field": column["source_evidence"] = JsonNode.Parse("""[{"text":"Reviewed","unknown":1}]"""); break;
+                case "invalid-module-rule":
+                    var datasets = JsonNode.Parse(BuildMultiDatasetSpecJson("orders", "returns"))!["datasets"]!.DeepClone();
+                    datasets[1]!["schema"]![0]!["expect_rules"] = new JsonArray(JsonValue.Create("BETWEEN 1"));
+                    spec.Remove("source");
+                    spec.Remove("destination");
+                    spec.Remove("schema");
+                    spec["datasets"] = datasets;
+                    break;
+                default: throw new ArgumentOutOfRangeException(nameof(invalidCase));
+            }
+
+            var specPath = Path.Combine(_tempDir, "invalid.json");
+            var scriptPath = Path.Combine(_tempDir, "keep.etlsql");
+            await File.WriteAllTextAsync(specPath, spec.ToJsonString());
+            await File.WriteAllTextAsync(scriptPath, "-- Existing review draft");
+            Assert.Equal(1, await PipelineGenerator.Generate(specPath, scriptPath, NullLogger.Instance));
+            Assert.Equal("-- Existing review draft", await File.ReadAllTextAsync(scriptPath));
+            Assert.Single(Directory.GetFiles(_tempDir, "*.etlsql", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetDirectories(_tempDir));
         }
 
         [Fact]
@@ -495,18 +599,21 @@ namespace ETL_SQL.Tests.App
     {
       ""column_name"": ""ItemName"",
       ""type_family"": ""VARCHAR"",
+      ""nullable"": false,
       ""mapping_type"": ""lookup"",
       ""mapping_rule"": ""Lookup by ItemId in DimItems""
     },
     {
       ""column_name"": ""SystemSource"",
       ""type_family"": ""VARCHAR"",
+      ""nullable"": false,
       ""mapping_type"": ""constant"",
       ""mapping_rule"": ""SAP""
     },
     {
       ""column_name"": ""TotalQuantity"",
       ""type_family"": ""INT"",
+      ""nullable"": false,
       ""mapping_type"": ""aggregation"",
       ""mapping_rule"": ""Sum of Quantity""
     }

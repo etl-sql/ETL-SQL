@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `gen-script` enforces the published specification shape
+- **What changed**: Generation rejects mixed single-dataset and multi-dataset fields, empty `datasets`, missing column `nullable`, explicit JSON nulls, invalid enum or empty rule values, and templates with syntax errors before writing script files.
+- **Who is affected**: Authors whose JSON passed weaker checks despite falling outside the documented specification contract.
+- **Migration**: Choose the single or multi-dataset shape, set `nullable` for every column, omit absent optional values, and use the documented enums and rules. Existing generated scripts can continue to run under the usual script compatibility rules.
+- **Diagnostic**: `gen-script` exits with code 1 and reports a validation error.
+- **Earliest removal**: N/A
+
 ### v0.23.1 — Runtime: enforced native tools require an approved artifact
 - **What changed**: With `Governance:Tools:RequireArtifactApproval` enabled, native tools require a verified executable in protected storage. Restricted Linux workers support direct ELF executables and fixed dash scripts with an additional script digest. Restricted Windows workers support direct x64 PE executables under the dedicated virtual service account. Persistent sessions reject a change to a bound approval.
 - **Who is affected**: Operators enabling native artifact approval for `EXECUTE TOOL`.
