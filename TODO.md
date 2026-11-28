@@ -85,21 +85,19 @@ Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
 
 Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
 
-- [x] **ST55** — Sign-in and execution contract aligned and documented on `release/v0.24.0`.
-- [x] **ST56** — `NativeClientAuthTests` and `St56HostedAcceptanceFixtureTests` passed.
+- [x] **ST55** — [Sign-in and execution decisions](docs/architecture/decisions/hosted-client-sign-in-and-execution.md) matched to v0.24.0.
+- [x] **ST56** — `NativeClientAuthTests`, `St56HostedAcceptanceFixtureTests`, and the Windows Electron hosted smoke passed.
 - [x] **ST57** — `HostedClientTests` and live `St57TuiHostedLiveTests` (`ETLSQL_ST57_LIVE=1`) passed.
 - [x] **ST58** — `WorkstationHostedTests` passed.
-- [x] **ST59** — `St59HostedJobsTreeTests` passed.
+- [x] **ST59** — `St59HostedJobsTreeTests` and the Windows Electron sidebar smoke passed.
 
 ### 2.4 Paginated report authoring
 
-- [ ] **R15 — Size guided parameter binding for one Portal paginated report (D, 1–2 days).**
-  Use the seeded Products report in `StudioPaginatedJourneyTests` in the local Portal browser
-  fixture. Locate the two editor rewrites the test uses to connect the category prompt to staged
-  data and the report bands. Record the smallest helper change that would make the prompt affect
-  rows and totals through Studio, with an estimate and a proposed acceptance test under an ordinary
-  author identity. This is one prerequisite for ST03.
-  [Beginner acceptance gaps](docs/architecture/decisions/studio-beginner-acceptance-assessment.md#remaining-gaps)
+- [x] **R15 — Size guided parameter binding for one Portal paginated report (D, 1–2 days).**
+  Baseline verified (`StudioPaginatedJourneyTests` passed in 11s) and sizing recorded in
+  [R15 guided paginated parameter binding](docs/architecture/decisions/r15-guided-paginated-parameter-binding.md)
+  (1.5–2 days: Step 2 filter-column binding onto `&dataset`, Step 3 data-source selector, and an
+  ordinary-author Playwright acceptance test verifying exact filtered rows and totals).
 
 ### 2.5 Kitchen-sink dashboard layout
 
