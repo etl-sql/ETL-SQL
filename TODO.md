@@ -167,7 +167,7 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 
 ### 2.6 Reporting & presentation polish (from roadmap)
 
-- [ ] **Composable Visual Card Shell — Slice 1: semantic header & CSS token cascade (S).** Group
+- [x] **Composable Visual Card Shell — Slice 1: semantic header & CSS token cascade (S).** Grouped title, subtitle, and in-flow toolbar inside `.visual-header` and content inside `.visual-body` (`rt-visual.ts`, `report-runtime.css`); exposed `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` (`data-header-position`), `HEADER_BACKGROUND`/`HEADER_BORDER` -> `--visual-header-*`, scoped `--visual-*` card/title/subtitle custom properties, and `--etl-chart-*` SVG tokens with static fallbacks (`rt-chart-painter.ts`, `rt-theme.ts`). Verified in Chromium (`VisualCardShell_HeaderPositionsAndCssTokenCascade_WorkInChromium`, `FitPageSizingTests`, `KitchenSinkOverviewStudioLayoutTests`, `ChartPainterPilotTests`: 6/6 passed), VS Code UI lint/build, and browser asset sync/type/lint gates. Originally: Group
   title, subtitle and in-flow toolbar inside `.visual-header` and content inside `.visual-body`;
   expose `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` and scoped `--visual-*` /
   `--etl-chart-*` CSS variables with static `#hex` fallbacks for PDF/Markdown exports.

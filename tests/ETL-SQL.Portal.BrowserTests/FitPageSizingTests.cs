@@ -643,4 +643,135 @@ public sealed class KitchenSinkOverviewStudioLayoutTests(StudioAuthoringFixture 
         }
         throw new DirectoryNotFoundException("Could not locate repository root.");
     }
+
+    [Fact]
+    public async Task VisualCardShell_HeaderPositionsAndCssTokenCascade_WorkInChromium()
+    {
+        const string scriptText = """
+            SELECT 'North' AS Region, 120 AS Revenue INTO #Sales;
+            INSERT INTO #Sales VALUES ('South', 210), ('West', 165);
+
+            CREATE VISUAL LeftBar AS BAR (
+              SOURCE = #Sales,
+              MAPPINGS (X = Region, Y = Revenue),
+              OPTIONS (TITLE = 'Left Header', HEADER_POSITION = 'LEFT'),
+              STYLE (
+                HEADER_BACKGROUND = 'rgb(30, 58, 138)',
+                HEADER_BORDER = '2px solid rgb(59, 130, 246)',
+                '--etl-chart-muted' = 'rgb(22, 163, 74)',
+                '--etl-chart-grid' = 'rgb(239, 68, 68)'
+              )
+            );
+            CREATE VISUAL BottomBar AS BAR (
+              SOURCE = #Sales,
+              MAPPINGS (X = Region, Y = Revenue),
+              OPTIONS (TITLE = 'Bottom Header', HEADER_POSITION = 'BOTTOM')
+            );
+            CREATE VISUAL NoHeaderBar AS BAR (
+              SOURCE = #Sales,
+              MAPPINGS (X = Region, Y = Revenue),
+              OPTIONS (TITLE = 'Hidden Header', HEADER_POSITION = 'NONE')
+            );
+            CREATE VISUAL TopBar AS BAR (
+              SOURCE = #Sales,
+              MAPPINGS (X = Region, Y = Revenue),
+              OPTIONS (TITLE = 'Top Header'),
+              STYLE (BORDER = '2px solid rgb(124, 58, 237)')
+            );
+            CREATE PAGE Shell AS DASHBOARD (
+              LAYOUT (STRUCTURE = 'A B / C D', MAP ('A' = LeftBar, 'B' = BottomBar, 'C' = NoHeaderBar, 'D' = TopBar))
+            );
+            """;
+
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await page.SetViewportSizeAsync(1440, 900);
+        await fixture.SignInAsync(page);
+        var reportId = await CreateKitchenSinkReportAsync(page, scriptText);
+
+        await page.GotoWithDiagnosticsAsync($"/index.html#report-{reportId}");
+        var execute = page.Locator("#execBtn");
+        var refresh = page.Locator("#refreshBtn");
+        await Expect(execute.Or(refresh).First).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        if (await execute.IsVisibleAsync()) await execute.ClickAsync();
+        else await refresh.ClickAsync();
+
+        var report = page.FrameLocator("#reportFrame iframe");
+        await Expect(report.Locator(".visual-card[data-name='LeftBar'] svg[data-painter='1to1']").First)
+            .ToBeVisibleAsync(new() { Timeout = 30_000 });
+
+        var probe = await report.Locator(".page.active").EvaluateAsync<JsonElement>(
+            """
+            p => {
+                const measure = name => {
+                    const card = p.querySelector(`.visual-card[data-name="${name}"]`);
+                    const header = card?.querySelector(':scope > .visual-header');
+                    const body = card?.querySelector(':scope > .visual-body');
+                    const toolbarInHeader = Boolean(header?.querySelector(':scope > .visual-toolbar'));
+                    const toolbarDirect = Boolean(card?.querySelector(':scope > .visual-toolbar'));
+                    const svg = body?.querySelector('svg[data-painter="1to1"]');
+                    // Tick labels are the first text in a single-series bar and use the muted ink token.
+                    const tickText = svg?.querySelector('text');
+                    const gridLine = svg?.querySelector('line');
+                    return {
+                        headerPosition: card?.getAttribute('data-header-position') ?? null,
+                        hasHeader: Boolean(header),
+                        hasBody: Boolean(body),
+                        toolbarInHeader,
+                        toolbarDirect,
+                        headerRect: header ? header.getBoundingClientRect().toJSON() : null,
+                        bodyRect: body ? body.getBoundingClientRect().toJSON() : null,
+                        headerBg: header ? getComputedStyle(header).backgroundColor : null,
+                        cardBorderColor: card ? getComputedStyle(card).borderTopColor : null,
+                        svgTextFill: tickText ? getComputedStyle(tickText).fill : null,
+                        svgGridStroke: gridLine ? getComputedStyle(gridLine).stroke : null,
+                    };
+                };
+                return {
+                    left: measure('LeftBar'),
+                    bottom: measure('BottomBar'),
+                    none: measure('NoHeaderBar'),
+                    top: measure('TopBar'),
+                };
+            }
+            """);
+
+        // Left header rail sits to the left of body and picks up custom CSS variables + chart tokens.
+        var left = probe.GetProperty("left");
+        Assert.Equal("left", left.GetProperty("headerPosition").GetString());
+        Assert.True(left.GetProperty("hasHeader").GetBoolean());
+        Assert.True(left.GetProperty("hasBody").GetBoolean());
+        Assert.True(left.GetProperty("toolbarInHeader").GetBoolean());
+        Assert.True(left.GetProperty("headerRect").GetProperty("right").GetDouble() <= left.GetProperty("bodyRect").GetProperty("left").GetDouble() + 1);
+        Assert.Equal("rgb(30, 58, 138)", left.GetProperty("headerBg").GetString());
+        Assert.Equal("rgb(22, 163, 74)", left.GetProperty("svgTextFill").GetString());
+        Assert.Equal("rgb(239, 68, 68)", left.GetProperty("svgGridStroke").GetString());
+
+        // Bottom header sits below body.
+        var bottom = probe.GetProperty("bottom");
+        Assert.Equal("bottom", bottom.GetProperty("headerPosition").GetString());
+        Assert.True(bottom.GetProperty("headerRect").GetProperty("top").GetDouble() >= bottom.GetProperty("bodyRect").GetProperty("bottom").GetDouble() - 1);
+
+        // None omits .visual-header and keeps floating toolbar directly on card.
+        var none = probe.GetProperty("none");
+        Assert.Equal("none", none.GetProperty("headerPosition").GetString());
+        Assert.False(none.GetProperty("hasHeader").GetBoolean());
+        Assert.True(none.GetProperty("hasBody").GetBoolean());
+        Assert.True(none.GetProperty("toolbarDirect").GetBoolean());
+
+        // Top header sits above body with scoped --visual-border cascade and working collapse toggle.
+        var top = probe.GetProperty("top");
+        Assert.Equal("top", top.GetProperty("headerPosition").GetString());
+        Assert.True(top.GetProperty("toolbarInHeader").GetBoolean());
+        Assert.True(top.GetProperty("headerRect").GetProperty("bottom").GetDouble() <= top.GetProperty("bodyRect").GetProperty("top").GetDouble() + 1);
+        Assert.Equal("rgb(124, 58, 237)", top.GetProperty("cardBorderColor").GetString());
+
+        var topCard = report.Locator(".visual-card[data-name='TopBar']");
+        await topCard.Locator(".visual-collapse-btn").ClickAsync();
+        await Expect(topCard.Locator(":scope > .visual-body")).ToBeHiddenAsync();
+        await topCard.Locator(".visual-collapse-btn").ClickAsync();
+        await Expect(topCard.Locator(":scope > .visual-body")).ToBeVisibleAsync();
+
+        Assert.Empty(session.PageErrors);
+    }
 }

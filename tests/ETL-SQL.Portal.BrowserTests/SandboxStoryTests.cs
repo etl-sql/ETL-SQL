@@ -6781,7 +6781,10 @@ public sealed class SandboxStoryTests(SandboxStoryFixture fixture) : IAsyncLifet
         Assert.Equal("", await InlineCssVariableAsync(overrideCard, "--etl-unknown"));
         Assert.Equal("", await InlineCssVariableAsync(overrideCard, "--portal-private"));
 
-        var maximize = inheritedCard.Locator(":scope > .visual-toolbar > .visual-maximize-btn");
+        // The card's own toolbar sits in its header, or on the card when the header is hidden; a
+        // nested visual has its own, so the selector stays anchored to this card.
+        var maximize = inheritedCard.Locator(
+            ":scope > .visual-header > .visual-toolbar > .visual-maximize-btn, :scope > .visual-toolbar > .visual-maximize-btn");
         await Expect(maximize).ToHaveAttributeAsync("aria-label", "Maximize visual");
         await maximize.ClickAsync();
         Assert.Equal("12px", await CssVariableAsync(inheritedCard, "--etl-radius-md"));

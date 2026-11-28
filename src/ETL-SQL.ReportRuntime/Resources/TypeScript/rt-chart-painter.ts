@@ -102,12 +102,22 @@ function fmt(n: number): string {
 }
 
 export function canPaintRenderPlan(plan: unknown): plan is ChartRenderPlan {
+    if (typeof window !== 'undefined'
+        && (window as unknown as Record<string, unknown>).__ETLSQL_DISABLE_1TO1_PAINTER__ === true) {
+        return false;
+    }
+    return isPaintableRenderPlan(plan);
+}
+
+/**
+ * Whether the plan is one this painter can draw, ignoring the diagnostic kill switch. Browser
+ * delivery drops `nativeSvg` for painted charts, so a chart with no server SVG must still paint
+ * when the switch is on; otherwise the switch would blank it instead of falling back.
+ */
+export function isPaintableRenderPlan(plan: unknown): plan is ChartRenderPlan {
     if (!plan || typeof plan !== 'object') return false;
     const candidate = plan as Partial<ChartRenderPlan>;
     if (candidate.v !== 1) return false;
-    if ((window as unknown as Record<string, unknown>).__ETLSQL_DISABLE_1TO1_PAINTER__ === true) {
-        return false;
-    }
     if (candidate.kind === 'polar') {
         return Array.isArray(candidate.slices) && candidate.slices.length > 0;
     }
@@ -131,24 +141,24 @@ export function paintCartesianChart(plan: ChartRenderPlan, opts: PainterOptions)
     return paintStandardCartesian(plan, opts);
 }
 
-// Slate scale shared with the report runtime chrome, so chart ink and tile chrome read as one surface.
+// Slate scale shared with the report runtime chrome, exposed via --etl-chart-* CSS tokens with static fallbacks.
 function getPalette(dark: boolean) {
     return dark
         ? {
-            text: '#cbd5e1',
-            muted: '#94a3b8',
-            axis: '#64748b',
-            grid: 'rgba(148, 163, 184, 0.16)',
-            pointStroke: '#0f172a',
-            arcBorder: '#111a2e',
+            text: 'var(--etl-chart-text, #cbd5e1)',
+            muted: 'var(--etl-chart-muted, #94a3b8)',
+            axis: 'var(--etl-chart-axis, #64748b)',
+            grid: 'var(--etl-chart-grid, rgba(148, 163, 184, 0.16))',
+            pointStroke: 'var(--etl-chart-surface, #0f172a)',
+            arcBorder: 'var(--etl-chart-surface, #111a2e)',
         }
         : {
-            text: '#334155',
-            muted: '#64748b',
-            axis: '#94a3b8',
-            grid: '#e2e8f0',
-            pointStroke: '#ffffff',
-            arcBorder: '#ffffff',
+            text: 'var(--etl-chart-text, #334155)',
+            muted: 'var(--etl-chart-muted, #64748b)',
+            axis: 'var(--etl-chart-axis, #94a3b8)',
+            grid: 'var(--etl-chart-grid, #e2e8f0)',
+            pointStroke: 'var(--etl-chart-surface, #ffffff)',
+            arcBorder: 'var(--etl-chart-surface, #ffffff)',
         };
 }
 

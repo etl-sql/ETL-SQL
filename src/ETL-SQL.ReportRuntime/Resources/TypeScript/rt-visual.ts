@@ -163,7 +163,7 @@ function setCollapseButtonState(button: HTMLButtonElement, collapsed: boolean): 
     button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
 }
 
-function addVisualToolbar(card: MaximizedVisualCard, allowCollapse = true): void {
+function addVisualToolbar(card: MaximizedVisualCard, host: HTMLElement, allowCollapse = true): void {
     card.classList.add('has-visual-toolbar');
     const toolbar = document.createElement('div');
     toolbar.className = 'visual-toolbar';
@@ -203,7 +203,7 @@ function addVisualToolbar(card: MaximizedVisualCard, allowCollapse = true): void
     });
 
     toolbar.appendChild(maxBtn);
-    card.appendChild(toolbar);
+    host.appendChild(toolbar);
 }
 
 function toggleVisualMaximize(card: MaximizedVisualCard, button: HTMLButtonElement | null): void {
@@ -306,7 +306,7 @@ export function closeMaximizedVisual(): void {
     card._maxOrigBg      = null;
     card._maxOrigBgImage = null;
 
-    const toolbar = Array.from(card.children).find(child => child.classList.contains('visual-toolbar'));
+    const toolbar = card.querySelector('.visual-toolbar');
     const button = toolbar?.querySelector<HTMLButtonElement>('.visual-maximize-btn');
     if (button) setMaximizeButtonState(button, false);
 
@@ -355,17 +355,18 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     if (width)   card.style.width   = width as string;
     if (height)  card.style.height  = height as string;
     if (opacity) card.style.opacity = opacity as string;
-    if (border) card.style.border = border as string;
-    if (borderRadius) card.style.borderRadius = borderRadius as string;
-    if (isOn(shadow)) card.style.boxShadow = '0 6px 18px rgba(15, 23, 42, 0.16)';
-    else if (shadow && !isOff(shadow)) card.style.boxShadow = shadow as string;
+    if (border) card.style.setProperty('--visual-border', border as string);
+    if (borderRadius) card.style.setProperty('--visual-radius', borderRadius as string);
+    if (isOn(shadow)) card.style.setProperty('--visual-shadow', '0 6px 18px rgba(15, 23, 42, 0.16)');
+    else if (shadow && !isOff(shadow)) card.style.setProperty('--visual-shadow', shadow as string);
     if (bgColor) {
         const normalized = (bgColor as string).trim().toLowerCase();
         const isTransparent = normalized === 'transparent' || normalized === 'rgba(0,0,0,0)' || normalized === 'rgba(0, 0, 0, 0)';
         if (isTransparent) {
-            card.style.backgroundColor = 'transparent';
+            card.style.setProperty('--visual-bg', 'transparent');
             card.style.backgroundImage = 'none';
         } else {
+            card.style.setProperty('--visual-bg', bgColor as string);
             // Layer over the CSS theme base color; keeps #1e1e1e dark base intact for dark-themed cards.
             card.style.backgroundImage = `linear-gradient(${bgColor}, ${bgColor})`;
         }
@@ -375,6 +376,14 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     if (isOff(getOption(visual.options, 'VISIBLE'))) {
         card.style.display = 'none';
     }
+
+    const rawHeaderPos = String(getOption(visual.options, 'HEADER_POSITION') || getStyle(vstyles, 'HEADER_POSITION') || 'top').trim().toLowerCase();
+    const headerPosition = rawHeaderPos === 'left' || rawHeaderPos === 'bottom' || rawHeaderPos === 'none' ? rawHeaderPos : 'top';
+    card.setAttribute('data-header-position', headerPosition);
+    const headerBg = getStyle(vstyles, 'HEADER_BACKGROUND') || getStyle(vstyles, 'HEADER_BG');
+    const headerBorder = getStyle(vstyles, 'HEADER_BORDER');
+    if (headerBg) card.style.setProperty('--visual-header-bg', headerBg as string);
+    if (headerBorder) card.style.setProperty('--visual-header-border', headerBorder as string);
 
     const title = document.createElement('h3');
     const customTitle = getOption(visual.options, 'TITLE') || getOption(visual.options, 'title');
@@ -395,11 +404,11 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     const tFont = getStyle(vstyles, 'TITLE_FONT');
     const tAlign = getStyle(vstyles, 'TITLE_ALIGN');
 
-    if (tColor) title.style.color = tColor as string;
-    if (tSize) title.style.fontSize = (tSize as string).includes('px') || (tSize as string).includes('rem') || (tSize as string).includes('em') || (tSize as string).includes('%') ? (tSize as string) : ((tSize as string) + 'px');
-    if (tWeight) title.style.fontWeight = tWeight as string;
-    if (tFont) title.style.fontFamily = tFont as string;
-    if (tAlign) title.style.textAlign = (tAlign as string).toLowerCase();
+    if (tColor) card.style.setProperty('--visual-title-color', tColor as string);
+    if (tSize) card.style.setProperty('--visual-title-size', (tSize as string).includes('px') || (tSize as string).includes('rem') || (tSize as string).includes('em') || (tSize as string).includes('%') ? (tSize as string) : ((tSize as string) + 'px'));
+    if (tWeight) card.style.setProperty('--visual-title-weight', tWeight as string);
+    if (tFont) card.style.setProperty('--visual-title-font', tFont as string);
+    if (tAlign) card.style.setProperty('--visual-title-align', (tAlign as string).toLowerCase());
 
     const customSubtitle = getOption(visual.options, 'SUBTITLE') || getOption(visual.options, 'subtitle');
     let subtitleEl = null;
@@ -418,34 +427,53 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
         const sFont = getStyle(vstyles, 'SUBTITLE_FONT');
         const sAlign = getStyle(vstyles, 'SUBTITLE_ALIGN') || tAlign;
 
-        if (sColor) subtitleEl.style.color = sColor as string;
-        if (sSize) subtitleEl.style.fontSize = (sSize as string).includes('px') || (sSize as string).includes('rem') || (sSize as string).includes('em') || (sSize as string).includes('%') ? (sSize as string) : ((sSize as string) + 'px');
-        if (sWeight) subtitleEl.style.fontWeight = sWeight as string;
-        if (sFont) subtitleEl.style.fontFamily = sFont as string;
-        if (sAlign) subtitleEl.style.textAlign = (sAlign as string).toLowerCase();
+        if (sColor) card.style.setProperty('--visual-subtitle-color', sColor as string);
+        if (sSize) card.style.setProperty('--visual-subtitle-size', (sSize as string).includes('px') || (sSize as string).includes('rem') || (sSize as string).includes('em') || (sSize as string).includes('%') ? (sSize as string) : ((sSize as string) + 'px'));
+        if (sWeight) card.style.setProperty('--visual-subtitle-weight', sWeight as string);
+        if (sFont) card.style.setProperty('--visual-subtitle-font', sFont as string);
+        if (sAlign) card.style.setProperty('--visual-subtitle-align', (sAlign as string).toLowerCase());
     }
 
     const type = (visual.visualType || '').toUpperCase();
     // Hide outer redundant header if CARD has its own internal card-label or mapping:label
     const isCardType = type === 'CARD' || type === 'KPI' || Boolean(getOption(visual.options, 'mapping:label'));
-    if (isCardType) title.style.display = 'none';
+    const showHeader = !isCardType && headerPosition !== 'none';
 
-    card.appendChild(title);
+    const header = document.createElement('div');
+    header.className = 'visual-header';
+    const headerText = document.createElement('div');
+    headerText.className = 'visual-header-text';
+    if (isCardType) title.style.display = 'none';
+    headerText.appendChild(title);
     if (subtitleEl && !isCardType) {
         if (subtitleEl.textContent && title.textContent) {
             title.title = `${title.textContent} — ${subtitleEl.textContent}`;
         }
-        card.appendChild(subtitleEl);
+        headerText.appendChild(subtitleEl);
     }
+    header.appendChild(headerText);
+
+    if (showHeader) {
+        card.appendChild(header);
+    } else {
+        // Keep hidden title for accessibility/collapse fallback on CARD visuals without adding header chrome.
+        title.style.display = 'none';
+        card.appendChild(title);
+    }
+
     if (type === 'HTML') {
         card.id = htmlVisualContainerId(visual.name);
     }
     if (shouldShowVisualToolbar(type, vstyles)) {
-        addVisualToolbar(card, !isCardType);
+        addVisualToolbar(card, showHeader ? header : card, !isCardType);
     }
 
+    const body = document.createElement('div');
+    body.className = 'visual-body';
+    card.appendChild(body);
+
     if (visual.error) {
-        card.appendChild(errorEl(visual.error));
+        body.appendChild(errorEl(visual.error));
         container.appendChild(card);
         return;
     }
@@ -456,7 +484,7 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
         const ph = document.createElement('div');
         ph.className = 'deferred-placeholder';
         ph.textContent = 'Configure parameters above and click Run to load data.';
-        card.appendChild(ph);
+        body.appendChild(ph);
         container.appendChild(card);
         return;
     }
@@ -467,7 +495,7 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
         const count = visual.rowsSource && visual.rowsSource.rowCount ? Number(visual.rowsSource.rowCount).toLocaleString() : '';
         loading.innerHTML = '<div class="empty-icon">...</div>' +
                             '<p>Loading' + (count ? ' ' + escHtml(count) : '') + ' rows.</p>';
-        card.appendChild(loading);
+        body.appendChild(loading);
         container.appendChild(card);
 
         const nextSibling = card.nextSibling;
@@ -493,7 +521,7 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
         empty.className = 'empty-state';
         empty.innerHTML = '<div class="empty-icon">\u2205</div>' +
                           '<p>No data matches the current filters.</p>';
-        card.appendChild(empty);
+        body.appendChild(empty);
         container.appendChild(card);
         return;
     }
@@ -503,26 +531,26 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
     if (effectiveTheme) card.classList.add('theme-' + effectiveTheme.toLowerCase());
 
     switch (type) {
-        case 'TABLE':       renderTable(card, visual, manifest);              break;
-        case 'CARD':        renderCard(card, visual);                         break;
+        case 'TABLE':       renderTable(body, visual, manifest);              break;
+        case 'CARD':        renderCard(body, visual);                         break;
         case 'SLICER':
-        case 'MULTISELECT': renderSlicer(card, visual as Parameters<typeof renderSlicer>[1], manifest);             break;
-        case 'TEXT':        renderText(card, visual);                         break;
-        case 'HTML':        renderHtmlVisual(card, visual, manifest, embedDepth); break;
-        case 'DATEPICKER':    renderDatePicker(card, visual, manifest);        break;
-        case 'RELDATEPICKER': renderRelDatePicker(card, visual, manifest);     break;
-        case 'SLIDER':      renderSlider(card, visual, manifest);             break;
-        case 'SEARCH':      renderSearch(card, visual, manifest);             break;
-        case 'CHECKBOX':    renderCheckbox(card, visual, manifest);           break;
-        case 'TEXTBOX':     renderTextbox(card, visual, manifest);            break;
-        case 'NUMBERBOX':   renderNumberbox(card, visual, manifest);          break;
-        case 'IMAGE':       renderImage(card, visual);                        break;
+        case 'MULTISELECT': renderSlicer(body, visual as Parameters<typeof renderSlicer>[1], manifest);             break;
+        case 'TEXT':        renderText(body, visual);                         break;
+        case 'HTML':        renderHtmlVisual(body, visual, manifest, embedDepth); break;
+        case 'DATEPICKER':    renderDatePicker(body, visual, manifest);        break;
+        case 'RELDATEPICKER': renderRelDatePicker(body, visual, manifest);     break;
+        case 'SLIDER':      renderSlider(body, visual, manifest);             break;
+        case 'SEARCH':      renderSearch(body, visual, manifest);             break;
+        case 'CHECKBOX':    renderCheckbox(body, visual, manifest);           break;
+        case 'TEXTBOX':     renderTextbox(body, visual, manifest);            break;
+        case 'NUMBERBOX':   renderNumberbox(body, visual, manifest);          break;
+        case 'IMAGE':       renderImage(body, visual);                        break;
         // MATRIX is an interactive pivot table, not a chart. Its HTML renderer preserves
         // nested headers, subtotals, scrolling, and expand/collapse behavior.
-        case 'MATRIX':      renderMatrix(card, visual);                       break;
+        case 'MATRIX':      renderMatrix(body, visual);                       break;
         default:            visual.nativeSvg || visual.renderPlan
-                                ? renderNativeSvg(card, visual, manifest, effectiveTheme)
-                                : renderMissingChartPayload(card, visual); break;
+                                ? renderNativeSvg(body, visual, manifest, effectiveTheme)
+                                : renderMissingChartPayload(body, visual); break;
     }
 
     // DRILL_IN breadcrumb: shown when visual has an active drill state
@@ -548,7 +576,8 @@ export function renderVisual(container: HTMLElement | DocumentFragment, visual: 
                 bc.appendChild(sep);
             }
         });
-        card.insertBefore(bc, card.firstChild);
+        // Inside the body, so the trail stays above the chart whichever side the header sits on.
+        body.insertBefore(bc, body.firstChild);
     }
 
     // Drill-through affordance: cursor + badge when visual has DRILL_DOWN actions
