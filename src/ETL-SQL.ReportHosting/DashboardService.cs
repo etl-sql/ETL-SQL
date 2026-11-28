@@ -502,9 +502,31 @@ namespace ETL_SQL.ReportHosting
         // One cache key per parameter: "@Region" and "Region" name the same variable.
         private static string ParameterKey(string name) => name.TrimStart('@');
 
-        private static ReportManifest CloneManifest(ReportManifest manifest) =>
-            JsonSerializer.Deserialize<ReportManifest>(JsonSerializer.Serialize(manifest))
-            ?? throw new InvalidOperationException("Unable to stage the report manifest.");
+        private static ReportManifest CloneManifest(ReportManifest manifest)
+        {
+            var cloned = JsonSerializer.Deserialize<ReportManifest>(JsonSerializer.Serialize(manifest))
+                ?? throw new InvalidOperationException("Unable to stage the report manifest.");
+            for (var i = 0; i < manifest.Visuals.Count && i < cloned.Visuals.Count; i++)
+            {
+                var source = manifest.Visuals[i];
+                var target = cloned.Visuals[i];
+                target.Options = new Dictionary<string, string>(source.Options, StringComparer.OrdinalIgnoreCase);
+                target.ResolvedMapFile = source.ResolvedMapFile;
+                target.GeographicGeometry = source.GeographicGeometry;
+                if (source.RowDetailKeys is not null)
+                {
+                    target.RowDetailKeys = source.RowDetailKeys
+                        .Select(row => new Dictionary<string, object?>(row, row.Comparer))
+                        .ToList();
+                }
+                if (source.MicroCharts is not null && target.MicroCharts is not null)
+                {
+                    for (var j = 0; j < source.MicroCharts.Count && j < target.MicroCharts.Count; j++)
+                        target.MicroCharts[j].PlotPlan = source.MicroCharts[j].PlotPlan;
+                }
+            }
+            return cloned;
+        }
 
         public async Task<(string Message, bool Refresh)> RunScriptAsync(string scriptPath, Dictionary<string, string> parameters)
         {

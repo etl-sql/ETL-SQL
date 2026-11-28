@@ -60,7 +60,7 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
   `tui-demo.gif` and `vscode-demo.gif` at README-friendly size with smooth, scripted navigation.
   The current captures are hard to size and read as choppy. Tutorial videos are tracked separately in
   the `ETL-SQL-Media` workspace.
-- [ ] **Triage six pre-existing Reporting unit failures.** Failing on `release/v0.24.0` since before
+- [x] **Triage six pre-existing Reporting unit failures.** Fixed `DashboardService.CloneManifest` (preserving `[JsonIgnore]` `PlotPlan`/`ResolvedMapFile`/`GeographicGeometry`, `RowDetailKeys` CLR types, and case-insensitive `Options`) and seeded `NativeChartLayoutTests` via `RebuildAsync` (32/32 tests pass). Originally failing on `release/v0.24.0` since before
   the 2.5 work (reproduced at `b1210e30f`): `RowDetailTests.RowDetail_BuildsIndexAndRetainsMetadata`,
   `TableRowAlignmentTests.DefaultSortKeepsRowDetailKeysWithTheirRows`,
   `VisualMappingTests.Card_SparklineColorAndReferenceLine_GeneratesExpectedLayers`,

@@ -77,7 +77,7 @@ public sealed class NativeChartLayoutTests
             scriptPath,
             DashboardTestHelper.CreateMockScopeFactory());
 
-        var baseline = await service.GetManifestAsync();
+        var baseline = await service.RebuildAsync();
         var source = baseline.Visuals.Single(visual => visual.Name == "PriceAndVolume");
         Assert.Equal("STANDARD", source.Layout?.Tier);
 
