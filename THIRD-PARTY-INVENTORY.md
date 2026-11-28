@@ -11,8 +11,12 @@ About screens. It is not legal advice.
 | Component | Version | License | Project |
 | --- | --- | --- | --- |
 | actionlint | 1.7.12 | MIT | https://github.com/rhysd/actionlint |
+| ReportGenerator | 5.5.4 | Apache-2.0 | https://github.com/danielpalme/ReportGenerator |
+| Slopwatch | 0.5.0 | Apache-2.0 | https://github.com/Aaronontheweb/dotnet-slopwatch |
 
-Downloaded for workflow validation only; not redistributed with the application. Archive checksums are pinned in scripts/actionlint-lock.json.
+Development tools only; none is redistributed with the application. actionlint is downloaded for
+workflow validation with archive checksums pinned in scripts/actionlint-lock.json. The .NET tools are
+pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 
 ## Bundled Browser Assets
 

@@ -320,6 +320,21 @@ dotnet test ETL-SQL.slnx --filter "FullyQualifiedName~DockerHardenedSandboxLifec
 
 **CI gate:** 70% minimum line coverage (`scripts/Test-CoverageGate.ps1`). Test projects that include `xunit.runner.json` disable assembly and collection parallelism. Do not assume the same setting in projects without that file.
 
+**Slopwatch (shortcut check):** after changing C# or project files, run the pinned local tool
+(`dotnet tool restore` once). It reports only issues missing from `.slopwatch/baseline.json`:
+disabled tests, warning suppression, empty `catch` blocks, delays in tests and project-level `NoWarn`.
+
+```bash
+# Changed files only (fast; exits 2 on a finding)
+dotnet slopwatch analyze --hook
+
+# Whole tree. Exclusions are command-line only in 0.5.0; keep this list identical everywhere.
+dotnet slopwatch analyze --exclude "scratch/**,release-validation/**,artifacts/**,**/node_modules/**" --fail-on warning
+```
+
+Fix a finding instead of baselining it. Update the baseline (`--update-baseline`, same `--exclude`) only
+for a justified exception, and say why in the commit message.
+
 ### Running the application
 
 ```bash

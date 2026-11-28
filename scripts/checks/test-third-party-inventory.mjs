@@ -75,13 +75,26 @@ try {
   assert.match(wrongNuget.stderr, /NuGet metadata version mismatch/);
   fs.writeFileSync(exactMetadata, '<package><metadata><version>1.0.0</version><license type="expression">MIT</license></metadata></package>');
 
+  const toolManifest = { version: 1, isRoot: true, tools: { 'slopwatch.cmd': { version: '0.5.0', commands: ['slopwatch'], rollForward: false } } };
+  write('.config/dotnet-tools.json', toolManifest);
+  run();
+  assert.match(fs.readFileSync(path.join(fixture, 'THIRD-PARTY-INVENTORY.md'), 'utf8'),
+    /\| Slopwatch \| 0\.5\.0 \| Apache-2\.0 \| https:\/\/github\.com\/Aaronontheweb\/dotnet-slopwatch \|/);
+  toolManifest.tools['unreviewed.tool'] = { version: '1.0.0', commands: ['unreviewed'], rollForward: false };
+  write('.config/dotnet-tools.json', toolManifest);
+  const unreviewedTool = spawnSync(process.execPath, ['scripts/generate-third-party-inventory.js'], { cwd: fixture, env: environment, encoding: 'utf8' });
+  assert.notEqual(unreviewedTool.status, 0, 'A pinned .NET tool without a reviewed license must fail closed.');
+  assert.match(unreviewedTool.stderr, /pins 'unreviewed\.tool', which has no reviewed license/);
+  delete toolManifest.tools['unreviewed.tool'];
+  write('.config/dotnet-tools.json', toolManifest);
+
   delete lock.packages['node_modules/glob'].license;
   write('src/etl-sql-vscode/package-lock.json', lock);
   const missing = spawnSync(process.execPath, ['scripts/generate-third-party-inventory.js'],
     { cwd: fixture, env: environment, encoding: 'utf8' });
   assert.notEqual(missing.status, 0, 'Missing locked licenses must fail closed.');
   assert.match(missing.stderr, /Missing locked license for glob/);
-  console.log('Inventory generation: npm lock/ownership checks, configured NuGet cache, exact-version lookup, and metadata mismatch rejection passed.');
+  console.log('Inventory generation: npm lock/ownership checks, configured NuGet cache, exact-version lookup, metadata mismatch rejection, and pinned .NET tool licensing passed.');
 } finally {
   fs.rmSync(fixture, { recursive: true, force: true });
 }
