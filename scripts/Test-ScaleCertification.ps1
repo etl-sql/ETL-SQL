@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs the ETL-SQL scale certification test suite and produces a JSON + Markdown report.
 
@@ -393,6 +393,9 @@ Write-Host "Running certification tests (filter: $filterExpr)..." -ForegroundCol
 $env:CERT_ROW_SCALE = $RowCountScale
 $env:CERT_CERTIFICATION_TIER = if ($Tier -eq 'All') { '' } else { $Tier }
 $env:DOTNET_gcServer = '1'
+# Disable .NET 10 Server GC DATAS so dynamic heap-count scaling does not under-report
+# GC.GetTotalAllocatedBytes() mid-run (see docs/benchmarks/scale-allocation-noise-investigation-2026-11-27.md).
+$env:DOTNET_GCDynamicAdaptationMode = '0'
 # Always set explicitly so an inherited value cannot change the method the config records.
 $env:CERT_SCENARIO_WARMUP = if ($NoScenarioWarmUp) { '0' } else { '1' }
 
