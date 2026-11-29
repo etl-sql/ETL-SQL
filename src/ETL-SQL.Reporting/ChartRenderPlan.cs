@@ -141,6 +141,34 @@ public sealed record ChartRenderPlan(
     [JsonPropertyName("axColor")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AxisFontColor { get; init; }
+
+    [JsonPropertyName("sizeScale")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChartRenderSizeScale? SizeScale { get; init; }
+}
+
+public sealed record ChartRenderSizeStop(
+    [property: JsonPropertyName("v")] double Value,
+    [property: JsonPropertyName("r")] double Radius,
+    [property: JsonPropertyName("l")] string Label);
+
+public sealed record ChartRenderSizeScale(
+    [property: JsonPropertyName("min")] double Min,
+    [property: JsonPropertyName("max")] double Max,
+    [property: JsonPropertyName("minR")] double MinRadius,
+    [property: JsonPropertyName("maxR")] double MaxRadius)
+{
+    [JsonPropertyName("title")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; init; }
+
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Identity { get; init; }
+
+    [JsonPropertyName("stops")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartRenderSizeStop>? Stops { get; init; }
 }
 
 /// <summary>
@@ -231,6 +259,14 @@ public sealed record ChartRenderPoint(
     [JsonPropertyName("yl")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? YLabel { get; init; }
+
+    [JsonPropertyName("sz")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? SizeRadius { get; init; }
+
+    [JsonPropertyName("sl")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SizeLabel { get; init; }
 
     [JsonPropertyName("g")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -361,7 +397,7 @@ internal static class ChartRenderPlanBuilder
         if (visualType is "GAUGE")
             return TryBuildGauge(visual, plan);
 
-        if (visualType is not ("BAR" or "HBAR" or "HORIZONTALBAR" or "LINE" or "AREA" or "SCATTER" or "COMBO"))
+        if (visualType is not ("BAR" or "HBAR" or "HORIZONTALBAR" or "LINE" or "AREA" or "SCATTER" or "BUBBLE" or "COMBO"))
             return null;
 
         var transposed = visualType is "HBAR" or "HORIZONTALBAR"
@@ -373,7 +409,7 @@ internal static class ChartRenderPlanBuilder
         var yScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y);
         var y2Scale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Y2);
 
-        // Phase 1 scope: unstacked Rect / Line / Area / Point / Rule layers without connected decorations,
+        // Phase 1+ scope: unstacked Rect / Line / Area / Point / Rule layers without connected decorations,
         // ribbons, position adjustments, or encodings the painter does not draw. Anything outside that scope
         // must fall back to nativeSvg — painting it would silently drop meaning the server resolved.
         foreach (var layer in plan.Layers)
@@ -384,11 +420,11 @@ internal static class ChartRenderPlanBuilder
             if (!layer.Connections.IsDefaultOrEmpty || layer.ConnectionDecorations || layer.AreaRibbon || layer.AreaConfidence)
                 return null;
             if (layer.Position is not null && layer.Position.Kind != PositionAdjustmentKind.Identity) return null;
-            if (!layer.Data.All(datum => datum.Channels.All(c => IsPaintableCartesianChannel(c.Channel, y2Scale is not null))))
+            if (!layer.Data.All(datum => datum.Channels.All(c => IsPaintableCartesianChannel(c.Channel, y2Scale is not null, layer.Mark))))
                 return null;
         }
 
-        if (plan.Scales.Any(s => s.Channel is FieldChannel.Opacity or FieldChannel.Size or FieldChannel.Shape))
+        if (plan.Scales.Any(s => s.Channel is FieldChannel.Opacity or FieldChannel.Shape))
             return null;
         if (xScale is null || yScale is null) return null;
         if (xScale.Kind is not (ScaleKind.Band or ScaleKind.Linear)) return null;
@@ -426,6 +462,7 @@ internal static class ChartRenderPlanBuilder
         var dataLabelColor = showDataLabels ? GetStyle(plan, "DATA_LABELS:COLOR") : null;
         var dataLabelFormat = showDataLabels ? GetStyle(plan, "DATA_LABELS:FORMAT") : null;
         var dataLabelFontSize = showDataLabels ? TryParseFontSize(GetStyle(plan, "DATA_LABELS:FONT_SIZE"), 5d, 72d) : null;
+        var sizeScaleInfo = ResolvePointSizeScale(plan);
 
         var layers = new List<ChartRenderLayer>(plan.Layers.Length);
         var seriesIndex = 0;
@@ -504,11 +541,34 @@ internal static class ChartRenderPlanBuilder
                 }
 
                 string? dlText = null;
+                var textChan = mark == "point" ? datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Text) : null;
                 if (showDataLabels && !isOverlay)
                 {
-                    dlText = !string.IsNullOrWhiteSpace(dataLabelFormat)
-                        ? FormatWithHint(yVal, dataLabelFormat)
-                        : yLabel;
+                    var textVal = textChan?.DisplayValue ?? textChan?.Value.Text;
+                    dlText = !string.IsNullOrWhiteSpace(textVal)
+                        ? textVal
+                        : !string.IsNullOrWhiteSpace(dataLabelFormat)
+                            ? FormatWithHint(yVal, dataLabelFormat)
+                            : yLabel;
+                }
+
+                double? sizeRadius = null;
+                string? sizeLabel = null;
+                if (mark == "point" && !isOverlay && sizeScaleInfo.HasRadius)
+                {
+                    var sizeChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Size);
+                    double? rawSize = TryToDouble(sizeChan?.Value, out var parsedSize) ? parsedSize : null;
+                    sizeRadius = sizeScaleInfo.ComputeRadius(rawSize);
+                    if (sizeScaleInfo.Scale is not null)
+                    {
+                        sizeLabel = sizeChan?.DisplayValue ?? (rawSize.HasValue ? FormatPlainNumber(rawSize.Value) : null);
+                    }
+                }
+
+                var pointLabel = textChan?.DisplayValue ?? textChan?.Value.Text;
+                if (!string.IsNullOrWhiteSpace(pointLabel) && !string.IsNullOrWhiteSpace(sizeLabel))
+                {
+                    xLabel = pointLabel;
                 }
 
                 points.Add(new ChartRenderPoint(datum.RowIndex, xVal, yVal)
@@ -517,6 +577,8 @@ internal static class ChartRenderPlanBuilder
                     Label = dlText,
                     XLabel = xLabel,
                     YLabel = yLabel,
+                    SizeRadius = sizeRadius,
+                    SizeLabel = sizeLabel,
                     IsGap = datum.IsGap
                 });
             }
@@ -572,7 +634,8 @@ internal static class ChartRenderPlanBuilder
             Legend = legend,
             AxisFontSize = TryParseFontSize(GetStyle(plan, "AXIS_FONT_SIZE"), 5d, 48d),
             AxisTitleFontSize = TryParseFontSize(GetStyle(plan, "AXIS_TITLE_FONT_SIZE"), 5d, 48d),
-            AxisFontColor = ResolveAxisFontColor(plan)
+            AxisFontColor = ResolveAxisFontColor(plan),
+            SizeScale = sizeScaleInfo.Scale
         };
     }
 
@@ -1169,13 +1232,170 @@ internal static class ChartRenderPlanBuilder
         };
     }
 
-    private static bool IsPaintableCartesianChannel(FieldChannel channel, bool hasSecondaryScale) => channel switch
+    private static bool IsPaintableCartesianChannel(FieldChannel channel, bool hasSecondaryScale, MarkKind mark) => channel switch
     {
         FieldChannel.X or FieldChannel.Y or FieldChannel.Color or FieldChannel.Tooltip or FieldChannel.Detail => true,
+        // SIZE and point text labels render only on point marks (SCATTER / BUBBLE).
+        FieldChannel.Size or FieldChannel.Text => mark == MarkKind.Point,
         // Without a secondary scale, Y2 is a range end (floating bar), not a second axis.
         FieldChannel.Y2 => hasSecondaryScale,
         _ => false
     };
+
+    private readonly record struct PointSizeScaleInfo(
+        ChartRenderSizeScale? Scale,
+        bool HasRadius,
+        double Minimum,
+        double Maximum,
+        double MinRadius,
+        double MaxRadius,
+        bool Identity,
+        double? UniformRadius)
+    {
+        public double ComputeRadius(double? rawValue)
+        {
+            if (UniformRadius.HasValue)
+            {
+                return UniformRadius.Value;
+            }
+
+            double r;
+            if (Identity && rawValue.HasValue)
+            {
+                r = Math.Clamp(rawValue.Value, 1d, 50d);
+            }
+            else if (!rawValue.HasValue)
+            {
+                r = MinRadius;
+            }
+            else if (Maximum <= Minimum)
+            {
+                r = (MinRadius + MaxRadius) / 2d;
+            }
+            else
+            {
+                r = MinRadius + ((rawValue.Value - Minimum) / (Maximum - Minimum) * (MaxRadius - MinRadius));
+            }
+
+            return Math.Round(Math.Clamp(r, 0.5d, Math.Max(30d, MaxRadius)), 2);
+        }
+    }
+
+    private static PointSizeScaleInfo ResolvePointSizeScale(PlotPlan plan)
+    {
+        var pointLayers = plan.Layers
+            .Where(l => l.Mark == MarkKind.Point && GetLayerStyle(l, "overlayType") is null)
+            .ToList();
+        if (pointLayers.Count == 0)
+        {
+            return default;
+        }
+
+        double minSize = 0d;
+        double maxSize = 0d;
+        var sawSize = false;
+        foreach (var datum in pointLayers.SelectMany(l => l.Data))
+        {
+            if (datum.IsGap) continue;
+            var sizeChan = datum.Channels.FirstOrDefault(c => c.Channel == FieldChannel.Size);
+            if (!TryToDouble(sizeChan?.Value, out var s)) continue;
+            if (!sawSize)
+            {
+                minSize = s;
+                maxSize = s;
+                sawSize = true;
+            }
+            else
+            {
+                if (s < minSize) minSize = s;
+                if (s > maxSize) maxSize = s;
+            }
+        }
+
+        var sizeScale = plan.Scales.FirstOrDefault(s => s.Channel == FieldChannel.Size);
+        if (sizeScale is { Domain.Length: >= 2 } && sawSize)
+        {
+            if (TryToDouble(sizeScale.Domain[0], out var domMin)) minSize = domMin;
+            if (TryToDouble(sizeScale.Domain[^1], out var domMax)) maxSize = domMax;
+        }
+
+        var minRadius = 4d;
+        var maxRadius = 22d;
+        if (sizeScale?.NumericRange is { } sizeRange)
+        {
+            minRadius = (double)sizeRange.Minimum;
+            maxRadius = (double)sizeRange.Maximum;
+        }
+
+        var firstLayer = pointLayers[0];
+        var minBubbleStr = GetStyle(plan, "MIN_BUBBLE_SIZE") ?? GetLayerStyle(firstLayer, "MIN_BUBBLE_SIZE");
+        var maxBubbleStr = GetStyle(plan, "MAX_BUBBLE_SIZE") ?? GetLayerStyle(firstLayer, "MAX_BUBBLE_SIZE");
+        var sizeRangeStr = GetStyle(plan, "SIZE_RANGE") ?? GetLayerStyle(firstLayer, "SIZE_RANGE");
+        if (!string.IsNullOrWhiteSpace(sizeRangeStr)
+            && Semantics.Runtime.NamedVisualChartLowerer.TryParseSizeRange(sizeRangeStr, out var srMin, out var srMax))
+        {
+            minRadius = (double)srMin;
+            maxRadius = (double)srMax;
+        }
+
+        if (!string.IsNullOrWhiteSpace(minBubbleStr)
+            && double.TryParse(minBubbleStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var mb))
+        {
+            minRadius = mb;
+        }
+
+        if (!string.IsNullOrWhiteSpace(maxBubbleStr)
+            && double.TryParse(maxBubbleStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var xb))
+        {
+            maxRadius = xb;
+        }
+
+        var symbolSizeStr = GetStyle(plan, "SYMBOL_SIZE") ?? GetLayerStyle(firstLayer, "SYMBOL_SIZE");
+        if (!sawSize)
+        {
+            if (double.TryParse(symbolSizeStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var ss) && ss > 0d)
+            {
+                var uniform = Math.Round(Math.Clamp(ss, 0.5d, Math.Max(30d, ss)), 2);
+                return new PointSizeScaleInfo(null, true, 0d, 0d, uniform, uniform, false, uniform);
+            }
+
+            return default;
+        }
+
+        var identity = sizeScale?.Kind == ScaleKind.Identity;
+        var info = new PointSizeScaleInfo(null, true, minSize, maxSize, minRadius, maxRadius, identity, null);
+        var stops = new List<ChartRenderSizeStop>();
+        if (maxSize <= minSize)
+        {
+            stops.Add(new ChartRenderSizeStop(minSize, info.ComputeRadius(minSize), FormatCompactSize(minSize)));
+        }
+        else
+        {
+            var midSize = minSize + (maxSize - minSize) / 2d;
+            stops.Add(new ChartRenderSizeStop(minSize, info.ComputeRadius(minSize), FormatCompactSize(minSize)));
+            stops.Add(new ChartRenderSizeStop(midSize, info.ComputeRadius(midSize), FormatCompactSize(midSize)));
+            stops.Add(new ChartRenderSizeStop(maxSize, info.ComputeRadius(maxSize), FormatCompactSize(maxSize)));
+        }
+
+        var dtoScale = new ChartRenderSizeScale(minSize, maxSize, minRadius, maxRadius)
+        {
+            Title = sizeScale?.Title ?? GetStyle(plan, "SIZE_TITLE"),
+            Identity = identity,
+            Stops = stops
+        };
+
+        return info with { Scale = dtoScale };
+    }
+
+    private static string FormatCompactSize(double value)
+    {
+        var abs = Math.Abs(value);
+        if (abs >= 1_000_000_000d) return (value / 1_000_000_000d).ToString("0.##", CultureInfo.InvariantCulture) + "B";
+        if (abs >= 1_000_000d) return (value / 1_000_000d).ToString("0.##", CultureInfo.InvariantCulture) + "M";
+        if (abs >= 10_000d) return (value / 1_000d).ToString("0.#", CultureInfo.InvariantCulture) + "K";
+        if (abs >= 1_000d) return (value / 1_000d).ToString("0.##", CultureInfo.InvariantCulture) + "K";
+        return FormatPlainNumber(value);
+    }
 
     private static int FindCategoryIndex(System.Collections.Immutable.ImmutableArray<string> categories, string value)
     {

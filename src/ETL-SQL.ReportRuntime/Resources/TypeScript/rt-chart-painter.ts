@@ -32,7 +32,25 @@ export interface ChartRenderPoint {
     l?: string;
     xl?: string;
     yl?: string;
+    sz?: number;
+    sl?: string;
     g?: boolean;
+}
+
+export interface ChartRenderSizeStop {
+    v: number;
+    r: number;
+    l: string;
+}
+
+export interface ChartRenderSizeScale {
+    min: number;
+    max: number;
+    minR: number;
+    maxR: number;
+    title?: string;
+    id?: boolean;
+    stops?: ChartRenderSizeStop[];
 }
 
 export interface ChartRenderLayer {
@@ -134,6 +152,7 @@ export interface ChartRenderPlan {
     axFs?: number;
     axTitleFs?: number;
     axColor?: string;
+    sizeScale?: ChartRenderSizeScale;
 }
 
 export interface ChartRenderGaugeGoal {
@@ -396,6 +415,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     const axisColor = ax.color;
     const longestOverlayLabel = layers.reduce((max, l) => (l.overlay && l.label ? Math.max(max, l.label.length) : max), 0);
     const hasLegend = Array.isArray(plan.legend) && plan.legend.length > 1 && height >= 120;
+    const hasSizeLegend = Array.isArray(plan.sizeScale?.stops) && plan.sizeScale.stops.length > 0 && height >= 120 && width >= 200;
 
     const y2TitlePad = hasY2Title ? Math.max(26, titleFontSize + 15) : 12;
     const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * ax.charW + ax.yTitlePad));
@@ -407,7 +427,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
         : 0;
     const marginRight = Math.max(16, rightForY2, rightForOverlay);
     const isShort = height < 115;
-    const marginTop = (hasLegend ? 26 : 0) + (isShort ? 8 : 14);
+    const marginTop = (hasLegend ? 26 : 0) + (hasSizeLegend ? 26 : 0) + (isShort ? 8 : 14);
     const marginBottom = (isShort ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26)) + ax.xBottomExtra;
 
     const plotLeft = marginLeft;
@@ -418,10 +438,6 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     const plotBottom = plotTop + plotHeight;
 
     const svg = createRoot(width, height, plan.summary || 'Chart');
-
-    if (hasLegend && plan.legend) {
-        appendTopLegend(svg, plan.legend, plotLeft, 13, plotWidth, palette.text);
-    }
 
     const xCats = xAxis.cats || [];
     const bandCount = Math.max(1, xCats.length);
@@ -626,12 +642,15 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                 const px = mapX(pt.x);
                 const py = mapYForLayer(layer, pt.y);
                 const fill = pt.c || layer.color || '#6366f1';
+                const radius = pt.sz ?? 4.5;
+                const hasSizedRadius = pt.sz !== undefined;
+                const aria = pt.sl ? `${pt.xl ?? pt.x}: ${pt.yl ?? pt.y} (${pt.sl})` : `${pt.xl ?? pt.x}: ${pt.yl ?? pt.y}`;
                 const circleAttrs: Record<string, string | number> = {
-                    cx: fmt(px), cy: fmt(py), r: 4.5, fill, 'fill-opacity': 0.82,
-                    stroke: palette.pointStroke, 'stroke-width': 1,
+                    cx: fmt(px), cy: fmt(py), r: fmt(radius), fill, 'fill-opacity': hasSizedRadius ? 0.72 : 0.82,
+                    stroke: palette.pointStroke, 'stroke-width': hasSizedRadius ? 1.25 : 1,
                     class: 'plot-mark plot-point', 'data-row-index': pt.r,
                     role: 'graphics-symbol', tabindex: 0,
-                    'aria-label': `${pt.xl ?? pt.x}: ${pt.yl ?? pt.y}`,
+                    'aria-label': aria,
                 };
                 if (pt.xl) circleAttrs['data-label'] = pt.xl;
                 if (layer.series) circleAttrs['data-series'] = layer.series;
@@ -724,6 +743,12 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     }
 
     svg.appendChild(marksGroup);
+    if (hasLegend && plan.legend) {
+        appendTopLegend(svg, plan.legend, plotLeft, 13, plotWidth, palette.text);
+    }
+    if (hasSizeLegend && plan.sizeScale) {
+        appendSizeLegend(svg, plan.sizeScale, plotLeft, (hasLegend ? 26 : 0) + 14, plotWidth, axisColor);
+    }
     return svg;
 }
 
@@ -1886,6 +1911,49 @@ function appendTopLegend(
         label.textContent = item.label;
         group.appendChild(label);
         x += itemWidth + 8;
+    }
+    svg.appendChild(group);
+}
+
+function appendSizeLegend(
+    svg: SVGSVGElement,
+    sizeScale: ChartRenderSizeScale,
+    startX: number,
+    y: number,
+    maxWidth: number,
+    textColor: string
+): void {
+    const stops = sizeScale.stops;
+    if (!stops || stops.length === 0) return;
+    const group = svgEl('g', { class: 'plot-size-legend', 'aria-label': sizeScale.title ? `Size: ${sizeScale.title}` : 'Size legend' });
+    const maxR = stops.reduce((m, s) => Math.max(m, s.r), 0);
+    const legScale = maxR > 10 ? 10 / maxR : 1;
+    let x = startX;
+
+    if (sizeScale.title) {
+        const titleEl = svgEl('text', {
+            x: fmt(x), y: fmt(y + 3.5), fill: textColor, 'font-size': 10, 'font-weight': '600',
+        });
+        titleEl.textContent = `${sizeScale.title}:`;
+        group.appendChild(titleEl);
+        x += sizeScale.title.length * 6 + 12;
+    }
+
+    for (const stop of stops) {
+        const lr = Math.max(2.5, stop.r * legScale);
+        const itemWidth = lr * 2 + stop.l.length * 6 + 14;
+        if (x + itemWidth > startX + maxWidth && x > startX) break;
+        group.appendChild(svgEl('circle', {
+            cx: fmt(x + lr), cy: fmt(y), r: fmt(lr),
+            fill: textColor, 'fill-opacity': 0.18,
+            stroke: textColor, 'stroke-width': 1.25,
+        }));
+        const label = svgEl('text', {
+            x: fmt(x + lr * 2 + 5), y: fmt(y + 3.5), fill: textColor, 'font-size': 10,
+        });
+        label.textContent = stop.l;
+        group.appendChild(label);
+        x += itemWidth + 4;
     }
     svg.appendChild(group);
 }

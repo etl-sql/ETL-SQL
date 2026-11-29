@@ -1,30 +1,30 @@
 {
   "schema": "etlsql.report-payload-budget/1",
   "version": "0.19.0",
-  "blessedUtc": "2026-11-28T20:45:44.9825972Z",
+  "blessedUtc": "2026-11-29T21:08:30.5513052Z",
   "blessedOnBranch": "release/v0.24.0",
   "tolerancePct": 3,
   "toleranceFloorBytes": 2048,
   "assets": [
     {
       "name": "report-runtime.js",
-      "rawBytes": 558455,
-      "gzipBytes": 135999
+      "rawBytes": 566370,
+      "gzipBytes": 137515
     },
     {
       "name": "report-runtime.css",
-      "rawBytes": 73157,
-      "gzipBytes": 15074
+      "rawBytes": 75585,
+      "gzipBytes": 15566
     }
   ],
   "sharedTotal": {
     "name": "shared-runtime-total",
-    "rawBytes": 1285615,
-    "gzipBytes": 306921
+    "rawBytes": 1295958,
+    "gzipBytes": 308929
   },
   "pageWeight": {
-    "name": "page-weight:scatter_correlation",
-    "rawBytes": 1298434,
-    "gzipBytes": 309621
+    "name": "page-weight:bar_with_goal_rule",
+    "rawBytes": 1302420,
+    "gzipBytes": 311050
   }
 }

@@ -31,16 +31,16 @@ public sealed class ChartRenderPlanBuilderTests
         string[] painted =
         [
             "BarByRegion", "LineTrend", "DrillRegionDetail", "DrillInByCategory", "ComboRevenueReturns",
-            "ScatterQtyRev", "ScatterBrush", "HBarRep", "DonutCat", "PieUnits",
+            "ScatterQtyRev", "ScatterBrush", "BubbleSalesPerson", "HBarRep", "DonutCat", "PieUnits",
             "WaterfallDelta", "BoxRevDist", "HeatmapRegCat", "TreemapCat", "GaugeTarget", "GaugeProgress"
         ];
         foreach (var name in painted)
             Assert.True(manifest.Visuals.Single(v => v.Name == name).RenderPlan is not null, $"{name} lost its render plan.");
 
-        // Stacked, size-encoded, faceted, gantt and geographic charts stay on the server SVG.
+        // Stacked, faceted, gantt and geographic charts stay on the server SVG.
         string[] serverOnly =
         [
-            "BarMonthlyByRegion", "BubbleSalesPerson",
+            "BarMonthlyByRegion",
             "TrellisRevRegion", "GanttMilestones", "StateRevenueMap"
         ];
         foreach (var name in serverOnly)
@@ -63,11 +63,53 @@ public sealed class ChartRenderPlanBuilderTests
     }
 
     [Fact]
-    public async Task ScatterWithSize_FallsBackToServerSvg()
+    public async Task ScatterAndBubbleWithSize_EmitSizeScaleAndPointRadii()
     {
-        var plan = await PlanFor("CREATE VISUAL V AS SCATTER (SOURCE = #sales, MAPPINGS (X = qty, Y = amt, SIZE = weight));");
+        var scatterPlan = await PlanFor("CREATE VISUAL V AS SCATTER (SOURCE = #sales, MAPPINGS (X = qty, Y = amt, SIZE = weight));");
 
-        Assert.Null(plan);
+        Assert.NotNull(scatterPlan);
+        Assert.NotNull(scatterPlan!.SizeScale);
+        Assert.Equal(2d, scatterPlan.SizeScale!.Min);
+        Assert.Equal(9d, scatterPlan.SizeScale.Max);
+        Assert.Equal(4d, scatterPlan.SizeScale.MinRadius);
+        Assert.Equal(22d, scatterPlan.SizeScale.MaxRadius);
+        Assert.Equal(3, scatterPlan.SizeScale.Stops!.Count);
+
+        var pts = Assert.Single(scatterPlan.Layers!).Points;
+        Assert.Equal(4, pts.Count);
+        Assert.Contains(pts, p => Math.Abs((p.SizeRadius ?? 0d) - 4d) < 0.01);
+        Assert.Contains(pts, p => Math.Abs((p.SizeRadius ?? 0d) - 22d) < 0.01);
+
+        var bubblePlan = await PlanFor(
+            "CREATE VISUAL V AS BUBBLE (SOURCE = #sales, MAPPINGS (X = qty, Y = amt, SIZE = weight), " +
+            "OPTIONS (SIZE_RANGE = (8, 30)));");
+        Assert.NotNull(bubblePlan);
+        Assert.Equal(8d, bubblePlan!.SizeScale!.MinRadius);
+        Assert.Equal(30d, bubblePlan.SizeScale.MaxRadius);
+        var bPts = Assert.Single(bubblePlan.Layers!).Points;
+        Assert.Contains(bPts, p => Math.Abs((p.SizeRadius ?? 0d) - 8d) < 0.01);
+        Assert.Contains(bPts, p => Math.Abs((p.SizeRadius ?? 0d) - 30d) < 0.01);
+
+        // Fixture verification: 04_SCATTER.rptsql keeps basic scatters painted (with SYMBOL_SIZE on SizedScatter)
+        // while ERROR_LOW/ERROR_HIGH and LOG scales remain on server SVG.
+        var scatterFixturePath = Path.Combine(FindRepoRoot(), "samples", "10_Kitchen_Sinks", "04_SCATTER.rptsql");
+        var scatterManifest = await Build(await File.ReadAllTextAsync(scatterFixturePath), scatterFixturePath);
+        var sizedScatter = scatterManifest.Visuals.Single(v => v.Name == "SizedScatter").RenderPlan;
+        Assert.NotNull(sizedScatter);
+        Assert.Null(sizedScatter!.SizeScale);
+        Assert.All(sizedScatter.Layers!.Single().Points, pt => Assert.Equal(11d, pt.SizeRadius));
+        Assert.Null(scatterManifest.Visuals.Single(v => v.Name == "ErrorBarScatter").RenderPlan);
+        Assert.Null(scatterManifest.Visuals.Single(v => v.Name == "LogScaleScatter").RenderPlan);
+    }
+
+    [Fact]
+    public async Task ScatterWithShapeOrOpacity_FallsBackToServerSvg()
+    {
+        var shapeManifest = await Build(Data + "CREATE VISUAL V AS CUSTOM (SOURCE = #sales, CHART (COORDINATE (TYPE = CARTESIAN), LAYERS (pts = POINT (ENCODINGS (X = qty (TYPE = QUANTITATIVE), Y = amt (TYPE = QUANTITATIVE), SHAPE = product (TYPE = NOMINAL))))));" + Page);
+        Assert.Null(shapeManifest.Visuals.Single(v => v.Name == "V").RenderPlan);
+
+        var opacityManifest = await Build(Data + "CREATE VISUAL V AS CUSTOM (SOURCE = #sales, CHART (COORDINATE (TYPE = CARTESIAN), LAYERS (pts = POINT (ENCODINGS (X = qty (TYPE = QUANTITATIVE), Y = amt (TYPE = QUANTITATIVE), OPACITY = weight (TYPE = QUANTITATIVE))))));" + Page);
+        Assert.Null(opacityManifest.Visuals.Single(v => v.Name == "V").RenderPlan);
     }
 
     [Fact]

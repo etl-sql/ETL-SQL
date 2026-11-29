@@ -150,6 +150,7 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
                 var body = req.PostData ?? string.Empty;
                 if (body.Contains("ComboRevenueReturns", StringComparison.OrdinalIgnoreCase)
                     || body.Contains("ScatterQtyRev", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("BubbleSalesPerson", StringComparison.OrdinalIgnoreCase)
                     || body.Contains("HBarRep", StringComparison.OrdinalIgnoreCase)
                     || body.Contains("PieUnits", StringComparison.OrdinalIgnoreCase))
                 {
@@ -203,6 +204,42 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
         Assert.Equal("1to1", pie.Painter);
         Assert.True(pie.UnusedTilePercent <= 2.0, $"PieUnits had {pie.UnusedTilePercent:F1}% unused space.");
         Assert.True(pie.InteractiveMarkCount >= 3);
+        // Switch to BusinessSignals and verify BubbleSalesPerson paints SIZE radii and size legend 1:1.
+        await report.Locator("[data-page='BusinessSignals']").First.ClickAsync();
+        await Expect(report.Locator(".page.active [data-visual-name='BubbleSalesPerson'] svg[data-painter='1to1']").First)
+            .ToBeVisibleAsync(new() { Timeout = 15_000 });
+        foreach (var (w, h) in new[] { (1440, 900), (1280, 800) })
+        {
+            await page.SetViewportSizeAsync(w, h);
+            await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+                $"BubbleSalesPerson 1:1 painter should resize to wrapper dimensions at {w}x{h}",
+                async ct =>
+                {
+                    var metrics = await MeasureNamedChartsAsync(report, ["BubbleSalesPerson"]).WaitAsync(ct);
+                    return metrics.Count == 1 && metrics[0].UnusedTilePercent <= 2.0;
+                },
+                ok => ok,
+                TimeSpan.FromSeconds(10),
+                pollInterval: TimeSpan.FromMilliseconds(100));
+            var bubbleMetrics = await MeasureNamedChartsAsync(report, ["BubbleSalesPerson"]);
+            var bubble = Assert.Single(bubbleMetrics);
+            output.WriteLine($"PHASE1_BUBBLE [{w}x{h}] {bubble.Name}: wrapper={bubble.WrapperWidth:F0}x{bubble.WrapperHeight:F0}, unused={bubble.UnusedTilePercent:F1}%, tickFont={bubble.EffectiveTickFontPx:F1}px, marks={bubble.InteractiveMarkCount}");
+            Assert.Equal("1to1", bubble.Painter);
+            Assert.True(bubble.UnusedTilePercent <= 2.0, $"[{w}x{h}] BubbleSalesPerson had {bubble.UnusedTilePercent:F1}% unused space.");
+            Assert.InRange(bubble.EffectiveTickFontPx, 10.5, 11.5);
+            Assert.True(bubble.InteractiveMarkCount >= 3);
+        }
+        var bubbleInspection = await report.Locator(".page.active [data-visual-name='BubbleSalesPerson'] svg[data-painter='1to1']").EvaluateAsync<JsonElement>(
+            """
+            svg => ({
+                radii: Array.from(svg.querySelectorAll('circle.plot-point')).map(c => Number(c.getAttribute('r'))),
+                legendStops: svg.querySelectorAll('.plot-size-legend circle').length,
+                legendLabels: Array.from(svg.querySelectorAll('.plot-size-legend text')).map(t => t.textContent)
+            })
+            """);
+        var radii = bubbleInspection.GetProperty("radii").EnumerateArray().Select(e => e.GetDouble()).ToList();
+        Assert.True(radii.Distinct().Count() > 1, "BubbleSalesPerson circles should carry distinct radii from SIZE encoding.");
+        Assert.True(bubbleInspection.GetProperty("legendStops").GetInt32() >= 2, "BubbleSalesPerson must render a size legend.");
         countingResizes = false;
 
         Assert.Equal(0, layoutRequests);
