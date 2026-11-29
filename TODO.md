@@ -90,6 +90,17 @@ Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0
   `VisualMappingTests.NativeMicroCharts_BuildOneSemanticPlanPerCardAndTableCell`, and
   `NativeChartLayoutTests.DashboardService_CachesByReportVisualTier_AndPreservesInteractionState`.
 
+- [ ] **DOC-ACADEMY-SESSION · Align introductory examples and session guidance.** Document
+  when repeatable introductory scripts should opt in with `SET INTERACTIVE_MODE ON;` and
+  when explicit resource lifecycle statements are useful. Verify consecutive same-file F5
+  in the [Quickstart](docs/guides/onboarding/QUICKSTART.md) and bundled walkthrough.
+  Reconcile the [session guide](docs/administration/orchestration/sessions-and-variables.md)
+  with the [checkpoint guide](docs/guides/pipelines/script-resilience-and-checkpoints.md)
+  on `--session` and explicit `--resume`. Propose editor coverage for full and selected runs
+  sharing a session, scoped reset, and opt-in repeat execution. Preserve the engine and
+  extension session contracts. The [Academy sample](samples/11_Academy/001_Cross_Source_Join/)
+  demonstrates the opt-in workflow.
+
 ### 1.2 Release reliability and merge gates
 
 The v0.23.0 release shipped the CI aggregator, regression routing and contributor tooling.
