@@ -110,7 +110,7 @@ status badge. A `CARD` with an explicit `HEIGHT` style keeps that height and ada
 - **LEGEND_FONT_SIZE = n** — Font size in pixels for legend items.
 - **LEGEND_FONT_COLOR = '#rrggbb'** — Text color for legend items.
 - **LEGEND_FONT_WEIGHT = NORMAL|BOLD** — Font weight for legend items.
-- **DATA_LABELS = ON|OFF WITH (...)** — Shows mark labels and accepts `POSITION`, `COLOR`, `FONT_SIZE`, `FONT_WEIGHT`, `FONT_FAMILY`, `FORMAT`, `LABEL_BACKGROUND`, `LABEL_BORDER`, and nested `LEADER_LINE`.
+- **DATA_LABELS = ON|OFF WITH (...)** — Shows mark labels and accepts `POSITION`, `COLOR`, `FONT_SIZE`, `FONT_WEIGHT`, `FONT_FAMILY`, `FORMAT`, `LABEL_BACKGROUND`, `LABEL_BORDER`, and nested `LEADER_LINE`. Numeric `FONT_SIZE` (optional `px` suffix) emits unitless SVG user units (`1:1` CSS px in browser charts, scaled inside the `viewBox` in server/static SVG); clamped `5..72` in the browser painter (server SVG defaults to `9`, browser painter defaults to `11` on bars and `10` on point/line marks).
 - **DATA_LABELS POSITION** — Accepts `OUTSIDE_TOP`, `OUTSIDE_MIDDLE`, `OUTSIDE_BOTTOM`, `INSIDE_TOP`, `INSIDE_MIDDLE`, or `INSIDE_BOTTOM`.
 - **DATA_LABELS LABEL_BACKGROUND = '#rrggbb'** — Background fill color for data label badges across all named charts supporting `DATA_LABELS`.
 - **DATA_LABELS LABEL_BORDER = 'width style color'** — Border outline for data label badges (e.g. `'1px solid #e2e8f0'`). Style accepts `SOLID`, `DASHED`, or `DOTTED`.
@@ -118,9 +118,9 @@ status badge. A `CARD` with an explicit `HEIGHT` style keeps that height and ada
 - **SERIES_LABELS = ON|OFF WITH (POSITION = START|END)** — Places direct series name labels at line beginnings (`START`) or endpoints (`END`) on `LINE` and `COMBO` charts, reserving a deterministic label gutter and suppressing colliding data label endpoints.
 - **PLOT_BACKGROUND = '#rrggbb'|'transparent'** — Fills the region bounded by the axes, independently of the visual card that `STYLE (BACKGROUND = ...)` paints.
 - **PLOT_BORDER = 'width style color'** — Outlines that same plot region (e.g. `'1px dashed #94a3b8'`). Style accepts `SOLID`, `DASHED`, or `DOTTED`; `NONE` suppresses the border.
-- **AXIS_FONT_SIZE = n** — Point size for axis tick labels (default `9`).
+- **AXIS_FONT_SIZE = n** — Font size for axis tick labels (`px` suffix accepted, clamped `5..48` SVG user units / browser CSS px; default `9` in server SVG, `11` in the 1:1 browser chart painter).
 - **AXIS_FONT_COLOR = '#rrggbb'** — Text color for axis tick labels and axis titles.
-- **AXIS_TITLE_FONT_SIZE = n** — Point size for axis titles (default `10`).
+- **AXIS_TITLE_FONT_SIZE = n** — Font size for axis titles (`px` suffix accepted, clamped `5..48` SVG user units / browser CSS px; default `10` in server SVG, `11` in the 1:1 browser chart painter).
 - **SAMPLING = NONE|LTTB|AVERAGE|MAX|MIN** — Render-time downsampling for dense series on `LINE`, `SCATTER`, `BUBBLE`, and `COMBO`. The plan keeps every row; only what is drawn is reduced, and each bucket contributes a real row, so a sampled mark keeps its own tooltip and selection identity. `LTTB` preserves visible shape; `AVERAGE`, `MAX`, and `MIN` keep the row nearest the bucket mean, its maximum, or its minimum. Default `NONE`.
 - **PROGRESSIVE = ON|OFF** and **PROGRESSIVE_CHUNK = n** — Reveals a dense chart's marks in `n`-sized batches across animation frames instead of one layout pass (default chunk `200`). Browser-only; static and print renderers are unaffected.
 - **SHOW_EXPORT = ON|OFF** — Adds a per-chart button that saves the chart as a PNG. Default `OFF`.

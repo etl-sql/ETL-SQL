@@ -47,6 +47,7 @@ export interface ChartRenderLayer {
     label?: string;
     dlPos?: string;
     dlColor?: string;
+    dlFs?: number;
 }
 
 export interface ChartRenderSlice {
@@ -130,6 +131,9 @@ export interface ChartRenderPlan {
     tree?: ChartRenderTreeNode[];
     tLabelMin?: number;
     tOverflow?: 'clip' | 'wrap' | 'hidden';
+    axFs?: number;
+    axTitleFs?: number;
+    axColor?: string;
 }
 
 export interface ChartRenderGaugeGoal {
@@ -332,6 +336,45 @@ function inkOn(fill: string): string {
     return luminance > 0.42 ? '#1e293b' : '#ffffff';
 }
 
+interface AxisTypography {
+    tickFs: number;
+    titleFs: number;
+    color: string;
+    charW: number;
+    tickBaselineOffset: number;
+    xTickOffset: number;
+    xBottomExtra: number;
+    yTitleX: number;
+    yTitlePad: number;
+    minTickStepY: number;
+}
+
+function resolveAxisTypography(
+    plan: ChartRenderPlan,
+    mutedColor: string,
+    hasXTitle: boolean,
+    hasYTitle: boolean,
+    yTitleBasePad = 28,
+    yTitleNoPad = 12
+): AxisTypography {
+    const tickFs = plan.axFs ?? 11;
+    const titleFs = plan.axTitleFs ?? 11;
+    const xTickExtra = Math.max(0, tickFs - 11);
+    const xTitleExtra = hasXTitle ? Math.max(0, titleFs - 11) : 0;
+    return {
+        tickFs,
+        titleFs,
+        color: plan.axColor || mutedColor,
+        charW: tickFs * (6.5 / 11),
+        tickBaselineOffset: tickFs * (3.5 / 11),
+        xTickOffset: 15 + Math.round(xTickExtra * 0.85),
+        xBottomExtra: xTickExtra + xTitleExtra,
+        yTitleX: Math.max(12, Math.round(titleFs * 0.9)),
+        yTitlePad: hasYTitle ? Math.max(yTitleBasePad, titleFs + yTitleBasePad - 11) : yTitleNoPad,
+        minTickStepY: Math.max(28, tickFs * 1.4),
+    };
+}
+
 function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGElement {
     const xAxis = plan.x!;
     const yAxis = plan.y!;
@@ -342,19 +385,21 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     const height = Math.max(48, Math.round(opts.height));
     const palette = getPalette(opts.isDark);
 
-    const tickFontSize = 11;
-    const titleFontSize = 11;
-
     const longestYLabel = yAxis.ticks.reduce((max, t) => Math.max(max, tickText(t.l || '', yAxis).length), 0);
     const longestY2Label = y2Axis ? y2Axis.ticks.reduce((max, t) => Math.max(max, tickText(t.l || '', y2Axis).length), 0) : 0;
     const hasYTitle = Boolean(yAxis.title);
     const hasY2Title = Boolean(y2Axis?.title);
     const hasXTitle = Boolean(xAxis.title);
+    const ax = resolveAxisTypography(plan, palette.muted, hasXTitle, hasYTitle);
+    const tickFontSize = ax.tickFs;
+    const titleFontSize = ax.titleFs;
+    const axisColor = ax.color;
     const longestOverlayLabel = layers.reduce((max, l) => (l.overlay && l.label ? Math.max(max, l.label.length) : max), 0);
     const hasLegend = Array.isArray(plan.legend) && plan.legend.length > 1 && height >= 120;
 
-    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * 6.5 + (hasYTitle ? 28 : 12)));
-    const rightForY2 = y2Axis ? Math.max(36, longestY2Label * 6.5 + (hasY2Title ? 26 : 12)) : 0;
+    const y2TitlePad = hasY2Title ? Math.max(26, titleFontSize + 15) : 12;
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * ax.charW + ax.yTitlePad));
+    const rightForY2 = y2Axis ? Math.max(36, longestY2Label * ax.charW + y2TitlePad) : 0;
     // Overlay callouts sit in the right margin; size it to the longest callout, but never let it
     // take more than a quarter of the tile from the plot.
     const rightForOverlay = longestOverlayLabel > 0 && !y2Axis
@@ -363,7 +408,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     const marginRight = Math.max(16, rightForY2, rightForOverlay);
     const isShort = height < 115;
     const marginTop = (hasLegend ? 26 : 0) + (isShort ? 8 : 14);
-    const marginBottom = isShort ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+    const marginBottom = (isShort ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26)) + ax.xBottomExtra;
 
     const plotLeft = marginLeft;
     const plotTop = marginTop;
@@ -407,7 +452,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     // ── Gridlines & Y axis ───────────────────────────────────────────────
     const gridGroup = svgEl('g', { class: 'plot-grid' });
     const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
-    const maxYTicks = Math.max(2, Math.floor(plotHeight / 28));
+    const maxYTicks = Math.max(2, Math.floor(plotHeight / ax.minTickStepY));
     const yTicks = thinTicks(yAxis.ticks, maxYTicks);
 
     for (const tick of yTicks) {
@@ -418,8 +463,8 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
             stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
         }));
         const label = svgEl('text', {
-            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(plotLeft - 6), y: fmt(py + ax.tickBaselineOffset), 'text-anchor': 'end',
+            fill: axisColor, 'font-size': tickFontSize,
         });
         label.textContent = tickText(tick.l, yAxis);
         yAxisGroup.appendChild(label);
@@ -437,9 +482,9 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
 
     if (yAxis.title) {
         const yTitle = svgEl('text', {
-            x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
-            transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
+            x: fmt(ax.yTitleX), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 ${fmt(ax.yTitleX)} ${fmt(plotTop + plotHeight / 2)})`,
         });
         yTitle.textContent = yAxis.title;
         yAxisGroup.appendChild(yTitle);
@@ -455,18 +500,18 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
             const py = mapAxisY(y2Axis, tick.v);
             if (py < plotTop - 2 || py > plotBottom + 2) continue;
             const label = svgEl('text', {
-                x: fmt(plotRight + 6), y: fmt(py + 3.5), 'text-anchor': 'start',
-                fill: palette.muted, 'font-size': tickFontSize,
+                x: fmt(plotRight + 6), y: fmt(py + ax.tickBaselineOffset), 'text-anchor': 'start',
+                fill: axisColor, 'font-size': tickFontSize,
             });
             label.textContent = tickText(tick.l, y2Axis);
             y2Group.appendChild(label);
         }
         if (y2Axis.title) {
-            const tx = width - 10;
+            const tx = width - Math.max(10, Math.round(titleFontSize * 0.85));
             const ty = plotTop + plotHeight / 2;
             const y2Title = svgEl('text', {
                 x: fmt(tx), y: fmt(ty), 'text-anchor': 'middle',
-                fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+                fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
                 transform: `rotate(90 ${fmt(tx)} ${fmt(ty)})`,
             });
             y2Title.textContent = y2Axis.title;
@@ -484,15 +529,15 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
 
     const avgXLabelWidth = Math.max(
         32,
-        xAxis.ticks.reduce((sum, t) => sum + tickText(t.l || '', xAxis).length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
+        xAxis.ticks.reduce((sum, t) => sum + tickText(t.l || '', xAxis).length * ax.charW + 12, 0) / Math.max(1, xAxis.ticks.length)
     );
     const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
     for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
         const px = mapX(tick.v);
         if (px < plotLeft - 2 || px > plotRight + 2) continue;
         const label = svgEl('text', {
-            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(px), y: fmt(plotBottom + ax.xTickOffset), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': tickFontSize,
         });
         label.textContent = tickText(tick.l, xAxis);
         xAxisGroup.appendChild(label);
@@ -501,7 +546,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
     if (xAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = xAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -548,12 +593,15 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                 marksGroup.appendChild(svgEl('rect', rectAttrs));
 
                 if (pt.l) {
-                    const inside = layer.dlPos === 'INSIDE_TOP' && barH >= 20;
-                    const labelY = inside ? top + 14 : Math.max(plotTop + 10, top - 5);
+                    const dlFontSize = layer.dlFs ?? 11;
+                    const inside = layer.dlPos === 'INSIDE_TOP' && barH >= dlFontSize + 9;
+                    const labelY = inside
+                        ? top + 14 + Math.round((dlFontSize - 11) * 0.9)
+                        : Math.max(plotTop + Math.max(10, dlFontSize - 1), top - 5);
                     const dl = svgEl('text', {
                         x: fmt(cx + offset + singleBarWidth / 2), y: fmt(labelY), 'text-anchor': 'middle',
                         fill: inside ? (layer.dlColor || inkOn(fill)) : palette.text,
-                        'font-size': 11, 'font-weight': '600',
+                        'font-size': dlFontSize, 'font-weight': '600',
                         'pointer-events': 'none',
                     });
                     dl.textContent = pt.l;
@@ -588,7 +636,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                 if (pt.xl) circleAttrs['data-label'] = pt.xl;
                 if (layer.series) circleAttrs['data-series'] = layer.series;
                 marksGroup.appendChild(svgEl('circle', circleAttrs));
-                if (pt.l) appendPointLabel(marksGroup, pt.l, px, py, plotTop, palette.text);
+                if (pt.l) appendPointLabel(marksGroup, pt.l, px, py, plotTop, palette.text, layer.dlFs ?? 10);
             }
         } else if (layer.mark === 'line' || layer.mark === 'area') {
             const stroke = layer.color || '#6366f1';
@@ -637,7 +685,7 @@ function paintStandardCartesian(plan: ChartRenderPlan, opts: PainterOptions): SV
                         if (item.pt.xl) circleAttrs['data-label'] = item.pt.xl;
                         if (layer.series) circleAttrs['data-series'] = layer.series;
                         marksGroup.appendChild(svgEl('circle', circleAttrs));
-                        if (item.pt.l) appendPointLabel(marksGroup, item.pt.l, item.px, item.py, plotTop, palette.text);
+                        if (item.pt.l) appendPointLabel(marksGroup, item.pt.l, item.px, item.py, plotTop, palette.text, layer.dlFs ?? 10);
                     }
                 }
             }
@@ -687,18 +735,19 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     const width = Math.max(120, Math.round(opts.width));
     const height = Math.max(64, Math.round(opts.height));
     const palette = getPalette(opts.isDark);
-    const tickFontSize = 11;
-    const titleFontSize = 11;
-
     const cats = catAxis.cats || [];
     const longestCat = cats.reduce((m, c) => Math.max(m, c.length), 0);
     const hasCatTitle = Boolean(catAxis.title);
     const hasValTitle = Boolean(valAxis.title);
+    const ax = resolveAxisTypography(plan, palette.muted, hasValTitle, hasCatTitle, 26, 8);
+    const tickFontSize = ax.tickFs;
+    const titleFontSize = ax.titleFs;
+    const axisColor = ax.color;
 
-    const marginLeft = Math.min(Math.round(width * 0.30), Math.max(54, longestCat * 6.5 + 6 + (hasCatTitle ? 26 : 8)));
+    const marginLeft = Math.min(Math.round(width * 0.30), Math.max(54, longestCat * ax.charW + 6 + ax.yTitlePad));
     const marginRight = 24;
     const marginTop = 12;
-    const marginBottom = hasValTitle ? 38 : 24;
+    const marginBottom = (hasValTitle ? 38 : 24) + ax.xBottomExtra;
 
     const plotLeft = marginLeft;
     const plotTop = marginTop;
@@ -718,7 +767,7 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     // Vertical gridlines & X ticks (quantitative value axis)
     const gridGroup = svgEl('g', { class: 'plot-grid' });
     const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
-    const maxXTicks = Math.max(2, Math.floor(plotWidth / 72));
+    const maxXTicks = Math.max(2, Math.floor(plotWidth / Math.max(72, tickFontSize * 6.5)));
     for (const tick of thinTicks(valAxis.ticks, maxXTicks)) {
         const px = mapValX(tick.v);
         if (px < plotLeft - 2 || px > plotRight + 2) continue;
@@ -727,8 +776,8 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
             stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
         }));
         const label = svgEl('text', {
-            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(px), y: fmt(plotBottom + ax.xTickOffset), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': tickFontSize,
         });
         label.textContent = tickText(tick.l, valAxis);
         xAxisGroup.appendChild(label);
@@ -740,7 +789,7 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     if (valAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = valAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -754,15 +803,15 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
         x1: fmt(plotLeft), y1: fmt(plotTop), x2: fmt(plotLeft), y2: fmt(plotBottom),
         stroke: palette.axis, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
     }));
-    const catRoom = marginLeft - 6 - (hasCatTitle ? 22 : 4);
-    const catStride = Math.max(1, Math.ceil(14 / Math.max(1, bandStep)));
+    const catRoom = marginLeft - 6 - (hasCatTitle ? Math.max(22, titleFontSize + 11) : 4);
+    const catStride = Math.max(1, Math.ceil(Math.max(14, tickFontSize * 1.3) / Math.max(1, bandStep)));
     for (let i = 0; i < cats.length; i += catStride) {
         const cy = plotTop + (i + 0.5) * bandStep;
         const label = svgEl('text', {
-            x: fmt(plotLeft - 6), y: fmt(cy + 3.5), 'text-anchor': 'end',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(plotLeft - 6), y: fmt(cy + ax.tickBaselineOffset), 'text-anchor': 'end',
+            fill: axisColor, 'font-size': tickFontSize,
         });
-        const text = truncate(cats[i], catRoom, 6.5);
+        const text = truncate(cats[i], catRoom, ax.charW);
         label.textContent = text;
         if (text !== cats[i]) {
             const full = svgEl('title');
@@ -774,9 +823,9 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
     if (catAxis.title) {
         const ty = plotTop + plotHeight / 2;
         const catTitle = svgEl('text', {
-            x: fmt(12), y: fmt(ty), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
-            transform: `rotate(-90 12 ${fmt(ty)})`,
+            x: fmt(ax.yTitleX), y: fmt(ty), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 ${fmt(ax.yTitleX)} ${fmt(ty)})`,
         });
         catTitle.textContent = catAxis.title;
         yAxisGroup.appendChild(catTitle);
@@ -807,12 +856,13 @@ function paintTransposedBarChart(plan: ChartRenderPlan, opts: PainterOptions): S
             marksGroup.appendChild(svgEl('rect', rectAttrs));
 
             if (pt.l) {
-                const inside = barW >= 54;
+                const dlFontSize = layer.dlFs ?? 11;
+                const inside = barW >= Math.max(54, dlFontSize * 4.5);
                 const lx = inside ? left + barW - 8 : left + barW + 6;
                 const dl = svgEl('text', {
-                    x: fmt(lx), y: fmt(cy + 3.5), 'text-anchor': inside ? 'end' : 'start',
+                    x: fmt(lx), y: fmt(cy + dlFontSize * (3.5 / 11)), 'text-anchor': inside ? 'end' : 'start',
                     fill: inside ? (layer.dlColor || inkOn(fill)) : palette.text,
-                    'font-size': 11, 'font-weight': '600',
+                    'font-size': dlFontSize, 'font-weight': '600',
                     'pointer-events': 'none',
                 });
                 dl.textContent = pt.l;
@@ -1297,16 +1347,17 @@ function paintWaterfallChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSV
     const width = Math.max(120, Math.round(opts.width));
     const height = Math.max(64, Math.round(opts.height));
     const palette = getPalette(opts.isDark);
-    const tickFontSize = 11;
-    const titleFontSize = 11;
-
     const longestYLabel = yAxis.ticks.reduce((m, t) => Math.max(m, tickText(t.l || '', yAxis).length), 0);
     const hasYTitle = Boolean(yAxis.title);
     const hasXTitle = Boolean(xAxis.title);
-    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * 6.5 + (hasYTitle ? 28 : 12)));
+    const ax = resolveAxisTypography(plan, palette.muted, hasXTitle, hasYTitle);
+    const tickFontSize = ax.tickFs;
+    const titleFontSize = ax.titleFs;
+    const axisColor = ax.color;
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * ax.charW + ax.yTitlePad));
     const marginRight = 16;
     const marginTop = height < 115 ? 8 : 14;
-    const marginBottom = height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+    const marginBottom = (height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26)) + ax.xBottomExtra;
 
     const plotLeft = marginLeft;
     const plotTop = marginTop;
@@ -1327,7 +1378,7 @@ function paintWaterfallChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSV
 
     const gridGroup = svgEl('g', { class: 'plot-grid' });
     const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
-    const maxYTicks = Math.max(2, Math.floor(plotHeight / 28));
+    const maxYTicks = Math.max(2, Math.floor(plotHeight / ax.minTickStepY));
     for (const tick of thinTicks(yAxis.ticks, maxYTicks)) {
         const py = mapY(tick.v);
         if (py < plotTop - 2 || py > plotBottom + 2) continue;
@@ -1336,8 +1387,8 @@ function paintWaterfallChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSV
             stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
         }));
         const label = svgEl('text', {
-            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(plotLeft - 6), y: fmt(py + ax.tickBaselineOffset), 'text-anchor': 'end',
+            fill: axisColor, 'font-size': tickFontSize,
         });
         label.textContent = tickText(tick.l, yAxis);
         yAxisGroup.appendChild(label);
@@ -1351,9 +1402,9 @@ function paintWaterfallChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSV
     }
     if (yAxis.title) {
         const yTitle = svgEl('text', {
-            x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
-            transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
+            x: fmt(ax.yTitleX), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 ${fmt(ax.yTitleX)} ${fmt(plotTop + plotHeight / 2)})`,
         });
         yTitle.textContent = yAxis.title;
         yAxisGroup.appendChild(yTitle);
@@ -1368,22 +1419,22 @@ function paintWaterfallChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSV
     }));
     const avgXLabelWidth = Math.max(
         32,
-        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
+        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * ax.charW + 12, 0) / Math.max(1, xAxis.ticks.length)
     );
     const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
     for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
         const px = plotLeft + (tick.v + 0.5) * bandStep;
         const label = svgEl('text', {
-            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(px), y: fmt(plotBottom + ax.xTickOffset), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': tickFontSize,
         });
-        label.textContent = truncate(tick.l, Math.max(28, bandStep * 1.15), 6.2);
+        label.textContent = truncate(tick.l, Math.max(28, bandStep * 1.15), tickFontSize * (6.2 / 11));
         xAxisGroup.appendChild(label);
     }
     if (xAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = xAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -1439,16 +1490,17 @@ function paintBoxPlotChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
     const width = Math.max(120, Math.round(opts.width));
     const height = Math.max(64, Math.round(opts.height));
     const palette = getPalette(opts.isDark);
-    const tickFontSize = 11;
-    const titleFontSize = 11;
-
     const longestYLabel = yAxis.ticks.reduce((m, t) => Math.max(m, tickText(t.l || '', yAxis).length), 0);
     const hasYTitle = Boolean(yAxis.title);
     const hasXTitle = Boolean(xAxis.title);
-    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * 6.5 + (hasYTitle ? 28 : 12)));
+    const ax = resolveAxisTypography(plan, palette.muted, hasXTitle, hasYTitle);
+    const tickFontSize = ax.tickFs;
+    const titleFontSize = ax.titleFs;
+    const axisColor = ax.color;
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(36, longestYLabel * ax.charW + ax.yTitlePad));
     const marginRight = 16;
     const marginTop = height < 115 ? 8 : 14;
-    const marginBottom = height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+    const marginBottom = (height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26)) + ax.xBottomExtra;
 
     const plotLeft = marginLeft;
     const plotTop = marginTop;
@@ -1469,7 +1521,7 @@ function paintBoxPlotChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
 
     const gridGroup = svgEl('g', { class: 'plot-grid' });
     const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
-    const maxYTicks = Math.max(2, Math.floor(plotHeight / 28));
+    const maxYTicks = Math.max(2, Math.floor(plotHeight / ax.minTickStepY));
     for (const tick of thinTicks(yAxis.ticks, maxYTicks)) {
         const py = mapY(tick.v);
         if (py < plotTop - 2 || py > plotBottom + 2) continue;
@@ -1478,17 +1530,17 @@ function paintBoxPlotChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
             stroke: palette.grid, 'stroke-width': 1, 'shape-rendering': 'crispEdges',
         }));
         const label = svgEl('text', {
-            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(plotLeft - 6), y: fmt(py + ax.tickBaselineOffset), 'text-anchor': 'end',
+            fill: axisColor, 'font-size': tickFontSize,
         });
         label.textContent = tickText(tick.l, yAxis);
         yAxisGroup.appendChild(label);
     }
     if (yAxis.title) {
         const yTitle = svgEl('text', {
-            x: fmt(12), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
-            transform: `rotate(-90 12 ${fmt(plotTop + plotHeight / 2)})`,
+            x: fmt(ax.yTitleX), y: fmt(plotTop + plotHeight / 2), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 ${fmt(ax.yTitleX)} ${fmt(plotTop + plotHeight / 2)})`,
         });
         yTitle.textContent = yAxis.title;
         yAxisGroup.appendChild(yTitle);
@@ -1503,22 +1555,22 @@ function paintBoxPlotChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
     }));
     const avgXLabelWidth = Math.max(
         32,
-        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * 6.5 + 12, 0) / Math.max(1, xAxis.ticks.length)
+        xAxis.ticks.reduce((sum, t) => sum + (t.l || '').length * ax.charW + 12, 0) / Math.max(1, xAxis.ticks.length)
     );
     const maxXTicks = Math.max(2, Math.floor(plotWidth / avgXLabelWidth));
     for (const tick of thinTicks(xAxis.ticks, maxXTicks)) {
         const px = plotLeft + (tick.v + 0.5) * bandStep;
         const label = svgEl('text', {
-            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(px), y: fmt(plotBottom + ax.xTickOffset), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': tickFontSize,
         });
-        label.textContent = truncate(tick.l, Math.max(28, bandStep * 1.15), 6.2);
+        label.textContent = truncate(tick.l, Math.max(28, bandStep * 1.15), tickFontSize * (6.2 / 11));
         xAxisGroup.appendChild(label);
     }
     if (xAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = xAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -1599,19 +1651,20 @@ function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
     const width = Math.max(120, Math.round(opts.width));
     const height = Math.max(64, Math.round(opts.height));
     const palette = getPalette(opts.isDark);
-    const tickFontSize = 11;
-    const titleFontSize = 11;
-
     const xCats = xAxis.cats || [];
     const yCats = yAxis.cats || [];
     const longestY = yCats.reduce((m, c) => Math.max(m, c.length), 0);
     const hasYTitle = Boolean(yAxis.title);
     const hasXTitle = Boolean(xAxis.title);
+    const ax = resolveAxisTypography(plan, palette.muted, hasXTitle, hasYTitle, 24, 6);
+    const tickFontSize = ax.tickFs;
+    const titleFontSize = ax.titleFs;
+    const axisColor = ax.color;
 
-    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(44, longestY * 6.5 + 8 + (hasYTitle ? 24 : 6)));
+    const marginLeft = Math.min(Math.round(width * 0.28), Math.max(44, longestY * ax.charW + 8 + ax.yTitlePad));
     const marginRight = 12;
     const marginTop = 10;
-    const marginBottom = height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26);
+    const marginBottom = (height < 115 ? (hasXTitle ? 28 : 18) : (hasXTitle ? 40 : 26)) + ax.xBottomExtra;
 
     const plotLeft = marginLeft;
     const plotTop = marginTop;
@@ -1669,20 +1722,20 @@ function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
 
     // X category labels
     const xAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-x' });
-    const xStride = Math.max(1, Math.ceil(36 / Math.max(1, cellW)));
+    const xStride = Math.max(1, Math.ceil(Math.max(36, tickFontSize * 3.2) / Math.max(1, cellW)));
     for (let i = 0; i < xCats.length; i += xStride) {
         const px = plotLeft + (i + 0.5) * cellW;
         const label = svgEl('text', {
-            x: fmt(px), y: fmt(plotBottom + 15), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(px), y: fmt(plotBottom + ax.xTickOffset), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': tickFontSize,
         });
-        label.textContent = truncate(xCats[i], Math.max(24, cellW * xStride - 4), 6.2);
+        label.textContent = truncate(xCats[i], Math.max(24, cellW * xStride - 4), tickFontSize * (6.2 / 11));
         xAxisGroup.appendChild(label);
     }
     if (xAxis.title) {
         const xTitle = svgEl('text', {
             x: fmt(plotLeft + plotWidth / 2), y: fmt(height - 5), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
         });
         xTitle.textContent = xAxis.title;
         xAxisGroup.appendChild(xTitle);
@@ -1691,23 +1744,23 @@ function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
 
     // Y category labels
     const yAxisGroup = svgEl('g', { class: 'plot-axis plot-axis-y' });
-    const yRoom = marginLeft - 8 - (hasYTitle ? 20 : 4);
-    const yStride = Math.max(1, Math.ceil(14 / Math.max(1, cellH)));
+    const yRoom = marginLeft - 8 - (hasYTitle ? Math.max(20, titleFontSize + 9) : 4);
+    const yStride = Math.max(1, Math.ceil(Math.max(14, tickFontSize * 1.3) / Math.max(1, cellH)));
     for (let i = 0; i < yCats.length; i += yStride) {
         const py = plotTop + (i + 0.5) * cellH;
         const label = svgEl('text', {
-            x: fmt(plotLeft - 6), y: fmt(py + 3.5), 'text-anchor': 'end',
-            fill: palette.muted, 'font-size': tickFontSize,
+            x: fmt(plotLeft - 6), y: fmt(py + ax.tickBaselineOffset), 'text-anchor': 'end',
+            fill: axisColor, 'font-size': tickFontSize,
         });
-        label.textContent = truncate(yCats[i], yRoom, 6.2);
+        label.textContent = truncate(yCats[i], yRoom, tickFontSize * (6.2 / 11));
         yAxisGroup.appendChild(label);
     }
     if (yAxis.title) {
         const ty = plotTop + plotHeight / 2;
         const yTitle = svgEl('text', {
-            x: fmt(12), y: fmt(ty), 'text-anchor': 'middle',
-            fill: palette.muted, 'font-size': titleFontSize, 'font-weight': '500',
-            transform: `rotate(-90 12 ${fmt(ty)})`,
+            x: fmt(ax.yTitleX), y: fmt(ty), 'text-anchor': 'middle',
+            fill: axisColor, 'font-size': titleFontSize, 'font-weight': '500',
+            transform: `rotate(-90 ${fmt(ax.yTitleX)} ${fmt(ty)})`,
         });
         yTitle.textContent = yAxis.title;
         yAxisGroup.appendChild(yTitle);
@@ -1802,10 +1855,10 @@ function paintFunnelChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEl
     return svg;
 }
 
-function appendPointLabel(group: SVGGElement, text: string, px: number, py: number, plotTop: number, color: string): void {
+function appendPointLabel(group: SVGGElement, text: string, px: number, py: number, plotTop: number, color: string, fontSize = 10): void {
     const label = svgEl('text', {
-        x: fmt(px), y: fmt(Math.max(plotTop + 10, py - 9)), 'text-anchor': 'middle',
-        fill: color, 'font-size': 10, 'font-weight': '600', 'pointer-events': 'none',
+        x: fmt(px), y: fmt(Math.max(plotTop + fontSize, py - 9)), 'text-anchor': 'middle',
+        fill: color, 'font-size': fontSize, 'font-weight': '600', 'pointer-events': 'none',
     });
     label.textContent = text;
     group.appendChild(label);

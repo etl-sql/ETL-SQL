@@ -129,6 +129,18 @@ public sealed record ChartRenderPlan(
     [JsonPropertyName("tOverflow")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TreeLabelOverflow { get; init; }
+
+    [JsonPropertyName("axFs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? AxisFontSize { get; init; }
+
+    [JsonPropertyName("axTitleFs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? AxisTitleFontSize { get; init; }
+
+    [JsonPropertyName("axColor")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AxisFontColor { get; init; }
 }
 
 /// <summary>
@@ -264,6 +276,10 @@ public sealed record ChartRenderLayer(
     [JsonPropertyName("dlColor")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DataLabelColor { get; init; }
+
+    [JsonPropertyName("dlFs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? DataLabelFontSize { get; init; }
 }
 
 public sealed record ChartRenderLegendItem(
@@ -409,6 +425,7 @@ internal static class ChartRenderPlanBuilder
             : null;
         var dataLabelColor = showDataLabels ? GetStyle(plan, "DATA_LABELS:COLOR") : null;
         var dataLabelFormat = showDataLabels ? GetStyle(plan, "DATA_LABELS:FORMAT") : null;
+        var dataLabelFontSize = showDataLabels ? TryParseFontSize(GetStyle(plan, "DATA_LABELS:FONT_SIZE"), 5d, 72d) : null;
 
         var layers = new List<ChartRenderLayer>(plan.Layers.Length);
         var seriesIndex = 0;
@@ -523,7 +540,8 @@ internal static class ChartRenderPlanBuilder
                 UseY2 = usesY2,
                 Label = overlayLabel,
                 DataLabelPosition = !isOverlay ? dataLabelPos : null,
-                DataLabelColor = !isOverlay ? dataLabelColor : null
+                DataLabelColor = !isOverlay ? dataLabelColor : null,
+                DataLabelFontSize = !isOverlay ? dataLabelFontSize : null
             });
 
             if (!isOverlay) seriesIndex++;
@@ -551,7 +569,10 @@ internal static class ChartRenderPlanBuilder
             YAxis = yAxis,
             Y2Axis = y2Axis,
             Layers = layers,
-            Legend = legend
+            Legend = legend,
+            AxisFontSize = TryParseFontSize(GetStyle(plan, "AXIS_FONT_SIZE"), 5d, 48d),
+            AxisTitleFontSize = TryParseFontSize(GetStyle(plan, "AXIS_TITLE_FONT_SIZE"), 5d, 48d),
+            AxisFontColor = ResolveAxisFontColor(plan)
         };
     }
 
@@ -795,7 +816,10 @@ internal static class ChartRenderPlanBuilder
             YAxis = yAxis,
             WaterfallBars = bars,
             ShowConnectors = showConnectors,
-            ConnectorColor = showConnectors ? connectorColor : null
+            ConnectorColor = showConnectors ? connectorColor : null,
+            AxisFontSize = TryParseFontSize(GetStyle(plan, "AXIS_FONT_SIZE"), 5d, 48d),
+            AxisTitleFontSize = TryParseFontSize(GetStyle(plan, "AXIS_TITLE_FONT_SIZE"), 5d, 48d),
+            AxisFontColor = ResolveAxisFontColor(plan)
         };
     }
 
@@ -888,7 +912,10 @@ internal static class ChartRenderPlanBuilder
             YAxis = yAxis,
             Boxes = boxes,
             ShowMean = showMean,
-            MeanColor = showMean ? meanColor : null
+            MeanColor = showMean ? meanColor : null,
+            AxisFontSize = TryParseFontSize(GetStyle(plan, "AXIS_FONT_SIZE"), 5d, 48d),
+            AxisTitleFontSize = TryParseFontSize(GetStyle(plan, "AXIS_TITLE_FONT_SIZE"), 5d, 48d),
+            AxisFontColor = ResolveAxisFontColor(plan)
         };
     }
 
@@ -1007,7 +1034,10 @@ internal static class ChartRenderPlanBuilder
             ShowLabels = showLabels,
             CellBorder = cellBorder,
             CellBorderColor = cellBorderColor,
-            CellBorderWidth = cellBorder ? cellBorderWidth : null
+            CellBorderWidth = cellBorder ? cellBorderWidth : null,
+            AxisFontSize = TryParseFontSize(GetStyle(plan, "AXIS_FONT_SIZE"), 5d, 48d),
+            AxisTitleFontSize = TryParseFontSize(GetStyle(plan, "AXIS_TITLE_FONT_SIZE"), 5d, 48d),
+            AxisFontColor = ResolveAxisFontColor(plan)
         };
     }
 
@@ -1191,6 +1221,35 @@ internal static class ChartRenderPlanBuilder
         layer.Style.IsDefaultOrEmpty
             ? null
             : layer.Style.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    private static double? TryParseFontSize(string? candidate, double min, double max)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return null;
+        }
+
+        var trimmed = candidate.Trim();
+        if (trimmed.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^2].TrimEnd();
+        }
+
+        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            || !double.IsFinite(parsed)
+            || parsed <= 0d)
+        {
+            return null;
+        }
+
+        return Math.Clamp(parsed, min, max);
+    }
+
+    private static string? ResolveAxisFontColor(PlotPlan plan)
+    {
+        var safe = PlotPlanSvgRenderer.SafePaint(GetStyle(plan, "AXIS_FONT_COLOR"), string.Empty);
+        return safe.Length > 0 ? safe : null;
+    }
 
     private static string FormatPlainNumber(double v) =>
         Math.Abs(v - Math.Truncate(v)) < 1e-9

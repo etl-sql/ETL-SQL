@@ -318,6 +318,57 @@ public sealed class ChartRenderPlanBuilderTests
         Assert.Null(breadcrumb.Visuals.Single(v => v.Name == "V").RenderPlan);
     }
 
+    [Fact]
+    public async Task Bar_ProjectsAuthoredAxisAndDataLabelFontSizes_WhileOmittingDefaults()
+    {
+        var defaultPlan = await PlanFor(
+            "CREATE VISUAL V AS BAR (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), " +
+            "MAPPINGS (X = region, Y = amt));");
+
+        Assert.NotNull(defaultPlan);
+        Assert.Null(defaultPlan!.AxisFontSize);
+        Assert.Null(defaultPlan.AxisTitleFontSize);
+        Assert.Null(defaultPlan.AxisFontColor);
+        Assert.Null(Assert.Single(defaultPlan.Layers!).DataLabelFontSize);
+
+        var styledManifest = await Build(Data +
+            "CREATE VISUAL V AS BAR (" +
+            "SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), " +
+            "MAPPINGS (X = region, Y = amt), " +
+            "OPTIONS (AXIS_FONT_SIZE = 44, AXIS_TITLE_FONT_SIZE = '20px', AXIS_FONT_COLOR = '#1e293b', " +
+            "DATA_LABELS = ON WITH (POSITION = INSIDE_TOP, FONT_SIZE = 44, COLOR = '#FFFFFF')));" + Page);
+        var styledPlan = styledManifest.Visuals.Single(v => v.Name == "V").RenderPlan!;
+        var styledLayer = Assert.Single(styledPlan.Layers!);
+
+        Assert.Equal(44d, styledPlan.AxisFontSize);
+        Assert.Equal(20d, styledPlan.AxisTitleFontSize);
+        Assert.Equal("#1e293b", styledPlan.AxisFontColor);
+        Assert.Equal(44d, styledLayer.DataLabelFontSize);
+        Assert.Equal("INSIDE_TOP", styledLayer.DataLabelPosition);
+        Assert.Equal("#FFFFFF", styledLayer.DataLabelColor);
+
+        var projectedJson = BrowserDeliveryProjection.Serialize(styledManifest);
+        Assert.Contains("\"axFs\":44", projectedJson, StringComparison.Ordinal);
+        Assert.Contains("\"axTitleFs\":20", projectedJson, StringComparison.Ordinal);
+        Assert.Contains("\"axColor\":\"#1e293b\"", projectedJson, StringComparison.Ordinal);
+        Assert.Contains("\"dlFs\":44", projectedJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Bar_ClampsAxisFontSizeAboveServerCap()
+    {
+        var plan = await PlanFor(
+            "CREATE VISUAL V AS BAR (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), " +
+            "MAPPINGS (X = region, Y = amt), " +
+            "OPTIONS (AXIS_FONT_SIZE = 90, AXIS_TITLE_FONT_SIZE = 2, " +
+            "DATA_LABELS = ON WITH (FONT_SIZE = 120)));");
+
+        Assert.NotNull(plan);
+        Assert.Equal(48d, plan!.AxisFontSize);
+        Assert.Equal(5d, plan.AxisTitleFontSize);
+        Assert.Equal(72d, Assert.Single(plan.Layers!).DataLabelFontSize);
+    }
+
     private const string Page = " CREATE PAGE P AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = V)));";
 
     private static async Task<ChartRenderPlan?> PlanFor(string visual)
