@@ -169,7 +169,7 @@ public sealed class FitPageSizingTests(DetailSurfaceHarnessFixture fixture) : ID
     }
 
     [Fact]
-    public async Task Phase2Charts_WaterfallBoxPlotHeatMapFunnel_Paint1To1InChromium_AndRepaintOnResize()
+    public async Task WaterfallBoxPlotHeatMapFunnel_Paint1To1InChromium_AndRepaintOnResize()
     {
         var script =
             """

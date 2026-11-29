@@ -129,7 +129,7 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
     }
 
     [Fact]
-    public async Task Phase1Painter_TrendsAndComposition_PaintComboScatterHBarAndPie1to1WithZeroLayoutRequests()
+    public async Task TrendAndCompositionCharts_PaintComboScatterHBarAndPie1to1WithZeroLayoutRequests()
     {
         var scriptPath = FindRepoFile(Path.Combine("samples", "10_Kitchen_Sinks", "report_kitchen_sink.rptsql"));
         var scriptText = await File.ReadAllTextAsync(scriptPath);
