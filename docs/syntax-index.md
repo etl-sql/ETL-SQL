@@ -199,7 +199,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `PIVOT` / `UNPIVOT` | DML / Transform | [Statement Reference](reference/statements/README.md) | [PIVOT.md](reference/statements/query-syntax/pivot.md) |
 | `MATCH_RECOGNIZE` | DML / Pattern Matching | [MATCH_RECOGNIZE](reference/statements/query-syntax/match-recognize.md) | [MATCH_RECOGNIZE.md](reference/statements/query-syntax/match-recognize.md) |
 | `EXPORT REPORT` | Orchestration | [Statement Reference](reference/statements/README.md) | [EXPORT.md](reference/orchestrator-jobs/export.md) |
-| `EXPORT REPORT ... WITH (PDF_MODE = ...)` | Reporting / Export | `PDF_MODE = STATIC\|AUTO\|HOSTED\|BROWSER`, `HOST`, `BROWSER_PATH` | [EXPORT.md](reference/orchestrator-jobs/export.md) |
+| `EXPORT REPORT ... WITH (PDF_MODE = ...)` | Reporting / Export | `PDF_MODE = STATIC` (`AUTO`, `HOSTED`, `BROWSER`, `HOST`, `BROWSER_PATH` deprecated) | [EXPORT.md](reference/orchestrator-jobs/export.md) |
 | `SUBSCRIPTION` | Orchestration | [Statement Reference](reference/statements/README.md) | [SUBSCRIPTION.md](reference/orchestrator-jobs/subscription.md) |
 | `RELDATE` | Variables | [RelativeDate_Parameters.md](reference/functions/datetime/reldate.md) | [RELDATE.md](reference/functions/datetime/reldate.md) |
 | `RAISEERROR` | Flow Control | [Statement Reference](reference/statements/README.md) | [THROW.md](reference/control-flow/throw.md) |

@@ -232,6 +232,14 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 
 ### 2.6 Reporting & presentation polish (from roadmap)
 
+- [ ] **Remove the headless-browser PDF exporter (S).** v0.24.0 deprecates `PDF_MODE = AUTO |
+  HOSTED | BROWSER`, `HOST` and `BROWSER_PATH` and moved the ReportPlayer to `STATIC`: its AUTO
+  path printed a blank page. In the next release remove those options from the parser, grammar and
+  docs, and delete `BrowserReportPdfExporter` with its DevTools client and process handling.
+- [ ] **Static PDF layout flaws (S).** Seen on samples: the tallest bar's value label is dropped
+  (`first_dashboard`, East $18,500), and a visual's heading can be left at the bottom of a page
+  while its chart starts the next (`custom_statistical_financial_layers`, DistributionAndMean).
+
 - [x] **Composable Visual Card Shell — Slice 1: semantic header & CSS token cascade (S).** Grouped title, subtitle, and in-flow toolbar inside `.visual-header` and content inside `.visual-body` (`rt-visual.ts`, `report-runtime.css`); exposed `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` (`data-header-position`), `HEADER_BACKGROUND`/`HEADER_BORDER` -> `--visual-header-*`, scoped `--visual-*` card/title/subtitle custom properties, and `--etl-chart-*` SVG tokens with static fallbacks (`rt-chart-painter.ts`, `rt-theme.ts`). Verified in Chromium (`VisualCardShell_HeaderPositionsAndCssTokenCascade_WorkInChromium`, `FitPageSizingTests`, `KitchenSinkOverviewStudioLayoutTests`, `ChartPainterPilotTests`: 6/6 passed), VS Code UI lint/build, and browser asset sync/type/lint gates. Originally: Group
   title, subtitle and in-flow toolbar inside `.visual-header` and content inside `.visual-body`;
   expose `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` and scoped `--visual-*` /
@@ -380,6 +388,11 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   (unchanged ledger schema/API), 7-day / 100k-row retention bounds, unified `historyId == 0`
   deterministic attempt `SourceEventId` across `SandboxAssignmentIdentity` and ledger replay, and
   a 3.0–3.5 day (M) estimate for SA04 with execution admission/authority/outcome invariance.
+- [ ] **SA05 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
+  engine's own `done` envelope inside the container. `ParseResult` now discards an envelope that
+  contradicts the exit code, but a consistent envelope is still self-reported. Sample the
+  container's cgroup CPU and memory from the host (`docker stats` or the cgroup files) and meter
+  the host value, keeping the envelope only for engine-internal counters such as spill bytes.
 
 ### 3.4 Slopwatch baseline burn-down
 

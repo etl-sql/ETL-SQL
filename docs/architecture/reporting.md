@@ -530,12 +530,14 @@ Server-side native SVG generation shared by manifests and `PdfExporter`. PlotPla
 | Mode | Status | Behavior |
 |---|---|---|
 | `STATIC` | Default | Uses `PdfExporter` with PDFsharp/MigraDoc; no browser is required. |
-| `AUTO` | Selector mode | Uses `STATIC` for paginated layouts. For other layouts, attempts browser-backed export if a host is configured and falls back to `STATIC` with a warning when unavailable. |
-| `HOSTED` | Explicit browser-backed mode | Sends an installed browser to a supplied report URL. The exporter does not start or configure a report server. |
-| `BROWSER` | Explicit browser-backed mode | Uses the same browser exporter with a report URL and an installed Chrome, Edge, or Chromium executable. |
+| `AUTO` | Deprecated selector mode | Uses `STATIC` for paginated layouts. For other layouts, attempts browser-backed export if a host is configured and falls back to `STATIC` with a warning when unavailable. |
+| `HOSTED` | Deprecated browser-backed mode | Sends an installed browser to a supplied report URL. The exporter does not start or configure a report server. |
+| `BROWSER` | Deprecated browser-backed mode | Uses the same browser exporter with a report URL and an installed Chrome, Edge, or Chromium executable. |
 
 Explicit `HOSTED` and `BROWSER` modes fail when their prerequisites are unavailable. Only `AUTO`
-can fall back, and caller cancellation propagates. No browser is bundled. See the
+can fall back, and caller cancellation propagates. No browser is bundled. The browser-backed modes are
+deprecated: `STATIC` renders the same native SVG charts, and the ReportPlayer's PDF endpoints use it,
+because the browser path printed the player page before its runtime drew the report. See the
 [PDF export options](../reference/visuals-reporting/report-cli.md) for host and browser restrictions.
 
 ### 6.3.1 `PdfExporter`

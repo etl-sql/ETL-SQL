@@ -125,9 +125,13 @@ namespace ETL_SQL.ReportBuilder
                 throw new ExecutionException(
                     "EXPORT REPORT: BROWSER_PATH must name an installed Chrome, Edge, or Chromium found on PATH or in a standard install location.");
 
+            var mode = ParsePdfMode(stmt.PdfMode);
+            if (PdfModeDeprecation(stmt.PdfMode) is { } deprecation)
+                context.Log(deprecation, ConsoleColor.Yellow);
+
             return new PdfExportOptions
             {
-                Mode = ParsePdfMode(stmt.PdfMode),
+                Mode = mode,
                 Host = host,
                 BrowserPath = browserPath,
                 Warn = message => context.Log($"EXPORT REPORT: {message}", ConsoleColor.Yellow)
@@ -205,6 +209,16 @@ namespace ETL_SQL.ReportBuilder
                 foreach (var entry in entries) target[entry.Key] = entry.Value;
             }
         }
+
+        /// <summary>
+        /// The warning a browser-backed PDF_MODE logs, or null for STATIC. Those modes need an installed
+        /// browser and a running report host, and STATIC renders the same native charts without either.
+        /// </summary>
+        public static string? PdfModeDeprecation(string? mode) =>
+            ParsePdfMode(mode) == PdfExportMode.Static
+                ? null
+                : $"EXPORT REPORT: PDF_MODE = {mode!.ToUpperInvariant()} is deprecated and will be removed in a future " +
+                  "release, along with HOST and BROWSER_PATH. STATIC renders the same native charts without a browser.";
 
         private static PdfExportMode ParsePdfMode(string? mode) =>
             (mode ?? "STATIC").ToUpperInvariant() switch

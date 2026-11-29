@@ -336,14 +336,7 @@ if (multiMode)
         var svc = fac.GetService(name);
         if (svc == null) return Results.NotFound();
         var manifest = await svc.GetManifestAsync();
-        var url = BuildAbsoluteUrl(ctx, "/reports/" + WebUtility.UrlEncode(name));
-        var bytes = await new ReportPdfExporter(logger: loggerService).ExportAsync(manifest, new PdfExportOptions
-        {
-            Mode = PdfExportMode.Auto,
-            Host = url,
-            BrowserPath = builder.Configuration["ReportPlayer:PdfExport:BrowserPath"],
-            Warn = message => Console.WriteLine("PDF export: " + message)
-        }, ctx.RequestAborted);
+        var bytes = await ExportStaticPdfAsync(manifest, ctx.RequestAborted);
         var filename = SanitizeFilename(manifest.Title ?? name) + "_" + DateTime.UtcNow.ToString("yyyyMMdd") + ".pdf";
         return Results.File(bytes, "application/pdf", filename);
     });
@@ -451,13 +444,7 @@ else
     app.MapGet("/api/export/pdf", async (HttpContext ctx, DashboardService svc) =>
     {
         var manifest = await svc.GetManifestAsync();
-        var bytes = await new ReportPdfExporter(logger: loggerService).ExportAsync(manifest, new PdfExportOptions
-        {
-            Mode = PdfExportMode.Auto,
-            Host = BuildAbsoluteUrl(ctx, "/"),
-            BrowserPath = builder.Configuration["ReportPlayer:PdfExport:BrowserPath"],
-            Warn = message => Console.WriteLine("PDF export: " + message)
-        }, ctx.RequestAborted);
+        var bytes = await ExportStaticPdfAsync(manifest, ctx.RequestAborted);
         var filename = SanitizeFilename(manifest.Title ?? Path.GetFileNameWithoutExtension(scriptPath) ?? "report")
             + "_" + DateTime.UtcNow.ToString("yyyyMMdd") + ".pdf";
         return Results.File(bytes, "application/pdf", filename);
@@ -711,12 +698,18 @@ static bool IsTrustedLocalRequest(HttpRequest request)
     return true;
 }
 
-static string BuildAbsoluteUrl(HttpContext ctx, string path)
-{
-    var scheme = ctx.Request.Scheme;
-    var host = ctx.Request.Host.ToString();
-    return scheme + "://" + host + path;
-}
+// The player renders PDFs from the manifest with the native SVG/PDF exporter. It used to try a
+// headless browser on its own page first (AUTO): on any machine with Chrome or Edge installed that
+// printed the page before the client runtime drew the report, returning a blank PDF without warning.
+Task<byte[]> ExportStaticPdfAsync(ReportManifest manifest, CancellationToken cancellationToken) =>
+    new ReportPdfExporter(logger: loggerService).ExportAsync(
+        manifest,
+        new PdfExportOptions
+        {
+            Mode = PdfExportMode.Static,
+            Warn = message => Console.WriteLine("PDF export: " + message)
+        },
+        cancellationToken);
 
 static string SanitizeFilename(string name)
 {

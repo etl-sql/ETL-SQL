@@ -27,16 +27,6 @@ EXPORT SCRIPT 'orch://finance-load@3/main.etlsql' TO 'C:\Recovered\finance-load'
 -- Export a Report-SQL report to PDF with the default static renderer
 EXPORT REPORT 'reports/sales.rptsql' FORMAT PDF TO 'out/sales.pdf';
 
--- Select the PDF renderer mode
-EXPORT REPORT 'reports/sales.rptsql' FORMAT PDF TO 'out/sales.pdf'
-WITH (PDF_MODE = AUTO);
-
-EXPORT REPORT 'reports/sales.rptsql' FORMAT PDF TO 'out/sales.pdf'
-WITH (
-  PDF_MODE     = BROWSER,
-  BROWSER_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-);
-
 -- Export Portal configuration (administrative statement)
 EXECUTE portal_admin BEGIN
   EXPORT PORTAL CONFIGURATION TO 'portal_bootstrap.txt';
@@ -66,11 +56,13 @@ SELECT * FROM #orders;
 
 | Option | Values | Default | Description |
 |---|---|---|---|
-| `PDF_MODE` | `STATIC` \| `AUTO` \| `HOSTED` \| `BROWSER` | `STATIC` | Method of PDF rendering. |
-| `HOST` | report serve / Portal URL | none | Portal URL for hosted export. Must be an absolute `http` or `https` URL whose host passes the network host policy. |
-| `BROWSER_PATH` | path to Chromium executable | none | Chrome, Edge, or Chromium executable path. Must be a browser found on `PATH` or in a standard install location; any other file is refused. |
+| `PDF_MODE` | `STATIC` \| `AUTO` \| `HOSTED` \| `BROWSER` | `STATIC` | Method of PDF rendering. Only `STATIC` is current; the others are deprecated. |
+| `HOST` | report serve / Portal URL | none | Deprecated. Portal URL for hosted export. Must be an absolute `http` or `https` URL whose host passes the network host policy. |
+| `BROWSER_PATH` | path to Chromium executable | none | Deprecated. Chrome, Edge, or Chromium executable path. Must be a browser found on `PATH` or in a standard install location; any other file is refused. |
 
 `STATIC` uses the built-in PDFsharp/MigraDoc exporter and requires no browser. `HOSTED` and `BROWSER` use an installed Chrome, Edge, or Chromium browser with the shared report runtime. `AUTO` tries the configured browser-backed path when `HOST` is available and falls back to `STATIC` with a warning.
+
+`AUTO`, `HOSTED` and `BROWSER` are deprecated and will be removed in a future release, along with `HOST` and `BROWSER_PATH`. They still run, and log a deprecation warning. `STATIC` renders the same native SVG charts without a browser; the ReportPlayer's PDF export uses it.
 
 ## Notes
 - `EXPORT DATASET` is portal-only and requires dataset read access. It decrypts the managed cache and creates a portable copy using the supplied `PASSWORD` or `KEYFILE` transport credential.
