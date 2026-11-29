@@ -37,7 +37,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
 
-            Assert.Equal(2, result.Rows.Count);
+            Assert.NotNull(result);
+            Assert.Equal(2, result!.Rows.Count);
 
             // Row 1: Defaults applied
             Assert.Equal(1, Convert.ToInt32(result.Rows[0]["Id"]));
@@ -67,7 +68,8 @@ namespace ETL_SQL.Tests.Statements
             var before = DateTime.Now;
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var after = DateTime.Now;
-            var row = Assert.Single(evaluator.LastResult.Rows);
+            Assert.NotNull(evaluator.LastResult);
+            var row = Assert.Single(evaluator.LastResult!.Rows);
 
             var created = Assert.IsType<DateTime>(row["CreatedDate"]);
             Assert.InRange(created, before.AddSeconds(-1), after.AddSeconds(1));
@@ -92,7 +94,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
 
-            Assert.Single(result.Rows);
+            Assert.NotNull(result);
+            Assert.Single(result!.Rows);
             Assert.Equal(1, Convert.ToInt32(result.Rows[0]["A"]));
             Assert.Equal(20, Convert.ToInt32(result.Rows[0]["B"]));
             Assert.Equal(3, Convert.ToInt32(result.Rows[0]["C"]));

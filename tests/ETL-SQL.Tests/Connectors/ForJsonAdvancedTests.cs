@@ -33,7 +33,8 @@ namespace ETL_SQL.Tests.Connectors
 
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
-            var json = result.Rows[0]["JSON_F52E2B61"]?.ToString();
+            Assert.NotNull(result);
+            var json = result!.Rows[0]["JSON_F52E2B61"]?.ToString();
 
             Assert.Contains("\"Name\": null", json);
         }
@@ -50,7 +51,8 @@ namespace ETL_SQL.Tests.Connectors
 
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
-            var json = result.Rows[0]["JSON_F52E2B61"]?.ToString();
+            Assert.NotNull(result);
+            var json = result!.Rows[0]["JSON_F52E2B61"]?.ToString();
 
             Assert.DoesNotContain("\"Name\"", json);
         }
@@ -67,7 +69,8 @@ namespace ETL_SQL.Tests.Connectors
 
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
-            var json = result.Rows[0]["JSON_F52E2B61"]?.ToString();
+            Assert.NotNull(result);
+            var json = result!.Rows[0]["JSON_F52E2B61"]?.ToString();
 
             Assert.StartsWith("{", json);
             Assert.DoesNotContain("[", json);
@@ -85,7 +88,8 @@ namespace ETL_SQL.Tests.Connectors
 
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
-            var json = result.Rows[0]["JSON_F52E2B61"]?.ToString();
+            Assert.NotNull(result);
+            var json = result!.Rows[0]["JSON_F52E2B61"]?.ToString();
 
             Assert.Contains("},", json);
             Assert.DoesNotContain("[", json);
@@ -103,7 +107,8 @@ namespace ETL_SQL.Tests.Connectors
 
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
-            var json = result.Rows[0]["JSON_F52E2B61"]?.ToString();
+            Assert.NotNull(result);
+            var json = result!.Rows[0]["JSON_F52E2B61"]?.ToString();
 
             Assert.Contains("\"Payload\": [", json);
         }

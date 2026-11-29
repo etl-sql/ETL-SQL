@@ -174,21 +174,24 @@ namespace ETL_SQL.Tests.Integration
                 await manager.StartContainer("", "postgres:15-alpine", alias);
 
                 var beforePause = await InspectContainerByName(client, containerName);
-                Assert.True(beforePause.State.Running);
+                Assert.NotNull(beforePause.State);
+                Assert.True(beforePause.State!.Running);
                 Assert.False(beforePause.State.Paused);
 
                 await manager.PauseContainer("", alias);
                 paused = true;
 
                 var afterPause = await InspectContainerByName(client, containerName);
-                Assert.True(afterPause.State.Running);
+                Assert.NotNull(afterPause.State);
+                Assert.True(afterPause.State!.Running);
                 Assert.True(afterPause.State.Paused);
 
                 await manager.ResumeContainer("", alias);
                 paused = false;
 
                 var afterResume = await InspectContainerByName(client, containerName);
-                Assert.True(afterResume.State.Running);
+                Assert.NotNull(afterResume.State);
+                Assert.True(afterResume.State!.Running);
                 Assert.False(afterResume.State.Paused);
             }
             finally

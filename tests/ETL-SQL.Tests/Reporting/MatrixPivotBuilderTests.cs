@@ -44,8 +44,8 @@ public sealed class MatrixPivotBuilderTests
             .Select(r => r.EnumerateArray().Select(c => c.GetString()).ToArray())
             .ToArray();
         Assert.Equal(2, rows.Length);
-        Assert.Equal(["Hardware", "105"], rows[0]);
-        Assert.Equal(["Electronics", "180"], rows[1]);
+        Assert.Equal<string?>(["Hardware", "105"], rows[0].AsEnumerable());
+        Assert.Equal<string?>(["Electronics", "180"], rows[1].AsEnumerable());
     }
 
     [Fact]
@@ -79,8 +79,8 @@ public sealed class MatrixPivotBuilderTests
             .Select(r => r.EnumerateArray().Select(c => c.GetString()).ToArray())
             .ToArray();
         Assert.Equal(2, rows.Length);
-        Assert.Equal(["North", "10", "20"], rows[0]);
-        Assert.Equal(["South", "30", null], rows[1]);
+        Assert.Equal<string?>(["North", "10", "20"], rows[0].AsEnumerable());
+        Assert.Equal<string?>(["South", "30", null], rows[1].AsEnumerable());
     }
 
     [Fact]
@@ -106,6 +106,6 @@ public sealed class MatrixPivotBuilderTests
             .Select(r => r.EnumerateArray().Select(c => c.GetString()).ToArray())
             .ToArray();
         Assert.Single(rows);
-        Assert.Equal(["North", "40"], rows[0]);
+        Assert.Equal<string?>(["North", "40"], rows[0].AsEnumerable());
     }
 }

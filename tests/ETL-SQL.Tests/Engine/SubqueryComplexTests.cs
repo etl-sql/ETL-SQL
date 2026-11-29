@@ -50,7 +50,7 @@ namespace ETL_SQL.Tests.Engine
             connectors.Setup(c => c.GetConnector("MOCKDB")).Returns(mockConnector.Object);
 
             // Mock Lineage Tracker to avoid NRE
-            string dummy;
+            string? dummy;
             tracker.Setup(t => t.InheritMetadata(It.IsAny<IEnumerable<string>>(), It.IsAny<IEnumerable<string>>(), out dummy))
                    .Returns(new Dictionary<string, string>());
 
@@ -175,7 +175,7 @@ namespace ETL_SQL.Tests.Engine
 
         private class PersistentMockDatabaseSource : IDatabaseSource
         {
-            public DataTable SeededResult { get; set; }
+            public DataTable SeededResult { get; set; } = new();
             public string Dialect => "MSSQL";
             public bool SupportsSqlPushdown => true;
             public string ConnectionString => "mock://local";

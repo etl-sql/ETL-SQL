@@ -46,15 +46,15 @@ namespace ETL_SQL.Tests.Connectors
             string passphrase = "secret";
 
             bool factoryCalled = false;
-            string capturedKeyFile = null;
-            string capturedPassphrase = null;
+            string? capturedKeyFile = null;
+            string? capturedPassphrase = null;
 
             var connector = new SftpConnector(SystemExecutionContext.Instance, host, user, null, keyFile, passphrase, (h, u, p, k, pp) =>
             {
                 factoryCalled = true;
                 capturedKeyFile = k;
                 capturedPassphrase = pp;
-                return null; // Don't actually create a client
+                return null!; // Don't actually create a client
             });
 
             // Trigger lazy load
@@ -73,13 +73,13 @@ namespace ETL_SQL.Tests.Connectors
             string pass = "mypassword";
 
             bool factoryCalled = false;
-            string capturedPass = null;
+            string? capturedPass = null;
 
             var connector = new SftpConnector(SystemExecutionContext.Instance, host, user, pass, null, null, (h, u, p, k, pp) =>
             {
                 factoryCalled = true;
                 capturedPass = p;
-                return null; // Don't actually create a client
+                return null!; // Don't actually create a client
             });
 
             // Trigger lazy load
@@ -116,7 +116,8 @@ namespace ETL_SQL.Tests.Connectors
             // Assert
             Assert.NotNull(dataSource);
             var timeoutField = typeof(SftpConnector).GetField("_timeoutSeconds", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var timeoutValue = (int)timeoutField.GetValue(dataSource);
+            Assert.NotNull(timeoutField);
+            var timeoutValue = (int)timeoutField!.GetValue(dataSource)!;
             Assert.Equal(45, timeoutValue);
         }
 

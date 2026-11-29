@@ -81,8 +81,10 @@ namespace ETL_SQL.Tests.Hardening
                 string original = "Some session state data that should be compressed";
 
                 // Act
-                string compressed = (string)compressMethod.Invoke(mgr, new object[] { original });
-                string decompressed = (string)decompressMethod.Invoke(mgr, new object[] { compressed });
+                Assert.NotNull(compressMethod);
+                Assert.NotNull(decompressMethod);
+                string compressed = (string)compressMethod!.Invoke(mgr, new object[] { original })!;
+                string decompressed = (string)decompressMethod!.Invoke(mgr, new object[] { compressed })!;
 
                 // Assert
                 Assert.StartsWith("COMP:", compressed);

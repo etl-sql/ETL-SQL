@@ -266,7 +266,7 @@ SET @normal = 'still-visible';
 
             // Assert
             Assert.NotNull(hover);
-            var md = hover.Contents.MarkupContent;
+            var md = hover.Contents.MarkupContent!;
             Assert.Contains("Connections link ETL-SQL", md.Value);
 
             // 2. Hover over MSSQL (line 0, col 25)
@@ -280,7 +280,7 @@ SET @normal = 'still-visible';
 
             // Assert
             Assert.NotNull(hover);
-            md = hover.Contents.MarkupContent;
+            md = hover.Contents.MarkupContent!;
             Assert.Contains("# MSSQL", md.Value);
         }
 
@@ -311,16 +311,16 @@ SET @normal = 'still-visible';
 
             // Assert
             Assert.NotNull(container);
-            var list = container.Select(s => s.DocumentSymbol).ToList();
+            var list = container.Select(s => s.DocumentSymbol!).ToList();
             Assert.Equal(2, list.Count);
 
             var cp1 = list.FirstOrDefault(s => s.Name == "checkpoint1");
             Assert.NotNull(cp1);
-            Assert.Equal("Top-level Checkpoint", cp1.Detail);
+            Assert.Equal("Top-level Checkpoint", cp1!.Detail);
 
             var cp2 = list.FirstOrDefault(s => s.Name == "inner_label");
             Assert.NotNull(cp2);
-            Assert.Equal("Control Flow Target", cp2.Detail);
+            Assert.Equal("Control Flow Target", cp2!.Detail);
         }
 
         [Fact]
@@ -375,7 +375,7 @@ SET @normal = 'still-visible';
             }, CancellationToken.None);
 
             Assert.NotNull(hover);
-            var markdown = hover!.Contents.MarkupContent.Value;
+            var markdown = hover!.Contents.MarkupContent!.Value;
             Assert.Contains("Declaration `@shared`", markdown);
             Assert.Contains("untitled:Library", markdown);
         }
@@ -510,14 +510,14 @@ SET @normal = 'still-visible';
 
         private class MockConfiguration : Microsoft.Extensions.Configuration.IConfiguration
         {
-            public string this[string key]
+            public string? this[string key]
             {
                 get { return key == "Linting:AvoidSelectStar:Enabled" ? "true" : null; }
                 set { }
             }
-            public Microsoft.Extensions.Configuration.IConfigurationSection GetSection(string key) { return null; }
-            public System.Collections.Generic.IEnumerable<Microsoft.Extensions.Configuration.IConfigurationSection> GetChildren() { return null; }
-            public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() { return null; }
+            public Microsoft.Extensions.Configuration.IConfigurationSection GetSection(string key) { return null!; }
+            public System.Collections.Generic.IEnumerable<Microsoft.Extensions.Configuration.IConfigurationSection> GetChildren() { return null!; }
+            public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() { return null!; }
         }
 
         [Fact]

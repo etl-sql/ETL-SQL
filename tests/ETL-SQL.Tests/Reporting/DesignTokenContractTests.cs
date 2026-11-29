@@ -234,7 +234,8 @@ public class DesignTokenContractTests
         Assert.Equal("12px", page.DesignTokens[DesignTokens.RadiusMd]);
 
         // Container tokens
-        var container = manifest.Containers.Single(c => c.Name == "MainContainer");
+        Assert.NotNull(manifest.Containers);
+        var container = manifest.Containers!.Single(c => c.Name == "MainContainer");
         Assert.NotNull(container.DesignTokens);
         Assert.Equal("#f8fafc", container.DesignTokens[DesignTokens.SurfaceCard]);
         Assert.Equal("#cbd5e1", container.DesignTokens[DesignTokens.Border]);
@@ -317,7 +318,8 @@ public class DesignTokenContractTests
         Assert.Equal("#38bdf8", page.DesignTokens[DesignTokens.Accent]);
 
         // Layer container
-        var container = manifest.Containers.Single(c => c.Name == "LayerContainer");
+        Assert.NotNull(manifest.Containers);
+        var container = manifest.Containers!.Single(c => c.Name == "LayerContainer");
         Assert.NotNull(container.DesignTokens);
         Assert.Equal("#10b981", container.DesignTokens[DesignTokens.Accent]);
         Assert.Equal("#059669", container.DesignTokens[DesignTokens.Border]);
@@ -379,7 +381,8 @@ public class DesignTokenContractTests
         Assert.Equal(DesignTokens.LightTokens[DesignTokens.Accent], page.DesignTokens![DesignTokens.Accent]);
         Assert.Equal(DesignTokens.LightTokens[DesignTokens.Bg], page.DesignTokens[DesignTokens.Bg]);
 
-        var container = manifest.Containers.Single(c => c.Name == "MainContainer");
+        Assert.NotNull(manifest.Containers);
+        var container = manifest.Containers!.Single(c => c.Name == "MainContainer");
         Assert.Equal("#94a3b8", container.DesignTokens![DesignTokens.Border]);
         Assert.False(container.DesignTokens.ContainsKey(DesignTokens.Accent));
         Assert.False(container.DesignTokens.ContainsKey(DesignTokens.Bg));

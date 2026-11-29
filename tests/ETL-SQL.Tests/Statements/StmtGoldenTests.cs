@@ -569,11 +569,11 @@ namespace ETL_SQL.Tests.Statements
                 ");
                 var r = await Q(ev2, "SELECT * FROM fw_in ORDER BY EmpId;");
                 Assert.Equal(2, r.Rows.Count);
-                Assert.Equal("00001", r.Rows[0]["EmpId"].ToString()!.Trim());
-                Assert.Equal("Alice", r.Rows[0]["EmpName"].ToString()!.Trim());
-                Assert.Equal("75000", r.Rows[0]["Salary"].ToString()!.Trim());
-                Assert.Equal("00002", r.Rows[1]["EmpId"].ToString()!.Trim());
-                Assert.Equal("Bob", r.Rows[1]["EmpName"].ToString()!.Trim());
+                Assert.Equal("00001", r.Rows[0]["EmpId"]?.ToString()?.Trim());
+                Assert.Equal("Alice", r.Rows[0]["EmpName"]?.ToString()?.Trim());
+                Assert.Equal("75000", r.Rows[0]["Salary"]?.ToString()?.Trim());
+                Assert.Equal("00002", r.Rows[1]["EmpId"]?.ToString()?.Trim());
+                Assert.Equal("Bob", r.Rows[1]["EmpName"]?.ToString()?.Trim());
             }
             finally { TryDelete(path); }
         }

@@ -74,7 +74,7 @@ public sealed class HtmlVisualLanguageFeatureTests
         }, CancellationToken.None);
 
         Assert.NotNull(result);
-        Assert.Contains(expectedKind, result!.Contents.MarkupContent.Value);
+        Assert.Contains(expectedKind, result!.Contents.MarkupContent!.Value);
         Assert.Contains(expectedDetail, result.Contents.MarkupContent.Value);
     }
 

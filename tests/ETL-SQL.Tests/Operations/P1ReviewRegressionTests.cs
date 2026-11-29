@@ -239,12 +239,12 @@ public sealed class P1ReviewRegressionTests
         }
     }
 
-    private static void AssertSafeSvg(string svg)
+    private static void AssertSafeSvg(string? svg)
     {
         Assert.NotNull(svg);
-        Assert.DoesNotContain("<script", svg, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("onload=", svg, StringComparison.OrdinalIgnoreCase);
-        var doc = XDocument.Parse(svg);
+        Assert.DoesNotContain("<script", svg!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("onload=", svg!, StringComparison.OrdinalIgnoreCase);
+        var doc = XDocument.Parse(svg!);
         Assert.NotNull(doc.Root);
     }
 

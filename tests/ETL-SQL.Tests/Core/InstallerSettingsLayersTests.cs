@@ -98,7 +98,8 @@ public sealed class InstallerSettingsLayersTests : IDisposable
 
         var zones = Build(Installed()).GetSection("Security:ApprovedSafeZones").Get<string[]>();
 
-        Assert.Equal(["C:\\a", "C:\\b", _dir.TrimEnd(Path.DirectorySeparatorChar)], zones);
+        Assert.NotNull(zones);
+        Assert.Equal(["C:\\a", "C:\\b", _dir.TrimEnd(Path.DirectorySeparatorChar)], zones!);
     }
 
     [Fact]

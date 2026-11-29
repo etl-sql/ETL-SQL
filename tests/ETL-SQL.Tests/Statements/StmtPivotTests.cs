@@ -224,7 +224,8 @@ namespace ETL_SQL.Tests.Statements
             await eval.Evaluate(new Parser(new Lexer(sql).Tokenize()).Parse());
             var result = eval.LastResult;
 
-            Assert.Single(result.Rows);
+            Assert.NotNull(result);
+            Assert.Single(result!.Rows);
             Assert.Equal(10m, Convert.ToDecimal(result.Rows[0]["A"]));
             Assert.Equal(20m, Convert.ToDecimal(result.Rows[0]["B"]));
         }

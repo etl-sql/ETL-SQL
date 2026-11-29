@@ -3,8 +3,7 @@
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <RootNamespace>ETL_SQL.Tests</RootNamespace>
-    <Nullable>disable</Nullable>
-    <NoWarn>CS8632;CS0105</NoWarn>
+    <Nullable>enable</Nullable>
     <AssemblyName>ETL-SQL.Tests</AssemblyName>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>

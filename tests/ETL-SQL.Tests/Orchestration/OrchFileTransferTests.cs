@@ -152,7 +152,7 @@ namespace ETL_SQL.Tests.Orchestration
             await foreach (var batch in evaluator.ExecuteQuery(scriptList.Statements[0])) results.Add(batch);
 
             Assert.Single(results);
-            Assert.Contains(results[0].Rows, r => r["Name"].ToString() == "remote/test.txt");
+            Assert.Contains(results[0].Rows, r => r["Name"]?.ToString() == "remote/test.txt");
 
             // 3. RECEIVE FILE
             string sqlReceive = $"RECEIVE FILE FROM 'remote/test.txt' TO '{downloadFile.Replace("\\", "\\\\")}' AT MYREMOTE";

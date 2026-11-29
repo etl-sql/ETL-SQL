@@ -214,6 +214,21 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   `ReportTab`, `PdfExporter` and the `/layout` patch still read `nativeSvg`; move them off it before
   dropping it for painted charts.
 
+- [ ] **RPT-CHART-FONT-PARITY · Investigate authored label sizes in the offline BAR view.**
+  On the Media development build `0.24.0+490fab18429d683b77663e33e3f26d737fb8f521`, add
+  AXIS_FONT_SIZE = 44 and DATA_LABELS = ON WITH (POSITION = INSIDE_TOP, FONT_SIZE = 44, COLOR = '#FFFFFF')
+  to the onboarding Quickstart RegionalSalesChart OPTIONS. Run
+  `ETL-SQL-Report build sales.rptsql --format json --output sales.report.json --strict` and
+  `ETL-SQL-Report offline sales.rptsql --output sales.offline.html`. In Edge 158 at the chart
+  viewport, the manifest contained both 44 settings, while computed SVG text in the browser
+  painter measured 11 CSS px for axis and in-bar value labels. The Media video enlarged the
+  generated labels during capture. See the media sibling repository's
+  [Phase 2C review record](../ETL-SQL-Media/episodes/phase-2c-product-introduction/REVIEW.md#code-and-chart-refinement-2026-11-29).
+  Reproduce on the release candidate and compare with the server SVG path. Check the documented
+  units and precedence. A supported explicit size should take effect in the relevant host,
+  or the docs should identify that host's behavior and limitations. Record the finding before
+  deciding whether a renderer change is needed.
+
 ### 2.6 Reporting & presentation polish (from roadmap)
 
 - [x] **Composable Visual Card Shell — Slice 1: semantic header & CSS token cascade (S).** Grouped title, subtitle, and in-flow toolbar inside `.visual-header` and content inside `.visual-body` (`rt-visual.ts`, `report-runtime.css`); exposed `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` (`data-header-position`), `HEADER_BACKGROUND`/`HEADER_BORDER` -> `--visual-header-*`, scoped `--visual-*` card/title/subtitle custom properties, and `--etl-chart-*` SVG tokens with static fallbacks (`rt-chart-painter.ts`, `rt-theme.ts`). Verified in Chromium (`VisualCardShell_HeaderPositionsAndCssTokenCascade_WorkInChromium`, `FitPageSizingTests`, `KitchenSinkOverviewStudioLayoutTests`, `ChartPainterPilotTests`: 6/6 passed), VS Code UI lint/build, and browser asset sync/type/lint gates. Originally: Group
@@ -357,10 +372,13 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   on declared `runsc` runtime wiring into `RelationalTenantMeteringLedger` (`SchedulerServiceTests`,
   `DockerSandboxExecutionProviderTests`, `SandboxScheduledJobExecutorTests`, `SandboxExecutionCoordinatorTests`
   77/77 passed; `ProcessJobExecutor` tests 15/15 passed).
-- [ ] **SA30 — Decide metering delivery failure/retry policy (D).** Depends on SA01. Specify
-  observable ledger-outage behavior, retry ownership, retention and deterministic delivery identity
-  (including the `historyId == 0` case); estimate SA04 implementation using the existing ledger
-  without altering execution admission, authority or reported workload outcome.
+- [x] **SA30 — Decide metering delivery failure/retry policy (D).** Recorded in
+  [SA30: Metering Delivery Failure and Retry Policy](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md):
+  pinned observable outage logging and `SchedulerObservability` counters, Orchestrator-owned
+  node-local SQLite outbox + exponential-backoff drain replaying through existing `ITenantMeteringLedger.AppendAsync`
+  (unchanged ledger schema/API), 7-day / 100k-row retention bounds, unified `historyId == 0`
+  deterministic attempt `SourceEventId` across `SandboxAssignmentIdentity` and ledger replay, and
+  a 3.0–3.5 day (M) estimate for SA04 with execution admission/authority/outcome invariance.
 
 ### 3.4 Slopwatch baseline burn-down
 
@@ -382,6 +400,11 @@ shifts, but a copied finding fails as new.
   often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
 - [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
   cleanup; suppress with a reason or assert the expected exception.
-- [ ] **SB05 — Test project warning suppression (6 SW005) (S).** Nullable is disabled in
-  `ETL-SQL.Tests`, `ETL-SQL.LanguageServer.Tests`, `ETL-SQL.PerfTests` and `ETL-SQL.Scale.Tests`, and
-  `NoWarn` hides CS8632/CS0105. Enable nullable per project and fix the warnings it surfaces.
+- [x] **SB05 — Test project warning suppression (6 SW005) (S).** Enabled `<Nullable>enable</Nullable>`
+  across `ETL-SQL.Tests`, `ETL-SQL.LanguageServer.Tests`, `ETL-SQL.PerfTests`, and `ETL-SQL.Scale.Tests`,
+  removed `<NoWarn>CS8632;CS0105</NoWarn>` / `<NoWarn>CS8632</NoWarn>`, and fixed all surfaced
+  nullable errors (26 in `ETL-SQL.LanguageServer.Tests`, 206 in `ETL-SQL.Tests`). Refreshed
+  `.slopwatch/baseline.json` (`800 -> 789`, including prior `EngineRunner.cs` / `BrowserReportPdfExporter.cs`
+  SW003 removals, 0 new findings). Verified: `ETL-SQL.Scale.Tests` and `ETL-SQL.PerfTests` build 0
+  warnings/errors, `ETL-SQL.LanguageServer.Tests` 476/476 passed, `ETL-SQL.Tests` builds 0 warnings/errors
+  and 287/287 targeted tests passed, `dotnet slopwatch analyze --fail-on warning` clean.

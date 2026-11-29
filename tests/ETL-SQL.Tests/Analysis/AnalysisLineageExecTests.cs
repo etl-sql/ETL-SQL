@@ -56,7 +56,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
             public string Path => "mock://local";
             public Dictionary<string, string>? Options => null;
             public string ConnectorType => "MOCK";
-            public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?> parameters = null)
+            public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null)
             {
                 var dt = new DataTable();
                 dt.SetColumns(new[] { "id", "name", "email" });

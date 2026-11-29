@@ -327,7 +327,7 @@ namespace ETL_SQL.LanguageServer.Tests
                 var refreshMethod = typeof(MetadataManager).GetMethod("RefreshSchemaInternalAsync",
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                 Assert.NotNull(refreshMethod);
-                await (Task)refreshMethod.Invoke(manager, new object[] { connName, connStr, null });
+                await (Task)refreshMethod.Invoke(manager, new object?[] { connName, connStr, null })!;
 
                 // Assert 1: A cache file exists in the directory
                 var files = Directory.GetFiles(tempDir);

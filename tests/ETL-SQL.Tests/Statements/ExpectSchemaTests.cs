@@ -24,7 +24,8 @@ namespace ETL_SQL.Tests.Statements
             Assert.Single(script.Statements);
             var stmt = Assert.IsType<ExpectSchemaStatement>(script.Statements[0]);
             Assert.Equal("#data", stmt.Target);
-            Assert.Equal(2, stmt.Columns.Count);
+            Assert.NotNull(stmt.Columns);
+            Assert.Equal(2, stmt.Columns!.Count);
             Assert.Equal("Id", stmt.Columns[0].ColumnName);
             Assert.Equal("INT", stmt.Columns[0].DataType);
             Assert.Equal("Name", stmt.Columns[1].ColumnName);
@@ -45,7 +46,8 @@ namespace ETL_SQL.Tests.Statements
         {
             var script = Parse("EXPECT SCHEMA #data (Name VARCHAR(100), Amount DECIMAL(18,2));");
             var stmt = Assert.IsType<ExpectSchemaStatement>(script.Statements[0]);
-            Assert.Equal("VARCHAR(100)", stmt.Columns[0].DataType);
+            Assert.NotNull(stmt.Columns);
+            Assert.Equal("VARCHAR(100)", stmt.Columns![0].DataType);
             Assert.Equal("DECIMAL(18,2)", stmt.Columns[1].DataType);
         }
 
@@ -54,7 +56,8 @@ namespace ETL_SQL.Tests.Statements
         {
             var script = Parse("EXPECT SCHEMA #data (Id INT NOT NULL);");
             var stmt = Assert.IsType<ExpectSchemaStatement>(script.Statements[0]);
-            Assert.True(stmt.Columns[0].NotNull);
+            Assert.NotNull(stmt.Columns);
+            Assert.True(stmt.Columns![0].NotNull);
         }
 
         // ── Execution: passing ────────────────────────────────────────────────
@@ -183,7 +186,7 @@ namespace ETL_SQL.Tests.Statements
         // ── Execution FROM Clause ─────────────────────────────────────────────
         private static string FindProjectRoot()
         {
-            string currentDir = System.IO.Directory.GetCurrentDirectory();
+            string? currentDir = System.IO.Directory.GetCurrentDirectory();
             while (currentDir != null && !System.IO.File.Exists(System.IO.Path.Combine(currentDir, "ETL-SQL.slnx")))
                 currentDir = System.IO.Directory.GetParent(currentDir)?.FullName;
             return currentDir ?? System.IO.Directory.GetCurrentDirectory();

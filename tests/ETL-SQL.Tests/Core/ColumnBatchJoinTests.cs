@@ -256,8 +256,8 @@ public sealed class ColumnBatchJoinTests
             stringLeft, new[] { "Key" }, stringRight, new[] { "Key" }, ColumnarJoinKind.Inner);
         Assert.Equal(new[] { 0 }, stringPairs.LeftRows.ToArray());
 
-        using var compositeLeft = CreateCompositeBatch(new[] { ("A", (int?)1), ("B", (int?)2) });
-        using var compositeRight = CreateCompositeBatch(new[] { ("B", (int?)2), ("A", (int?)9) });
+        using var compositeLeft = CreateCompositeBatch(new (string? Region, int? Id)[] { ("A", 1), ("B", 2) });
+        using var compositeRight = CreateCompositeBatch(new (string? Region, int? Id)[] { ("B", 2), ("A", 9) });
         using var compositePairs = ColumnBatchJoinKernels.JoinAuto(
             compositeLeft, new[] { "Region", "Id" }, compositeRight, new[] { "Region", "Id" },
             ColumnarJoinKind.Inner);

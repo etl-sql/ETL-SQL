@@ -5,8 +5,7 @@
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <Nullable>disable</Nullable>
-    <NoWarn>CS8632</NoWarn>
+    <Nullable>enable</Nullable>
     <CertificationRepositoryRoot Condition="'$(CertificationRepositoryRoot)' == ''">$(MSBuildThisFileDirectory)../..</CertificationRepositoryRoot>
     <CertificationSupportRoot Condition="'$(CertificationSupportRoot)' == ''">$(MSBuildThisFileDirectory)../ETL-SQL.Tests/Scale</CertificationSupportRoot>
   </PropertyGroup>

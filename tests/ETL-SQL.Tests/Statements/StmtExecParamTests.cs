@@ -101,8 +101,9 @@ namespace ETL_SQL.Tests.Statements
             await foreach (var batch in batches)
             {
                 Assert.Equal(5, Convert.ToInt32(batch.Rows[0]["ParameterValue"]));
-                string sql = batch.Rows[0]["ProcessedSql"].ToString();
-                Assert.Contains("category_id = @p0", sql);
+                string? sql = batch.Rows[0]["ProcessedSql"]?.ToString();
+                Assert.NotNull(sql);
+                Assert.Contains("category_id = @p0", sql!);
             }
         }
     }

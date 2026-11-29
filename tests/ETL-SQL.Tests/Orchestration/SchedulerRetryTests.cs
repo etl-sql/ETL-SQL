@@ -89,12 +89,13 @@ namespace ETL_SQL.Tests.Orchestration
 
             // Use reflection to test the private ExecuteJobAsync method
             var method = typeof(SchedulerService).GetMethod("ExecuteJobAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Assert.NotNull(method);
 
             // Act
             // Reflection does not apply a method's default arguments, so every optional parameter
             // has to be named here — adding one to ExecuteJobAsync otherwise breaks this call with
             // a parameter-count mismatch rather than anything about what is under test.
-            await (Task)method.Invoke(service, [job, null, null, false]);
+            await (Task)method!.Invoke(service, [job, null, null, false])!;
 
             // Assert
             Assert.Equal(3, attempts);

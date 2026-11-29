@@ -54,7 +54,7 @@ namespace ETL_SQL.Tests.Statements
             var res = await ev.ExecuteQuery(TestHelpers.Parse("SELECT DISTINCT val FROM #t ORDER BY val;").Statements[0]).FirstAsync();
             // NULL typically sorts to the top or bottom; our engine currently sorts NULLs to the top in memory
             TestHelpers.AssertRowsMatch(res,
-                new object[] { null },
+                new object[] { null! },
                 new object[] { 1 },
                 new object[] { 2 }
             );
@@ -167,7 +167,7 @@ namespace ETL_SQL.Tests.Statements
             TestHelpers.AssertRowsMatch(res,
                 new object[] { 1, 100m },
                 new object[] { 2, 200m },
-                new object[] { 3, null }
+                new object[] { 3, null! }
             );
         }
 

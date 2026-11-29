@@ -83,7 +83,8 @@ namespace ETL_SQL.Tests.Integration
 
             string sql = "SELECT * FROM db.typetest WHERE LENGTH(VarcharCol) = 5;";
             await eval.Evaluate(new Parser(new Lexer(sql).Tokenize()).Parse());
-            Assert.Single(eval.LastResult?.Rows);
+            Assert.NotNull(eval.LastResult);
+            Assert.Single(eval.LastResult!.Rows);
         }
 
         private async Task TestMetadata(Evaluator eval, string connStr)
@@ -114,7 +115,8 @@ namespace ETL_SQL.Tests.Integration
             await eval.Evaluate(new Parser(new Lexer(script1).Tokenize()).Parse());
 
             await eval.Evaluate(new Parser(new Lexer("SELECT * FROM db.typetest WHERE ID = 99;").Tokenize()).Parse());
-            Assert.Empty(eval.LastResult?.Rows);
+            Assert.NotNull(eval.LastResult);
+            Assert.Empty(eval.LastResult!.Rows);
 
             // 2. Commit test
             string script2 = @"
@@ -125,7 +127,8 @@ namespace ETL_SQL.Tests.Integration
             await eval.Evaluate(new Parser(new Lexer(script2).Tokenize()).Parse());
 
             await eval.Evaluate(new Parser(new Lexer("SELECT * FROM db.typetest WHERE ID = 100;").Tokenize()).Parse());
-            Assert.Single(eval.LastResult?.Rows);
+            Assert.NotNull(eval.LastResult);
+            Assert.Single(eval.LastResult!.Rows);
         }
 
         private static async Task TestCatalogProviderColumnComments(string connStr)

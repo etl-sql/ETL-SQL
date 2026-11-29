@@ -54,9 +54,10 @@ namespace ETL_SQL.Tests.Connectors
             var ds = eval.Connections["test_conn"];
             Assert.NotNull(ds);
             Assert.Equal("FLATFILE", ds.ConnectorType);
-            Assert.Contains("TEST_OPT", ds.Options.Keys);
-            Assert.Equal("ABC", ds.Options["TEST_OPT"]);
-            Assert.Equal("ON", ds.Options["HEADER"]);
+            Assert.NotNull(ds.Options);
+            Assert.Contains("TEST_OPT", ds.Options!.Keys);
+            Assert.Equal("ABC", ds.Options!["TEST_OPT"]);
+            Assert.Equal("ON", ds.Options!["HEADER"]);
         }
 
         [Fact]
@@ -80,8 +81,9 @@ namespace ETL_SQL.Tests.Connectors
             Assert.Equal("Charlie", result.Rows[0]["name"]);
 
             var ds = eval.Connections["test_conn"];
-            Assert.Equal("PIPE", ds.Options["DELIMITER"]);
-            Assert.Equal("ON", ds.Options["HEADER"]); // Preserved from CREATE
+            Assert.NotNull(ds.Options);
+            Assert.Equal("PIPE", ds.Options!["DELIMITER"]);
+            Assert.Equal("ON", ds.Options!["HEADER"]); // Preserved from CREATE
         }
 
         [Fact]
@@ -95,7 +97,8 @@ namespace ETL_SQL.Tests.Connectors
                 SELECT * FROM test_coa;
             ";
             await eval.Evaluate(new Lexer(script1).TokenizeToScript());
-            Assert.Equal(2, eval.LastResult.Rows.Count);
+            Assert.NotNull(eval.LastResult);
+            Assert.Equal(2, eval.LastResult!.Rows.Count);
 
             // 2. Alter using CREATE OR ALTER
             string script2 = $@"
@@ -105,11 +108,13 @@ namespace ETL_SQL.Tests.Connectors
             await eval.Evaluate(new Lexer(script2).TokenizeToScript());
 
             var result = eval.LastResult;
-            Assert.Equal("Charlie", result.Rows[0]["name"]);
+            Assert.NotNull(result);
+            Assert.Equal("Charlie", result!.Rows[0]["name"]);
 
             var ds = eval.Connections["test_coa"];
-            Assert.Equal("PIPE", ds.Options["DELIMITER"]);
-            Assert.Equal("ON", ds.Options["HEADER"]); // Preserved
+            Assert.NotNull(ds.Options);
+            Assert.Equal("PIPE", ds.Options!["DELIMITER"]);
+            Assert.Equal("ON", ds.Options!["HEADER"]); // Preserved
         }
 
         [Fact]

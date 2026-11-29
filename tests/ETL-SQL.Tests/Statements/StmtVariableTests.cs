@@ -44,12 +44,12 @@ namespace ETL_SQL.Tests.Statements
             Assert.NotNull(results);
             Assert.True(results.Rows.Count >= 2);
 
-            var countRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@count");
+            var countRow = results.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@count");
             Assert.NotNull(countRow);
             Assert.Equal(42m, Convert.ToDecimal(countRow["value"]));
             Assert.Equal("Global", countRow["scope"]);
 
-            var nameRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@name");
+            var nameRow = results.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@name");
             Assert.NotNull(nameRow);
             Assert.Equal("Chuck", nameRow["value"]);
         }
@@ -68,7 +68,8 @@ namespace ETL_SQL.Tests.Statements
             await eval.Evaluate(Parse(sql));
 
             var results = eval.LastResult;
-            var secretRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@secret");
+            Assert.NotNull(results);
+            var secretRow = results!.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@secret");
             Assert.NotNull(secretRow);
             Assert.Equal("*******", secretRow["value"]);
             Assert.Equal(true, secretRow["is_sensitive"]);
@@ -88,7 +89,8 @@ namespace ETL_SQL.Tests.Statements
             await eval.Evaluate(Parse(sql));
 
             var results = eval.LastResult;
-            var secretRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@secret");
+            Assert.NotNull(results);
+            var secretRow = results!.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@secret");
             Assert.NotNull(secretRow);
             Assert.Equal("my-password", secretRow["value"]);
         }
@@ -133,8 +135,8 @@ namespace ETL_SQL.Tests.Statements
             var results = eval.LastResult;
             Assert.NotNull(results);
             // Should only contain @inner because Procedures push a new scope
-            Assert.Contains(results.Rows, r => r["variable_name"].ToString() == "@inner");
-            Assert.DoesNotContain(results.Rows, r => r["variable_name"].ToString() == "@outer");
+            Assert.Contains(results.Rows, r => r["variable_name"]?.ToString() == "@inner");
+            Assert.DoesNotContain(results.Rows, r => r["variable_name"]?.ToString() == "@outer");
         }
 
         [Fact]

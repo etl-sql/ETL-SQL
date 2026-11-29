@@ -34,7 +34,7 @@ namespace ETL_SQL.Tests.Orchestration
 
         public void Dispose()
         {
-            ETL_SQL.Program.ServiceProvider = _originalServiceProvider;
+            ETL_SQL.Program.ServiceProvider = _originalServiceProvider!;
 
             try
             {

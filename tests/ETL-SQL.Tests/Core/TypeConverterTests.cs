@@ -28,7 +28,7 @@ namespace ETL_SQL.Tests.Core
             }
             else if (typeName == "GUID")
             {
-                Assert.Equal(Guid.Parse(expected.ToString()), (Guid)result);
+                Assert.Equal(Guid.Parse(expected.ToString()!), (Guid)result!);
             }
             else if (typeName == "DECIMAL" || typeName == "INT")
             {

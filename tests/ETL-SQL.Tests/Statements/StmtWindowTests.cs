@@ -371,8 +371,8 @@ namespace ETL_SQL.Tests.Statements
                 .Statements[0]).FirstAsync();
 
             Assert.Equal(2, res.Rows.Count);
-            Assert.Contains(res.Rows, r => r["Name"].ToString() == "Bob");
-            Assert.Contains(res.Rows, r => r["Name"].ToString() == "Charlie");
+            Assert.Contains(res.Rows, r => r["Name"]?.ToString() == "Bob");
+            Assert.Contains(res.Rows, r => r["Name"]?.ToString() == "Charlie");
         }
 
         [Fact]

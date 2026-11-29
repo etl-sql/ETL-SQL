@@ -307,7 +307,7 @@ public sealed class ConnectedZeroPolicyTests
         data = data with
         {
             Columns = data.Columns.Select(column => column.Name != "Estimate" ? column : column with
-            { DisplayValues = column.Values.Select(value => value.Kind == ChartValueKind.Null ? "N/A" : PlotPlanResolver.Display(value)).ToImmutableArray() }).ToImmutableArray()
+            { DisplayValues = column.Values.Select(value => (string?)(value.Kind == ChartValueKind.Null ? "N/A" : PlotPlanResolver.Display(value))).ToImmutableArray() }).ToImmutableArray()
         };
         var plan = new PlotPlanResolver().Resolve(spec, data);
         plan = plan with { Style = plan.Style.Add(new StyleToken("DATA_LABELS", "ON")) };

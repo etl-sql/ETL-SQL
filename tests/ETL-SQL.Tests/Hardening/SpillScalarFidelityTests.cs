@@ -57,7 +57,7 @@ public class SpillScalarFidelityTests
     [InlineData(true, true, true)]
     public async Task JsonPreservesScalarKindsAndValues(bool encrypt, bool compress, bool persistent)
     {
-        object[] values = [null, "001", 123.4500m, decimal.MaxValue, double.Epsilon, double.NaN,
+        object?[] values = [null, "001", 123.4500m, decimal.MaxValue, double.Epsilon, double.NaN,
             double.PositiveInfinity, -0.0d, float.Epsilon, float.NegativeInfinity, true, false,
             byte.MaxValue, sbyte.MinValue, short.MinValue, ushort.MaxValue, int.MinValue,
             uint.MaxValue, long.MinValue, ulong.MaxValue, 'é',
@@ -117,7 +117,8 @@ public class SpillScalarFidelityTests
                 var expected = values[index];
                 var actual = rows[index]["value"];
                 if (expected == null) { Assert.Null(actual); continue; }
-                Assert.Equal(expected.GetType(), actual.GetType());
+                Assert.NotNull(actual);
+                Assert.Equal(expected.GetType(), actual!.GetType());
                 if (expected is JsonElement json) Assert.Equal(json.GetRawText(), ((JsonElement)actual).GetRawText());
                 else if (expected is DateTime date) Assert.Equal(date.ToBinary(), ((DateTime)actual).ToBinary());
                 else if (expected is DateTimeOffset offset) Assert.True(offset.EqualsExact((DateTimeOffset)actual));

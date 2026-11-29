@@ -290,7 +290,7 @@ namespace ETL_SQL.Tests.Orchestration
 
             var earliest = await Scheduler().AdvanceScheduleLinksAsync(job, Now);
 
-            var links = (await _store.GetJobSchedulesAsync(await JobIdOf("Nightly"))).ToDictionary(l => l.ScheduleName);
+            var links = (await _store.GetJobSchedulesAsync(await JobIdOf("Nightly"))).ToDictionary(l => l.ScheduleName!);
             Assert.Equal(Now, links["A"].LastRun);
             Assert.Equal(Now, links["B"].LastRun);
             Assert.Equal(new DateTime(2026, 8, 2, 2, 0, 0, DateTimeKind.Utc), links["A"].NextRun);
@@ -318,7 +318,7 @@ namespace ETL_SQL.Tests.Orchestration
 
             await Scheduler().AdvanceScheduleLinksAsync(job, Now);
 
-            var links = (await _store.GetJobSchedulesAsync(await JobIdOf("Nightly"))).ToDictionary(l => l.ScheduleName);
+            var links = (await _store.GetJobSchedulesAsync(await JobIdOf("Nightly"))).ToDictionary(l => l.ScheduleName!);
             Assert.Equal(Now, links["Due"].LastRun);
             Assert.Null(links["Later"].LastRun);
             Assert.Equal(later, links["Later"].NextRun);

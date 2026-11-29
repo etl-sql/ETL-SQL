@@ -47,8 +47,9 @@ namespace ETL_SQL.Tests
             var sql = "SELECT X FROM #t WHERE X IN (SELECT @val)";
 
             await evaluator.Evaluate(Parse(sql));
-            Assert.Single(evaluator.LastResult.Rows);
-            Assert.Equal("1", evaluator.LastResult.Rows[0][0].ToString());
+            Assert.NotNull(evaluator.LastResult);
+            Assert.Single(evaluator.LastResult!.Rows);
+            Assert.Equal("1", evaluator.LastResult.Rows[0][0]?.ToString());
 
             // 2. Change variable: @val = 2
             await evaluator.Evaluate(Parse("SET @val = 2;"));

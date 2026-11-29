@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-11-28T23:50:10.758506+00:00",
+  "updatedAt": "2026-11-29T14:55:26.3723215+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -120,69 +120,6 @@
       "codeSnippet": "catch { /* skip unreadable */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4780056+00:00"
-    },
-    {
-      "hash": "7c2c21c40575bcbc",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 670,
-      "codeSnippet": "catch (TaskCanceledException) { /* Expected */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780071+00:00"
-    },
-    {
-      "hash": "f3b49fd1fa9ce931",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 670,
-      "codeSnippet": "catch (OperationCanceledException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780086+00:00"
-    },
-    {
-      "hash": "bf018f9051cf4912",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 721,
-      "codeSnippet": "catch (ObjectDisposedException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780097+00:00"
-    },
-    {
-      "hash": "ff7b21b22ceb56f4",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 724,
-      "codeSnippet": "catch (TaskCanceledException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780111+00:00"
-    },
-    {
-      "hash": "a43b51b74b7e17f8",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 724,
-      "codeSnippet": "catch (OperationCanceledException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780126+00:00"
-    },
-    {
-      "hash": "033bf6d781b84d51",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 965,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478014+00:00"
-    },
-    {
-      "hash": "3a6b8e3b9e739492",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 1027,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780156+00:00"
     },
     {
       "hash": "ebb3134cf9673d4d",
@@ -2084,24 +2021,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4783356+00:00"
     },
     {
-      "hash": "ea8291fb00d3e89c",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Reporting/BrowserReportPdfExporter.cs",
-      "lineNumber": 135,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783373+00:00"
-    },
-    {
-      "hash": "0d5b8af5a26ade94",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Reporting/BrowserReportPdfExporter.cs",
-      "lineNumber": 138,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783383+00:00"
-    },
-    {
       "hash": "b28cb395e1dfa562",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Reporting/CascadingFilters.cs",
@@ -3929,15 +3848,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4786111+00:00"
     },
     {
-      "hash": "e875275f3e083644",
-      "ruleId": "SW005",
-      "filePath": "tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj",
-      "lineNumber": 9,
-      "codeSnippet": "<NoWarn>CS8632</NoWarn>",
-      "message": "Setting NoWarn to suppress warnings: CS8632",
-      "baselinedAt": "2026-11-28T17:24:15.4786121+00:00"
-    },
-    {
       "hash": "3018c475ee96a6b6",
       "ruleId": "SW003",
       "filePath": "tests/ETL-SQL.Scale.Tests/ScaleCertificationTests.cs",
@@ -3981,15 +3891,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4786198+00:00"
-    },
-    {
-      "hash": "b71d28e003dc55b2",
-      "ruleId": "SW005",
-      "filePath": "tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj",
-      "lineNumber": 7,
-      "codeSnippet": "<NoWarn>CS8632;CS0105</NoWarn>",
-      "message": "Setting NoWarn to suppress warnings: CS8632;CS0105",
-      "baselinedAt": "2026-11-28T17:24:15.4786209+00:00"
     },
     {
       "hash": "7567c011672281ec",
@@ -6998,24 +6899,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4790538+00:00"
     },
     {
-      "hash": "db65678410c5d363",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Statements/StmtPollingTests.cs",
-      "lineNumber": 40,
-      "codeSnippet": "Task.Delay(300)",
-      "message": "Test uses Task.Delay(300) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4790551+00:00"
-    },
-    {
-      "hash": "24a87d16d033ae7c",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Statements/StmtPollingTests.cs",
-      "lineNumber": 66,
-      "codeSnippet": "Task.Delay(300)",
-      "message": "Test uses Task.Delay(300) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4790563+00:00"
-    },
-    {
       "hash": "dcae5c9332179d95",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Tests/Statements/StmtPollingTests.cs",
@@ -7203,6 +7086,24 @@
       "codeSnippet": "Task.Delay(remaining < pollInterval ? remaining : pollInterval, cancellationToken)",
       "message": "Test uses Task.Delay(remaining < pollInterval ? remaining : pollInterval) which may indicate a timing-dependent test",
       "baselinedAt": "2026-11-28T17:24:15.4790838+00:00"
+    },
+    {
+      "hash": "d837172422dbea26",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Tests/Statements/StmtPollingTests.cs",
+      "lineNumber": 40,
+      "codeSnippet": "Task.Delay(300)",
+      "message": "Test uses Task.Delay(300) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-11-29T14:55:26.3722634+00:00"
+    },
+    {
+      "hash": "1915fc5461d58a55",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Tests/Statements/StmtPollingTests.cs",
+      "lineNumber": 67,
+      "codeSnippet": "Task.Delay(300)",
+      "message": "Test uses Task.Delay(300) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-11-29T14:55:26.3722788+00:00"
     }
   ]
 }

@@ -78,7 +78,7 @@ namespace ETL_SQL.Tests.Engine
             };
 
             // Mock lineage
-            string dummy;
+            string? dummy;
             tracker.Setup(t => t.InheritMetadata(It.IsAny<IEnumerable<string>>(), It.IsAny<IEnumerable<string>>(), out dummy))
                    .Returns(new Dictionary<string, string>());
 

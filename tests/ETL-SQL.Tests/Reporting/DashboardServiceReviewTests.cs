@@ -166,7 +166,8 @@ public sealed class DashboardServiceReviewTests : IDisposable
         Assert.Equal(["West", "East"], rootVisual.PlotPlan!.Scales.First(s => s.Channel == FieldChannel.X).Categories.ToArray());
 
         var drilled = await svc.DrillInAsync("CustomGeo", "West");
-        var stateVisual = Assert.Single(drilled.Visuals, v => v.Name == "CustomGeo");
+        Assert.NotNull(drilled);
+        var stateVisual = Assert.Single(drilled!.Visuals, v => v.Name == "CustomGeo");
         Assert.Null(stateVisual.Error);
         Assert.Equal("state", stateVisual.DrillState?.CurrentLevel);
         Assert.Equal("state", stateVisual.Interaction?.Key);

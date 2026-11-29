@@ -51,7 +51,8 @@ namespace ETL_SQL.Tests.Statements
             var duration = DateTime.Now - startTime;
 
             Assert.True(duration >= TimeSpan.FromMilliseconds(200), $"Wait duration was too short: {duration}");
-            Assert.Equal("Done", eval.LastResult.Rows[0]["Status"]);
+            Assert.NotNull(eval.LastResult);
+            Assert.Equal("Done", eval.LastResult!.Rows[0]["Status"]);
         }
 
         [Fact]
@@ -74,7 +75,8 @@ namespace ETL_SQL.Tests.Statements
             ";
 
             await eval.Evaluate(Parse(sql));
-            Assert.Equal("Signal Received", eval.LastResult.Rows[0]["msg"]);
+            Assert.NotNull(eval.LastResult);
+            Assert.Equal("Signal Received", eval.LastResult!.Rows[0]["msg"]);
         }
 
         [Fact]

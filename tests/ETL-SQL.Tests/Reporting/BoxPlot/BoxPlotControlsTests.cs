@@ -41,7 +41,7 @@ public class BoxPlotControlsTests
             Name = statement.Name,
             VisualType = statement.VisualType.ToString().ToUpperInvariant(),
             Columns = cols,
-            Rows = defaultRows
+            Rows = defaultRows.ConvertAll(r => r.ConvertAll(c => (string?)c))
         };
         foreach (var opt in statement.Options)
         {

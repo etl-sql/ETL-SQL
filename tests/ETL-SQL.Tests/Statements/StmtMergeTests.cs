@@ -13,8 +13,8 @@ namespace ETL_SQL.Tests.Statements
 {
     public class MergeTests : IAsyncLifetime
     {
-        private Evaluator _evaluator;
-        private IServiceProvider _serviceProvider;
+        private Evaluator _evaluator = null!;
+        private IServiceProvider _serviceProvider = null!;
 
         public async Task InitializeAsync()
         {
@@ -62,7 +62,8 @@ namespace ETL_SQL.Tests.Statements
             await _evaluator.Evaluate(selectScript);
             var result = _evaluator.LastResult;
 
-            Assert.Equal(3, result.Rows.Count);
+            Assert.NotNull(result);
+            Assert.Equal(3, result!.Rows.Count);
             Assert.NotNull(result.Rows[0]["Val"]);
             Assert.Equal(100, Convert.ToInt32(result.Rows[0]["Val"])); // Updated
             Assert.NotNull(result.Rows[1]["Val"]);
@@ -125,7 +126,8 @@ namespace ETL_SQL.Tests.Statements
             await _evaluator.Evaluate(new Lexer("SELECT * FROM #T1 ORDER BY ID;").TokenizeToScript());
             var result = _evaluator.LastResult;
 
-            Assert.Equal(2, result.Rows.Count);
+            Assert.NotNull(result);
+            Assert.Equal(2, result!.Rows.Count);
             Assert.NotNull(result.Rows[0]["ID"]);
             Assert.Equal(1, Convert.ToInt32(result.Rows[0]["ID"]));
             Assert.Equal("Updated", result.Rows[0]["Status"]);
@@ -160,7 +162,8 @@ namespace ETL_SQL.Tests.Statements
             await _evaluator.Evaluate(new Lexer("SELECT * FROM #T2 ORDER BY ID;").TokenizeToScript());
             var result = _evaluator.LastResult;
 
-            Assert.Equal(2, result.Rows.Count);
+            Assert.NotNull(result);
+            Assert.Equal(2, result!.Rows.Count);
             Assert.DoesNotContain(result.Rows, r =>
             {
                 Assert.NotNull(r["ID"]);
@@ -183,7 +186,8 @@ namespace ETL_SQL.Tests.Statements
             await _evaluator.Evaluate(merge);
 
             await _evaluator.Evaluate(new Lexer("SELECT * FROM #Final;").TokenizeToScript());
-            Assert.Single(_evaluator.LastResult.Rows);
+            Assert.NotNull(_evaluator.LastResult);
+            Assert.Single(_evaluator.LastResult!.Rows);
             Assert.Equal("New", _evaluator.LastResult.Rows[0]["V"]);
         }
 

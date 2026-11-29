@@ -88,7 +88,7 @@ public sealed class LiveObjectScaleAssessmentTests
             security,
             new Mock<IConfiguration>().Object,
             new ETL_SQL.Core.Execution.SqliteSessionMetadataStoreFactory(),
-            null);
+            null!);
 
         var handlers = new List<IStatementHandler>
         {

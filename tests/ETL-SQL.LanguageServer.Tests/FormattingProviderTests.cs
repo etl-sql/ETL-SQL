@@ -25,7 +25,7 @@ namespace ETL_SQL.LanguageServer.Tests
             var configMock = new Mock<ILanguageServerConfiguration>();
 
             var myConfiguration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new System.Collections.Generic.Dictionary<string, string>
+                .AddInMemoryCollection(new System.Collections.Generic.Dictionary<string, string?>
                 {
                     {"etlsql:format:keywordCasing", "lower"},
                     {"etlsql:format:indentSize", "2"},
@@ -111,6 +111,7 @@ namespace ETL_SQL.LanguageServer.Tests
                 TextDocument = new TextDocumentIdentifier(uri),
                 Options = new FormattingOptions()
             }, CancellationToken.None);
+            Assert.NotNull(result);
             var formatted = Assert.Single(result).NewText;
 
             var ast = new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(formatted).Tokenize(), formatted).Parse();
@@ -147,6 +148,7 @@ namespace ETL_SQL.LanguageServer.Tests
                 TextDocument = new TextDocumentIdentifier(uri),
                 Options = new FormattingOptions()
             }, CancellationToken.None);
+            Assert.NotNull(result);
             var formatted = Assert.Single(result).NewText;
 
             Assert.Contains("COLOR = '#10B981'", formatted);

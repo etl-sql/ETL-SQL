@@ -92,7 +92,9 @@ public class SpillAuthenticationTests
             Assert.Equal(7.25m, first["amount"]);
             Assert.Equal("café Δ", first["label"]);
             Assert.Equal(true, first["flag"]);
-            Assert.Equal(8.5m, (await reader.ReadRowAsync())["amount"]);
+            var second = await reader.ReadRowAsync();
+            Assert.NotNull(second);
+            Assert.Equal(8.5m, second!["amount"]);
             Assert.Null(await reader.ReadRowAsync());
         }
 
@@ -337,7 +339,9 @@ public class SpillAuthenticationTests
             using (var reopened = CreateStore(format, compress, root, key))
             {
                 await using var reader = await reopened.CreateReaderAsync("rows.tmp");
-                Assert.Equal(1m, (await reader.ReadRowAsync())["amount"]);
+                var row = await reader.ReadRowAsync();
+                Assert.NotNull(row);
+                Assert.Equal(1m, row!["amount"]);
             }
             using var wrongKey = CreateStore(format, compress, root, RandomNumberGenerator.GetBytes(32));
             await Assert.ThrowsAsync<ExecutionException>(() => wrongKey.CreateReaderAsync("rows.tmp"));
@@ -494,7 +498,7 @@ public class SpillAuthenticationTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private static SpillStore CreateStore(string format, bool compress, string root = null, byte[] key = null, bool encrypt = true)
+    private static SpillStore CreateStore(string format, bool compress, string? root = null, byte[]? key = null, bool encrypt = true)
     {
         var context = new Mock<IExecutionContext>();
         context.SetupGet(value => value.AdaptiveMetrics).Returns(new global::ETL_SQL.Core.Adaptive.AdaptiveRuntimeMetrics());
@@ -508,7 +512,7 @@ public class SpillAuthenticationTests
             context.SetupGet(value => value.IsPersistentSession).Returns(true);
             context.SetupGet(value => value.SessionId).Returns("authentication-session");
             var manager = new Mock<ISessionStateManager>();
-            manager.Setup(value => value.GetSpillKey(It.IsAny<string>())).Returns(() => key.ToArray());
+            manager.Setup(value => value.GetSpillKey(It.IsAny<string>())).Returns(() => key!.ToArray());
             context.SetupGet(value => value.SessionStateManager).Returns(manager.Object);
         }
         return new SpillStore(context.Object);

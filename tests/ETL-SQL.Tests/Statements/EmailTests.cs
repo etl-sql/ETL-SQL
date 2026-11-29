@@ -51,7 +51,8 @@ namespace ETL_SQL.Tests.Statements
             Assert.Equal("'test@example.com'", emailStmt.To.ToSql());
             Assert.Equal("'Test Alert'", emailStmt.Subject.ToSql());
             Assert.Equal("'This is a test message'", emailStmt.Body.ToSql());
-            Assert.Equal("MyEmail", emailStmt.ConnectionName.ToSql());
+            Assert.NotNull(emailStmt.ConnectionName);
+            Assert.Equal("MyEmail", emailStmt.ConnectionName!.ToSql());
         }
 
         [Fact]
@@ -71,9 +72,12 @@ namespace ETL_SQL.Tests.Statements
             var program = parser.Parse();
 
             var emailStmt = (EmailStatement)program.Statements[0];
-            Assert.Equal(2, emailStmt.Cc.Count);
-            Assert.Single(emailStmt.Bcc);
-            Assert.Equal(2, emailStmt.Attachments.Count);
+            Assert.NotNull(emailStmt.Cc);
+            Assert.Equal(2, emailStmt.Cc!.Count);
+            Assert.NotNull(emailStmt.Bcc);
+            Assert.Single(emailStmt.Bcc!);
+            Assert.NotNull(emailStmt.Attachments);
+            Assert.Equal(2, emailStmt.Attachments!.Count);
         }
 
         [Fact]
@@ -98,7 +102,7 @@ namespace ETL_SQL.Tests.Statements
     public class MockSmtpDataSource : IDataSource
     {
         public bool Sent { get; private set; }
-        public string LastTo { get; private set; }
+        public string? LastTo { get; private set; }
         public string Path => "mock";
         public Dictionary<string, string>? Options => null;
         public string ConnectorType => "SMTP";

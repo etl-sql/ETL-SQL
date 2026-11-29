@@ -51,7 +51,7 @@ public sealed class BugAuditTests
         await ScheduleAsync(handler, pending, 0, () => Task.FromException(failure));
         Assert.Empty(pending);
         log.Verify(x => x.Log(LogLevel.Error, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), failure,
-            It.IsAny<Func<It.IsAnyType, Exception, string>>()), Times.Once);
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
         var ran = false;
         await ScheduleAsync(handler, pending, 0, () => { ran = true; return Task.CompletedTask; });
         Assert.True(ran);
@@ -80,7 +80,7 @@ public sealed class BugAuditTests
         foreach (var field in new[] { "_debouncers", "_lintDebouncers" })
         {
             var pending = (ConcurrentDictionary<DocumentUri, CancellationTokenSource>)typeof(TextDocumentHandler)
-                .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(handler);
+                .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(handler)!;
             tasks.Add(ScheduleAsync(handler, pending, Timeout.Infinite, () => throw new Exception("closed work ran")));
         }
         await handler.Handle(new DidCloseTextDocumentParams { TextDocument = new TextDocumentIdentifier(Uri) }, CancellationToken.None);
@@ -92,6 +92,6 @@ public sealed class BugAuditTests
 
     private static Task ScheduleAsync(TextDocumentHandler handler, ConcurrentDictionary<DocumentUri, CancellationTokenSource> pending,
         int delay, Func<Task> action) => (Task)typeof(TextDocumentHandler)
-        .GetMethod("ScheduleDebouncedAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-        .Invoke(handler, new object[] { pending, Uri, delay, action });
+        .GetMethod("ScheduleDebouncedAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+        .Invoke(handler, new object[] { pending, Uri, delay, action })!;
 }

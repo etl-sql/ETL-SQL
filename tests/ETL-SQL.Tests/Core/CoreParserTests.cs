@@ -47,7 +47,8 @@ namespace ETL_SQL.Tests.Core
             Assert.Equal(2, select.Columns.Count);
             Assert.Equal("MyTable", select.FromTable.TableName);
             Assert.NotNull(select.WhereClause);
-            Assert.Single(select.OrderBy);
+            Assert.NotNull(select.OrderBy);
+            Assert.Single(select.OrderBy!);
             Assert.NotNull(select.LimitCount);
         }
 

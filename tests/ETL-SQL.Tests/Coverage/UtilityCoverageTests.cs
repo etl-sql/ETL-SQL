@@ -28,7 +28,7 @@ namespace ETL_SQL.Tests.Coverage
             new Parser(new Lexer(sql).Tokenize()).Parse();
 
         private static async Task<IList<LintResult>> Lint(ILintRule rule, string sql,
-            ILintContext ctx = null)
+            ILintContext? ctx = null)
         {
             ctx ??= new DefaultLintContext();
             return (await rule.AnalyzeAsync(Parse(sql), ctx)).ToList();
@@ -161,7 +161,7 @@ namespace ETL_SQL.Tests.Coverage
         [Fact]
         public void NullExtensions_IsNull_NullValue_True()
         {
-            Assert.True(((object)null).IsNull());
+            Assert.True(((object?)null).IsNull());
         }
 
         [Fact]
@@ -191,13 +191,13 @@ namespace ETL_SQL.Tests.Coverage
         [Fact]
         public void NullExtensions_OrNull_Null_ReturnsNull()
         {
-            Assert.Null(((object)null).OrNull());
+            Assert.Null(((object?)null).OrNull());
         }
 
         [Fact]
         public void NullExtensions_ToDbNull_Null_ReturnsDBNull()
         {
-            Assert.Equal(DBNull.Value, ((object)null).ToDbNull());
+            Assert.Equal(DBNull.Value, ((object?)null).ToDbNull());
         }
 
         [Fact]
@@ -503,7 +503,7 @@ namespace ETL_SQL.Tests.Coverage
 
         // ── DmlDetector ───────────────────────────────────────────────────────
 
-        private static DmlDetector DetectDml(string sql, string targetTable = null, string targetConn = null)
+        private static DmlDetector DetectDml(string sql, string? targetTable = null, string? targetConn = null)
         {
             var script = Parse(sql);
             var detector = new DmlDetector(targetTable, targetConn);
@@ -641,7 +641,7 @@ namespace ETL_SQL.Tests.Coverage
         public void DmlDetector_NullStatement_NoThrow()
         {
             var detector = new DmlDetector();
-            detector.Analyze(null); // should be a no-op
+            detector.Analyze(null!); // should be a no-op
             Assert.False(detector.IsDmlDetected);
         }
 
@@ -751,7 +751,7 @@ namespace ETL_SQL.Tests.Coverage
             var log = new EngineLogger("test");
             log.SessionId = "sess-123";
             log.SuppressConsole = true;
-            string received = null;
+            string? received = null;
             log.OnMessage += (msg, sid, _) => { received = msg; };
             log.Log(LogLevel.Info, "test");
             Assert.Contains("sess-123", received);
@@ -907,7 +907,7 @@ namespace ETL_SQL.Tests.Coverage
         [Fact]
         public void SubqueryResult_NullScalar_ZeroMemory()
         {
-            var r = new SubqueryResult((object)null);
+            var r = new SubqueryResult((object?)null);
             Assert.Equal(0, r.MemoryUsageBytes);
         }
 

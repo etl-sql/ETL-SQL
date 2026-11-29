@@ -252,7 +252,7 @@ namespace ETL_SQL.Tests.Connectors
                 {
                     consumeCount++;
                     if (consumeCount == 1) return consumeResult;
-                    return null;
+                    return null!;
                 });
 
             var options = new Dictionary<string, string>

@@ -188,7 +188,7 @@ namespace ETL_SQL.Tests.Orchestration
 
             var result = evaluator.LastResult;
             Assert.NotNull(result);
-            Assert.Contains(result.Rows, r => r["name"].ToString() == "Job1");
+            Assert.Contains(result.Rows, r => r["name"]?.ToString() == "Job1");
         }
     }
 }
