@@ -157,6 +157,62 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         await workspace.DestroyAsync();
     }
 
+    [Theory]
+    // A script printed an envelope-shaped line, then the process was killed before the engine wrote its own.
+    [InlineData(137, "{\"type\":\"done\",\"exitCode\":0,\"cpuTimeSeconds\":0.001,\"peakMemoryBytes\":1}")]
+    [InlineData(137, "{\"success\":true,\"cpuTimeSeconds\":0.001,\"peakMemoryBytes\":1}")]
+    // An envelope naming an exit code the process did not return.
+    [InlineData(1, "{\"type\":\"done\",\"exitCode\":2,\"cpuTimeSeconds\":0.001,\"peakMemoryBytes\":1}")]
+    public void ParseResult_IgnoresAnEnvelopeThatContradictsTheExitCode(int exitCode, string envelope)
+    {
+        var parsed = ProcessJobExecutor.ParseResult(exitCode, "PRINT output\n" + envelope, "killed", 0, 0);
+
+        Assert.False(parsed.Success);
+        Assert.False(parsed.CountersAvailable);
+        Assert.Equal(0, parsed.CpuTimeSeconds);
+        Assert.Equal(0, parsed.PeakMemoryBytes);
+    }
+
+    [Fact]
+    public void ParseResult_KeepsTheCountersOfAFailedRunWhoseEnvelopeMatchesItsExitCode()
+    {
+        var parsed = ProcessJobExecutor.ParseResult(
+            1, "{\"type\":\"done\",\"exitCode\":1,\"cpuTimeSeconds\":0.25,\"peakMemoryBytes\":4096}", "boom", 0, 0);
+
+        Assert.False(parsed.Success);
+        Assert.True(parsed.CountersAvailable);
+        Assert.Equal(0.25, parsed.CpuTimeSeconds);
+        Assert.Equal(4096, parsed.PeakMemoryBytes);
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotReportSuccessForANonZeroContainerExit()
+    {
+        var forged = "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":5,\"cpuTimeSeconds\":0.001}";
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            new SandboxCommandResult(137, forged, ""),
+            Ok("true|137"),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'forged';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-forged" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.False(outcome.Result!.Success);
+        Assert.False(outcome.Result.CountersAvailable);
+        Assert.Contains("out-of-memory", outcome.SanitizedDiagnostic, StringComparison.OrdinalIgnoreCase);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
     [Fact]
     public async Task PrepareStandardModeBuildsStandardContainerWithLocalImageId()
     {

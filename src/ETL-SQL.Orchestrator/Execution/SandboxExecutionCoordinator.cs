@@ -214,6 +214,20 @@ public sealed class SandboxExecutionCoordinator(
     ISandboxWorkspaceProvider workspaces,
     ISandboxAdmissionController admissions)
 {
+    private const string TenantCodeStartedKey = "ETL_SQL.Sandbox.TenantCodeStarted";
+
+    /// <summary>
+    /// True when <paramref name="failure"/> left the coordinator after tenant code began running, or
+    /// when teardown could not prove the runtime stopped. Metering charges such an attempt as a used
+    /// sandbox: an exception type alone cannot tell "never started" from "ran, then failed", and
+    /// treating every failure as pre-start would let a tenant occupy sandboxes that are never charged.
+    /// </summary>
+    internal static bool TenantCodeStarted(Exception failure) =>
+        failure is SandboxTeardownException || failure.Data[TenantCodeStartedKey] is true;
+
+    internal static void MarkTenantCodeStarted(Exception failure) =>
+        failure.Data[TenantCodeStartedKey] = true;
+
     public async Task<SandboxExecutionOutcome> ExecuteAsync(
         ISandboxExecutionProvider provider,
         SandboxWorkloadRequest request,
@@ -254,9 +268,11 @@ public sealed class SandboxExecutionCoordinator(
 
             Exception? executionFailure = null;
             SandboxExecutionOutcome? outcome = null;
+            var tenantCodeStarted = false;
             try
             {
                 ValidateEvidence(attempt.Evidence, request.RequiredIsolationTier);
+                tenantCodeStarted = true;
                 outcome = await attempt.RunAsync(executionToken);
                 if (outcome is null)
                     throw new InvalidOperationException("The sandbox provider returned no terminal outcome.");
@@ -279,7 +295,11 @@ public sealed class SandboxExecutionCoordinator(
             }
 
             if (executionFailure is not null)
+            {
+                if (tenantCodeStarted)
+                    MarkTenantCodeStarted(executionFailure);
                 ExceptionDispatchInfo.Capture(executionFailure).Throw();
+            }
 
             return outcome!;
         }

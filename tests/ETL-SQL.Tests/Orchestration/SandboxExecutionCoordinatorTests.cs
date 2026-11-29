@@ -52,9 +52,10 @@ public sealed class SandboxExecutionCoordinatorTests
             waitForCancellation: true,
             onPrepared: cancellation.Cancel);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             coordinator.ExecuteAsync(provider, Request(), cancellation.Token));
 
+        Assert.True(SandboxExecutionCoordinator.TenantCodeStarted(cancelled));
         Assert.True(provider.Attempt!.Destroyed);
         Assert.False(Directory.Exists(provider.WorkspaceRoot));
     }
@@ -68,9 +69,10 @@ public sealed class SandboxExecutionCoordinatorTests
             SandboxTerminalStatus.Succeeded,
             evidenceTier: SandboxIsolationTier.Standard);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+        var refused = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             coordinator.ExecuteAsync(provider, Request()));
 
+        Assert.False(SandboxExecutionCoordinator.TenantCodeStarted(refused));
         Assert.False(provider.Attempt!.RunCalled);
         Assert.True(provider.Attempt.Destroyed);
         Assert.False(Directory.Exists(provider.WorkspaceRoot));
@@ -83,8 +85,9 @@ public sealed class SandboxExecutionCoordinatorTests
         var coordinator = CreateCoordinator(CreateWorkspaceProvider(temp.Root));
         var provider = new FakeProvider(SandboxTerminalStatus.Succeeded, prepareFailure: new IOException("prepare failed"));
 
-        await Assert.ThrowsAsync<IOException>(() => coordinator.ExecuteAsync(provider, Request()));
+        var failed = await Assert.ThrowsAsync<IOException>(() => coordinator.ExecuteAsync(provider, Request()));
 
+        Assert.False(SandboxExecutionCoordinator.TenantCodeStarted(failed));
         Assert.False(Directory.Exists(provider.WorkspaceRoot));
     }
 
@@ -153,6 +156,7 @@ public sealed class SandboxExecutionCoordinatorTests
             coordinator.ExecuteAsync(provider, Request()));
 
         Assert.Equal("provider protocol failed", error.Message);
+        Assert.True(SandboxExecutionCoordinator.TenantCodeStarted(error));
         Assert.True(provider.Attempt!.Destroyed);
         Assert.False(Directory.Exists(provider.WorkspaceRoot));
     }

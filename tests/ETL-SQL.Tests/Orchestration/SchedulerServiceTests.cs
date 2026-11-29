@@ -1367,6 +1367,27 @@ namespace ETL_SQL.Tests.Orchestration
                     u.SandboxIoReadBytes == 0 &&
                     u.SandboxIoWriteBytes == 0),
                 CancellationToken.None), Times.Once());
+
+            // 4. A failure after tenant code started is a used sandbox, whatever its exception type:
+            //    charging it nothing would let a tenant hold sandboxes that are never metered.
+            var midRunFailure = new IOException("provider lost the container");
+            SandboxExecutionCoordinator.MarkTenantCodeStarted(midRunFailure);
+            var midRunSandbox = new Mock<ISandboxScheduledJobExecutor>();
+            midRunSandbox.Setup(e => e.ExecuteAsync(
+                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
+                .ThrowsAsync(midRunFailure);
+            var midRunMetering = new Mock<ITenantMeteringLedger>();
+            midRunMetering.Setup(l => l.AppendAsync(It.IsAny<TenantContext>(), It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var (svcMidRun, _, _) = Build([job], new ScriptExecutionResult(false, 0), sandboxExecutor: midRunSandbox, meteringLedger: midRunMetering);
+            svcMidRun.Start();
+            await WaitUntilAsync(() => Invoked(midRunMetering, nameof(ITenantMeteringLedger.AppendAsync)));
+            svcMidRun.Stop();
+            midRunMetering.Verify(l => l.AppendAsync(
+                It.IsAny<TenantContext>(),
+                It.Is<TenantMeteringEvent>(u => u.ConcurrencyUnits == 1),
+                CancellationToken.None), Times.Once());
         }
 
         private sealed class ScriptedSandboxCommands(params Func<CancellationToken, Task<SandboxCommandResult>>[] handlers) : ISandboxCommandRunner

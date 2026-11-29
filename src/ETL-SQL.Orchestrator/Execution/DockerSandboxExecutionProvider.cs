@@ -675,8 +675,10 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                     parsed = await EnrichMissingEnvelopeFailureAsync(parsed, result.ExitCode);
                 }
 
+                // Success is the container's exit code, not only the envelope's claim (ParseResult
+                // already discards an envelope that contradicts the exit code).
                 return new SandboxExecutionOutcome(
-                    parsed.Success ? SandboxTerminalStatus.Succeeded : SandboxTerminalStatus.Failed,
+                    parsed.Success && result.ExitCode == 0 ? SandboxTerminalStatus.Succeeded : SandboxTerminalStatus.Failed,
                     result.ExitCode,
                     parsed.ErrorMessage,
                     parsed);

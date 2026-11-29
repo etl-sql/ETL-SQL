@@ -616,6 +616,16 @@ namespace ETL_SQL.Orchestrator.Execution
                         success = exitCode == 0;
                     }
 
+                    // The envelope is the process's own account, and script output shares its stdout. A
+                    // process killed after the script printed an envelope-shaped line (an OOM kill, for
+                    // one) leaves that line last. The engine writes success only with exit 0 and states
+                    // the exit code it returns, so an envelope that disagrees with the real exit code
+                    // did not come from a completed engine run: ignore it, counters and claims alike.
+                    var declaresExit = root.TryGetProperty("exitCode", out var declaredExit)
+                        && declaredExit.ValueKind == JsonValueKind.Number;
+                    if ((success && exitCode != 0) || (declaresExit && declaredExit.GetInt32() != exitCode))
+                        break;
+
                     long rows = root.TryGetProperty("rowsProcessed", out var r) ? r.GetInt64() : 0;
                     if (root.TryGetProperty("peakMemoryBytes", out var envelopeMemory) &&
                         envelopeMemory.ValueKind == JsonValueKind.Number)

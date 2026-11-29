@@ -1138,8 +1138,9 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                 sessionId, currentHash, hashMatched);
                         }
                     }
-                    catch (OperationCanceledException) when (attemptCts is { IsCancellationRequested: true } && !cycleCts.IsCancellationRequested)
+                    catch (OperationCanceledException timeoutEx) when (attemptCts is { IsCancellationRequested: true } && !cycleCts.IsCancellationRequested)
                     {
+                        usedSandbox |= sandboxAttempted && SandboxExecutionCoordinator.TenantCodeStarted(timeoutEx);
                         _logger.LogWarning("Job {JobName} timed out on attempt {Attempt} after {TimeoutSeconds}s.",
                             job.Name, attempt, timeoutSeconds);
                         lastResult = new ScriptExecutionResult(
@@ -1155,6 +1156,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     catch (Exception ex)
                     {
                         _logger.LogError(ex, "Error executing job {JobName} on attempt {Attempt}.", job.Name, attempt);
+                        usedSandbox |= sandboxAttempted && SandboxExecutionCoordinator.TenantCodeStarted(ex);
                         if (ex is SandboxTeardownException or SandboxPrepareTeardownException)
                         {
                             usedSandbox = true;
@@ -1168,7 +1170,10 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                 IsAmbiguous: true,
                                 CountersAvailable: false);
                         }
-                        else if (ex is OperationCanceledException && (cycleCts.IsCancellationRequested || (historyId > 0 && _cancelRequested.ContainsKey(historyId))))
+                        // Only an operator's cancel request is CANCELLED. Lease loss and host shutdown
+                        // also cancel cycleCts, but the run was taken away, not cancelled: it stays a
+                        // FAILURE, as UnsuccessfulStatus records it.
+                        else if (ex is OperationCanceledException && historyId > 0 && _cancelRequested.ContainsKey(historyId))
                         {
                             attemptStatus = "CANCELLED";
                             lastResult = new ScriptExecutionResult(
