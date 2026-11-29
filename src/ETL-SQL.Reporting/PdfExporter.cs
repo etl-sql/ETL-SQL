@@ -433,6 +433,7 @@ namespace ETL_SQL.Reporting
             heading.Format.SpaceBefore = Unit.FromPoint(16);
             heading.Format.Font.Size = Unit.FromPoint(13);
             heading.Format.Font.Bold = true;
+            heading.Format.KeepWithNext = true;
 
             if (v.Error != null)
             {
@@ -518,7 +519,8 @@ namespace ETL_SQL.Reporting
                     var tmp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".png");
                     tempFiles.Add(tmp);
                     await WriteTemporaryImageAsync(tmp, png, cancellationToken);
-                    var img = section.AddImage(tmp);
+                    var chartPara = section.AddParagraph();
+                    var img = chartPara.AddImage(tmp);
                     img.Width = Unit.FromPoint(ContentWidthPt);
                     img.LockAspectRatio = true;
                 }
@@ -551,7 +553,8 @@ namespace ETL_SQL.Reporting
                 return;
             }
 
-            section.AddParagraph(); // visual gap before table
+            var spacer = section.AddParagraph(); // visual gap before table
+            spacer.Format.KeepWithNext = true;
 
             int cap = v.Rows.Count;
 
@@ -660,6 +663,7 @@ namespace ETL_SQL.Reporting
                 labelPara.Format.SpaceBefore = Unit.FromPoint(8);
                 labelPara.Format.Font.Size = Unit.FromPoint(9);
                 labelPara.Format.Font.Color = _greyDark1;
+                labelPara.Format.KeepWithNext = true;
 
                 var valuePara = section.AddParagraph(value);
                 valuePara.Format.Font.Size = Unit.FromPoint(22);
@@ -741,7 +745,8 @@ namespace ETL_SQL.Reporting
             var path = string.IsNullOrWhiteSpace(src) ? null : await DataUriToTempImageAsync(src!, tempFiles, cancellationToken);
             if (path != null)
             {
-                var img = section.AddImage(path);
+                var imgPara = section.AddParagraph();
+                var img = imgPara.AddImage(path);
                 img.Width = Unit.FromPoint(ContentWidthPt);
                 img.LockAspectRatio = true;
             }

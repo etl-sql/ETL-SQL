@@ -428,6 +428,7 @@ internal sealed class PlotPlanSvgRenderer
         var clipId = $"{plan.SpecId}-plot-clip";
         builder.AppendLine($"<defs><clipPath id='{Esc(clipId)}'><rect x='{N(area.Left)}' y='{N(area.Top)}' width='{N(area.Width)}' height='{N(area.Height)}'/></clipPath></defs>");
         builder.AppendLine($"<g clip-path='url(#{Esc(clipId)})'>");
+        var deferredLabels = new StringBuilder();
 
         var hasPrimaryPoints = plan.Layers.Any(layer => layer.Mark == MarkKind.Point && LayerStyle(layer, "overlayType") is null);
         // COMPAT_BREAK: 0.20.0 — connected compositions paint every mark in authored z-order, including ordinary points.
@@ -467,13 +468,13 @@ internal sealed class PlotPlanSvgRenderer
                     else
                     {
                         var rectScale = layer.Data.Any(datum => Channel(datum, FieldChannel.Y2) is not null) ? y2Scale ?? yScale : yScale;
-                        RenderRects(builder, plan, layer, rectLayers, layer.Stack != StackMode.None, categories.Length, area, xScale, rectScale, color, showLabels, transposedPointAxes);
+                        RenderRects(builder, deferredLabels, plan, layer, rectLayers, layer.Stack != StackMode.None, categories.Length, area, xScale, rectScale, color, showLabels, transposedPointAxes);
                     }
                     break;
                 case MarkKind.Line:
                     var lineScale = layer.Data.Any(datum => Channel(datum, FieldChannel.Y2) is not null) ? y2Scale ?? yScale : yScale;
                     if (layer.Stack != StackMode.None && overlayType is null)
-                        RenderStackedLine(builder, plan, layer, lineLayers, categories.Length, area, xScale, lineScale, color, showLabels, seriesLabelPlacements);
+                        RenderStackedLine(builder, deferredLabels, plan, layer, lineLayers, categories.Length, area, xScale, lineScale, color, showLabels, seriesLabelPlacements);
                     else
                         RenderLine(builder, plan, layer, categories.Length, area, xScale, lineScale, color, showLabels, overlayLabels, smartLabels, seriesLabelPlacements, transposedPointAxes);
                     break;
@@ -519,6 +520,7 @@ internal sealed class PlotPlanSvgRenderer
             if (overlayType is not null) builder.AppendLine("</g>");
         }
         builder.AppendLine("</g>");
+        if (deferredLabels.Length > 0) builder.Append(deferredLabels);
         RenderSmartLabels(builder, plan, smartLabels, area);
         RenderSideLabels(builder, area, overlayLabels, seriesLabelPlacements, sideLabelsGutter, sideLabelsRight);
 
@@ -1581,7 +1583,7 @@ internal sealed class PlotPlanSvgRenderer
 
     private static string Anchor(MarkExtentAnchor anchor) => anchor == MarkExtentAnchor.End ? "end" : "start";
 
-    private void RenderRects(StringBuilder builder, PlotPlan plan, ResolvedMarkLayer layer, IReadOnlyList<ResolvedMarkLayer> layers, bool stacked,
+    private void RenderRects(StringBuilder builder, StringBuilder labelBuilder, PlotPlan plan, ResolvedMarkLayer layer, IReadOnlyList<ResolvedMarkLayer> layers, bool stacked,
         int categoryCount, in CartesianPlotArea area, ResolvedScale? xScale, ResolvedScale? scale, string color, bool showLabels, bool transposedAspect)
     {
         if (scale is null) return;
@@ -1719,14 +1721,15 @@ internal sealed class PlotPlanSvgRenderer
             if (showLabels)
             {
                 var label = transposedAspect ? title : FormatDataLabel(value ?? (end - start), dataFormat);
+                var labelFontSize = FontSize(Style(plan, "DATA_LABELS:FONT_SIZE"));
                 var position = labelPosition.ToUpperInvariant();
                 var labelX = x + width / 2m;
-                var labelY = top - 4m;
+                var labelY = Math.Max(labelFontSize, top - 4m);
                 var anchor = "middle";
                 var labelColor = SafePaint(labelColorToken, _theme.TextSecondary);
                 if (position.Contains("OUTSIDE", StringComparison.OrdinalIgnoreCase))
                 {
-                    labelY = (end >= start ? top - 4m : top + barHeight + 12m);
+                    labelY = end >= start ? Math.Max(labelFontSize, top - 4m) : top + barHeight + 12m;
                 }
                 else if (position.Contains("TOP", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1745,8 +1748,9 @@ internal sealed class PlotPlanSvgRenderer
                     labelY = top + barHeight / 2m + 3m;
                     anchor = "start";
                 }
-                RenderDataLabelBackground(builder, plan, datum.RowIndex, labelX, labelY, anchor, FontSize(Style(plan, "DATA_LABELS:FONT_SIZE")), label);
-                builder.AppendLine($"<text x='{N(labelX)}' y='{N(labelY)}' text-anchor='{anchor}' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(labelColor)}' font-weight='{Esc(Style(plan, "DATA_LABELS:FONT_WEIGHT") ?? "normal")}'>{Esc(label)}</text>");
+                // Paint bar labels outside the plot clip group so OUTSIDE labels on tallest bars are not clipped.
+                RenderDataLabelBackground(labelBuilder, plan, datum.RowIndex, labelX, labelY, anchor, labelFontSize, label);
+                labelBuilder.AppendLine($"<text x='{N(labelX)}' y='{N(labelY)}' text-anchor='{anchor}' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(labelColor)}' font-weight='{Esc(Style(plan, "DATA_LABELS:FONT_WEIGHT") ?? "normal")}'>{Esc(label)}</text>");
             }
         }
     }
@@ -2190,7 +2194,7 @@ internal sealed class PlotPlanSvgRenderer
         }
     }
 
-    private void RenderStackedLine(StringBuilder builder, PlotPlan plan, ResolvedMarkLayer layer,
+    private void RenderStackedLine(StringBuilder builder, StringBuilder labelBuilder, PlotPlan plan, ResolvedMarkLayer layer,
         IReadOnlyList<ResolvedMarkLayer> layers, int categoryCount, in CartesianPlotArea area,
         ResolvedScale? xScale, ResolvedScale? scale, string color, bool showLabels,
         ICollection<SeriesLabelPlacement> seriesLabelPlacements)
@@ -2255,10 +2259,12 @@ internal sealed class PlotPlanSvgRenderer
                     PointStrokeAttributes(layer));
             if (showLabels && (!seriesLabelsEnabled || index != seriesLabelTargetIndex))
             {
-                RenderDataLabelBackground(builder, plan, datum.RowIndex, x, topY - 6m, "middle",
-                    FontSize(Style(plan, "DATA_LABELS:FONT_SIZE")),
+                var labelFontSize = FontSize(Style(plan, "DATA_LABELS:FONT_SIZE"));
+                var labelY = Math.Max(labelFontSize, topY - 6m);
+                RenderDataLabelBackground(labelBuilder, plan, datum.RowIndex, x, labelY, "middle",
+                    labelFontSize,
                     FormatDataLabel(value.Value, DataFormat(plan)));
-                builder.AppendLine($"<text x='{N(x)}' y='{N(topY - 6m)}' text-anchor='middle' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(SafePaint(Style(plan, "DATA_LABELS:COLOR"), "#444"))}'>{Esc(FormatDataLabel(value.Value, DataFormat(plan)))}</text>");
+                labelBuilder.AppendLine($"<text x='{N(x)}' y='{N(labelY)}' text-anchor='middle' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(SafePaint(Style(plan, "DATA_LABELS:COLOR"), "#444"))}'>{Esc(FormatDataLabel(value.Value, DataFormat(plan)))}</text>");
             }
         }
         Flush();

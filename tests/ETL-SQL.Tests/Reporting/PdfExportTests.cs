@@ -1,7 +1,16 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using ETL_SQL.App;
+using ETL_SQL.Core.Parser;
+using ETL_SQL.Engine;
 using ETL_SQL.Reporting;
 using ETL_SQL.Tests.Reporting;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ETL_SQL.Tests
@@ -250,6 +259,65 @@ namespace ETL_SQL.Tests
             var markdown = new MarkdownRenderer().Render(manifest);
 
             Assert.Contains(longValue, markdown);
+        }
+
+        [Fact]
+        public async Task PdfExporter_TallestBarOutsideLabel_IsRenderedUnclippedAbovePlotArea()
+        {
+            var path = Path.Combine(FindRepoRoot(), "samples", "00_QuickStart", "first_dashboard.rptsql");
+            var manifest = await BuildManifestAsync(path);
+            var bar = manifest.Visuals.Single(v => v.Name == "RegionalBarChart");
+
+            var svg = new SvgChartRenderer().Render(bar)!;
+            var clipEnd = svg.IndexOf("</g>", svg.IndexOf("plot-clip", StringComparison.Ordinal), StringComparison.Ordinal);
+            var labelIndex = svg.IndexOf(">$18,500</text>", StringComparison.Ordinal);
+            Assert.True(clipEnd > 0 && labelIndex > clipEnd,
+                "OUTSIDE bar data labels must be emitted after closing the plot clip group.");
+
+            // If $18,500 is clipped by Svg.Skia, removing that text produces identical rasterized PNG bytes.
+            var withoutLabelSvg = svg.Replace(">$18,500</text>", "></text>", StringComparison.Ordinal);
+            Assert.False(PdfExporter.SvgToPng(svg).SequenceEqual(PdfExporter.SvgToPng(withoutLabelSvg)),
+                "Tallest bar label '$18,500' was clipped out of the rasterized PDF chart PNG.");
+        }
+
+        [Fact]
+        public async Task PdfExporter_VisualHeading_StaysWithChartAcrossPageBreak()
+        {
+            var path = Path.Combine(FindRepoRoot(), "samples", "08_Reporting", "custom_statistical_financial_layers.rptsql");
+            var manifest = await BuildManifestAsync(path);
+
+            var pdf = await new PdfExporter().ExportAsync(manifest);
+            var pages = PdfText.Pages(pdf);
+            var imagesPerPage = PdfText.ImagesPerPage(pdf);
+
+            Assert.Equal(2, pages.Count);
+            Assert.DoesNotContain("DistributionAndMean", pages[0], StringComparison.Ordinal);
+            Assert.Contains("PriceAndVolume", pages[0], StringComparison.Ordinal);
+            Assert.Equal(1, imagesPerPage[0]);
+            Assert.Contains("DistributionAndMean", pages[1], StringComparison.Ordinal);
+            Assert.Equal(1, imagesPerPage[1]);
+        }
+
+        private static async Task<ReportManifest> BuildManifestAsync(string scriptPath)
+        {
+            var sql = await File.ReadAllTextAsync(scriptPath);
+            var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            evaluator.RedirectOutput = true;
+            evaluator.DisplayExecuteTree = false;
+            await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+            return await new ManifestBuilder(evaluator).BuildAsync(scriptPath);
+        }
+
+        private static string FindRepoRoot()
+        {
+            var current = new DirectoryInfo(AppContext.BaseDirectory);
+            while (current != null)
+            {
+                if (File.Exists(Path.Combine(current.FullName, "AGENTS.md")) && Directory.Exists(Path.Combine(current.FullName, "samples")))
+                    return current.FullName;
+                current = current.Parent;
+            }
+            throw new DirectoryNotFoundException("Could not locate repository root.");
         }
 
         private static string? ResolvePdfTextContent(VisualManifest visual)
