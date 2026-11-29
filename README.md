@@ -26,17 +26,13 @@ This example assumes an existing SQLite `orders.db` with an `orders` table and a
 CREATE CONNECTION sales AS SQLITE(DATABASE = 'orders.db');
 CREATE CONNECTION regions AS FLATFILE(PATH = 'customer_regions.csv', HEADER = ON);
 
-SELECT customer_id, total INTO #orders FROM sales.orders;
-SELECT CAST(customer_id AS INT) AS customer_id, region
-INTO #regions
-FROM regions.FILE;
-
 SELECT o.customer_id, r.region, o.total
-FROM #orders AS o
-LEFT JOIN #regions AS r ON o.customer_id = r.customer_id;
+FROM sales.orders AS o
+LEFT JOIN regions.FILE AS r ON o.customer_id = r.customer_id
+ORDER BY o.customer_id;
 ```
 
-The database and CSV supply rows through separate connectors. `INTO #orders` and `INTO #regions` stage those rows in Octocolee, where the final join runs. The CSV stays out of the database, and unmatched orders stay visible with a `NULL` region. Eligible source operations can be pushed to a database connector. An `EXECUTE sales BEGIN … END` block is the explicit way to run native SQL on the named database. See [engine and database execution contexts](docs/guides/onboarding/getting-started.md#dialect-awareness).
+The database and CSV supply rows through separate connectors, and Octocolee runs the join. The CSV stays out of the database, and unmatched orders stay visible with a `NULL` region. For named intermediate results you can inspect or reuse, see the [explicit staging alternative](docs/cookbooks/etl/sqlite-csv-staging.md). Eligible source operations can be pushed to a database connector. An `EXECUTE sales BEGIN … END` block runs native SQL on the named database. See [engine and database execution contexts](docs/guides/onboarding/getting-started.md#dialect-awareness).
 
 ### Keep the rules with the data logic
 
@@ -57,6 +53,10 @@ See [GOALS.md](GOALS.md) for the product philosophy and [Core Capabilities](#cor
 **Next, use real connectors.** The [end-to-end lineage recipe](docs/cookbooks/etl/end-to-end-lineage.md) uses a sample CSV and local SQLite. Its two scripts show how a load records provenance and how a separate report traces its data back to the file.
 
 ---
+
+## Academy
+
+In [Academy 001](samples/11_Academy/001_Cross_Source_Join/), run a CSV join in VS Code or the CLI using built-in sample data, then try the explicit staging alternative.
 
 ## See It In Action
 

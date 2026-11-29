@@ -27,6 +27,7 @@ dotnet run --project src/ETL-SQL.App -- run samples/00_QuickStart/first_dashboar
 | Folder | Focus |
 | :--- | :--- |
 | [`00_QuickStart/`](00_QuickStart/) | 30-second hello world, first in-memory ETL pipeline, and first visual dashboard. |
+| [`11_Academy/001_Cross_Source_Join/`](11_Academy/001_Cross_Source_Join/) | Direct cross-source join and explicit staging with built-in sample data and a CSV. |
 | [`01_Basics/`](01_Basics/) | Variables, state, lists, previews, dynamic filters, date logic, and standard library functions. |
 
 ### 2. Data Ingestion & Connectors
