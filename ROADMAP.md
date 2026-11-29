@@ -545,6 +545,57 @@ and an owner decision before implementation. [Database connector reference](docs
     - **Databricks SQL:** `ODBC` requires installing and configuring the Simba/Databricks ODBC driver on every Windows/Linux host, flattens `STRUCT`/`ARRAY`/`MAP` types to strings, and only writes row-by-row `INSERT`. Databricks exposes the **SQL Statement Execution REST API v2** + Unity Catalog Volumes upload over plain `HttpClient` + `System.Text.Json` (zero new NuGet packages, zero native OS driver install).
   - *Recommendation & estimate:* **Reject a separate native `REDSHIFT` connector for now**; if Redshift is prioritized, add a `POSTGRES` Redshift mode (sets the Npgsql compatibility mode, refuses `COPY FROM STDIN` writes with a message pointing to S3 staging, plus a container-free test against a recorded handshake or a real cluster) — `S–M`, ~1–2 days, not the 0.5-day cookbook-only estimate; **Propose native `DATABRICKS` connector (`L`, ~4–5 days)** over the REST Statement Execution API when a Databricks deployment is prioritized, keeping `ODBC` as the interim bridge.
 
+### Agent Readiness — Make ETL-SQL the Tool Coding Agents Pick for Data Work
+
+**Status:** Exploring
+
+**Horizon:** Later
+
+**Authoritative design:** No architecture accepted. Drafts:
+[`etl-sql` agent skill](tools/agent-skills/etl-sql/SKILL.md) and
+[agent benchmark task list](docs/benchmarks/agent-benchmark-tasks.md). Product intent is already
+in [GOALS.md](GOALS.md) ("give developers and agents access to the same language reference,
+diagnostics, and ways to run and test scripts").
+
+**Problem and intended outcome:** Coding agents default to Python or DuckDB for data work because
+that syntax is in their training data and nothing in their context suggests otherwise. Agents
+don't choose tools; people install them, and agents use what's in context. The outcome: when ETL-SQL
+is installed, an agent can find it, write correct scripts without guessing syntax, validate and dry
+run them, and hand back a short reviewable script. The pitch to people is safety and
+reviewability: quarantine, `WHAT_IF`, lineage, and a 25-line diff. Token savings are not the pitch.
+Any adoption gain is a bonus. The usability fixes pay off for human users either way.
+
+**Current baseline:** `--json` on `run`, `test`, `scan`, `doctor` and `etl-sql-report build`;
+documented exit codes; `MOCKDB()`; the full reference corpus (also embedded in the language
+server). Not present: an MCP server, a published skill, `llms.txt`, a CLI `lint` command, or a
+CLI syntax lookup.
+
+**Why later:** Doesn't block v0.24.0 or any launch gate. AR01–AR02 are cheap and can be picked up
+anytime. AR04 onward should wait for AR02's results.
+
+**Boundaries:** No hosted LLM, chatbot, or token billing. No second execution engine: npm, MCP and
+other wrappers call the existing binary. The MCP server must not bypass the Zero-Trust sandbox,
+path policy, secret redaction or `WHAT_IF`, and it starts read-only by default. No published
+performance or token claims without AR02-grade evidence.
+
+**Dependencies:** Self-contained per-platform release binaries for AR05 and AR06. Docker for the
+benchmark's Postgres fixture.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| AR01 | **Finish and package the skill.** Done in the working tree: the skill's examples run in `RunnableDocSampleTests` (the MOCKDB block, plus the CSV → SQLite load and `WHAT_IF` block against a fixture); doc pointers fall back to raw GitHub URLs on `main`; the root `llms.txt` is generated from the cookbook indexes and checked by `LlmsTxtTests` (in sync, every link resolves, every recipe listed). Remaining: decide whether `llms-full.txt` is worth it (the full reference is ~750 pages; a curated subset is the likely shape), and choose where the skill is published for install outside the repo. | — | S |
+| AR02 | **Run the agent benchmark privately.** Build the fixtures and hidden checkers for AB01–AB08, then run arms A–D across three agents at five runs each. Record every Arm D failure as a triage item with its cause (docs, skill, error message, CLI affordance). Finish with a go/no-go note: does D beat the DuckDB arm on pass rate, silent wrong answers, or safety? | AR01 | M |
+| AR03 | **Fix CLI friction found in AR02.** Likely candidates: a structured JSON event for errors (today `run --json` prints execution errors as plain text between JSON lines), creating the `QUARANTINE TO` target even when no row fails (today a later read errors with `Unknown source`), an `etl-sql lint <file> --json` command (today `LINT` is only a statement), `etl-sql ref <keyword>` backed by the embedded reference, and error messages that name the fix. Scope each fix as its own task once AR02 names it. | AR02 | M |
+| AR04 | **Decide on MCP.** Bounded proposal for a thin stdio MCP server exposing `ref`, `lint`, `what_if`, `scan`, and `run` over the existing binary: tool contracts, read-only default, an approval step before mutating runs, and how sandbox and redaction carry over. Output: an ADR or a recorded decision not to build it. | AR02 | D |
+| AR05 | **Build the MCP server** per AR04, with tests proving secrets never appear in tool output and mutating tools refuse to run without approval. | AR04 | M |
+| AR06 | **Distribution for agents.** An `npx` launcher that downloads a verified per-platform binary (checksum-pinned to the release) and forwards to `etl-sql mcp` or the CLI. Evaluate `dotnet tool` and winget in the same task; ship only the channels that are worth maintaining. | AR05 | M |
+| AR07 | **Listings and launch.** Publish the skill and list the MCP server in the official MCP Registry and the main catalogs. Publish benchmark results with full evidence, losses included, and record demo walkthroughs from AR02 runs. | AR02, AR06 | S |
+
+**Acceptance evidence:** AR02's recorded runs, published per the
+[benchmark publication rules](docs/benchmarks/agent-benchmark-tasks.md#publication-rules); a
+skill whose examples run in CI; and for AR05, tests covering redaction and approval gating. If
+AR02 shows no advantage over DuckDB, retire AR04–AR07 and keep only the AR03 fixes.
+
 ### Product Coverage — Measure the Need for External ETL Tools
 
 **Status:** Exploring

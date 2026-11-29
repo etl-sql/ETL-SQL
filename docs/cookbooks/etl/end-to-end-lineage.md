@@ -1,4 +1,5 @@
 # End-to-End Lineage Across Two Scripts (Flat File → EDW → Report)
+<!-- description: Trace a report column back to its source CSV across two scripts and sessions, handing lineage from the load to the report through an exported OpenLineage document. -->
 
 A column in a report is worth little if nobody can say where its number came from. This recipe
 traces one all the way back: a CSV lands in an EDW table through several transformations, and a

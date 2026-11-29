@@ -1,0 +1,84 @@
+# ETL-SQL
+
+> ETL-SQL is a SQL-first scripting language and engine for data movement and reporting. One `etl-sql` binary connects to databases, files, and APIs, stages rows in engine `#temp` tables, validates them with row-level EXPECT rules and quarantine, dry-runs destructive work with SET WHAT_IF ON, records column lineage, and loads the results. `.rptsql` scripts build dashboards and reports.
+
+ETL-SQL looks like T-SQL but is not T-SQL. Look up nontrivial syntax in the focused reference instead of guessing. Cross-source work runs in the engine after staging; native SQL for one database goes inside `EXECUTE conn BEGIN ... END`. `MOCKDB()` provides sample data with no database. Run scripts with `etl-sql run job.etlsql --json`.
+
+## Start here
+
+- [Agent skill](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/tools/agent-skills/etl-sql/SKILL.md): When to use ETL-SQL, the engine-versus-remote model, tested examples, CLI usage with --json, and safety rules. Read this first.
+- [Syntax index](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/syntax-index.md): Every keyword, statement, function, connector, and setting, mapped to its focused reference page.
+- [Getting started](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/guides/onboarding/getting-started.md): The pipeline model: connections, #temp staging, validation, and loading.
+- [CLI reference](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/reference/cli/README.md): Every etl-sql command and option, plus exit codes.
+
+## Reference
+
+- [Statements](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/reference/statements/README.md): SELECT, INSERT, MERGE, EXECUTE blocks, control flow, transactions, and session statements.
+- [Connectors](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/reference/connectors/README.md): Database, file, and service connectors with their options and authentication patterns.
+- [Functions](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/reference/functions/README.md): The standard library: signatures, return types, and examples.
+- [File operations](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/reference/file-operations/README.md): BULK INSERT, copy, compress, directory, encoding, key-pair, and Docker statements within the path policy.
+- [Data quality](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/guides/data-quality/README.md): Inline EXPECT rules, quarantine and REPLAY QUARANTINE, cross-table rules, ASSERT JOB, and CI quality gates.
+- [Lineage](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/reference/statements/session-control/lineage.md): Column-level lineage capture, eng.lineage, and OpenLineage export.
+- [Report-SQL](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/guides/feature-guides/report-sql.md): Building dashboards and reports with .rptsql scripts.
+- [Security model](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/SECURITY.md): Zero-Trust sandbox, path boundaries, and secret handling that scripts must respect.
+
+## ETL cookbook
+
+- [Automated Email Alerting](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/automated-email-alerting.md): Centralized error reporting pattern using an `SMTP` connection and `SEND EMAIL`.
+- [Automated SFTP Bursting](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/automated-sftp-bursting.md): Split a single large production table into multiple encrypted country-specific CSV files and SFTP them to separate vendor folders.
+- [Automated Slack/Teams Alerting](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/automated-slack-teams-alerting.md): Pipeline and error alerting to Slack and Microsoft Teams using `SLACK` and `TEAMS` webhook connections.
+- [The Batch Directory Ingester (Automation)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/batch-directory-ingester.md): Processes all new files in a directory, loads them into a central store, and moves them to an archive folder.
+- [Cross-Platform Reconciliation](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/cross-platform-reconciliation.md): Compare local flat files against a remote production database to identify missing sync records.
+- [Data Quality Gate](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/data-quality-gate.md): Runs as-is on MOCKDB. Assert data quality before loading: in-stream EXPECT rules quarantine bad rows (nulls, orphaned keys, out-of-range values) or fail the job.
+- [Dead-Letter Queue (Error Row Routing)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/dead-letter-queue.md): Runs as-is on MOCKDB. Route bad rows to a dead-letter table with a reason for later reprocessing, while good rows keep loading.
+- [Dynamic SQL with EXEC](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/dynamic-sql-with-exec.md): Runs as-is on MOCKDB. Build and execute SQL statements at runtime — essential for parameterized table names, dynamic column lists, and multi-tenant pipelines where the schema varies per client.
+- [End-to-End Lineage Across Two Scripts (Flat File → EDW → Report)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/end-to-end-lineage.md): Trace a report column back to its source CSV across two scripts and sessions, handing lineage from the load to the report through an exported OpenLineage document.
+- [Financial Reporting (PIVOT)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/financial-reporting-pivot.md): Runs as-is on MOCKDB. Rotate a vertical transaction log into a horizontal summary with `PIVOT` for executive reporting.
+- [Full Refresh (Truncate & Reload)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/full-refresh.md): Runs as-is on MOCKDB. Wipe the target and reload it from source, with a guard that refuses to truncate when the source comes back empty. For small reference tables.
+- [Fuzzy Entity Resolution (Customer De-duplication)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/fuzzy-entity-resolution.md): Runs as-is on MOCKDB. `FUZZY JOIN` resolves messy third-party names to a canonical list by similarity score and isolates the rest for manual review.
+- [Graph Ingestion & Querying (Neo4j)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/graph-ingestion-neo4j.md): This recipe demonstrates how to ingest relational nodes and edges into Neo4j, and query them back using native Cypher pushdown block syntax.
+- [Immutable Published Script Bundles (CI/CD Deployment)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/immutable-published-bundles.md): This pattern compiles and packages a multi-file script folder into an immutable versioned bundle inside the Orchestrator lockbox. It then registers...
+- [Importing Curated Lineage & Tags (Non-Standard Sources)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/importing-curated-lineage.md): When column documentation, ownership, or lineage already lives in your own catalog — a spreadsheet, a governance tool, or a previous run's OpenLine...
+- [Incremental Load with High-Water Mark](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/incremental-load-with-high-water-mark.md): Runs as-is on MOCKDB. Store a watermark, extract only rows newer than it on each run, then advance it on success — the basis of almost every scheduled ETL job.
+- [IoT Ingestion with Regex Filtering](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/iot-regex-filtering.md): Runs as-is on MOCKDB. Filter and clean high-frequency sensor data using regular expressions (`REGEXP_LIKE` and `REGEXP_SUBSTR`) before batch loading.
+- [Master-Detail Cross-Report Drill-through](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/master-detail-drill-through.md): The most powerful interactive pattern. It allows navigating from a high-level summary report to a completely separate, detailed report file while p...
+- [Multi-Context Join](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/multi-context-join.md): Join data from three different platforms (SQL, Postgres, and CSV) in a single engine statement.
+- [The Parallel Dimension Loader](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/parallel-dimension-loader.md): Runs as-is on MOCKDB. Optimizes runtime by loading independent, non-conflicting dimension tables simultaneously.
+- [Secure PII Masking & Hashing](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/pii-masking-and-hashing.md): Runs as-is on MOCKDB. Anonymize sensitive customer data with `MASK_EMAIL` and `HASHBYTES` before moving it from PROD to a Dev/QA environment.
+- [Publishing and Operating a Portal Catalog](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/portal-catalog.md): Portal administration is script-first: connect with `PORTAL`, then send catalog commands inside an `EXECUTE <portal> BEGIN ... END` block. This mak...
+- [Scheduling a Recurring Job on a Remote Orchestrator](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/remote-orchestrator-schedule.md): Once a pipeline is published, register it as a scheduled job on the Orchestrator so it runs unattended with retries. Remote job creation is wrapped...
+- [REST API Ingestion](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/rest-api-ingestion.md): Pull data from a REST API and load it into a database table. The `API` connector auto-handles authentication, pagination, and JSON path extraction.
+- [Outbound REST API Submission (Sink)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/rest-api-submission.md): Submit rows to a REST API destination using INSERT INTO, and capture status/response metadata in a temporary table for validation, retry, and audit...
+- [SCD Type 2 (History Tracking)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/scd-type-2.md): Runs as-is on MOCKDB. Track changes in a dimension table by expiring old records and inserting new ones with effective dating.
+- [The Secure Vendor Handshake (Export & Transmit)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/secure-vendor-handshake.md): A robust pattern for exporting sensitive internal data, securing it, and transmitting it to a vendor SFTP.
+- [Specification-Driven Vendor Feed Build](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/spec-driven-vendor-feed.md): Use this pattern when a vendor gives you a PDF, Excel workbook, or data dictionary and you want a strong ETL-SQL starting point without hand-transc...
+- [The Staged Ingestion (Classical ETL)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/staged-ingestion.md): Runs as-is on MOCKDB. Extract from a remote source, stage and validate in the engine workspace, then `MERGE` atomically into the production table.
+- [Time Series Gap Filling (FILL_DATES)](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/etl/time-series-gap-filling.md): Runs as-is on MOCKDB. `TRANSFORM ... USING FILL_DATES` materializes missing dates per group with a default value, so chart axes never skip a day.
+
+## Report cookbook
+
+- [Choropleth Map Charts](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/choropleth-map-charts.md): Color-scaled geographic regions driven by a data column. Six bundled maps require no external files; zip-code and custom-boundary maps.
+- [Choropleth Maps with Point Overlays](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/choropleth-point-map.md): Two coordinated named `MAP` visuals — regional density shading beside facility/site coordinate points — on one page.
+- [Combo Chart: Revenue + Volume](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/combo-chart.md): Revenue bars and unit-volume line on the same axes — the classic dual-metric chart for spotting when revenue and volume diverge.
+- [Cross-Page Filtering with Navigation](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/cross-page-filtering-with-navigation.md): A slicer on Page 1 sets a parameter that Page 2 also reads. Navigation tabs let users switch pages while the filter persists.
+- [Declarative Geometry Refinements](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/declarative-geometry-refinements.md): Production native `CUSTOM` composites with visible SQL transforms, inherited bindings, intervals, placement, color scales, wrapped facets, interaction, and portable fallbacks.
+- [Custom Bullet & Target Cards](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/custom-bullet-target-performance.md): Stephen Few style bullet & target performance cards built from Grammar of Graphics `RECT` bands, actual metric bars, and `RULE` target marks.
+- [Executive KPI Dashboard](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/executive-kpi-dashboard.md): KPI cards, regional bar chart, slicer-filtered detail table. The go-to starting point for any executive summary report.
+- [Flow and Hierarchy Analysis](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/flow-and-hierarchy-analysis.md): Use newer relationship-oriented visuals together: a `SANKEY` chart for weighted flow, a `SUNBURST` chart for hierarchical contributions.
+- [Inventory Heatmap & Low-Stock Alerts](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/inventory-heatmap.md): A warehouse bin heatmap shows stock intensity at a glance. A table below highlights items below reorder point in red.
+- [Marginal Scatter & Quadrant Benchmarks](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/custom-marginal-scatter-plot.md): High-density 2D distribution analysis combining scatter data points with marginal reference thresholds and quadrant risk benchmarks.
+- [Master-Detail Drill-Down](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/master-detail-drill-down.md): Click a region bar to filter a branch-level detail chart. The detail chart title updates to show what's selected.
+- [Multi-Select + Search Filter Table](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/multi-select-filter-table.md): A MULTISELECT narrows a TABLE to chosen categories; a SEARCH box further filters by text.
+- [Sales Trend with Forecasting](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/sales-trend-with-forecasting.md): A line chart over time with goal line, rolling average, and linear trend overlaid.
+- [Sankey & Alluvial Flow Diagrams](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/alluvial-flow-composition.md): Multi-stage funnel transition analysis representing weighted flows between customer journey stages.
+- [Themed Dashboard with CREATE STYLE](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/themed-dashboard.md): Define a shared visual identity once with `CREATE STYLE`, then apply it across all visuals, pages, and containers.
+- [Financial Waterfall, Funnel & Gauge](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/waterfall-funnel-gauge.md): Three financial visuals on one page — a cash-flow waterfall, a sales conversion funnel, and a KPI gauge showing actuals vs target.
+- [Year-over-Year Comparison](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/cookbooks/report/year-over-year-comparison.md): Stack current year and prior year on the same chart. A donut shows the full-year share breakdown by product alongside.
+
+## Optional
+
+- [Product goals](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/GOALS.md): Purpose, philosophy, and engineering priorities.
+- [Contributor agent manual](https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/AGENTS.md): Rules for agents changing the ETL-SQL source itself, not for writing scripts.
+
+<!-- Generated by tests/ETL-SQL.Tests/Docs/LlmsTxtGenerator.cs from the cookbook README tables.
+     Do not edit by hand; regenerate with ETLSQL_REGEN_LLMS_TXT=1 dotnet test --filter LlmsTxtTests. -->

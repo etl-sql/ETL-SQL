@@ -10,6 +10,7 @@ This directory contains execution baseline reports and test result datasets for 
 
 | Document | Description |
 | :--- | :--- |
+| [Agent Benchmark — Task List and Protocol](agent-benchmark-tasks.md) | Proposed, unmeasured suite comparing coding agents on data movement and reporting tasks with Python, DuckDB, and ETL-SQL (with and without the agent skill). |
 | [Scale Allocation Noise Investigation](scale-allocation-noise-investigation-2026-11-27.md) | Root-cause proof for Standard `CubeGroupingSets` bimodal allocation (Server GC DATAS `GC.GetTotalAllocatedBytes` under-count), `ExternalJoin` `ArrayPool` warm-up carryover, and per-process hash spread in `ExternalAggregateEngine`. |
 | [Smoke Spill GC-Pause Investigation](spill-gc-pause-investigation-2026-11-16.md) | Review of the unresolved baseline gap; fixed-binary controls contradict attribution to .NET 10.0.14. |
 | [Paired GC Investigation](gc-paired-comparison-2026-10-27.md) | Source-control/candidate captures and 40 fixed-binary runtime controls investigate a failed workstation gate; original failures and baselines remain retained. |

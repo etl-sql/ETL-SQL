@@ -10,6 +10,7 @@ using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Engine;
 using ETL_SQL.Reporting;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -46,6 +47,14 @@ namespace ETL_SQL.Tests.Docs
             var walkthrough = Path.Combine(RepoRoot, "src", "etl-sql-vscode", "media", "walkthrough");
             foreach (var path in Directory.GetFiles(walkthrough).Where(p => p.EndsWith(".etlsql") || p.EndsWith(".rptsql")).OrderBy(p => p))
                 yield return new object[] { "walkthrough/" + Path.GetFileName(path), path.EndsWith(".rptsql"), File.ReadAllText(path) };
+
+            // The agent skill's samples are what an agent copies first; blocks needing files run in
+            // AgentSkill_CsvLoadAndDryRun_RunAsWritten instead.
+            foreach (var (id, code) in CookbookVerificationTests.ExtractSqlBlocks(File.ReadAllText(AgentSkillPath), "SKILL.md"))
+            {
+                if (code.Contains("MOCKDB()", StringComparison.OrdinalIgnoreCase))
+                    yield return new object[] { id, false, code };
+            }
 
             foreach (var path in RecipeFiles("report"))
             {
@@ -121,6 +130,47 @@ namespace ETL_SQL.Tests.Docs
             Assert.Equal(new[] { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }, MonthsOf("RevUnitsCombo"));
             Assert.Equal(new[] { "Jan", "Feb", "Mar", "Apr" }, MonthsOf("StackedRevenue"));
         }
+
+        // The skill's CSV → SQLite block followed by its WHAT_IF block, against a real fixture: the
+        // load must land every row and the dry-run DELETE must leave the null-state row in place.
+        [Fact]
+        public async Task AgentSkill_CsvLoadAndDryRun_RunAsWritten()
+        {
+            var blocks = CookbookVerificationTests.ExtractSqlBlocks(File.ReadAllText(AgentSkillPath), "SKILL.md").ToList();
+            var load = blocks.Single(b => b.Code.Contains("AS FLATFILE(", StringComparison.Ordinal)).Code;
+            var dryRun = blocks.Single(b => b.Code.Contains("SET WHAT_IF ON", StringComparison.Ordinal)).Code;
+
+            var root = Path.Combine(Path.GetTempPath(), "etlsql_agent_skill_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(root, "input"));
+            Directory.CreateDirectory(Path.Combine(root, "output"));
+            try
+            {
+                File.WriteAllText(Path.Combine(root, "input", "customers.csv"), "id,name,state\n1, Ann ,ny\n2,Bob,\n3,Cy, ca\n");
+                var rooted = root.Replace('\\', '/') + "/";
+                var code = (load + "\n" + dryRun)
+                    .Replace("'input/", "'" + rooted + "input/", StringComparison.Ordinal)
+                    .Replace("'output/", "'" + rooted + "output/", StringComparison.Ordinal)
+                    + "\nASSERT (SELECT COUNT(*) FROM dw.Customer) = 3, 'WHAT_IF DELETE removed rows';"
+                    + "\nASSERT (SELECT COUNT(*) FROM dw.Customer WHERE state IS NULL) = 1, 'NULL_AS did not map the blank state';"
+                    + "\nASSERT (SELECT name FROM dw.Customer WHERE id = 1) = 'Ann', 'TRIM did not apply';";
+
+                var script = new Parser(new Lexer(code).Tokenize(), code).Parse();
+                Assert.DoesNotContain(script.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+                var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+                evaluator.RedirectOutput = true;
+                evaluator.DisplayExecuteTree = false;
+                await evaluator.Evaluate(script);
+
+                Assert.True(File.Exists(Path.Combine(root, "output", "customer.openlineage.jsonl")), "lineage export was not written");
+            }
+            finally
+            {
+                SqliteConnection.ClearAllPools(); // pooled handles keep warehouse.db locked on Windows
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        private static string AgentSkillPath => Path.Combine(RepoRoot, "tools", "agent-skills", "etl-sql", "SKILL.md");
 
         private static IEnumerable<string> RecipeFiles(string collection) =>
             Directory.GetFiles(Path.Combine(RepoRoot, "docs", "cookbooks", collection), "*.md")

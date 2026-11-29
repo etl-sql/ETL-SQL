@@ -182,6 +182,9 @@ etlsql.db
 # which is how that was caught.
 !tests/fixtures/reporting/goldens/**/terminal.txt
 !samples/02_Data_Movement/TestData/*.txt
+# Agent index (https://llmstxt.org), generated and checked by LlmsTxtTests. Agents fetch it from
+# main, so a checkout without it serves a 404 to every agent that follows the skill's link.
+!/llms.txt
 *.cs.scratch
 *.etlsql.scratch
 
