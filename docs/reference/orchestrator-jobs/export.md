@@ -62,7 +62,7 @@ SELECT * FROM #orders;
 
 `STATIC` uses the built-in PDFsharp/MigraDoc exporter and requires no browser. `HOSTED` and `BROWSER` use an installed Chrome, Edge, or Chromium browser with the shared report runtime. `AUTO` tries the configured browser-backed path when `HOST` is available and falls back to `STATIC` with a warning.
 
-`AUTO`, `HOSTED` and `BROWSER` are deprecated and will be removed in a future release, along with `HOST` and `BROWSER_PATH`. They still run, and log a deprecation warning. `STATIC` renders the same native SVG charts without a browser; the ReportPlayer's PDF export uses it.
+`AUTO`, `HOSTED` and `BROWSER` are deprecated, as are `HOST` and `BROWSER_PATH`. They still run, and log a deprecation warning. `STATIC` renders the same native SVG charts without a browser; the ReportPlayer's PDF export uses it.
 
 ## Notes
 - `EXPORT DATASET` is portal-only and requires dataset read access. It decrypts the managed cache and creates a portable copy using the supplied `PASSWORD` or `KEYFILE` transport credential.

@@ -224,7 +224,7 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   `.native-chart-wrapper svg[role=img] text`. The manifest contained both 44 settings,
   while the axis and in-bar value labels measured 11 CSS px. The Media video enlarged the
   generated labels during capture. See the media sibling repository's
-  [Phase 2C review record](../ETL-SQL-Media/episodes/phase-2c-product-introduction/REVIEW.md#code-and-chart-refinement-2026-11-29).
+  Phase 2C review record (`episodes/phase-2c-product-introduction/REVIEW.md`, section "Code and chart refinement 2026-11-29").
   Reproduce on the release candidate and compare with the server SVG path. Check the documented
   units and precedence. A supported explicit size should take effect in the relevant host,
   or the docs should identify that host's behavior and limitations. Record the finding before

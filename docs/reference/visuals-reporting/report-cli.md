@@ -43,7 +43,7 @@ FORMAT PDF
 TO 'out/sales.pdf';
 ```
 
-`AUTO`, `HOSTED` and `BROWSER` are deprecated and will be removed in a future release, along with `HOST` and `BROWSER_PATH`. They still run, and log a deprecation warning. `STATIC` renders the same native SVG charts without a browser; the ReportPlayer's PDF export uses it.
+`AUTO`, `HOSTED` and `BROWSER` are deprecated, as are `HOST` and `BROWSER_PATH`. They still run, and log a deprecation warning. `STATIC` renders the same native SVG charts without a browser; the ReportPlayer's PDF export uses it.
 
 | Mode | Behavior |
 |---|---|
