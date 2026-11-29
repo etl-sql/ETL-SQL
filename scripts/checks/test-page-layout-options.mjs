@@ -33,10 +33,10 @@ function lift(name) {
 // `getOption` is the case-insensitive lookup the runtime uses for every option bag; the lifted
 // helpers depend on it, so it is lifted too rather than reimplemented here.
 const evaluated = new Function(
-    `const FIT_MIN_HEIGHT_PX = 520; const FIT_COMPACT_ROW_PX = 260; const fitObserved = new WeakSet(); const resizeChartsIn = () => {};\n` +
+    `const FIT_MIN_HEIGHT_PX = 520; const FIT_COMPACT_ROW_PX = 260; const fitObserved = new WeakSet(); const resizeChartsIn = () => {}; const requestAnimationFrame = callback => callback();\n` +
     `const document = { baseURI: 'https://reports.example/report' };\n${lift('safeUrl')}\n${lift('safeImageSrc')}\n` +
     `${lift('getOption')}\n${lift('toCssLength')}\n${lift('toPixels')}\n${lift('normalizePageFit')}\n` +
-    `${lift('parseRowWeights')}\n${lift('updatePageFit')}\n${lift('measureGridRows')}\n${lift('applyPageFit')}\n${lift('applyPageOptions')}\n` +
+    `${lift('parseRowWeights')}\n${lift('syncGridCollapsedColumns')}\n${lift('updatePageFit')}\n${lift('measureGridRows')}\n${lift('applyPageFit')}\n${lift('applyPageOptions')}\n` +
     'return { toCssLength, toPixels, applyPageOptions, normalizePageFit, updatePageFit };'
 )();
 const { toCssLength, toPixels, applyPageOptions, normalizePageFit, updatePageFit } = evaluated;

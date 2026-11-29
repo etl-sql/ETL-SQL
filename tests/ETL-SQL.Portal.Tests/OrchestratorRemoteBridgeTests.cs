@@ -468,7 +468,8 @@ public sealed class OrchestratorRemoteBridgeTests
     [Fact]
     public async Task RemoteFleetAndRunWaterfallEndpoints_ReturnNodeMetricsPoolStatesAndStatementWaterfall()
     {
-        using var orchestrator = new RemoteOrchestratorFactory();
+        // Host-wide node details go to a Portal admin only on a Dedicated Orchestrator (CR-P1-3).
+        using var orchestrator = new RemoteOrchestratorFactory(dedicatedTenantId: "portal-host");
         using var portal = new SeparateHostPortalFactory(orchestrator);
         using var client = portal.CreateClient();
         var adminToken = await LoginAdminAsync(client);
@@ -548,10 +549,18 @@ public sealed class OrchestratorRemoteBridgeTests
         }
     }
 
-    [Fact]
-    public async Task RemoteFleet_TenantBoundViewer_OmitsNodeHostDetailsAndCrossTenantPoolCounts()
+    // CR-P1-3: a Portal assertion always carries the Portal's tenant. On a Dedicated Orchestrator
+    // that tenant owns the host, so the Portal admin sees every node and admission. On a Shared
+    // Orchestrator (no Orchestrator:TenantId) the same admin is one tenant among several and is
+    // scoped exactly like the viewer.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RemoteFleet_TenantBoundViewer_OmitsNodeHostDetailsAndCrossTenantPoolCounts(bool dedicatedHost)
     {
-        using var orchestrator = new RemoteOrchestratorFactory(configureSandboxPool: true);
+        using var orchestrator = new RemoteOrchestratorFactory(
+            configureSandboxPool: true,
+            dedicatedTenantId: dedicatedHost ? "portal-host" : null);
         using var portal = new SeparateHostPortalFactory(orchestrator);
         using var client = portal.CreateClient();
         var adminToken = await LoginAdminAsync(client);
@@ -634,11 +643,24 @@ public sealed class OrchestratorRemoteBridgeTests
             Assert.Equal("portal-host", ownEntry["tenantId"]!.GetValue<string>());
         }
 
-        // Admin retains full node details and cluster-wide pool counts.
         using (var adminRes = await Send(client, HttpMethod.Get, "/api/orchestrator/fleet", adminToken))
         {
             Assert.Equal(HttpStatusCode.OK, adminRes.StatusCode);
             var fleet = (await adminRes.Content.ReadFromJsonAsync<JsonObject>(Json))!;
+            if (!dedicatedHost)
+            {
+                // Shared host: the tenant admin gets the viewer's scoped picture.
+                Assert.DoesNotContain(fleet["nodes"]!.AsArray(), item => item!["nodeId"]!.GetValue<string>() == nodeId);
+                Assert.All(fleet["nodes"]!.AsArray(), item => Assert.Null(item!["machine"]));
+                var scopedPool = Assert.Single(fleet["sandboxPools"]!.AsArray(), item => item!["poolId"]!.GetValue<string>() == "default")!;
+                Assert.Equal(0, scopedPool["activeCount"]!.GetValue<int>());
+                Assert.Equal(1, scopedPool["queuedCount"]!.GetValue<int>());
+                Assert.Equal(9, scopedPool["availableSlots"]!.GetValue<int>());
+                Assert.Equal("portal-host", Assert.Single(scopedPool["openAdmissions"]!.AsArray())!["tenantId"]!.GetValue<string>());
+                return;
+            }
+
+            // Dedicated host: the admin retains full node details and host-wide pool counts.
             var node = Assert.Single(fleet["nodes"]!.AsArray(), item => item!["nodeId"]!.GetValue<string>() == nodeId)!;
             Assert.Equal("PRIVATE-HOST", node["machine"]!.GetValue<string>());
             Assert.Equal(4242, node["pid"]!.GetValue<int>());
@@ -651,11 +673,17 @@ public sealed class OrchestratorRemoteBridgeTests
         }
     }
 
-    private sealed class RemoteOrchestratorFactory(bool configureSandboxPool = false) : OrchestratorWebFactory(requireFederatedIdentity: true)
+    private sealed class RemoteOrchestratorFactory(bool configureSandboxPool = false, string? dedicatedTenantId = null)
+        : OrchestratorWebFactory(requireFederatedIdentity: true)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
+            if (dedicatedTenantId is not null)
+            {
+                builder.ConfigureAppConfiguration((_, cfg) =>
+                    cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["Orchestrator:TenantId"] = dedicatedTenantId }));
+            }
             if (configureSandboxPool)
             {
                 builder.ConfigureAppConfiguration((_, cfg) =>

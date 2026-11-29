@@ -504,7 +504,7 @@ public sealed partial class StudioKeyboardJourneyTests(StudioAuthoringFixture fi
         await page.Keyboard.TypeAsync("1");
         await page.Keyboard.PressAsync("Tab");
         await page.WaitForFunctionAsync(
-            "() => window.__STUDIO__.state.editorInstance.getValue().includes(\"STRUCTURE = 'A / B .'\")",
+            "() => window.__STUDIO__.state.editorInstance.getValue().includes(\"STRUCTURE = 'A A / B .'\")",
             null, new() { Timeout = 20_000 });
         Assert.Equal("1/5/6/4", await PlacementAsync(page, "UsersTable"));
         await heard.RecordAsync("Type 1, Tab to the grid row");
@@ -534,7 +534,9 @@ public sealed partial class StudioKeyboardJourneyTests(StudioAuthoringFixture fi
                 return payload.scriptText ?? payload.script ?? payload.content ?? '';
             }
             """, reportId);
-        Assert.Contains("STRUCTURE = 'A / B .'", saved, StringComparison.Ordinal);
+        // Full-width rows keep every column ('A A'); a single 'A' is padded with '.' by the runtime and
+        // would shrink the card to half the page (bc54733f8).
+        Assert.Contains("STRUCTURE = 'A A / B .'", saved, StringComparison.Ordinal);
 
         await page.GotoWithDiagnosticsAsync($"/studio.html?reportId={reportId}");
         await WaitForStudioAsync(session);

@@ -51,6 +51,39 @@ public sealed class P2ReviewRegressionTests
         Assert.Equal(12m, Convert.ToDecimal(eval.LastResult!.Rows[0]["cnt"]));
     }
 
+    // A #temp table a PARALLEL branch creates belongs to the parent session, but its spilled batches
+    // live in the branch's spill store. Disposing that store with the fork destroyed the data the
+    // parent reads next: the read failed with a null spill session key (spill lane, cookbook
+    // parallel-dimension-loader). The store now outlives the fork until the session ends.
+    [Fact]
+    public async Task Parallel_TempTablesSpilledInsideABranch_RemainReadableAfterTheBlock()
+    {
+        const string sql = """
+            CREATE CONNECTION demo AS MOCKDB();
+            PARALLEL
+            BEGIN
+                BEGIN
+                    SELECT SaleID, Region, Total INTO #branchOrders FROM demo.Orders;
+                END
+                BEGIN
+                    SELECT UserID, UserName INTO #branchUsers FROM demo.Users;
+                END
+            END;
+            SELECT (SELECT COUNT(*) FROM #branchOrders) AS orders, (SELECT COUNT(*) FROM #branchUsers) AS users;
+            """;
+
+        await using var eval = await RunScriptAsync(sql, e =>
+        {
+            e.BatchSize = 7;
+            e.MaxInMemoryBatches = 2;
+            e.TempTableSpillThresholdRows = 25;
+        });
+
+        Assert.NotNull(eval.LastResult);
+        Assert.Equal(250m, Convert.ToDecimal(eval.LastResult!.Rows[0]["orders"]));
+        Assert.Equal(150m, Convert.ToDecimal(eval.LastResult!.Rows[0]["users"]));
+    }
+
     [Theory]
     [InlineData("ON")]
     [InlineData("OFF")]

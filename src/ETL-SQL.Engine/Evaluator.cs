@@ -1916,6 +1916,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
 
         _spillStore?.Dispose();
+        while (_adoptedForkSpillStores.TryTake(out var adoptedStore)) DisposeSpillStore(adoptedStore);
         foreach (var conn in _connections.Values) await conn.DisposeAsync();
         await DockerManager.DisposeAsync();
         _connections.Clear();
@@ -1976,6 +1977,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         // Note: CurrentNodeId is AsyncLocal and will automatically flow to the new thread if Task.Run is used,
         // but for a manual Fork we set it explicitly.
         fork.CurrentNodeId = CurrentNodeId;
+        fork._forkParent = this;
         return fork;
     }
 
@@ -2025,16 +2027,34 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         try { _subqueryCache.Clear(); } catch { }
 
-        if (_spillStore is IAsyncDisposable asyncSpill)
+        // The fork's spill store cannot be disposed here. Forks share the parent's connection map,
+        // so a #temp table a branch creates belongs to the parent while its spilled batches live in
+        // this store; disposing it destroyed the key and files the parent later reads (a PARALLEL
+        // branch that spilled then failed reading back with a null session key). Hand it to the
+        // parent, which disposes it with its own store; a nested fork passes it further up.
+        var stores = new List<ISpillStore>();
+        if (_spillStore != null) stores.Add(_spillStore);
+        while (_adoptedForkSpillStores.TryTake(out var adopted)) stores.Add(adopted);
+        if (_forkParent != null)
         {
-            try { await asyncSpill.DisposeAsync(); }
-            catch (Exception ex) { _logger.Debug("Error disposing fork spill store: {Msg}", ex.Message); }
+            foreach (var store in stores) _forkParent._adoptedForkSpillStores.Add(store);
         }
-        else if (_spillStore is IDisposable syncSpill)
+        else
         {
-            try { syncSpill.Dispose(); }
-            catch (Exception ex) { _logger.Debug("Error disposing fork spill store: {Msg}", ex.Message); }
+            foreach (var store in stores) DisposeSpillStore(store);
         }
+    }
+
+    /// <summary>Spill stores of finished PARALLEL forks whose batches may back this session's tables.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentBag<ISpillStore> _adoptedForkSpillStores = new();
+
+    /// <summary>The evaluator this one was forked from; null for a session root.</summary>
+    private Evaluator? _forkParent;
+
+    private void DisposeSpillStore(ISpillStore store)
+    {
+        try { store.Dispose(); }
+        catch (Exception ex) { _logger.Debug("Error disposing fork spill store: {Msg}", ex.Message); }
     }
 
     /// <summary>File-operation count for the running script; shared by reference with PARALLEL forks.</summary>

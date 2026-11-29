@@ -225,6 +225,12 @@ const dependencies = {
     renderManifest: () => {},
     document: mockDoc,
     DOMParser: MockDOMParser,
+    // rt-chart-painter.js: the 1:1 client painter has its own Chromium coverage
+    // (ChartPainterPilotTests, FitPageSizingTests). Declining every plan keeps this check on the
+    // nativeSvg path it was written to pin.
+    canPaintRenderPlan: () => false,
+    isPaintableRenderPlan: () => false,
+    paintCartesianChart: () => {},
 };
 
 // ── 1. Contract & Header Assertions ──────────────────────────────────────────
