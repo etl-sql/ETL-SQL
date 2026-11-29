@@ -16,6 +16,8 @@ WORKDIR /src
 COPY --from=browser-assets /repo/ ./
 COPY build/signing/etl-sql.snk ./build/signing/
 COPY deploy/ ./deploy/
+# ETL-SQL.App embeds the agent skill (etl-sql skill).
+COPY tools/agent-skills/ ./tools/agent-skills/
 COPY docs/ ./docs/
 COPY snippets/ ./snippets/
 COPY capacity-results/workloads/postgres-ha-sustained.workload.json ./capacity-results/workloads/
