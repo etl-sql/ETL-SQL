@@ -59,13 +59,32 @@ describe('ST56 8-Step Hosted Acceptance Fixture (VS Code Client)', () => {
 
             // Simulated OIDC browser login + consent redirect back to loopback callback
             if (req.method === 'GET' && url.pathname === '/api/auth/client/authorize') {
-                const redirectUri = url.searchParams.get('redirect_uri')!;
+                const redirectUri = url.searchParams.get('redirect_uri') ?? '';
                 const state = url.searchParams.get('state')!;
                 const challenge = url.searchParams.get('code_challenge')!;
+                // Mirror the Portal's loopback rule (NativeClientAuthContracts.TryValidateLoopbackRedirectUri):
+                // only http://127.0.0.1:<port>/callback may receive the code, and the Location is
+                // rebuilt from a fixed loopback origin so the fake never redirects anywhere else.
+                let callbackPort: number | undefined;
+                try {
+                    const target = new URL(redirectUri);
+                    const port = Number(target.port);
+                    if (target.protocol === 'http:' && target.hostname === '127.0.0.1' && Number.isInteger(port)
+                        && port > 0 && port <= 65535 && target.pathname === '/callback' && !target.search && !target.hash) {
+                        callbackPort = port;
+                    }
+                } catch {
+                    callbackPort = undefined; // not a URL: rejected below like any other non-loopback value
+                }
+                if (callbackPort === undefined) {
+                    record(400);
+                    return sendJson(res, 400, { error: 'invalid_request' });
+                }
                 const code = `code_${crypto.randomBytes(8).toString('hex')}`;
                 authCodes.set(code, { challenge, redirectUri, user: currentOidcUser });
                 record(302);
-                res.writeHead(302, { Location: `${redirectUri}?code=${code}&state=${encodeURIComponent(state)}` });
+                const location = `http://127.0.0.1:${callbackPort}/callback?code=${code}&state=${encodeURIComponent(state)}`;
+                res.writeHead(302, { Location: location });
                 res.end();
                 return;
             }
