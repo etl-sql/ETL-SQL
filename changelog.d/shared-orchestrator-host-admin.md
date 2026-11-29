@@ -5,14 +5,15 @@
   the tenant it carries, an admin's included: stopping the scheduler, managing host-wide secrets and
   connections, and seeing other tenants' fleet node details and sandbox admissions are refused.
   When one Portal owns the Orchestrator, set `Orchestrator:TenantId` to that Portal's tenant
-  (`Portal:TenantId`, default `portal-host`). Both Docker compose templates now do. The Orchestrator
+  (`Portal:TenantId`, default `portal-host`). Every Docker compose file now does. The Orchestrator
   startup log names the host's tenancy on every start.
 
 ### Fixed
 
-- The single-node Docker compose template (`deploy/docker/docker-compose.environment.yml`) now
-  starts. Its Orchestrator binds a non-loopback address, which requires a Portal identity-signing
-  secret the template never set, so the container exited at startup. It now takes
-  `ORCH_IDENTITY_SIGNING_SECRET` from the environment file, as the HA template does. Its Portal
-  declares `Standalone` topology instead of inferring HA from its Postgres database and then
-  reporting unhealthy, and the healthchecks no longer call `wget`, which the images do not contain.
+- The Docker Orchestrator now starts from the root `docker-compose.yml` (the SQLite setup in the
+  installation guide) and from `deploy/docker/docker-compose.environment.yml` (the per-environment
+  Postgres template). The image listens on all interfaces, which requires a Portal identity-signing
+  secret that neither file set, so the container exited at startup. Both now set a matching secret
+  on the Orchestrator and the Portal. The per-environment template also declares `Standalone`
+  Portal topology instead of inferring HA from its Postgres database and then reporting unhealthy,
+  and its healthchecks no longer call `wget`, which the images do not contain.
