@@ -133,6 +133,11 @@ namespace ETL_SQL.App
                 return await InitScaffolder.RunAsync(ctx, logger);
             }
 
+            if (ctx.Command == "skill")
+            {
+                return await AgentSkillInstaller.RunAsync(ctx, logger, Console.Out);
+            }
+
             if (ctx.Command == "admin-backup")
             {
                 return await BackupRestoreService.BackupAsync(ctx, logger);
@@ -667,7 +672,7 @@ namespace ETL_SQL.App
                             treeCts.Cancel();
                             if (treeRenderTask != null)
                             {
-                                try { await treeRenderTask; } catch (TaskCanceledException) { /* Expected */ } catch (OperationCanceledException) { }
+                                await AwaitRenderLoopAsync(treeRenderTask);
                             }
 
                             // Final flush for fast scripts in JSON mode
@@ -718,10 +723,11 @@ namespace ETL_SQL.App
                     {
                         if (treeCts != null)
                         {
-                            try { treeCts.Cancel(); } catch (ObjectDisposedException) { }
+                            // Same block as the `using var`, so the source is not disposed yet.
+                            treeCts.Cancel();
                             if (treeRenderTask != null)
                             {
-                                try { await treeRenderTask; } catch (TaskCanceledException) { } catch (OperationCanceledException) { }
+                                await AwaitRenderLoopAsync(treeRenderTask);
                             }
                         }
                     }
@@ -962,7 +968,12 @@ namespace ETL_SQL.App
                                     auditHistoryId, CollectStatementMetrics(evaluator, runFailed: true));
                             }
                         }
-                        catch { }
+                        catch (Exception historyEx)
+                        {
+                            // The run already failed and reported why; a history write failing on top
+                            // of it must not replace that error, but it should not vanish either.
+                            logger.Warning("Could not record the failed run in job history: {Msg}", historyEx.Message);
+                        }
                     }
 
                     await EmitQualityEvidenceAsync(ctx, evaluator, 1, "FAILED", ex.Message);
@@ -1024,7 +1035,12 @@ namespace ETL_SQL.App
                                     auditHistoryId, CollectStatementMetrics(evaluator, runFailed: true));
                             }
                         }
-                        catch { }
+                        catch (Exception historyEx)
+                        {
+                            // The run already failed and reported why; a history write failing on top
+                            // of it must not replace that error, but it should not vanish either.
+                            logger.Warning("Could not record the failed run in job history: {Msg}", historyEx.Message);
+                        }
                     }
 
                     await EmitQualityEvidenceAsync(ctx, evaluator, 1, "FAILED", ex.Message);
@@ -1064,6 +1080,16 @@ namespace ETL_SQL.App
             [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
             [property: System.Text.Json.Serialization.JsonPropertyName("value")] string Value,
             [property: System.Text.Json.Serialization.JsonPropertyName("type")] string Type);
+
+        /// <summary>
+        /// Waits for the progress-tree render loop after cancelling it. Cancellation is how the loop
+        /// ends, so it is not an error; a loop that faulted still surfaces its exception.
+        /// </summary>
+        private static async Task AwaitRenderLoopAsync(Task renderLoop)
+        {
+            await Task.WhenAny(renderLoop);
+            if (renderLoop.IsFaulted) await renderLoop;
+        }
 
         private static IReadOnlyList<StatementMetricsPayload> CollectStatementMetrics(
             ETL_SQL.Engine.Evaluator? evaluator,

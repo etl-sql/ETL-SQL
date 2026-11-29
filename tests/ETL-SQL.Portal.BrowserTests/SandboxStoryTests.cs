@@ -6310,16 +6310,25 @@ public sealed class SandboxStoryTests(SandboxStoryFixture fixture) : IAsyncLifet
             () => window.__STUDIO_API_REQUESTS__.filter(request =>
                 request.url.endsWith('/api/designer/data-sample') && request.body?.sourceKind === 'dataset').length
             """;
-        var samplesBefore = await page.EvaluateAsync<int>(datasetSamples);
         await filterSidebar.Locator("[data-new-filter]").ClickAsync();
         await setup.Locator("[data-filter-dialog-field]").SelectOptionAsync("order_date");
         await setup.Locator("[data-filter-dialog-apply]").ClickAsync();
 
         // A filter rewrites the dataset query, and Studio re-samples it 400 ms later. This test failed
         // whenever that sample landed mid-assertion and replaced the rows (CI 42515342837 and
-        // 42660977082). Wait for the re-sample so the cards are always checked against the data the
-        // pane keeps, not a race against it.
-        await page.WaitForFunctionAsync($"before => ({datasetSamples})() > before", samplesBefore);
+        // 42660977082). Waiting for one more sample than before the last filter was itself a race: on
+        // a slow runner the previous filter's sample landed before the count was read, and an unbounded
+        // date filter need not re-sample at all (CI 46213324880). Wait instead until sampling goes
+        // quiet for longer than the debounce, so the cards are checked against the rows the pane keeps.
+        await page.WaitForFunctionAsync($$"""
+            () => {
+                const count = ({{datasetSamples}})();
+                const now = performance.now();
+                const quiet = window.__filterPaneSampleQuiet ??= { count: -1, since: now };
+                if (count !== quiet.count) { quiet.count = count; quiet.since = now; return false; }
+                return now - quiet.since >= 1000;
+            }
+            """, null, new() { PollingInterval = 100, Timeout = 20_000 });
         await Expect(filterSidebar.Locator(".etlsql-filter-card")).ToHaveCountAsync(3);
         await Expect(filterSidebar.Locator("[data-date-preset='order_date']")).ToBeVisibleAsync();
         await Expect(filterSidebar.Locator("[data-filter-date-min='order_date']")).ToBeVisibleAsync();
