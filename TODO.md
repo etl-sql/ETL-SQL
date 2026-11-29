@@ -219,9 +219,10 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   AXIS_FONT_SIZE = 44 and DATA_LABELS = ON WITH (POSITION = INSIDE_TOP, FONT_SIZE = 44, COLOR = '#FFFFFF')
   to the onboarding Quickstart RegionalSalesChart OPTIONS. Run
   `ETL-SQL-Report build sales.rptsql --format json --output sales.report.json --strict` and
-  `ETL-SQL-Report offline sales.rptsql --output sales.offline.html`. In Edge 158 at the chart
-  viewport, the manifest contained both 44 settings, while computed SVG text in the browser
-  painter measured 11 CSS px for axis and in-bar value labels. The Media video enlarged the
+  `ETL-SQL-Report offline sales.rptsql --output sales.offline.html`. Load the HTML in
+  Edge 158.0.4370.45 at a 1760 by 750 CSS-pixel viewport. Inspect computed font sizes under
+  `.native-chart-wrapper svg[role=img] text`. The manifest contained both 44 settings,
+  while the axis and in-bar value labels measured 11 CSS px. The Media video enlarged the
   generated labels during capture. See the media sibling repository's
   [Phase 2C review record](../ETL-SQL-Media/episodes/phase-2c-product-introduction/REVIEW.md#code-and-chart-refinement-2026-11-29).
   Reproduce on the release candidate and compare with the server SVG path. Check the documented
