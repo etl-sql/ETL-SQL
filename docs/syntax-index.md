@@ -1543,6 +1543,7 @@ Commands run outside a script via `etl-sql <command>`. These are shell-level ent
 | `etl-sql serve` | Start a live preview server for a Report-SQL script | [serve](reference/cli/serve.md) |
 | `etl-sql session clear` | Clear a session state | [session clear](reference/cli/session-clear.md) |
 | `etl-sql session` | Manage ad-hoc execution sessions | [session](reference/cli/session.md) |
+| `etl-sql skill` | Print or install the ETL-SQL skill for coding agents | [skill](reference/cli/skill.md) |
 | `etl-sql studio list` | List active ETL-SQL Studio background server instances | [studio list](reference/cli/studio-list.md) |
 | `etl-sql studio open` | Open or ensure an active ETL-SQL Studio server instance and launch in browser | [studio open](reference/cli/studio-open.md) |
 | `etl-sql studio stop` | Stop active ETL-SQL Studio background server instance | [studio stop](reference/cli/studio-stop.md) |
