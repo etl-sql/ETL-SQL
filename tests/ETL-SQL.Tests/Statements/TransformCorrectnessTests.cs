@@ -24,12 +24,15 @@ public class TransformCorrectnessTests
         var evaluator = await RunScriptAsync("CREATE TABLE #src (Id INT); INSERT INTO #src VALUES (1), (1), (2);");
         var arbiter = new ETL_SQL.Core.MemoryGrantArbiter(1024 * 1024);
         evaluator.MemoryArbiter = arbiter;
+        // A generic connector target is not truncated (CR-P2-5: file and NoSQL sources throw on
+        // TRUNCATE); the first write replaces it with append: false instead.
         var target = new Mock<IDataSource>();
-        target.Setup(t => t.TruncateAsync()).Returns(Task.CompletedTask);
         bool wrote = false;
-        target.Setup(t => t.WriteBatches(It.IsAny<IAsyncEnumerable<DataTable>>(), true, It.IsAny<CancellationToken>()))
+        var appendFlags = new List<bool>();
+        target.Setup(t => t.WriteBatches(It.IsAny<IAsyncEnumerable<DataTable>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .Returns(async (IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             {
+                appendFlags.Add(append);
                 Assert.True(arbiter.ReservedBytes > 0, "Staged source rows must remain reserved during output.");
                 var rows = (await batches.ToListAsync()).SelectMany(batch => batch.Rows).ToList();
                 Assert.Equal([1m, 2m], rows.Select(row => Convert.ToDecimal(row["Id"])));
@@ -44,6 +47,8 @@ public class TransformCorrectnessTests
         else
             await evaluator.Evaluate(ast);
         Assert.True(wrote);
+        Assert.Equal([false], appendFlags);
+        target.Verify(t => t.TruncateAsync(), Times.Never);
         Assert.Equal(0, arbiter.ReservedBytes);
     }
 
