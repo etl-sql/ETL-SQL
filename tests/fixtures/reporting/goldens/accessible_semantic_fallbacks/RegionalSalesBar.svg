@@ -13,12 +13,12 @@
 <defs><clipPath id='RegionalSalesBar-plot-clip'><rect x='60' y='40' width='520' height='250'/></clipPath></defs>
 <g clip-path='url(#RegionalSalesBar-plot-clip)'>
 <rect x='81.667' y='40' width='129' height='250' rx='1' fill='#5470c6' data-extent-axis='y' data-extent-anchor='end' data-row-index='0'><title>$145,000</title></rect>
-<text x='146.167' y='36' text-anchor='middle' font-size='9' fill='#444' font-weight='normal'>$145,000</text>
 <rect x='255' y='96.897' width='129' height='193.103' rx='1' fill='#5470c6' data-extent-axis='y' data-extent-anchor='end' data-row-index='1'><title>$112,000</title></rect>
-<text x='319.5' y='92.897' text-anchor='middle' font-size='9' fill='#444' font-weight='normal'>$112,000</text>
 <rect x='428.333' y='121.034' width='129' height='168.966' rx='1' fill='#5470c6' data-extent-axis='y' data-extent-anchor='end' data-row-index='2'><title>$98,000</title></rect>
-<text x='492.833' y='117.034' text-anchor='middle' font-size='9' fill='#444' font-weight='normal'>$98,000</text>
 </g>
+<text x='146.167' y='36' text-anchor='middle' font-size='9' fill='#444' font-weight='normal'>$145,000</text>
+<text x='319.5' y='92.897' text-anchor='middle' font-size='9' fill='#444' font-weight='normal'>$112,000</text>
+<text x='492.833' y='117.034' text-anchor='middle' font-size='9' fill='#444' font-weight='normal'>$98,000</text>
 <text class='plot-axis-label' data-axis-index='0' x='146.667' y='306' text-anchor='middle' font-size='9' fill='#666'>Americas</text>
 <text class='plot-axis-label' data-axis-index='1' x='320' y='306' text-anchor='middle' font-size='9' fill='#666'>EMEA</text>
 <text class='plot-axis-label' data-axis-index='2' x='493.333' y='306' text-anchor='middle' font-size='9' fill='#666'>APAC</text>
