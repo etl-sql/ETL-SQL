@@ -1,3 +1,6 @@
+# Every secret comes from the environment or a .env file beside this one; none is a checked-in
+# value, because this file is meant to be copied to a server as-is. Compose refuses to start
+# while any is missing. See docs/administration/platform/installation.md for a .env recipe.
 services:
   orchestrator-srv:
     image: etl-sql/orchestrator:latest
@@ -14,11 +17,10 @@ services:
     environment:
       - Jobs__UseProcessSpawning=false
       - Session__Root=/app/Sessions
-      - Orchestrator__ApiKey=LocalDevApiKey_32CharsMinimumRequiredForSecurity!
+      - Orchestrator__ApiKey=${ORCH_API_KEY:?Set ORCH_API_KEY to a random key of at least 32 characters}
       - Orchestrator__Database__ConnectionString=Data Source=/app/data/orchestrator.db
-      # The image listens on all interfaces, so callers must carry a Portal-signed assertion. Anyone
-      # holding this secret can sign one, so it is never a checked-in value: set it in the
-      # environment or a .env file next to this one (openssl rand -base64 32).
+      # The image listens on all interfaces, so callers must carry a Portal-signed assertion;
+      # anyone holding this secret can sign one.
       - Orchestrator__IdentitySigningSecret=${ORCH_IDENTITY_SIGNING_SECRET:?Set ORCH_IDENTITY_SIGNING_SECRET to a random secret of at least 32 UTF-8 bytes}
       # Dedicated to the Portal's tenant (Portal:TenantId, default portal-host), so its admins
       # administer this host.
@@ -38,16 +40,19 @@ services:
     environment:
       - ASPNETCORE_URLS=http://+:5000
       - Portal__Orchestrator__ApiUrl=http://orchestrator-srv:5001
-      - Portal__Orchestrator__ApiKey=LocalDevApiKey_32CharsMinimumRequiredForSecurity!
+      - Portal__Orchestrator__ApiKey=${ORCH_API_KEY:?Set ORCH_API_KEY to a random key of at least 32 characters}
       - Portal__Orchestrator__IdentitySigningSecret=${ORCH_IDENTITY_SIGNING_SECRET:?Set ORCH_IDENTITY_SIGNING_SECRET to a random secret of at least 32 UTF-8 bytes}
       - Portal__DatabasePath=/app/data/portal.db
       - Portal__ScriptRootPath=/app/Reports
       - Portal__SnapshotDirectory=/app/Snapshots
-      - Portal__Jwt__Secret=LocalDevelopmentSecretKeyForPortal_32CharsMinimum!
-      - Portal__FirstRun__AdminUsername=admin
-      - Portal__FirstRun__AdminPassword=Admin12345!Password
-      - Portal__FirstRun__MustChangePassword=false
-      - Portal__Dataset__AtRestKey=c29tZS1zZWN1cmUtYmFzZTY0LWF0LXJlc3Qta2V5LTMyLWJ5dGVzLSE=
+      - Portal__Jwt__Secret=${PORTAL_JWT_SECRET:?Set PORTAL_JWT_SECRET to a random secret of at least 32 characters}
+      - Portal__FirstRun__AdminUsername=${PORTAL_ADMIN_USERNAME:-admin}
+      # Used once, to create the first admin, who must replace it at first sign-in.
+      - Portal__FirstRun__AdminPassword=${PORTAL_ADMIN_PASSWORD:?Set PORTAL_ADMIN_PASSWORD to the first admin's initial password (8+ characters, one digit)}
+      - Portal__FirstRun__MustChangePassword=${PORTAL_ADMIN_MUST_CHANGE_PASSWORD:-true}
+      # Encrypts uploaded datasets. Keep it with your backups: data written under one key cannot be
+      # read under another.
+      - Portal__Dataset__AtRestKey=${PORTAL_DATASET_KEY:?Set PORTAL_DATASET_KEY to a base64 key of at least 32 bytes}
       - Portal__Dataset__AtRestKeyVersion=v1
       - Portal__Dataset__AllowMachineFallback=true
     depends_on:

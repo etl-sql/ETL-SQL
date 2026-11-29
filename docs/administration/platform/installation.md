@@ -127,12 +127,28 @@ ETL-SQL provides pre-configured Docker Compose configurations to run containeriz
    - `etl-sql/orchestrator:latest` (runs on port `5001`)
    - `etl-sql/portal:latest` (runs on port `5000`)
 
-   Deploying this configuration requires copying `docker-compose.yml` to your host server, giving it an identity-signing secret, and running:
+   Deploying this configuration requires copying `docker-compose.yml` to your host server, creating a `.env` file of secrets beside it, and running `docker compose up -d`. The file contains no secrets of its own, and Compose refuses to start while any of these is missing:
    ```bash
-   echo "ORCH_IDENTITY_SIGNING_SECRET=$(openssl rand -base64 32)" > .env
+   cat > .env <<EOF
+   ORCH_API_KEY=$(openssl rand -base64 32)
+   ORCH_IDENTITY_SIGNING_SECRET=$(openssl rand -base64 32)
+   PORTAL_JWT_SECRET=$(openssl rand -base64 32)
+   PORTAL_DATASET_KEY=$(openssl rand -base64 32)
+   PORTAL_ADMIN_PASSWORD=choose-an-initial-password-1
+   EOF
+   chmod 600 .env
    docker compose up -d
    ```
-   The Portal signs every call it makes to the Orchestrator with this secret, so anyone holding it can act as any Portal user. Compose refuses to start without it. Keep the `.env` file out of source control.
+
+   | Variable | Protects |
+   | :--- | :--- |
+   | `ORCH_API_KEY` | Calls from the Portal to the Orchestrator API. |
+   | `ORCH_IDENTITY_SIGNING_SECRET` | The user identity the Portal asserts on those calls. Anyone holding it can act as any Portal user. |
+   | `PORTAL_JWT_SECRET` | Portal sign-in tokens. Anyone holding it can forge a sign-in. |
+   | `PORTAL_DATASET_KEY` | Uploaded datasets at rest. Back it up: datasets written under one key cannot be read under another. |
+   | `PORTAL_ADMIN_PASSWORD` | The first admin account (`PORTAL_ADMIN_USERNAME`, default `admin`). It is used once, and the admin must replace it at first sign-in. |
+
+   Keep `.env` out of source control and readable only by the account that runs Compose.
    *Note: This workflow does not require the C# source tree or SDK tooling to be installed on the host.*
 
 2. **Persistence and Volumes**:
