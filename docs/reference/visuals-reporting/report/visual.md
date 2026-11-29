@@ -52,6 +52,31 @@ Titles and subtitles support simple string assignment, inline markdown, or struc
 3. Micro component block overrides (`TITLE (COLOR = '#dc2626')`).
 4. Inline markdown spans within the text string.
 
+## Card Header and Collapse
+
+Set these in `OPTIONS` or `STYLE`. They affect the browser report runtime only.
+
+- **HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'** — Where the card's title header sits.
+  Default `'TOP'`. `'NONE'` hides the header. `CARD` and `KPI` draw their own label and never show
+  the outer header.
+- **COLLAPSE_DIRECTION = 'AUTO' | 'HORIZONTAL' | 'VERTICAL'** — How the card collapses when the
+  reader clicks the header's collapse button. `'VERTICAL'` folds the card down to its header.
+  `'HORIZONTAL'` folds it sideways into a narrow vertical spine with a rotated title, and a page grid
+  column holding only collapsed spines shrinks so its neighbours take the freed width. Default
+  `'AUTO'`, which is horizontal for `HEADER_POSITION = 'LEFT'` and vertical otherwise. `CARD` and
+  `KPI` have no collapse button.
+
+```sql
+CREATE VISUAL Filters AS TABLE (
+  SOURCE = (SELECT Region, Category FROM #filters),
+  OPTIONS (TITLE = 'Filters', HEADER_POSITION = 'LEFT')   -- collapses into a side spine
+);
+```
+
+`CARD` and `KPI` visuals switch between full, compact, and micro layouts as their tile narrows or
+shortens. Compact hides subtitles, goals, progress, and sparklines. Micro also hides the delta and
+status badge. A `CARD` with an explicit `HEIGHT` style keeps that height and adapts to it.
+
 ## Chart Types
 
 - **`BAR`**, **`HBAR`**: Vertical / horizontal bars.
