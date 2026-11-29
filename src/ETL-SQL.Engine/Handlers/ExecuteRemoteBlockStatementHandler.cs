@@ -108,12 +108,19 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
             throw new System.Exception($"Connection '{connName}' does not support remote block execution.");
         }
 
+        if (context.IsWhatIf)
+        {
+            if (stmt.IntoTable != null)
+                _logger.WriteLine($"WHAT IF: Would load remote block result into {stmt.IntoTable.TableName}.", ConsoleColor.Yellow);
+            return;
+        }
+
         await LoadIntoTableAsync(stmt, context);
     }
 
     private async Task LoadIntoTableAsync(ExecuteRemoteBlockStatement stmt, IExecutionContext context)
     {
-        if (stmt.IntoTable == null || context.LastResultSets.Count == 0) return;
+        if (context.IsWhatIf || stmt.IntoTable == null || context.LastResultSets.Count == 0) return;
 
         var tableName = stmt.IntoTable.TableName;
         var lastResult = context.LastResultSets[^1];

@@ -89,6 +89,12 @@ public class ExecStatementHandler : IStatementHandler
 
             if (stmt.IntoTable != null)
             {
+                if (context.IsWhatIf)
+                {
+                    context.Log($"WHAT IF: Would load EXEC result into {stmt.IntoTable.TableName}.", ConsoleColor.Yellow);
+                    return;
+                }
+
                 // The local form used to ignore INTO: the result was printed and the table never loaded.
                 var result = context.LastResult;
                 if (result == null || ReferenceEquals(result, resultBefore))
@@ -100,6 +106,9 @@ public class ExecStatementHandler : IStatementHandler
 
     private async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)
     {
+        if (context.IsWhatIf)
+            return;
+
         string tableName = target.TableName;
 
         if (tableName.StartsWith("#") && !context.Connections.ContainsKey(tableName))

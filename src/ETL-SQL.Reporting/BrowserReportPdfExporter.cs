@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -9,15 +10,46 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Governance;
 
 namespace ETL_SQL.Reporting
 {
-    public sealed class BrowserReportPdfExporter : IReportPdfExporter
+    public sealed partial class BrowserReportPdfExporter : IReportPdfExporter
     {
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+        private static readonly TimeSpan DefaultExportTimeout = TimeSpan.FromSeconds(60);
+
+        private readonly Func<string, int, string, IBrowserProcess> _startBrowser;
+        private readonly Func<string?, string> _resolveBrowserPath;
+        private readonly TimeSpan _timeout;
+
+        internal interface IBrowserProcess : IDisposable
+        {
+            bool HasExited { get; }
+            int ExitCode { get; }
+            string? RecentErrorOutput { get; }
+            void Kill(bool entireProcessTree);
+            Task WaitForExitAsync(CancellationToken cancellationToken);
+        }
+
+        public BrowserReportPdfExporter()
+            : this(null, null, null)
+        {
+        }
+
+        internal BrowserReportPdfExporter(
+            Func<string, int, string, IBrowserProcess>? startBrowser,
+            Func<string?, string>? resolveBrowserPath = null,
+            TimeSpan? timeout = null)
+        {
+            _startBrowser = startBrowser ?? StartBrowser;
+            _resolveBrowserPath = resolveBrowserPath ?? ResolveBrowserPath;
+            _timeout = timeout ?? DefaultExportTimeout;
+        }
 
         public Task<byte[]> ExportAsync(ReportManifest manifest, PdfExportOptions? options = null, CancellationToken cancellationToken = default)
         {
@@ -27,7 +59,7 @@ namespace ETL_SQL.Reporting
             if (!IsNavigableHost(options.Host))
                 throw new InvalidOperationException("Browser-backed PDF export HOST must be an absolute http or https URL.");
 
-            return ExportAsync(options, cancellationToken);
+            return ExportCoreAsync(options, cancellationToken);
         }
 
         /// <summary>
@@ -70,44 +102,55 @@ namespace ETL_SQL.Reporting
             ? new[] { "msedge.exe", "chrome.exe", "chromium.exe" }
             : new[] { "msedge", "google-chrome", "chrome", "chromium", "chromium-browser" };
 
-        private static async Task<byte[]> ExportAsync(PdfExportOptions options, CancellationToken cancellationToken = default)
+        private async Task<byte[]> ExportCoreAsync(PdfExportOptions options, CancellationToken cancellationToken = default)
         {
-            var browserPath = ResolveBrowserPath(options.BrowserPath);
+            var browserPath = _resolveBrowserPath(options.BrowserPath);
             var port = GetFreeTcpPort();
             var userDataDir = Path.Combine(Path.GetTempPath(), "etl-sql-browser-pdf-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(userDataDir);
+            var headerSecrets = ExtractHeaderSecrets(options.RequestHeaders);
+            var safeHost = SanitizeUrl(options.Host, headerSecrets);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var cts = new CancellationTokenSource(_timeout);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, cancellationToken);
             var token = linkedCts.Token;
-            using var process = StartBrowser(browserPath, port, userDataDir);
 
+            IBrowserProcess? process = null;
             try
             {
-                var wsUrl = await WaitForPageWebSocketAsync(port, token);
+                Directory.CreateDirectory(userDataDir);
+                process = _startBrowser(browserPath, port, userDataDir);
+
+                var wsUrl = await WaitForPageWebSocketAsync(port, process, safeHost, headerSecrets, token);
                 using var socket = new ClientWebSocket();
                 await socket.ConnectAsync(new Uri(wsUrl), token);
 
-                var cdp = new CdpClient(socket);
+                var cdp = new CdpClient(socket, headerSecrets);
                 await cdp.SendAsync("Page.enable", null, token);
                 await cdp.SendAsync("Runtime.enable", null, token);
+                await cdp.SendAsync("Network.enable", null, token);
 
                 if (options.RequestHeaders is { Count: > 0 })
                 {
-                    await cdp.SendAsync("Network.enable", null, token);
                     await cdp.SendAsync("Network.setExtraHTTPHeaders", new { headers = options.RequestHeaders }, token);
                 }
 
-                await cdp.SendAsync("Page.navigate", new { url = options.Host }, token);
-                await cdp.WaitForEventAsync("Page.loadEventFired", token);
-                await cdp.SendAsync("Runtime.evaluate", new
+                var navDoc = await cdp.SendAsync("Page.navigate", new { url = options.Host }, token);
+                var (navFrameId, navLoaderId, navErrorText) = ExtractNavigationResult(navDoc);
+                if (!string.IsNullOrWhiteSpace(navErrorText))
                 {
-                    expression =
-                        "window.__etlSqlReportWhenExportReady ? " +
-                        "window.__etlSqlReportWhenExportReady(30000).then(() => true) : true",
+                    throw new InvalidOperationException(
+                        $"Browser PDF export navigation failed for '{safeHost}': {SanitizeDiagnostic(navErrorText, headerSecrets)}.");
+                }
+
+                await WaitForNavigationAsync(cdp, safeHost, navFrameId, navLoaderId, headerSecrets, token);
+
+                var readinessDoc = await cdp.SendAsync("Runtime.evaluate", new
+                {
+                    expression = BuildReadinessExpression(),
                     awaitPromise = true,
                     returnByValue = true
                 }, token);
+                ValidateReadinessResponse(readinessDoc, safeHost, headerSecrets);
 
                 var printResult = await cdp.SendAsync("Page.printToPDF", new
                 {
@@ -119,27 +162,367 @@ namespace ETL_SQL.Reporting
                     marginRight = 0.25
                 }, token);
 
-                var base64 = printResult.RootElement.GetProperty("result").GetProperty("data").GetString();
-                return Convert.FromBase64String(base64 ?? throw new InvalidOperationException("Browser PDF export returned no PDF data."));
+                if (!printResult.RootElement.TryGetProperty("result", out var printEnvelope)
+                    || !printEnvelope.TryGetProperty("data", out var dataElement)
+                    || dataElement.ValueKind != JsonValueKind.String)
+                {
+                    throw new InvalidOperationException("Browser PDF export returned no PDF data.");
+                }
+
+                var base64 = dataElement.GetString();
+                if (string.IsNullOrWhiteSpace(base64))
+                    throw new InvalidOperationException("Browser PDF export returned empty PDF data.");
+
+                return Convert.FromBase64String(base64);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException ex) when (cts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Browser PDF export timed out for '{safeHost}'.", ex);
+            }
+            catch (FormatException ex)
+            {
+                throw new InvalidOperationException($"Browser PDF export returned malformed PDF data for '{safeHost}'.", ex);
             }
             finally
+            {
+                await CleanupProcessAndProfileAsync(process, userDataDir);
+            }
+        }
+
+        private static string BuildReadinessExpression() =>
+            """
+            (async () => {
+                const href = window.location ? String(window.location.href || '') : '';
+                if (href.startsWith('chrome-error://') || href.startsWith('edge-error://')) {
+                    return { ready: false, status: 'navigation-error', reason: 'error-page', message: 'Browser loaded an error page.' };
+                }
+                const current = window.__etlSqlReportExportState;
+                if (current && (current.status === 'error' || current.status === 'blocked')) {
+                    return {
+                        ready: false,
+                        status: current.status,
+                        reason: current.reason || null,
+                        message: current.message || null
+                    };
+                }
+                if (typeof window.__etlSqlReportWhenExportReady === 'function') {
+                    let onState = null;
+                    try {
+                        const terminalError = new Promise(resolve => {
+                            onState = (ev) => {
+                                const d = ev && ev.detail ? ev.detail : null;
+                                if (d && (d.status === 'error' || d.status === 'blocked')) {
+                                    resolve({
+                                        ready: false,
+                                        status: d.status,
+                                        reason: d.reason || null,
+                                        message: d.message || null
+                                    });
+                                }
+                            };
+                            window.addEventListener('etl-sql-report-export-state', onState);
+                        });
+                        const readyResult = window.__etlSqlReportWhenExportReady(30000).then(awaited => {
+                            const finalState = (awaited && typeof awaited === 'object') ? awaited : window.__etlSqlReportExportState;
+                            if (finalState && (finalState.ready === false || finalState.status === 'error' || finalState.status === 'blocked')) {
+                                return {
+                                    ready: false,
+                                    status: finalState.status || 'error',
+                                    reason: finalState.reason || null,
+                                    message: finalState.message || null
+                                };
+                            }
+                            return { ready: true, status: finalState && finalState.status ? finalState.status : 'ready' };
+                        });
+                        return await Promise.race([readyResult, terminalError]);
+                    } finally {
+                        if (onState) window.removeEventListener('etl-sql-report-export-state', onState);
+                    }
+                }
+                if (current && current.ready === false) {
+                    return {
+                        ready: false,
+                        status: current.status || 'error',
+                        reason: current.reason || null,
+                        message: current.message || null
+                    };
+                }
+                return { ready: true, status: 'ready' };
+            })()
+            """;
+
+        private static (string? FrameId, string? LoaderId, string? ErrorText) ExtractNavigationResult(JsonDocument navDoc)
+        {
+            if (!navDoc.RootElement.TryGetProperty("result", out var navResult)
+                || navResult.ValueKind != JsonValueKind.Object)
+            {
+                return (null, null, null);
+            }
+
+            var frameId = navResult.TryGetProperty("frameId", out var frameEl) && frameEl.ValueKind == JsonValueKind.String
+                ? frameEl.GetString()
+                : null;
+            var loaderId = navResult.TryGetProperty("loaderId", out var loaderEl) && loaderEl.ValueKind == JsonValueKind.String
+                ? loaderEl.GetString()
+                : null;
+            var errorText = navResult.TryGetProperty("errorText", out var errEl) && errEl.ValueKind == JsonValueKind.String
+                ? errEl.GetString()
+                : null;
+
+            return (frameId, loaderId, errorText);
+        }
+
+        private static async Task WaitForNavigationAsync(
+            CdpClient cdp,
+            string safeHost,
+            string? navFrameId,
+            string? navLoaderId,
+            string[] headerSecrets,
+            CancellationToken token)
+        {
+            string? mainRequestId = null;
+
+            while (true)
+            {
+                var (method, evtParams) = await cdp.NextEventAsync(token);
+
+                if (string.Equals(method, "Network.requestWillBeSent", StringComparison.Ordinal))
+                {
+                    if (IsMatchingMainDocumentEvent(evtParams, navFrameId, navLoaderId, mainRequestId)
+                        && evtParams.TryGetProperty("requestId", out var reqIdEl)
+                        && reqIdEl.ValueKind == JsonValueKind.String)
+                    {
+                        mainRequestId = reqIdEl.GetString();
+                    }
+                    continue;
+                }
+
+                if (string.Equals(method, "Network.responseReceived", StringComparison.Ordinal))
+                {
+                    if (IsMatchingMainDocumentEvent(evtParams, navFrameId, navLoaderId, mainRequestId)
+                        && evtParams.TryGetProperty("response", out var responseEl)
+                        && responseEl.ValueKind == JsonValueKind.Object
+                        && responseEl.TryGetProperty("status", out var statusEl)
+                        && statusEl.TryGetInt32(out var status)
+                        && status >= 400)
+                    {
+                        var statusText = responseEl.TryGetProperty("statusText", out var stEl) && stEl.ValueKind == JsonValueKind.String
+                            ? stEl.GetString()
+                            : null;
+                        var responseUrl = responseEl.TryGetProperty("url", out var urlEl) && urlEl.ValueKind == JsonValueKind.String
+                            ? SanitizeUrl(urlEl.GetString(), headerSecrets)
+                            : safeHost;
+                        var statusDetail = string.IsNullOrWhiteSpace(statusText)
+                            ? $"HTTP {status}"
+                            : $"HTTP {status} ({SanitizeDiagnostic(statusText, headerSecrets)})";
+                        throw new InvalidOperationException(
+                            $"Browser PDF export navigation failed for '{responseUrl}' with {statusDetail}.");
+                    }
+                    continue;
+                }
+
+                if (string.Equals(method, "Network.loadingFailed", StringComparison.Ordinal))
+                {
+                    if (IsMatchingMainDocumentEvent(evtParams, navFrameId, navLoaderId, mainRequestId))
+                    {
+                        var errorText = evtParams.TryGetProperty("errorText", out var errEl) && errEl.ValueKind == JsonValueKind.String
+                            ? errEl.GetString()
+                            : null;
+                        var canceled = evtParams.TryGetProperty("canceled", out var canceledEl)
+                            && canceledEl.ValueKind == JsonValueKind.True;
+                        var reason = !string.IsNullOrWhiteSpace(errorText)
+                            ? SanitizeDiagnostic(errorText, headerSecrets)
+                            : canceled ? "request canceled" : "loading failed";
+                        throw new InvalidOperationException(
+                            $"Browser PDF export navigation failed for '{safeHost}': {reason}.");
+                    }
+                    continue;
+                }
+
+                if (string.Equals(method, "Page.frameNavigated", StringComparison.Ordinal)
+                    && evtParams.TryGetProperty("frame", out var frameEl)
+                    && frameEl.ValueKind == JsonValueKind.Object)
+                {
+                    var eventFrameId = frameEl.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+                        ? idEl.GetString()
+                        : null;
+                    var hasParent = frameEl.TryGetProperty("parentId", out var parentEl)
+                        && parentEl.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(parentEl.GetString());
+                    var isMainFrame = navFrameId != null
+                        ? string.Equals(eventFrameId, navFrameId, StringComparison.Ordinal)
+                        : !hasParent;
+
+                    if (isMainFrame
+                        && frameEl.TryGetProperty("url", out var frameUrlEl)
+                        && frameUrlEl.ValueKind == JsonValueKind.String)
+                    {
+                        var frameUrl = frameUrlEl.GetString();
+                        if (!string.IsNullOrWhiteSpace(frameUrl)
+                            && (frameUrl.StartsWith("chrome-error://", StringComparison.OrdinalIgnoreCase)
+                                || frameUrl.StartsWith("edge-error://", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            throw new InvalidOperationException(
+                                $"Browser PDF export navigation failed for '{safeHost}': browser loaded an error page.");
+                        }
+                    }
+                    continue;
+                }
+
+                if (string.Equals(method, "Page.loadEventFired", StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+        }
+
+        private static bool IsMatchingMainDocumentEvent(
+            JsonElement evtParams,
+            string? navFrameId,
+            string? navLoaderId,
+            string? mainRequestId)
+        {
+            if (evtParams.ValueKind != JsonValueKind.Object)
+                return false;
+
+            if (mainRequestId != null
+                && evtParams.TryGetProperty("requestId", out var reqIdEl)
+                && reqIdEl.ValueKind == JsonValueKind.String
+                && string.Equals(reqIdEl.GetString(), mainRequestId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (evtParams.TryGetProperty("type", out var typeEl)
+                && typeEl.ValueKind == JsonValueKind.String
+                && !string.Equals(typeEl.GetString(), "Document", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (navFrameId != null
+                && evtParams.TryGetProperty("frameId", out var frameEl)
+                && frameEl.ValueKind == JsonValueKind.String
+                && !string.Equals(frameEl.GetString(), navFrameId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (navLoaderId != null
+                && evtParams.TryGetProperty("loaderId", out var loaderEl)
+                && loaderEl.ValueKind == JsonValueKind.String
+                && !string.Equals(loaderEl.GetString(), navLoaderId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return evtParams.TryGetProperty("type", out _);
+        }
+
+        private static void ValidateReadinessResponse(JsonDocument readinessDoc, string safeHost, string[] headerSecrets)
+        {
+            if (!readinessDoc.RootElement.TryGetProperty("result", out var evalEnvelope)
+                || evalEnvelope.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException(
+                    $"Browser PDF export readiness check returned no response for '{safeHost}'.");
+            }
+
+            if (evalEnvelope.TryGetProperty("exceptionDetails", out var exDetails)
+                && exDetails.ValueKind == JsonValueKind.Object)
+            {
+                string? rawError = null;
+                if (exDetails.TryGetProperty("exception", out var exceptionObj)
+                    && exceptionObj.ValueKind == JsonValueKind.Object)
+                {
+                    if (exceptionObj.TryGetProperty("description", out var descEl) && descEl.ValueKind == JsonValueKind.String)
+                        rawError = descEl.GetString();
+                    else if (exceptionObj.TryGetProperty("value", out var exValEl))
+                        rawError = exValEl.ToString();
+                }
+
+                if (string.IsNullOrWhiteSpace(rawError)
+                    && exDetails.TryGetProperty("text", out var textEl)
+                    && textEl.ValueKind == JsonValueKind.String)
+                {
+                    rawError = textEl.GetString();
+                }
+
+                throw new InvalidOperationException(
+                    $"Browser PDF export readiness check failed for '{safeHost}': {SanitizeDiagnostic(rawError, headerSecrets)}.");
+            }
+
+            if (!evalEnvelope.TryGetProperty("result", out var remoteObj)
+                || remoteObj.ValueKind != JsonValueKind.Object
+                || !remoteObj.TryGetProperty("value", out var valueObj)
+                || valueObj.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException(
+                    $"Browser PDF export readiness check returned an unexpected response for '{safeHost}'.");
+            }
+
+            if (valueObj.TryGetProperty("ready", out var readyEl) && readyEl.ValueKind == JsonValueKind.True)
+                return;
+
+            var status = valueObj.TryGetProperty("status", out var statusEl) && statusEl.ValueKind == JsonValueKind.String
+                ? SanitizeDiagnostic(statusEl.GetString(), headerSecrets)
+                : "not-ready";
+            var reason = valueObj.TryGetProperty("reason", out var reasonEl) && reasonEl.ValueKind == JsonValueKind.String
+                ? SanitizeDiagnostic(reasonEl.GetString(), headerSecrets)
+                : null;
+            var message = valueObj.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
+                ? SanitizeDiagnostic(msgEl.GetString(), headerSecrets)
+                : null;
+
+            var parts = new List<string> { $"status: {status}" };
+            if (!string.IsNullOrWhiteSpace(reason)) parts.Add($"reason: {reason}");
+            if (!string.IsNullOrWhiteSpace(message)) parts.Add(message!);
+
+            throw new InvalidOperationException(
+                $"Browser PDF export report is not ready for '{safeHost}' ({string.Join("; ", parts)}).");
+        }
+
+        private static async Task CleanupProcessAndProfileAsync(IBrowserProcess? process, string userDataDir)
+        {
+            if (process is not null)
             {
                 try
                 {
                     if (!process.HasExited)
                     {
                         process.Kill(entireProcessTree: true);
-                        await process.WaitForExitAsync(CancellationToken.None);
+                        using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        await process.WaitForExitAsync(exitCts.Token);
                     }
                 }
-                catch { }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or OperationCanceledException)
+                {
+                    Trace.TraceWarning("Failed to stop headless browser process cleanly: {0}", ex.GetType().Name);
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
 
-                try { Directory.Delete(userDataDir, recursive: true); }
-                catch { }
+            if (Directory.Exists(userDataDir))
+            {
+                try
+                {
+                    Directory.Delete(userDataDir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning("Failed to delete temporary browser profile directory: {0}", ex.GetType().Name);
+                }
             }
         }
 
-        private static Process StartBrowser(string browserPath, int port, string userDataDir)
+        private static IBrowserProcess StartBrowser(string browserPath, int port, string userDataDir)
         {
             var psi = new ProcessStartInfo
             {
@@ -160,17 +543,32 @@ namespace ETL_SQL.Reporting
             psi.ArgumentList.Add($"--user-data-dir={userDataDir}");
             psi.ArgumentList.Add("about:blank");
 
-            return Process.Start(psi)
+            var process = Process.Start(psi)
                 ?? throw new InvalidOperationException("Failed to start configured browser for PDF export.");
+            return new ProcessBrowserProcess(process);
         }
 
-        private static async Task<string> WaitForPageWebSocketAsync(int port, CancellationToken ct)
+        private static async Task<string> WaitForPageWebSocketAsync(
+            int port,
+            IBrowserProcess process,
+            string safeHost,
+            string[] headerSecrets,
+            CancellationToken ct)
         {
             using var client = PolicyBoundHttp.CreateClient(timeout: TimeSpan.FromSeconds(2));
             var endpoint = $"http://127.0.0.1:{port}/json/list";
 
             while (!ct.IsCancellationRequested)
             {
+                if (process.HasExited)
+                {
+                    var stderr = string.IsNullOrWhiteSpace(process.RecentErrorOutput)
+                        ? string.Empty
+                        : $" ({SanitizeDiagnostic(process.RecentErrorOutput, headerSecrets)})";
+                    throw new InvalidOperationException(
+                        $"Browser exited with code {process.ExitCode} before DevTools endpoint became ready for '{safeHost}'{stderr}.");
+                }
+
                 try
                 {
                     var json = await client.GetStringAsync(endpoint, ct);
@@ -180,13 +578,16 @@ namespace ETL_SQL.Reporting
                     if (!string.IsNullOrWhiteSpace(ws))
                         return ws!;
                 }
-                catch
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
                 {
-                    await Task.Delay(150, ct);
+                    Trace.WriteLine($"Waiting for browser DevTools endpoint on port {port}: {ex.GetType().Name}");
                 }
+
+                await Task.Delay(150, ct);
             }
 
-            throw new InvalidOperationException("Timed out waiting for the browser DevTools endpoint.");
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException($"Timed out waiting for the browser DevTools endpoint for '{safeHost}'.");
         }
 
         private static int GetFreeTcpPort()
@@ -202,7 +603,7 @@ namespace ETL_SQL.Reporting
             {
                 if (File.Exists(configuredPath))
                     return configuredPath;
-                throw new InvalidOperationException($"Configured browser path was not found: '{configuredPath}'.");
+                throw new InvalidOperationException($"Configured browser path was not found: '{SanitizeDiagnostic(configuredPath)}'.");
             }
 
             foreach (var path in FindOnPath(BrowserExecutableNames()).Concat(FindCommonBrowserPaths()))
@@ -244,12 +645,115 @@ namespace ETL_SQL.Reporting
             }
         }
 
+        private static string[] ExtractHeaderSecrets(IReadOnlyDictionary<string, string>? headers)
+        {
+            if (headers is null || headers.Count == 0)
+                return [];
+
+            return headers.Values
+                .Where(v => !string.IsNullOrWhiteSpace(v) && v.Length >= 4)
+                .Distinct(StringComparer.Ordinal)
+                .OrderByDescending(v => v.Length)
+                .ToArray();
+        }
+
+        internal static string SanitizeUrl(string? url, string[]? extraSecrets = null)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return "(unknown)";
+
+            string sanitized = Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                ? $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath}"
+                : url;
+
+            return SanitizeDiagnostic(sanitized, extraSecrets);
+        }
+
+        internal static string SanitizeDiagnostic(string? text, string[]? extraSecrets = null)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return "unknown error";
+
+            var sanitized = EmbeddedHttpUrlPattern().Replace(text, match =>
+            {
+                if (Uri.TryCreate(match.Value, UriKind.Absolute, out var uri))
+                    return $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath}";
+                return match.Value;
+            });
+
+            if (extraSecrets is { Length: > 0 })
+            {
+                foreach (var secret in extraSecrets)
+                    sanitized = sanitized.Replace(secret, SecretRedactor.Mask, StringComparison.Ordinal);
+            }
+
+            sanitized = SecretRedactor.Redact(sanitized) ?? string.Empty;
+            sanitized = LogSanitizer.Clean(sanitized) ?? string.Empty;
+            sanitized = sanitized.Replace('\t', ' ');
+            sanitized = WhitespaceRunPattern().Replace(sanitized, " ").Trim();
+
+            const int MaxLength = 300;
+            if (sanitized.Length > MaxLength)
+                sanitized = sanitized[..(MaxLength - 3)] + "...";
+
+            return string.IsNullOrEmpty(sanitized) ? "unknown error" : sanitized;
+        }
+
+        [GeneratedRegex(@"https?://[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+        private static partial Regex EmbeddedHttpUrlPattern();
+
+        [GeneratedRegex(@"\s{2,}", RegexOptions.CultureInvariant, 1000)]
+        private static partial Regex WhitespaceRunPattern();
+
         private sealed record DevToolsPage(string? Type, string? WebSocketDebuggerUrl);
 
-        private sealed class CdpClient(ClientWebSocket socket)
+        private sealed class ProcessBrowserProcess : IBrowserProcess
+        {
+            private readonly Process _process;
+            private readonly object _stderrLock = new();
+            private readonly StringBuilder _stderr = new();
+
+            public ProcessBrowserProcess(Process process)
+            {
+                _process = process;
+                _process.OutputDataReceived += (_, _) => { };
+                _process.ErrorDataReceived += (_, args) =>
+                {
+                    if (string.IsNullOrWhiteSpace(args.Data)) return;
+                    lock (_stderrLock)
+                    {
+                        if (_stderr.Length >= 2048) return;
+                        if (_stderr.Length > 0) _stderr.Append(' ');
+                        _stderr.Append(args.Data);
+                    }
+                };
+                _process.BeginOutputReadLine();
+                _process.BeginErrorReadLine();
+            }
+
+            public bool HasExited => _process.HasExited;
+            public int ExitCode => _process.ExitCode;
+
+            public string? RecentErrorOutput
+            {
+                get
+                {
+                    lock (_stderrLock)
+                    {
+                        return _stderr.Length == 0 ? null : _stderr.ToString();
+                    }
+                }
+            }
+
+            public void Kill(bool entireProcessTree) => _process.Kill(entireProcessTree);
+            public Task WaitForExitAsync(CancellationToken cancellationToken) => _process.WaitForExitAsync(cancellationToken);
+            public void Dispose() => _process.Dispose();
+        }
+
+        private sealed class CdpClient(ClientWebSocket socket, string[] headerSecrets)
         {
             private int _nextId;
-            private readonly List<string> _pendingEvents = new();
+            private readonly Queue<(string Method, JsonElement Params)> _pendingEvents = new();
 
             public async Task<JsonDocument> SendAsync(string method, object? parameters, CancellationToken ct)
             {
@@ -263,10 +767,16 @@ namespace ETL_SQL.Reporting
                 {
                     var doc = await ReceiveAsync(ct);
                     if (doc.RootElement.TryGetProperty("id", out var responseId)
-                        && responseId.GetInt32() == id)
+                        && responseId.TryGetInt32(out var receivedId)
+                        && receivedId == id)
                     {
                         if (doc.RootElement.TryGetProperty("error", out var error))
-                            throw new InvalidOperationException(error.ToString());
+                        {
+                            var detail = ExtractCdpErrorMessage(error);
+                            doc.Dispose();
+                            throw new InvalidOperationException(
+                                $"Browser DevTools command '{method}' failed: {SanitizeDiagnostic(detail, headerSecrets)}.");
+                        }
                         return doc;
                     }
 
@@ -275,25 +785,27 @@ namespace ETL_SQL.Reporting
                 }
             }
 
-            public async Task WaitForEventAsync(string method, CancellationToken ct)
+            public async Task<(string Method, JsonElement Params)> NextEventAsync(CancellationToken ct)
             {
+                lock (_pendingEvents)
+                {
+                    if (_pendingEvents.Count > 0)
+                        return _pendingEvents.Dequeue();
+                }
+
                 while (true)
                 {
-                    lock (_pendingEvents)
-                    {
-                        var index = _pendingEvents.FindIndex(e => string.Equals(e, method, StringComparison.Ordinal));
-                        if (index >= 0)
-                        {
-                            _pendingEvents.RemoveAt(index);
-                            return;
-                        }
-                    }
-
                     using var doc = await ReceiveAsync(ct);
-                    if (doc.RootElement.TryGetProperty("method", out var eventName)
-                        && string.Equals(eventName.GetString(), method, StringComparison.Ordinal))
+                    if (doc.RootElement.TryGetProperty("method", out var eventName))
                     {
-                        return;
+                        var method = eventName.GetString();
+                        if (!string.IsNullOrWhiteSpace(method))
+                        {
+                            var evtParams = doc.RootElement.TryGetProperty("params", out var p)
+                                ? p.Clone()
+                                : default;
+                            return (method!, evtParams);
+                        }
                     }
                 }
             }
@@ -307,10 +819,26 @@ namespace ETL_SQL.Reporting
                 if (string.IsNullOrWhiteSpace(method))
                     return;
 
+                var evtParams = doc.RootElement.TryGetProperty("params", out var p)
+                    ? p.Clone()
+                    : default;
+
                 lock (_pendingEvents)
                 {
-                    _pendingEvents.Add(method!);
+                    _pendingEvents.Enqueue((method!, evtParams));
                 }
+            }
+
+            private static string ExtractCdpErrorMessage(JsonElement error)
+            {
+                if (error.ValueKind == JsonValueKind.Object
+                    && error.TryGetProperty("message", out var msgEl)
+                    && msgEl.ValueKind == JsonValueKind.String)
+                {
+                    return msgEl.GetString() ?? error.ToString();
+                }
+
+                return error.ToString();
             }
 
             private async Task<JsonDocument> ReceiveAsync(CancellationToken ct)

@@ -4,7 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
+using ETL_SQL.Tests.Engine;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -175,6 +177,80 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT COUNT(*) AS C FROM #T;").Statements[0]).FirstAsync();
             Assert.Equal(0, Convert.ToInt32(res.Rows[0]["C"]));
+        }
+
+        [Fact]
+        public async Task TestWhatIfLocalExecIntoLeavesExistingTargetUnchanged_AndNormalLoadsRows()
+        {
+            var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            await ev.Evaluate(Parse(@"
+                CREATE TABLE #Src (ID INT, Label VARCHAR(20));
+                INSERT INTO #Src VALUES (1, 'old');
+                CREATE TABLE #Target (ID INT, Label VARCHAR(20));
+                INSERT INTO #Target VALUES (99, 'keep');"));
+
+            await ev.Evaluate(Parse("SET WHAT_IF ON;"));
+            await ev.Evaluate(Parse("EXEC ('SELECT 2 AS ID, ''fresh'' AS Label;') INTO #Target;"));
+            await ev.Evaluate(Parse("EXEC ('SELECT 3 AS ID, ''new'' AS Label;') INTO #Uncreated;"));
+
+            Assert.False(ev.Connections.ContainsKey("#Uncreated"));
+            var previewRes = await ev.ExecuteQuery(Parse("SELECT ID, Label FROM #Target;").Statements[0]).FirstAsync();
+            Assert.Single(previewRes.Rows);
+            Assert.Equal(99m, Convert.ToDecimal(previewRes.Rows[0]["ID"]));
+            Assert.Equal("keep", previewRes.Rows[0]["Label"]);
+
+            await ev.Evaluate(Parse("SET WHAT_IF OFF;"));
+            await ev.Evaluate(Parse("EXEC ('SELECT 2 AS ID, ''fresh'' AS Label;') INTO #Target;"));
+
+            var normalRes = await ev.ExecuteQuery(Parse("SELECT ID, Label FROM #Target;").Statements[0]).FirstAsync();
+            Assert.Single(normalRes.Rows);
+            Assert.Equal(2m, Convert.ToDecimal(normalRes.Rows[0]["ID"]));
+            Assert.Equal("fresh", normalRes.Rows[0]["Label"]);
+        }
+
+        [Fact]
+        public async Task TestWhatIfExecuteRemoteBlockIntoLeavesExistingTargetUnchanged_AndNormalLoadsRows()
+        {
+            var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            var mockDb = new MockDatabaseSource();
+            ev.Connections["mock"] = mockDb;
+
+            var seeded = new DataTable();
+            seeded.SetColumns(["ID", "Label"]);
+            var row = seeded.NewRow();
+            row["ID"] = 7m;
+            row["Label"] = "remote";
+            await seeded.AddRowAsync(row);
+            mockDb.SeededResults.Add(seeded);
+
+            await ev.Evaluate(Parse(@"
+                CREATE TABLE #Target (ID INT, Label VARCHAR(20));
+                INSERT INTO #Target VALUES (50, 'existing');
+                SELECT 1 AS StaleCol;"));
+            Assert.NotEmpty(ev.LastResultSets);
+
+            var remoteBlock = new ExecuteRemoteBlockStatement(
+                new LiteralExpression("mock", TokenType.STRING),
+                new BlockStatement(Parse("SELECT ID, Label FROM items;").Statements),
+                new TableReference("#Target"));
+
+            await ev.Evaluate(Parse("SET WHAT_IF ON;"));
+            await ev.Evaluate(new Script { Statements = [remoteBlock] });
+
+            Assert.Empty(mockDb.ExecutedSql);
+            var previewRes = await ev.ExecuteQuery(Parse("SELECT ID, Label FROM #Target;").Statements[0]).FirstAsync();
+            Assert.Single(previewRes.Rows);
+            Assert.Equal(50m, Convert.ToDecimal(previewRes.Rows[0]["ID"]));
+            Assert.Equal("existing", previewRes.Rows[0]["Label"]);
+
+            await ev.Evaluate(Parse("SET WHAT_IF OFF;"));
+            await ev.Evaluate(new Script { Statements = [remoteBlock] });
+
+            Assert.Single(mockDb.ExecutedSql);
+            var normalRes = await ev.ExecuteQuery(Parse("SELECT ID, Label FROM #Target;").Statements[0]).FirstAsync();
+            Assert.Single(normalRes.Rows);
+            Assert.Equal(7m, Convert.ToDecimal(normalRes.Rows[0]["ID"]));
+            Assert.Equal("remote", normalRes.Rows[0]["Label"]);
         }
 
         private static Script Parse(string sql)
