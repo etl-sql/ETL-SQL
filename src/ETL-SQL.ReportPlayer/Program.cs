@@ -553,20 +553,19 @@ if (idleTimeoutMinutes > 0)
     var idleTimeout = TimeSpan.FromMinutes(idleTimeoutMinutes);
     _ = Task.Run(async () =>
     {
-        try
+        // Shutdown ends the wait without throwing; the loop condition then stops the watcher.
+        while (!lifetime.ApplicationStopping.IsCancellationRequested)
         {
-            while (!lifetime.ApplicationStopping.IsCancellationRequested)
+            await Task.Delay(TimeSpan.FromSeconds(60), lifetime.ApplicationStopping)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (lifetime.ApplicationStopping.IsCancellationRequested) break;
+            var idle = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastActivityTicks));
+            if (idle >= idleTimeout)
             {
-                await Task.Delay(TimeSpan.FromSeconds(60), lifetime.ApplicationStopping);
-                var idle = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastActivityTicks));
-                if (idle >= idleTimeout)
-                {
-                    Console.WriteLine($"[ReportPlayer] No activity for {idle.TotalMinutes:F0} min — shutting down.");
-                    lifetime.StopApplication();
-                }
+                Console.WriteLine($"[ReportPlayer] No activity for {idle.TotalMinutes:F0} min — shutting down.");
+                lifetime.StopApplication();
             }
         }
-        catch (OperationCanceledException) { }
     });
     Console.WriteLine($"[ReportPlayer] Will auto-shutdown after {idleTimeoutMinutes} min of inactivity.");
 }
@@ -580,7 +579,11 @@ if (!noBrowser)
         System.Diagnostics.Process.Start(
             new System.Diagnostics.ProcessStartInfo { FileName = actualUrl, UseShellExecute = true });
     }
-    catch { /* non-critical — user can copy the URL from stdout */ }
+    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+    {
+        // Non-critical: the URL is already on stdout.
+        Console.WriteLine($"[ReportPlayer] Could not open a browser ({ex.Message}). Open {actualUrl} yourself.");
+    }
 }
 
 await app.WaitForShutdownAsync();

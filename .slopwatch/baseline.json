@@ -2075,24 +2075,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4783466+00:00"
     },
     {
-      "hash": "c7e740bc5c955679",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.ReportPlayer/Program.cs",
-      "lineNumber": 582,
-      "codeSnippet": "catch (OperationCanceledException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478348+00:00"
-    },
-    {
-      "hash": "7d57c37c71716894",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.ReportPlayer/Program.cs",
-      "lineNumber": 596,
-      "codeSnippet": "catch { /* non-critical — user can copy the URL from stdout */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783494+00:00"
-    },
-    {
       "hash": "1340ad80fd0b6d82",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.TUI/App/TuiRunner.cs",
