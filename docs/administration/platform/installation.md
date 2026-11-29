@@ -127,10 +127,12 @@ ETL-SQL provides pre-configured Docker Compose configurations to run containeriz
    - `etl-sql/orchestrator:latest` (runs on port `5001`)
    - `etl-sql/portal:latest` (runs on port `5000`)
 
-   Deploying this configuration only requires copying `docker-compose.yml` to your host server and running:
+   Deploying this configuration requires copying `docker-compose.yml` to your host server, giving it an identity-signing secret, and running:
    ```bash
+   echo "ORCH_IDENTITY_SIGNING_SECRET=$(openssl rand -base64 32)" > .env
    docker compose up -d
    ```
+   The Portal signs every call it makes to the Orchestrator with this secret, so anyone holding it can act as any Portal user. Compose refuses to start without it. Keep the `.env` file out of source control.
    *Note: This workflow does not require the C# source tree or SDK tooling to be installed on the host.*
 
 2. **Persistence and Volumes**:

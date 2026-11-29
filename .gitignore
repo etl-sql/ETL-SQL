@@ -767,3 +767,6 @@ scripts/vsix/node_modules/
 /src/etl-sql-vscode/media/tabulator.min.css
 /src/etl-sql-vscode/media/tabulator.min.js
 # <<< generated browser outputs <<<
+
+# Docker compose secrets (docker-compose.yml reads ORCH_IDENTITY_SIGNING_SECRET from .env)
+/.env

@@ -16,10 +16,10 @@ services:
       - Session__Root=/app/Sessions
       - Orchestrator__ApiKey=LocalDevApiKey_32CharsMinimumRequiredForSecurity!
       - Orchestrator__Database__ConnectionString=Data Source=/app/data/orchestrator.db
-      # The image listens on all interfaces, so callers must carry a Portal-signed assertion; the
-      # secret must match Portal__Orchestrator__IdentitySigningSecret below. Replace both local
-      # development values before exposing this host.
-      - Orchestrator__IdentitySigningSecret=LocalDevIdentitySigningSecret_32CharsMinimum!
+      # The image listens on all interfaces, so callers must carry a Portal-signed assertion. Anyone
+      # holding this secret can sign one, so it is never a checked-in value: set it in the
+      # environment or a .env file next to this one (openssl rand -base64 32).
+      - Orchestrator__IdentitySigningSecret=${ORCH_IDENTITY_SIGNING_SECRET:?Set ORCH_IDENTITY_SIGNING_SECRET to a random secret of at least 32 UTF-8 bytes}
       # Dedicated to the Portal's tenant (Portal:TenantId, default portal-host), so its admins
       # administer this host.
       - Orchestrator__TenantId=portal-host
@@ -39,7 +39,7 @@ services:
       - ASPNETCORE_URLS=http://+:5000
       - Portal__Orchestrator__ApiUrl=http://orchestrator-srv:5001
       - Portal__Orchestrator__ApiKey=LocalDevApiKey_32CharsMinimumRequiredForSecurity!
-      - Portal__Orchestrator__IdentitySigningSecret=LocalDevIdentitySigningSecret_32CharsMinimum!
+      - Portal__Orchestrator__IdentitySigningSecret=${ORCH_IDENTITY_SIGNING_SECRET:?Set ORCH_IDENTITY_SIGNING_SECRET to a random secret of at least 32 UTF-8 bytes}
       - Portal__DatabasePath=/app/data/portal.db
       - Portal__ScriptRootPath=/app/Reports
       - Portal__SnapshotDirectory=/app/Snapshots
