@@ -670,6 +670,11 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                     options.DockerExecutable, ["start", "--attach", containerName], timeout.Token);
                 var parsed = ProcessJobExecutor.ParseResult(
                     result.ExitCode, result.StandardOutput, result.StandardError, 0, 0);
+                if (!parsed.CountersAvailable)
+                {
+                    parsed = await EnrichMissingEnvelopeFailureAsync(parsed, result.ExitCode);
+                }
+
                 return new SandboxExecutionOutcome(
                     parsed.Success ? SandboxTerminalStatus.Succeeded : SandboxTerminalStatus.Failed,
                     result.ExitCode,
@@ -678,19 +683,57 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             }
             catch (OperationCanceledException)
             {
+                var wasCancelled = cancellationToken.IsCancellationRequested;
+                var message = wasCancelled
+                    ? "Sandbox execution was cancelled."
+                    : "Sandbox execution exceeded its server-owned duration limit.";
                 return new SandboxExecutionOutcome(
-                    cancellationToken.IsCancellationRequested
+                    wasCancelled
                         ? SandboxTerminalStatus.Cancelled
                         : SandboxTerminalStatus.Failed,
                     null,
-                    cancellationToken.IsCancellationRequested
-                        ? "Sandbox execution was cancelled."
-                        : "Sandbox execution exceeded its server-owned duration limit.",
-                    new ScriptExecutionResult(false, 0,
-                        cancellationToken.IsCancellationRequested
-                            ? "Sandbox execution was cancelled."
-                            : "Sandbox execution exceeded its server-owned duration limit."));
+                    message,
+                    new ScriptExecutionResult(
+                        false,
+                        0,
+                        message,
+                        WasCancelled: wasCancelled,
+                        CountersAvailable: false));
             }
+        }
+
+        private async Task<ScriptExecutionResult> EnrichMissingEnvelopeFailureAsync(
+            ScriptExecutionResult parsed,
+            int exitCode)
+        {
+            try
+            {
+                var inspect = await commands.RunAsync(
+                    options.DockerExecutable,
+                    ["inspect", "--format", "{{.State.OOMKilled}}|{{.State.ExitCode}}", containerName],
+                    CancellationToken.None);
+                if (inspect.ExitCode == 0 && !string.IsNullOrWhiteSpace(inspect.StandardOutput))
+                {
+                    var parts = inspect.StandardOutput.Trim().Split('|', 2);
+                    if (parts.Length >= 1 && bool.TryParse(parts[0], out var oomKilled) && oomKilled)
+                    {
+                        var oomMessage = $"Sandbox execution was terminated by out-of-memory kill (exit {exitCode}).";
+                        return parsed with
+                        {
+                            Success = false,
+                            ErrorMessage = oomMessage,
+                            CountersAvailable = false
+                        };
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+            {
+                // Preserve original exit-code diagnostic when inspect is unavailable in unit doubles or after removal.
+                System.Diagnostics.Trace.TraceWarning("Sandbox inspect after missing envelope failed: {0}", ex.GetType().Name);
+            }
+
+            return parsed;
         }
 
         public async Task DestroyAsync(CancellationToken cancellationToken)

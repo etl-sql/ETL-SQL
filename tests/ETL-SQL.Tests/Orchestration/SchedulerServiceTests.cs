@@ -80,7 +80,9 @@ namespace ETL_SQL.Tests.Orchestration
             Mock<ISessionStateManager>? sessionManager = null,
             Mock<ISandboxScheduledJobExecutor>? sandboxExecutor = null,
             Mock<ITenantMeteringLedger>? meteringLedger = null,
-            IScheduledToolPrincipalLookup? toolPrincipalLookup = null)
+            IScheduledToolPrincipalLookup? toolPrincipalLookup = null,
+            ISandboxScheduledJobExecutor? sandboxExecutorInstance = null,
+            ITenantMeteringLedger? meteringLedgerInstance = null)
         {
             capacityMonitor ??= new FixedCapacityMonitor(isOverloaded: false);
             // IServiceProvider.CreateScope() is an extension that calls
@@ -89,7 +91,7 @@ namespace ETL_SQL.Tests.Orchestration
             mockScopeServiceProvider.Setup(p => p.GetService(typeof(IScriptExecutor)))
                                     .Returns(mockExecutor.Object);
             mockScopeServiceProvider.Setup(p => p.GetService(typeof(ISandboxScheduledJobExecutor)))
-                                    .Returns(sandboxExecutor?.Object);
+                                    .Returns(sandboxExecutorInstance ?? sandboxExecutor?.Object);
 
             var mockScope = new Mock<IServiceScope>();
             mockScope.Setup(s => s.ServiceProvider).Returns(mockScopeServiceProvider.Object);
@@ -127,7 +129,8 @@ namespace ETL_SQL.Tests.Orchestration
                 configuration,
                 sessionManager.Object,
                 capacityMonitor,
-                meteringLedger?.Object, toolPrincipalLookup: toolPrincipalLookup);
+                meteringLedgerInstance ?? meteringLedger?.Object,
+                toolPrincipalLookup: toolPrincipalLookup);
         }
 
         public void Dispose()
@@ -1090,6 +1093,295 @@ namespace ETL_SQL.Tests.Orchestration
             current = job with { Version = job.Version + 1 };
             Assert.Null((await scheduler.ResolveAttemptIdentityAsync(job, caller, null, default))?.ToolPrincipal);
             lookup.Verify(value => value.ResolveAsync("tenant-a", "user:alice", It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        [Fact]
+        public async Task SandboxedTenantJob_DeclaredRuntime_ExercisesSuccessFailureCancellationAndUncappedSpill_SingleEventPerAttempt()
+        {
+            const string digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+            Directory.CreateDirectory(_throttleRoot);
+            var ledgerDb = Path.Combine(_throttleRoot, $"metering-{Guid.NewGuid():N}.db");
+            var ledger = new RelationalTenantMeteringLedger(new SqliteOrchestratorDialect($"Data Source={ledgerDb}"));
+            var keyRoot = Path.Combine(_throttleRoot, "keys");
+            Directory.CreateDirectory(keyRoot);
+            await File.WriteAllTextAsync(Path.Combine(keyRoot, "tenant-alpha.key"), new string('k', 64));
+
+            var options = new DockerSandboxExecutionOptions
+            {
+                Image = "registry.example/etl-sql@" + digest,
+                ImageDigest = digest,
+                Runtime = "runsc",
+                HostPolicyVersion = "host-policy-v1",
+                SessionRoot = Path.Combine(_throttleRoot, "sessions"),
+                MachineKeyRoot = keyRoot,
+                DedicatedTenantId = "tenant-alpha",
+                DedicatedPoolId = "dedicated-tenant-alpha"
+            };
+            var artifacts = new FileSystemImmutableSandboxArtifactStore(
+                new ImmutableSandboxArtifactStoreOptions { RootPath = Path.Combine(_throttleRoot, "artifacts") });
+            var workspaces = new FileSystemSandboxWorkspaceProvider(
+                new FileSystemSandboxWorkspaceOptions { RootPath = Path.Combine(_throttleRoot, "workspaces") });
+            var admissions = new FairShareSandboxAdmissionController(
+                new SandboxAdmissionControllerOptions
+                {
+                    PoolCapacities = new Dictionary<string, int> { ["dedicated-tenant-alpha"] = 2 }
+                });
+            var policies = new SandboxWorkloadPolicyResolver(new SandboxWorkloadPolicyCatalog
+            {
+                Profiles = new Dictionary<string, SandboxExecutionProfile>
+                {
+                    ["dedicated"] = new()
+                    {
+                        PoolId = "dedicated-tenant-alpha",
+                        IsolationTier = SandboxIsolationTier.Dedicated,
+                        Limits = new SandboxResourceLimits
+                        {
+                            MaxDuration = TimeSpan.FromMinutes(5),
+                            MaxMemoryBytes = 512 * 1024 * 1024,
+                            MaxScratchBytes = 1024 * 1024,
+                            MaxProcesses = 32,
+                            MaxCpuCores = 1.5,
+                            MaxConnectorConcurrency = 8
+                        }
+                    }
+                },
+                Tenants = new Dictionary<string, SandboxTenantAdmissionPolicy>
+                {
+                    ["tenant-alpha"] = new()
+                    {
+                        DefaultProfile = "dedicated",
+                        AllowedProfiles = ["dedicated"],
+                        Weight = 1,
+                        MaxConcurrentAttempts = 2,
+                        MaxQueuedAttempts = 4
+                    }
+                }
+            });
+
+            var imageJson = "[\"registry.example/etl-sql@" + digest + "\"]";
+            var runtimeJson = "{\"runsc\":{\"path\":\"runsc\"}}";
+            var okEnvelope = "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":12,\"peakMemoryBytes\":8192," +
+                             "\"cpuTimeSeconds\":1.25,\"statementMetrics\":[{\"statement\":\"SELECT 1\",\"spilled_bytes\":10,\"spill_read_bytes\":5}]," +
+                             "\"totalSpillReadBytes\":4096,\"totalSpilledBytes\":8192}";
+            var failEnvelope = "{\"type\":\"done\",\"exitCode\":1,\"rowsProcessed\":3,\"peakMemoryBytes\":4096," +
+                               "\"cpuTimeSeconds\":0.25,\"totalSpillReadBytes\":100,\"totalSpilledBytes\":200,\"error\":\"script failed\"}";
+            var cancelStartReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runner = new ScriptedSandboxCommands(
+                // Attempt 1 (Success with uncapped spill totals)
+                _ => Task.FromResult(new SandboxCommandResult(0, imageJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "29.6.2", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, runtimeJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c1", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "created", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, okEnvelope, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c1", "")),
+                _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")),
+                // Attempt 2 (Clean script failure with done envelope)
+                _ => Task.FromResult(new SandboxCommandResult(0, imageJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "29.6.2", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, runtimeJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c2", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "created", "")),
+                _ => Task.FromResult(new SandboxCommandResult(1, failEnvelope, "script failed")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c2", "")),
+                _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")),
+                // Attempt 3 (OOM kill without done envelope -> Ambiguous)
+                _ => Task.FromResult(new SandboxCommandResult(0, imageJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "29.6.2", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, runtimeJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c3", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "created", "")),
+                _ => Task.FromResult(new SandboxCommandResult(137, "", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "true|137", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c3", "")),
+                _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")),
+                // Attempt 4 (Cancellation while container is running -> Cancelled)
+                _ => Task.FromResult(new SandboxCommandResult(0, imageJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "29.6.2", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, runtimeJson, "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "c4", "")),
+                _ => Task.FromResult(new SandboxCommandResult(0, "created", "")),
+                async ct =>
+                {
+                    cancelStartReached.TrySetResult();
+                    var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var reg = ct.Register(() => wait.TrySetCanceled(ct));
+                    await wait.Task;
+                    return new SandboxCommandResult(0, "", "");
+                },
+                _ => Task.FromResult(new SandboxCommandResult(0, "c4", "")),
+                _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")));
+
+            var provider = new DockerSandboxExecutionProvider(options, runner, artifacts);
+            var sandboxExecutor = new SandboxScheduledJobExecutor(
+                new SandboxScheduledJobExecutorOptions { PolicyVersion = "v1", BindingVersion = "b1" },
+                new SandboxTenantContextResolver("tenant-alpha"),
+                policies,
+                artifacts,
+                new SandboxExecutionCoordinator(workspaces, admissions),
+                provider);
+
+            long nextHistoryId = 0;
+            async Task RunJobOnceAsync(JobDefinition job, bool cancelDuringRun = false)
+            {
+                var store = new Mock<IJobHistoryStore>();
+                store.Setup(s => s.InitializeAsync()).Returns(Task.CompletedTask);
+                store.Setup(s => s.GetActiveJobsAsync()).ReturnsAsync([job]);
+                store.Setup(s => s.GetHistoryAsync(It.IsAny<JobId>(), It.IsAny<int>())).ReturnsAsync([]);
+                store.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>())).ReturnsAsync(() => Interlocked.Increment(ref nextHistoryId));
+                store.Setup(s => s.TryAcquireJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(true);
+                store.Setup(s => s.AcquireJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(1L);
+                store.Setup(s => s.TryUpdateJobLastRunFencedAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>(), It.IsAny<long>())).ReturnsAsync(true);
+                store.Setup(s => s.TryRenewJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(true);
+                store.Setup(s => s.ReleaseJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>())).Returns(Task.CompletedTask);
+                store.Setup(s => s.LogJobEndAsync(It.IsAny<long>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<long>(), It.IsAny<long>(), It.IsAny<double>(), It.IsAny<string?>(), It.IsAny<bool?>())).Returns(Task.CompletedTask);
+                store.Setup(s => s.SaveTenantUsageAsync(It.IsAny<TenantUsageRecord>())).Returns(Task.CompletedTask);
+                store.Setup(s => s.UpdateJobLastRunAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>())).Returns(Task.CompletedTask);
+
+                var service = BuildService(
+                    store,
+                    new Mock<IScriptExecutor>(),
+                    sandboxExecutorInstance: sandboxExecutor,
+                    meteringLedgerInstance: ledger);
+                service.Start();
+                if (cancelDuringRun)
+                {
+                    await cancelStartReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    service.Stop();
+                    await WaitUntilAsync(() => store.Invocations.Any(i => i.Method.Name == nameof(IJobHistoryStore.LogJobEndAsync)));
+                }
+                else
+                {
+                    await WaitUntilAsync(() => store.Invocations.Any(i => i.Method.Name == nameof(IJobHistoryStore.LogJobEndAsync)));
+                    service.Stop();
+                }
+            }
+
+            var job = new JobDefinition(
+                "SandboxWiredJob", "SELECT 1;", 1, "HOUR", null, null, null,
+                Options: "{\"SandboxProfile\":\"dedicated\"}", TenantId: "tenant-alpha", MaxRetries: 0);
+
+            await RunJobOnceAsync(job);
+            await RunJobOnceAsync(job);
+            await RunJobOnceAsync(job);
+            await RunJobOnceAsync(job, cancelDuringRun: true);
+
+            var tenant = TenantContext.FromVerifiedCredential("tenant-alpha");
+            var records = (await ledger.ListAsync(tenant)).OrderBy(r => r.Event.SourceEventId).ToList();
+            Assert.Equal(4, records.Count);
+            Assert.All(records, r => Assert.Equal(TenantMeteringSource.Scheduler, r.Event.Source));
+
+            var success = records.Single(r => r.Event.SourceEventId == "history-1").Event;
+            Assert.Equal(TenantMeteringStatus.Succeeded, success.Status);
+            Assert.Equal(12, success.Rows);
+            Assert.Equal(1250, success.SandboxCpuMilliseconds);
+            Assert.Equal(8192, success.SandboxPeakMemoryBytes);
+            Assert.Equal(4096, success.SandboxIoReadBytes);
+            Assert.Equal(8192, success.SandboxIoWriteBytes);
+            Assert.Equal(1, success.ConcurrencyUnits);
+
+            var failed = records.Single(r => r.Event.SourceEventId == "history-2").Event;
+            Assert.Equal(TenantMeteringStatus.Failed, failed.Status);
+            Assert.Equal(3, failed.Rows);
+            Assert.Equal(250, failed.SandboxCpuMilliseconds);
+            Assert.Equal(100, failed.SandboxIoReadBytes);
+            Assert.Equal(200, failed.SandboxIoWriteBytes);
+            Assert.Equal(1, failed.ConcurrencyUnits);
+
+            var oom = records.Single(r => r.Event.SourceEventId == "history-3").Event;
+            Assert.Equal(TenantMeteringStatus.Ambiguous, oom.Status);
+            Assert.Equal(0, oom.SandboxCpuMilliseconds);
+            Assert.Equal(0, oom.SandboxPeakMemoryBytes);
+            Assert.Equal(1, oom.ConcurrencyUnits);
+
+            var cancelled = records.Single(r => r.Event.SourceEventId == "history-4").Event;
+            Assert.Equal(TenantMeteringStatus.Cancelled, cancelled.Status);
+            Assert.Equal(0, cancelled.SandboxCpuMilliseconds);
+            Assert.Equal(0, cancelled.SandboxPeakMemoryBytes);
+            Assert.Equal(1, cancelled.ConcurrencyUnits);
+        }
+
+        [Fact]
+        public async Task SandboxedTenantJob_StatusFidelityAndPreStartAttribution_ArePreserved()
+        {
+            var job = new JobDefinition(
+                "SandboxEdgeCases", "SELECT 1;", 1, "HOUR", null, null, null,
+                TenantId: "tenant-alpha", MaxRetries: 0);
+
+            // 1. Provider-reported cancellation (lease loss / host shutdown without _cancelRequested)
+            var cancelledSandbox = new Mock<ISandboxScheduledJobExecutor>();
+            cancelledSandbox.Setup(e => e.ExecuteAsync(
+                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
+                .ReturnsAsync(new ScriptExecutionResult(false, 0, "lease lost", WasCancelled: true, CountersAvailable: false));
+            var cancelledMetering = new Mock<ITenantMeteringLedger>();
+            cancelledMetering.Setup(l => l.AppendAsync(It.IsAny<TenantContext>(), It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var (svcCancelled, _, _) = Build([job], new ScriptExecutionResult(false, 0), sandboxExecutor: cancelledSandbox, meteringLedger: cancelledMetering);
+            svcCancelled.Start();
+            await WaitUntilAsync(() => Invoked(cancelledMetering, nameof(ITenantMeteringLedger.AppendAsync)));
+            svcCancelled.Stop();
+            cancelledMetering.Verify(l => l.AppendAsync(
+                It.IsAny<TenantContext>(),
+                It.Is<TenantMeteringEvent>(u => u.Status == TenantMeteringStatus.Cancelled && u.ConcurrencyUnits == 1),
+                CancellationToken.None), Times.Once());
+
+            // 2. Teardown failure -> SandboxTeardownException maps to Ambiguous and stops retries
+            var teardownSandbox = new Mock<ISandboxScheduledJobExecutor>();
+            teardownSandbox.Setup(e => e.ExecuteAsync(
+                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
+                .ThrowsAsync(new SandboxTeardownException(new IOException("detach failed"), "adm-1"));
+            var teardownMetering = new Mock<ITenantMeteringLedger>();
+            teardownMetering.Setup(l => l.AppendAsync(It.IsAny<TenantContext>(), It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var (svcTeardown, _, _) = Build([job], new ScriptExecutionResult(false, 0), sandboxExecutor: teardownSandbox, meteringLedger: teardownMetering);
+            svcTeardown.Start();
+            await WaitUntilAsync(() => Invoked(teardownMetering, nameof(ITenantMeteringLedger.AppendAsync)));
+            svcTeardown.Stop();
+            teardownMetering.Verify(l => l.AppendAsync(
+                It.IsAny<TenantContext>(),
+                It.Is<TenantMeteringEvent>(u => u.Status == TenantMeteringStatus.Ambiguous && u.ConcurrencyUnits == 1),
+                CancellationToken.None), Times.Once());
+
+            // 3. Pre-start failure (prepare/admission failure before container start) -> ConcurrencyUnits == 0
+            var preStartSandbox = new Mock<ISandboxScheduledJobExecutor>();
+            preStartSandbox.Setup(e => e.ExecuteAsync(
+                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
+                .ThrowsAsync(new InvalidOperationException("IOPS limit unsupported on host"));
+            var preStartMetering = new Mock<ITenantMeteringLedger>();
+            preStartMetering.Setup(l => l.AppendAsync(It.IsAny<TenantContext>(), It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var (svcPreStart, _, _) = Build([job], new ScriptExecutionResult(false, 0), sandboxExecutor: preStartSandbox, meteringLedger: preStartMetering);
+            svcPreStart.Start();
+            await WaitUntilAsync(() => Invoked(preStartMetering, nameof(ITenantMeteringLedger.AppendAsync)));
+            svcPreStart.Stop();
+            preStartMetering.Verify(l => l.AppendAsync(
+                It.IsAny<TenantContext>(),
+                It.Is<TenantMeteringEvent>(u =>
+                    u.Status == TenantMeteringStatus.Failed &&
+                    u.ConcurrencyUnits == 0 &&
+                    u.SandboxCpuMilliseconds == 0 &&
+                    u.SandboxPeakMemoryBytes == 0 &&
+                    u.SandboxIoReadBytes == 0 &&
+                    u.SandboxIoWriteBytes == 0),
+                CancellationToken.None), Times.Once());
+        }
+
+        private sealed class ScriptedSandboxCommands(params Func<CancellationToken, Task<SandboxCommandResult>>[] handlers) : ISandboxCommandRunner
+        {
+            private readonly Queue<Func<CancellationToken, Task<SandboxCommandResult>>> _handlers = new(handlers);
+
+            public Task<SandboxCommandResult> RunAsync(
+                string executable,
+                IReadOnlyList<string> arguments,
+                CancellationToken cancellationToken = default)
+            {
+                if (_handlers.Count == 0)
+                    throw new InvalidOperationException($"Unexpected command: {executable} {string.Join(' ', arguments)}");
+                return _handlers.Dequeue()(cancellationToken);
+            }
         }
 
         private sealed class FixedCapacityMonitor(bool isOverloaded) : INodeCapacityMonitor

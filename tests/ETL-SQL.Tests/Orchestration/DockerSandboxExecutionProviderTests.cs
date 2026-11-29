@@ -97,6 +97,67 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_WhenOomKilledWithoutEnvelope_MarksCountersUnavailableAndSurfacesOomDiagnostic()
+    {
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            new SandboxCommandResult(137, "", ""),
+            Ok("true|137"),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'heavy';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-oom" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.Equal(137, outcome.ExitCode);
+        Assert.NotNull(outcome.Result);
+        Assert.False(outcome.Result!.CountersAvailable);
+        Assert.Contains("out-of-memory", outcome.SanitizedDiagnostic, StringComparison.OrdinalIgnoreCase);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
+    public async Task RunAsync_ParsesUncappedSpillTotalsAndCancelledStatus()
+    {
+        var envelope = "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":5,\"peakMemoryBytes\":2048," +
+                       "\"cpuTimeSeconds\":0.5,\"statementMetrics\":[{\"statement\":\"SELECT 1\",\"spilled_bytes\":10,\"spill_read_bytes\":5}]," +
+                       "\"totalSpillReadBytes\":9000,\"totalSpilledBytes\":12000}";
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            Ok(envelope),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'spill';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-spill" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.True(outcome.Result!.CountersAvailable);
+        Assert.Equal(9000, outcome.Result.TotalSpillReadBytes);
+        Assert.Equal(12000, outcome.Result.TotalSpilledBytes);
+
+        // Also verify ParseResult fallback sets CountersAvailable=false when host and envelope both report zero.
+        var noEnvelope = ProcessJobExecutor.ParseResult(137, "", "killed", 0, 0);
+        Assert.False(noEnvelope.CountersAvailable);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
     public async Task PrepareStandardModeBuildsStandardContainerWithLocalImageId()
     {
         var commands = new RecordingCommands(

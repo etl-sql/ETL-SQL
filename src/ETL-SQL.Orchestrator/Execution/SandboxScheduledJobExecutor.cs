@@ -119,11 +119,25 @@ public sealed class SandboxScheduledJobExecutor(
         };
 
         var outcome = await coordinator.ExecuteAsync(provider, request, cancellationToken);
-        if (outcome.Result is not null) return outcome.Result;
+        if (outcome.Result is not null)
+        {
+            return outcome.Result with
+            {
+                Success = outcome.Status == SandboxTerminalStatus.Succeeded && outcome.Result.Success,
+                WasCancelled = outcome.Status == SandboxTerminalStatus.Cancelled || outcome.Result.WasCancelled,
+                IsAmbiguous = outcome.Status == SandboxTerminalStatus.Ambiguous || outcome.Result.IsAmbiguous,
+                RetryAllowed = outcome.Status == SandboxTerminalStatus.Ambiguous ? false : outcome.Result.RetryAllowed
+            };
+        }
+
         return new ScriptExecutionResult(
             outcome.Status == SandboxTerminalStatus.Succeeded,
             0,
             outcome.SanitizedDiagnostic,
-            SessionId: sessionId);
+            SessionId: sessionId,
+            RetryAllowed: outcome.Status != SandboxTerminalStatus.Ambiguous,
+            WasCancelled: outcome.Status == SandboxTerminalStatus.Cancelled,
+            IsAmbiguous: outcome.Status == SandboxTerminalStatus.Ambiguous,
+            CountersAvailable: false);
     }
 }

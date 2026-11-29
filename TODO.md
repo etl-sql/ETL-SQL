@@ -257,13 +257,15 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   `SpillEncryptionTests.SetSpillEncryptionOff_BlockedByDeploymentAndEnterprisePolicy`. Compression
   has a separate setting.
 - [ ] **DOC16 · Reporting and PDF.** Corrected the reporting architecture and CLI reference.
-  Local static export produced a PDF and mode-routing and option tests passed. On the candidate,
-  exercise `STATIC`, `AUTO` (including fallback), `BROWSER`, and `HOSTED` with a known report and
-  approved installed browser. Verify expected content and record the error and cancellation paths.
-  Check `BrowserReportPdfExporter` failure handling before accepting browser-backed results. It
-  does not inspect navigation and readiness response details before printing, and profile cleanup
-  starts after process launch. Acceptance: no PDF on failed navigation or readiness, sanitized
-  diagnostics, and no temporary profile left after a failed launch. Cover those paths in tests.
+  Local static export produced a PDF and mode-routing and option tests passed. Fixed
+  `BrowserReportPdfExporter` failure handling and added `BrowserReportPdfExporterTests` (9/9 passed):
+  inspects `Page.navigate` `errorText`, `Network.responseReceived` (`status >= 400`),
+  `Network.loadingFailed`, `chrome-error://` frame navigation, and `Runtime.evaluate`
+  `exceptionDetails` / export readiness state before `Page.printToPDF`; cleans up the temporary
+  profile directory on failed launch and premature browser exit; and sanitizes diagnostics/URLs/headers.
+  Remaining on candidate: exercise `STATIC`, `AUTO` (including fallback), `BROWSER`, and `HOSTED`
+  with a known report and approved installed browser, verify expected content, and record the error
+  and cancellation paths.
 - [x] **DOC17 · `WHAT_IF` boundaries.** Scoped the docs to guarded operations and live reads.
   Ran the reference's guarded delete and confirmed the following read still returns two rows.
   `WhatIfTests` passed. The independent engine follow-up below remains open.
@@ -277,12 +279,13 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 - [ ] **DOC20 · Media strategy handoff.** Prepared the handoff for owner review. After approval,
   align the separate Media strategy with [GOALS.md](GOALS.md), the [README](README.md), and the
   verified onboarding examples. Media production has a separate approval gate.
-- [ ] **Preview result loading (P1, v0.24.0).** Review destination loading under `WHAT_IF` in
-  `ExecStatementHandler` and `ExecuteRemoteBlockStatementHandler`. Source review found load
-  calls outside the guard on local dynamic execution and the remote-block AST handler. The
-  syntax parser does not currently populate that remote block's optional destination.
-  Acceptance: both handlers leave existing targets unchanged in preview, verified by focused
-  tests with synthetic data; normal execution still loads fresh result rows.
+- [x] **Preview result loading (P1, v0.24.0).** Guarded destination loading under `WHAT_IF` in
+  `ExecStatementHandler` (local dynamic `EXEC ... INTO`) and `ExecuteRemoteBlockStatementHandler`
+  (remote-block `IntoTable`, including defense-in-depth inside `LoadIntoTable` / `LoadIntoTableAsync`).
+  Verified in `StmtWhatIfTests` (`TestWhatIfLocalExecIntoLeavesExistingTargetUnchanged_AndNormalLoadsRows`,
+  `TestWhatIfExecuteRemoteBlockIntoLeavesExistingTargetUnchanged_AndNormalLoadsRows`): existing targets
+  and uncreated `#temp` targets remain untouched under `SET WHAT_IF ON`, and normal execution loads
+  fresh result rows.
 
 ## Tier 3 — if time allows
 
@@ -343,11 +346,17 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   SA02/SA03/SA30 in
   [SA01 Scheduled Sandbox Metering Semantics](docs/architecture/decisions/sa01-scheduled-sandbox-metering-semantics.md).
   [Sandbox metering backlog](ROADMAP.md#sandbox-metering-producer)
-- [ ] **SA02 — Completed-attempt sandbox metering evidence (M).** Depends on SA01. Exercise the
-  existing scheduled sandbox metering wiring on one declared runtime for success, failure and
-  cancellation; fix the gaps pinned in SA01 (status fidelity for `Cancelled`/`Ambiguous`,
-  unavailable-counter handling on OOM/timeout/kill, uncapped spill totals, pre-start failure
-  attribution) without adding a duplicate producer/event.
+- [x] **SA02 — Completed-attempt sandbox metering evidence (M).** Fixed SA01 gaps G1–G5 on the
+  existing single-event `TenantMeteringSource.Scheduler` path without adding a duplicate producer:
+  uncapped `totalSpillReadBytes`/`totalSpilledBytes` emitted in `EngineRunner.SerializeDoneEnvelope`
+  and parsed in `ProcessJobExecutor.ParseResult`; `DockerSandboxAttempt.RunAsync` inspects
+  `OOMKilled` on missing-envelope exit and marks `CountersAvailable = false` on OOM/timeout/cancel;
+  `SandboxScheduledJobExecutor` preserves `WasCancelled`/`IsAmbiguous`/`RetryAllowed`; and
+  `SchedulerService` maps provider cancellations to `Cancelled`, teardown/unavailable-counter runs to
+  `Ambiguous`, and pre-start failures to `ConcurrencyUnits = 0` with `usedSandbox = false`. Verified
+  on declared `runsc` runtime wiring into `RelationalTenantMeteringLedger` (`SchedulerServiceTests`,
+  `DockerSandboxExecutionProviderTests`, `SandboxScheduledJobExecutorTests`, `SandboxExecutionCoordinatorTests`
+  77/77 passed; `ProcessJobExecutor` tests 15/15 passed).
 - [ ] **SA30 — Decide metering delivery failure/retry policy (D).** Depends on SA01. Specify
   observable ledger-outage behavior, retry ownership, retention and deterministic delivery identity
   (including the `historyId == 0` case); estimate SA04 implementation using the existing ledger

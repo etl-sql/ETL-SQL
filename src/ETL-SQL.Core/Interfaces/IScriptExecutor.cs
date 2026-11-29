@@ -76,4 +76,14 @@ public record ScriptExecutionResult(
     /// False when another attempt could duplicate an externally applied mutation. Schedulers must
     /// stop retrying and preserve the failure for operator reconciliation.
     /// </summary>
-    bool RetryAllowed = true);
+    bool RetryAllowed = true,
+    /// <summary>Uncapped run-total engine spill bytes read across all statements (-1 when not emitted).</summary>
+    long TotalSpillReadBytes = -1,
+    /// <summary>Uncapped run-total engine spill bytes written across all statements (-1 when not emitted).</summary>
+    long TotalSpilledBytes = -1,
+    /// <summary>True when the runtime or provider reported terminal cancellation.</summary>
+    bool WasCancelled = false,
+    /// <summary>True when the runtime outcome or teardown detachment is ambiguous.</summary>
+    bool IsAmbiguous = false,
+    /// <summary>False when resource counters could not be captured (e.g. OOM, kill, timeout, or missing envelope).</summary>
+    bool CountersAvailable = true);

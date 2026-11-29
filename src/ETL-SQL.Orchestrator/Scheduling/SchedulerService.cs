@@ -1035,11 +1035,13 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     var attemptSw = System.Diagnostics.Stopwatch.StartNew();
                     using var attemptActivity = SchedulerObservability.StartScheduledJobActivity(historyId, currentHash, attempt);
                     var attemptStatus = "FAILURE";
+                    var attemptAmbiguous = false;
                     long attemptRows = 0;
                     long attemptPeakMemory = 0;
                     double attemptCpuSeconds = 0;
                     long attemptQueueWaitMs = 0;
                     var usedSandbox = false;
+                    var sandboxAttempted = false;
                     var timeoutSeconds = ReadJobTimeoutSeconds(job.Options);
                     using var attemptCts = timeoutSeconds is > 0
                         ? CancellationTokenSource.CreateLinkedTokenSource(cycleCts.Token)
@@ -1072,11 +1074,12 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             if (effectiveIdentity is not null && !sandboxExecutor.SupportsSubmitterIdentity)
                                 throw new InvalidOperationException(
                                     "Sandbox execution cannot carry the job's execution identity.");
-                            usedSandbox = true;
+                            sandboxAttempted = true;
                             lastResult = await sandboxExecutor.ExecuteAsync(
                                 revision is null ? job : job with { Script = script },
                                 historyId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs,
                                 variableOverrides, attemptToken, effectiveIdentity);
+                            usedSandbox = true;
                         }
                         else
                         {
@@ -1120,7 +1123,12 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             var safeError = SecretRedactor.Redact(lastResult.ErrorMessage);
                             _logger.LogWarning("Job {JobName} finished with failure on attempt {Attempt}/{Max}: {Error}",
                                 job.Name, attempt, maxAttempts, safeError);
-                            attemptStatus = UnsuccessfulStatus(historyId);
+                            attemptAmbiguous = lastResult.IsAmbiguous;
+                            attemptStatus = lastResult.IsAmbiguous
+                                ? "AMBIGUOUS"
+                                : lastResult.WasCancelled
+                                    ? "CANCELLED"
+                                    : UnsuccessfulStatus(historyId);
                             attemptRows = lastResult.RowsProcessed;
                             attemptPeakMemory = lastResult.PeakMemoryBytes;
                             attemptCpuSeconds = lastResult.CpuTimeSeconds;
@@ -1134,7 +1142,11 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     {
                         _logger.LogWarning("Job {JobName} timed out on attempt {Attempt} after {TimeoutSeconds}s.",
                             job.Name, attempt, timeoutSeconds);
-                        lastResult = new ScriptExecutionResult(false, 0, $"Job execution timed out after {timeoutSeconds}s.");
+                        lastResult = new ScriptExecutionResult(
+                            false,
+                            0,
+                            $"Job execution timed out after {timeoutSeconds}s.",
+                            CountersAvailable: !sandboxAttempted);
                         finalStatus = "FAILURE";
                         attemptStatus = UnsuccessfulStatus(historyId);
                         await PersistAttemptEvidenceAsync(job, historyId, attemptStatus, lastResult,
@@ -1143,9 +1155,35 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     catch (Exception ex)
                     {
                         _logger.LogError(ex, "Error executing job {JobName} on attempt {Attempt}.", job.Name, attempt);
-                        lastResult = new ScriptExecutionResult(false, 0, SecretRedactor.Redact(ex.Message));
+                        if (ex is SandboxTeardownException or SandboxPrepareTeardownException)
+                        {
+                            usedSandbox = true;
+                            attemptAmbiguous = true;
+                            attemptStatus = "AMBIGUOUS";
+                            lastResult = new ScriptExecutionResult(
+                                false,
+                                0,
+                                SecretRedactor.Redact(ex.Message),
+                                RetryAllowed: false,
+                                IsAmbiguous: true,
+                                CountersAvailable: false);
+                        }
+                        else if (ex is OperationCanceledException && (cycleCts.IsCancellationRequested || (historyId > 0 && _cancelRequested.ContainsKey(historyId))))
+                        {
+                            attemptStatus = "CANCELLED";
+                            lastResult = new ScriptExecutionResult(
+                                false,
+                                0,
+                                "Job execution was cancelled.",
+                                WasCancelled: true,
+                                CountersAvailable: false);
+                        }
+                        else
+                        {
+                            lastResult = new ScriptExecutionResult(false, 0, SecretRedactor.Redact(ex.Message));
+                            attemptStatus = UnsuccessfulStatus(historyId);
+                        }
                         finalStatus = "FAILURE";
-                        attemptStatus = UnsuccessfulStatus(historyId);
                         await PersistAttemptEvidenceAsync(job, historyId, attemptStatus, lastResult,
                             sessionId, currentHash, hashMatched);
                     }
@@ -1210,6 +1248,24 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                         : ETL_SQL.Core.Multitenancy.TenantContext.FromHostConfiguration(configuredTenant);
                                     tenant.RequireTenant(job.TenantId);
                                     var statements = lastResult?.StatementMetrics ?? [];
+                                    var meteringStatus = attemptStatus switch
+                                    {
+                                        "SUCCESS" => TenantMeteringStatus.Succeeded,
+                                        "CANCELLED" => TenantMeteringStatus.Cancelled,
+                                        "AMBIGUOUS" => TenantMeteringStatus.Ambiguous,
+                                        _ when attemptAmbiguous || (usedSandbox && lastResult?.CountersAvailable == false) => TenantMeteringStatus.Ambiguous,
+                                        _ => TenantMeteringStatus.Failed
+                                    };
+                                    long ioReadBytes = !usedSandbox
+                                        ? 0
+                                        : lastResult is { TotalSpillReadBytes: >= 0 }
+                                            ? lastResult.TotalSpillReadBytes
+                                            : statements.Sum(metric => Math.Max(0, metric.SpillReadBytes));
+                                    long ioWriteBytes = !usedSandbox
+                                        ? 0
+                                        : lastResult is { TotalSpilledBytes: >= 0 }
+                                            ? lastResult.TotalSpilledBytes
+                                            : statements.Sum(metric => Math.Max(0, metric.SpilledBytes));
                                     await _meteringLedger.AppendAsync(tenant, new TenantMeteringEvent
                                     {
                                         SourceEventId = $"history-{historyId}",
@@ -1218,24 +1274,15 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                             ? TenantWorkloadClass.Report
                                             : TenantWorkloadClass.Script,
                                         ConnectorClass = TenantConnectorClass.None,
-                                        Status = attemptStatus switch
-                                        {
-                                            "SUCCESS" => TenantMeteringStatus.Succeeded,
-                                            "CANCELLED" => TenantMeteringStatus.Cancelled,
-                                            _ => TenantMeteringStatus.Failed
-                                        },
+                                        Status = meteringStatus,
                                         Rows = attemptRows,
                                         SandboxCpuMilliseconds = usedSandbox
                                             ? ToMilliseconds(attemptCpuSeconds)
                                             : 0,
                                         SandboxPeakMemoryBytes = usedSandbox ? attemptPeakMemory : 0,
-                                        SandboxIoReadBytes = usedSandbox
-                                            ? statements.Sum(metric => Math.Max(0, metric.SpillReadBytes))
-                                            : 0,
-                                        SandboxIoWriteBytes = usedSandbox
-                                            ? statements.Sum(metric => Math.Max(0, metric.SpilledBytes))
-                                            : 0,
-                                        ConcurrencyUnits = 1,
+                                        SandboxIoReadBytes = ioReadBytes,
+                                        SandboxIoWriteBytes = ioWriteBytes,
+                                        ConcurrencyUnits = (!sandboxAttempted || usedSandbox) ? 1 : 0,
                                         DurationMilliseconds = attemptSw.ElapsedMilliseconds,
                                         RecordedAtUtc = DateTimeOffset.UtcNow
                                     }, CancellationToken.None);

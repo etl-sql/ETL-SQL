@@ -836,24 +836,8 @@ namespace ETL_SQL.App
                     {
                         // Metrics ride the completion envelope so an out-of-process runner
                         // (ProcessJobExecutor) can record them against the job's history row.
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            type = "done",
-                            exitCode = 0,
-                            uri = ctx.ScriptFile.FullName,
-                            rowsProcessed = evaluator.Telemetry.RowsProcessed,
-                            peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
-                            cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
-                            rowsQuarantined = evaluator.DataQuality.RowsQuarantined,
-                            rowsWarned = evaluator.DataQuality.RowsWarned,
-                            dataQualityFailures = evaluator.DataQuality.TotalFailures > 0
-                                ? evaluator.DataQuality.ToHistoryPayload()
-                                : null,
-                            dataQualityColumnMetrics = evaluator.DataQuality.ColumnMetrics,
-                            dataQualityRuleFailures = evaluator.DataQuality.FailureMetrics,
-                            statementMetrics = CollectStatementMetrics(evaluator, runFailed: false),
-                            retryAllowed = true
-                        }));
+                        Console.WriteLine(SerializeDoneEnvelope(
+                            ctx.ScriptFile.FullName, evaluator, exitCode: 0, runFailed: false, retryAllowed: true));
                     }
 
                     if (auditAdHoc && historyStore != null && auditHistoryId != -1L)
@@ -916,24 +900,9 @@ namespace ETL_SQL.App
                     if (ctx.IsJsonMode)
                     {
                         Console.Error.WriteLine($"Execution Error at line {ex.Line}, col {ex.Column}: {ex.Message} (Code: {ex.ErrorNumber})");
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            type = "done",
-                            exitCode = 1,
-                            uri = ctx.ScriptFile.FullName,
-                            rowsProcessed = evaluator?.Telemetry.RowsProcessed ?? 0,
-                            peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
-                            cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
-                            rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
-                            rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
-                            dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
-                                ? evaluator.DataQuality.ToHistoryPayload()
-                                : null,
-                            dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
-                            dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
-                            statementMetrics = CollectStatementMetrics(evaluator, runFailed: true),
-                            retryAllowed = ex is not AmbiguousGatewayWriteException
-                        }));
+                        Console.WriteLine(SerializeDoneEnvelope(
+                            ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
+                            retryAllowed: ex is not AmbiguousGatewayWriteException));
                     }
                     else
                     {
@@ -984,24 +953,9 @@ namespace ETL_SQL.App
                     if (ctx.IsJsonMode)
                     {
                         Console.Error.WriteLine($"Fatal Error: {ex.Message}");
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            type = "done",
-                            exitCode = 1,
-                            uri = ctx.ScriptFile.FullName,
-                            rowsProcessed = evaluator?.Telemetry.RowsProcessed ?? 0,
-                            peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
-                            cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
-                            rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
-                            rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
-                            dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
-                                ? evaluator.DataQuality.ToHistoryPayload()
-                                : null,
-                            dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
-                            dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
-                            statementMetrics = CollectStatementMetrics(evaluator, runFailed: true),
-                            retryAllowed = ex is not UnauthorizedAccessException
-                        }));
+                        Console.WriteLine(SerializeDoneEnvelope(
+                            ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
+                            retryAllowed: ex is not UnauthorizedAccessException));
                     }
                     else
                     {
@@ -1089,6 +1043,39 @@ namespace ETL_SQL.App
         {
             await Task.WhenAny(renderLoop);
             if (renderLoop.IsFaulted) await renderLoop;
+        }
+
+        private static string SerializeDoneEnvelope(
+            string uri,
+            ETL_SQL.Engine.Evaluator? evaluator,
+            int exitCode,
+            bool runFailed,
+            bool retryAllowed)
+        {
+            var metrics = evaluator?.Telemetry.ProfileMetrics;
+            long totalSpillReadBytes = metrics?.Sum(m => Math.Max(0, m.SpillReadBytes)) ?? 0;
+            long totalSpilledBytes = metrics?.Sum(m => Math.Max(0, m.SpilledBytes)) ?? 0;
+
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                type = "done",
+                exitCode,
+                uri,
+                rowsProcessed = evaluator?.Telemetry.RowsProcessed ?? 0,
+                peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
+                cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
+                rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
+                rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
+                dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
+                    ? evaluator.DataQuality.ToHistoryPayload()
+                    : null,
+                dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
+                dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
+                statementMetrics = CollectStatementMetrics(evaluator, runFailed),
+                totalSpillReadBytes,
+                totalSpilledBytes,
+                retryAllowed
+            });
         }
 
         private static IReadOnlyList<StatementMetricsPayload> CollectStatementMetrics(

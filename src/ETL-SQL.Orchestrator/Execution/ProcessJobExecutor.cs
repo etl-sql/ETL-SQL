@@ -647,12 +647,21 @@ namespace ETL_SQL.Orchestrator.Execution
                     var columnMetrics = ParseColumnMetrics(root);
                     var ruleFailures = ParseRuleFailures(root);
                     var statementMetrics = ParseStatementMetrics(root);
+                    long totalSpillReadBytes = root.TryGetProperty("totalSpillReadBytes", out var spillReadEl)
+                        && spillReadEl.ValueKind == JsonValueKind.Number
+                        ? Math.Max(0, spillReadEl.GetInt64())
+                        : -1;
+                    long totalSpilledBytes = root.TryGetProperty("totalSpilledBytes", out var spilledEl)
+                        && spilledEl.ValueKind == JsonValueKind.Number
+                        ? Math.Max(0, spilledEl.GetInt64())
+                        : -1;
                     var retryAllowed = !root.TryGetProperty("retryAllowed", out var retry)
                         || retry.ValueKind != JsonValueKind.False;
 
                     return new ScriptExecutionResult(
                         success, rows, error, peakMemory, cpuSeconds, session, quarantined, warned, dqFailures,
-                        columnMetrics, ruleFailures, statementMetrics, retryAllowed);
+                        columnMetrics, ruleFailures, statementMetrics, retryAllowed,
+                        totalSpillReadBytes, totalSpilledBytes, CountersAvailable: true);
                 }
                 catch (JsonException)
                 {
@@ -661,8 +670,9 @@ namespace ETL_SQL.Orchestrator.Execution
             }
 
             // No parseable JSON envelope — fall back to exit code
+            bool hostSampled = peakMemory > 0 || cpuSeconds > 0;
             if (exitCode == 0)
-                return new ScriptExecutionResult(true, 0, null, peakMemory, cpuSeconds);
+                return new ScriptExecutionResult(true, 0, null, peakMemory, cpuSeconds, CountersAvailable: hostSampled);
 
             var stdoutText = LogSanitizer.Clean(SecretRedactor.Redact(stdout.Trim()));
             var stderrText = LogSanitizer.Clean(SecretRedactor.Redact(stderr.Trim()));
@@ -672,7 +682,7 @@ namespace ETL_SQL.Orchestrator.Execution
             if (!string.IsNullOrWhiteSpace(stderrText))
                 message.Append(" Stderr: ").Append(stderrText);
 
-            return new ScriptExecutionResult(false, 0, message.ToString(), peakMemory, cpuSeconds);
+            return new ScriptExecutionResult(false, 0, message.ToString(), peakMemory, cpuSeconds, CountersAvailable: hostSampled);
         }
 
         private static IReadOnlyList<DataQualityColumnMetric> ParseColumnMetrics(JsonElement root)
