@@ -404,6 +404,16 @@ namespace ETL_SQL.App
         {
             Description = "Overwrite existing files if they are already present."
         };
+
+        private static readonly Option<string?> SkillInstallOption = new("--install")
+        {
+            Description = "Skills directory to install into, as DIR/etl-sql/SKILL.md. Without it the skill is printed to standard output."
+        };
+
+        private static readonly Option<bool> SkillForceOption = new("--force", new[] { "-f" })
+        {
+            Description = "Replace an installed copy that differs from this version."
+        };
         private static readonly Option<string?> BackupOutputDirOption = new("--output-dir", new[] { "-o" })
         {
             Description = "Directory to write the backup archives into (default: current directory).",
@@ -1895,6 +1905,14 @@ namespace ETL_SQL.App
             };
             initCommand.SetAction(context => Dispatch(context, "init", handler));
 
+            // SKILL Command — the coding-agent skill that ships with this binary
+            var skillCommand = new Command("skill", "Print or install the ETL-SQL skill for coding agents")
+            {
+                SkillInstallOption,
+                SkillForceOption,
+            };
+            skillCommand.SetAction(context => Dispatch(context, "skill", handler));
+
             // 15. STUDIO Command — launch modern web-based ETL-SQL Studio on local loopback
             var studioProjectArgument = new Argument<string?>("project")
             {
@@ -1958,6 +1976,7 @@ namespace ETL_SQL.App
             rootCommand.Add(adminCommand);
             rootCommand.Add(enterpriseCommand);
             rootCommand.Add(initCommand);
+            rootCommand.Add(skillCommand);
             rootCommand.Add(BuildGatewayCommand(handler));
 
             return rootCommand;
@@ -2426,6 +2445,12 @@ namespace ETL_SQL.App
                 cliContext.InitDirectory = string.IsNullOrWhiteSpace(dir) ? null : dir.Trim('"', '\'', ' ');
                 cliContext.InitForce = res.GetValue(InitForceOption);
             }
+            else if (commandName == "skill")
+            {
+                var dir = res.GetValue(SkillInstallOption);
+                cliContext.SkillInstallDirectory = string.IsNullOrWhiteSpace(dir) ? null : dir.Trim('"', '\'', ' ');
+                cliContext.SkillForce = res.GetValue(SkillForceOption);
+            }
 
             var sessionOptVal = res.GetValue(SessionOption);
             if (sessionOptVal != null) cliContext.SessionId = sessionOptVal;
@@ -2468,6 +2493,7 @@ namespace ETL_SQL.App
             table.AddRow("generate", "Generate large scale mock data for performance validation.");
             table.AddRow("notices", "Show third-party notices and dependency credits.");
             table.AddRow($"init [blue]{Markup.Escape("[directory]")}[/]", "Scaffold a starter appsettings.json and first ETL-SQL script (CLI-first onboarding).");
+            table.AddRow($"skill [blue]{Markup.Escape("[--install <dir>]")}[/]", "Print or install the ETL-SQL skill for coding agents.");
             table.AddRow("admin doctor", "System health check (alias of top-level 'doctor'). Use --profile full for deep checks.");
             table.AddRow("admin support-bundle", "Collect a redacted support archive (config, health, logs, DB metrics).");
             table.AddRow("admin backup", "Back up portal/orchestrator state into split-custody data + keys archives.");

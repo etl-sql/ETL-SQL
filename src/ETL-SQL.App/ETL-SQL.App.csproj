@@ -12,6 +12,8 @@
     <Content Include="..\appsettings.json" Link="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- One source for the agent skill: the repo copy agents read in place is the copy the binary installs. -->
+    <EmbeddedResource Include="..\..\tools\agent-skills\etl-sql\SKILL.md" Link="AgentSkill\SKILL.md" LogicalName="ETL_SQL.App.AgentSkill.SKILL.md" />
     <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

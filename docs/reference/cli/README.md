@@ -136,6 +136,7 @@ the command definitions so they stay in sync with the code.
 | [`etl-sql serve`](serve.md) | Start a live preview server for a Report-SQL script |
 | [`etl-sql session`](session.md) | Manage ad-hoc execution sessions |
 | [`etl-sql session clear`](session-clear.md) | Clear a session state |
+| [`etl-sql skill`](skill.md) | Print or install the ETL-SQL skill for coding agents |
 | [`etl-sql studio`](studio.md) | Launch or control local ETL-SQL Studio project hosts |
 | [`etl-sql studio list`](studio-list.md) | List healthy local Studio instances |
 | [`etl-sql studio open`](studio-open.md) | Reconnect to or start a Studio project host |

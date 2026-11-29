@@ -177,6 +177,10 @@ public class CliContext
     public string? InitDirectory { get; set; }
     public bool InitForce { get; set; }
 
+    // skill command
+    public string? SkillInstallDirectory { get; set; }
+    public bool SkillForce { get; set; }
+
     // admin backup command
     public string? BackupOutputDir { get; set; }
     public string? BackupTenantRoot { get; set; }

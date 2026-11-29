@@ -93,7 +93,7 @@ namespace ETL_SQL
                     return await WarmJobRunner.RunAsync(ServiceProvider);
 
                 // Start scheduler only for interactive/daemon modes, not for one-shot script execution
-                bool isOneShot = args.Length > 0 && (args[0] == "run" || args[0] == "--run" || args[0] == "runner" || args[0] == "doctor" || args[0] == "purge" || args[0] == "admin" || args[0] == "init" || args[0] == "enterprise");
+                bool isOneShot = args.Length > 0 && (args[0] == "run" || args[0] == "--run" || args[0] == "runner" || args[0] == "doctor" || args[0] == "purge" || args[0] == "admin" || args[0] == "init" || args[0] == "skill" || args[0] == "enterprise");
                 if (!isOneShot)
                 {
                     try
