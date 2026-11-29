@@ -34,8 +34,15 @@ namespace ETL_SQL.Orchestrator.Service
     public sealed record OrchestratorAuthorizationModeReport(
         OrchestratorAuthorizationModeKind Kind,
         bool ExplicitlyConfigured,
-        IReadOnlyList<string> SharedDeploymentSignals)
+        IReadOnlyList<string> SharedDeploymentSignals,
+        string? HostTenantId = null)
     {
+        /// <summary>
+        /// A Dedicated Orchestrator has <c>Orchestrator:TenantId</c>; without it the host is Shared and
+        /// every Portal assertion, an admin's included, is scoped to the tenant it carries.
+        /// </summary>
+        public bool IsDedicated => !string.IsNullOrWhiteSpace(HostTenantId);
+
         public bool IsLegacy => Kind == OrchestratorAuthorizationModeKind.Legacy;
 
         /// <summary>The mode as it appears on the health endpoint: <c>federated</c> or <c>legacy</c>.</summary>
@@ -55,8 +62,18 @@ namespace ETL_SQL.Orchestrator.Service
         {
             if (!IsLegacy)
             {
-                return "Orchestrator authorization mode: federated. Callers are identified by a "
+                var federated = "Orchestrator authorization mode: federated. Callers are identified by a "
                     + "Portal-signed assertion, and per-object grants and ownership are enforced.";
+                // Named on every start because the difference is invisible until a Portal admin finds
+                // the scheduler stop, host secrets and fleet host details refused.
+                return IsDedicated
+                    ? federated + $" Tenancy: Dedicated to tenant '{HostTenantId}'; that tenant's "
+                        + "Portal admins administer this host."
+                    : federated + " Tenancy: Shared (Orchestrator:TenantId is not set). Portal admins "
+                        + "are tenant administrators here, not host administrators: scheduler stop, "
+                        + "host-wide secrets and connections, and other tenants' fleet details are "
+                        + "refused. If one Portal owns this host, set Orchestrator:TenantId to that "
+                        + "Portal's tenant (Portal:TenantId, default 'portal-host').";
             }
 
             var opening = "Orchestrator authorization mode: LEGACY (Orchestrator:RequireFederatedIdentity"
@@ -132,7 +149,8 @@ namespace ETL_SQL.Orchestrator.Service
                 explicitlyConfigured,
                 kind == OrchestratorAuthorizationModeKind.Legacy
                     ? CollectSharedDeploymentSignals(configuration)
-                    : []);
+                    : [],
+                configuration["Orchestrator:TenantId"]?.Trim());
         }
 
         /// <summary>

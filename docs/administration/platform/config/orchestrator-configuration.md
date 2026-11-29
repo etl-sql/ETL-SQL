@@ -19,7 +19,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | `Orchestrator:RequireFederatedIdentity` | boolean | network-dependent | Requires a signed caller assertion in addition to the API key. Defaults to `true` for non-loopback listeners. `false` is Solo-only legacy mode: no principals, no grants, and the API key is a root key over the catalog. |
 | `Orchestrator:PreviousApiKeys` | array | `[]` | Previously-valid API keys accepted temporarily during secret rotation. |
 | `Orchestrator:MaxPreviousApiKeys` | integer | `1` | Maximum number of previous API keys accepted during rotation overlap. |
-| `Orchestrator:TenantId` | string | `null` | Fixed canonical tenant authority for a Dedicated Orchestrator. If a signed Portal assertion also carries a tenant, both values must match. |
+| `Orchestrator:TenantId` | string | `null` | Fixed canonical tenant authority for a Dedicated Orchestrator. If a signed Portal assertion also carries a tenant, both values must match. Unset, a federated host is Shared: Portal admins are tenant administrators and cannot stop the scheduler, manage host-wide secrets and connections, or see other tenants' fleet details. Set it to the Portal's tenant (`Portal:TenantId`, default `portal-host`) when one Portal owns the host. |
 
 ---
 

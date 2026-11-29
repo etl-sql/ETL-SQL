@@ -70,6 +70,21 @@ public sealed class OrchestratorLegacyModeTests : IDisposable
         Assert.Empty(mode.SharedDeploymentSignals);
     }
 
+    // CR-P1-3 makes a Portal admin a host administrator only on a Dedicated host, so the startup line
+    // names the tenancy and, on a Shared host, the setting that makes it Dedicated.
+    [Theory]
+    [InlineData(null, false, "Tenancy: Shared")]
+    [InlineData("portal-host", true, "Tenancy: Dedicated to tenant 'portal-host'")]
+    public void TheFederatedStartupLineNamesTheHostTenancy(string? tenantId, bool dedicated, string expected)
+    {
+        var mode = OrchestratorAuthorizationMode.Resolve(Config(
+            ("urls", "http://0.0.0.0:5001"), ("Orchestrator:TenantId", tenantId)));
+
+        Assert.Equal(dedicated, mode.IsDedicated);
+        Assert.Contains(expected, mode.Describe(), StringComparison.Ordinal);
+        Assert.Equal(!dedicated, mode.Describe().Contains("set Orchestrator:TenantId", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void LegacyModeTurnedOnOverANetworkBindIsCalledOut()
     {

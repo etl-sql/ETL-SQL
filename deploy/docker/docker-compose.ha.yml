@@ -46,6 +46,10 @@ services:
       - Orchestrator__ApiKey=${ORCH_API_KEY}
       - Orchestrator__RequireFederatedIdentity=true
       - Orchestrator__IdentitySigningSecret=${ORCH_IDENTITY_SIGNING_SECRET:?Set a distinct signing secret of at least 32 UTF-8 bytes}
+      # Dedicated to this cluster's Portal tenant, so its admins administer the host. Unset makes the
+      # Orchestrator Shared and scopes every Portal admin to one tenant. Must equal the Portal's
+      # tenant: Portal:TenantId, which these Portals leave at its default, portal-host.
+      - Orchestrator__TenantId=portal-host
       - Session__Root=/app/Sessions
       - Jobs__UseProcessSpawning=false
     volumes:
