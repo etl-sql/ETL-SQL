@@ -108,7 +108,9 @@ the cheapest route and puts the shared import prerequisite in front of the two r
   anything mutates, including on a dry run, tenant import refuses a package whose Orchestrator
   objects span more than one tenant, or a target store that already holds a tenant the package
   does not name (`OrchestratorPackageTarget.CheckTargetAsync`, `TenantImportSharedStoreGuardTests`).
-  The refusal never names the other tenant. SA32 removes the guard when import takes the target
-  tenant.
+  The refusal never names the other tenant. **Superseded by SA32 (2026-11-29):** import now takes
+  an explicit target (`OrchestratorPromotionPackageService.ImportTarget`, `admin tenant import
+  --tenant`) and rewrites every row to it; the guard and its tests are gone, and
+  `CheckTargetAsync` runs the import's own validation against the target tenant instead.
 - Does SA10's archive reuse the Managed Dedicated split-custody format unchanged, or add a
   partitioned-surface manifest? SA10a decides this and records it here.

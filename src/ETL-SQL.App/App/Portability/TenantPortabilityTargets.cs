@@ -146,9 +146,14 @@ public sealed class EnginePortalConfigurationTarget(
     }
 }
 
-/// <summary>Production adapter over the local target deployment's provider-neutral stores.</summary>
+/// <summary>
+/// Production adapter over the local target deployment's provider-neutral stores. Every row lands
+/// in <paramref name="target"/>, the tenant the target host chose; the package's own tenant IDs are
+/// provenance only (SA06 §4, SA32).
+/// </summary>
 public sealed class OrchestratorPackageTarget(
-    IJobHistoryStore history, IJobCatalogStore catalog, ILineageCatalogStore lineage)
+    IJobHistoryStore history, IJobCatalogStore catalog, ILineageCatalogStore lineage,
+    OrchestratorPromotionPackageService.ImportTarget target)
     : IOrchestratorPackageTarget
 {
     public async Task<int> ImportAsync(
@@ -157,7 +162,7 @@ public sealed class OrchestratorPackageTarget(
         if (!leaveDisabled)
             throw new InvalidOperationException("Tenant imports must leave Orchestrator workloads disabled.");
         var result = await OrchestratorPromotionPackageService
-            .ImportAsync(package, history, catalog, lineage, bindings: null, ct: ct)
+            .ImportAsync(package, history, catalog, lineage, bindings: null, ct: ct, target: target)
             .ConfigureAwait(false);
         return result.Jobs + result.Schedules + result.Notifications
                + result.JobSchedules + result.JobNotifications + result.QualityRuns
@@ -165,59 +170,19 @@ public sealed class OrchestratorPackageTarget(
     }
 
     /// <summary>
-    /// TEMPORARY GUARD — remove with SA32 (tenant-scoped Orchestrator import).
-    /// <see cref="OrchestratorPromotionPackageService.ImportAsync"/> has no target tenant: it writes
-    /// every row under the <c>TenantId</c> carried in the package. In a store that holds other
-    /// tenants (a Shared store), that would put the rows under the source tenant's ID instead of
-    /// the target's. Until import takes the target <c>TenantContext</c>, refuse a package that
-    /// spans tenants and a target store that already holds a tenant the package does not name.
-    /// SA32 deletes this override, <see cref="SharedStoreRefusalAsync"/> and
-    /// <c>TenantImportSharedStoreGuardTests</c>.
+    /// Runs the import's own validation against the target tenant before anything mutates, so a
+    /// package spanning tenants or colliding inside the target tenant is refused before the Portal
+    /// half is applied, and on a dry run.
     /// </summary>
-    public Task<string?> CheckTargetAsync(
-        OrchestratorPromotionPackageService.Package package, CancellationToken ct) =>
-        SharedStoreRefusalAsync(package, history, catalog);
-
-    /// <summary>The SA32 guard's check. Returns the refusal message, or null to proceed.</summary>
-    internal static async Task<string?> SharedStoreRefusalAsync(
-        OrchestratorPromotionPackageService.Package package,
-        IJobHistoryStore history,
-        IJobCatalogStore catalog)
+    public async Task<string?> CheckTargetAsync(
+        OrchestratorPromotionPackageService.Package package, CancellationToken ct)
     {
-        // Null and empty mean "no tenant" (the unbound Solo/Enterprise scope). Every other value is
-        // a real tenant, including "portal-host", which the Portal uses as a tenant ID.
-        static string Key(string? tenantId) => tenantId?.Trim() ?? string.Empty;
-
-        // Lineage alone stores untenanted rows in the "portal-host" partition
-        // (OrchestratorPromotionPackageService.UntenantedLineagePartition), so only there does that
-        // value mean "no tenant".
-        static string LineageKey(string? tenantId) =>
-            string.Equals(tenantId?.Trim(), "portal-host", StringComparison.OrdinalIgnoreCase)
-                ? string.Empty
-                : Key(tenantId);
-
-        // Every collection import writes that carries its own tenant. Quality failures, object
-        // grants and the job/schedule/notification links carry none: they attach only through a
-        // run or job in this package, so they cannot land without one of these.
-        var packageTenants = package.Jobs.Select(j => Key(j.TenantId))
-            .Concat(package.Schedules.Select(s => Key(s.TenantId)))
-            .Concat(package.Notifications.Select(n => Key(n.TenantId)))
-            .Concat(package.QualityHistory.Select(r => Key(r.TenantId)))
-            .Concat(package.LineageAndTags.Select(l => LineageKey(l.TenantId)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (packageTenants.Count == 0)
-            return null; // The package carries no tenant-owned rows, so nothing would be written.
-        if (packageTenants.Count > 1)
-            return $"The Orchestrator package holds objects for {packageTenants.Count} tenants. Tenant import " +
-                   "accepts one tenant per package until tenant-scoped import (SA32) is available.";
-
-        var targetTenants = (await history.GetAllJobsAsync().ConfigureAwait(false)).Select(j => Key(j.TenantId))
-            .Concat((await catalog.GetSchedulesAsync(int.MaxValue).ConfigureAwait(false)).Select(s => Key(s.TenantId)))
-            .Concat((await catalog.GetNotificationsAsync(int.MaxValue).ConfigureAwait(false)).Select(n => Key(n.TenantId)));
-        return targetTenants.Any(t => !packageTenants.Contains(t))
-            ? "The target Orchestrator store already holds objects for another tenant, so it may be shared " +
-              "between tenants. Tenant import cannot yet target one tenant in a shared store (SA32); " +
-              "import into a store that holds no other tenant."
-            : null;
+        var validation = await OrchestratorPromotionPackageService
+            .ValidateAsync(package, history, catalog, bindings: null, ct: ct, target: target)
+            .ConfigureAwait(false);
+        return validation.IsValid
+            ? null
+            : "The Orchestrator package cannot be imported into the target tenant: " + string.Join("; ",
+                validation.Findings.Where(f => f.Severity == "Error").Select(f => $"{f.Code} {f.Resource}: {f.Message}"));
     }
 }

@@ -720,12 +720,11 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. SA11 is done (see TODO.md). Recommended order: SA32, SA09, SA08,
+SQLite stores; PostgreSQL is a separate later instance. SA11 and SA32 are done (see TODO.md). Recommended order: SA09, SA08,
 SA07, SA10a, SA10b.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA32 | **Tenant-scoped Orchestrator import.** `OrchestratorPromotionPackageService.ImportAsync` takes the target `TenantContext`, rewrites every imported row to it, refuses a package carrying more than one source tenant, and keeps collision checks inside the target tenant. Today import writes under the package's own tenant IDs. Fixture: a two-tenant store where importing into B cannot create, read or collide with A's rows. **Also remove the temporary guard** added on 2026-11-29: `OrchestratorPackageTarget.CheckTargetAsync` / `SharedStoreRefusalAsync` and `TenantImportSharedStoreGuardTests`, which refuse tenant import into a store holding another tenant. Replace them with the tenant-scoped fixture above. | — | S (2 days) |
 | SA07 | **Shared in-place upgrade.** Tenants A and B at v0.23.1 (`TenantQualifyReportAlertNames`) migrate to the v0.24.0 candidate with continuity by stable ID, count and hash. An N-epoch lease cannot commit after the fence, and a partial migration recovers from the restore point in a separate fenced store. | SA06 | M (4 days) |
 | SA08 | **Promotion into Shared.** An Enterprise promotion package and Portal bootstrap import into a saga-provisioned, disabled tenant A beside active B. Collisions, bindings that name B's `SHARED:` alias, and activation naming B refuse with no rows written. No other source topology. | SA32 | M (4 days) |
 | SA09 | **Shared portable import.** A tenant bundle v2 from tenant A on store 1 round-trips into disabled tenant A′ on store 2. Tampered chunks, replayed or post-final deltas, and B's bindings refuse before activation; no new package format. | SA32 | M (3–4 days) |
@@ -778,7 +777,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | SA32 (SA06 and SA11 are done) | 2 days | Register SA11 through SA13; SA32 unblocks SA08 and SA09. |
+| Establish one Shared transition | SA09 (SA06, SA11 and SA32 are done) | 3–4 days | Register SA11 through SA13; SA08 follows on the same tenant-scoped import. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

@@ -29,6 +29,28 @@ public static partial class OrchestratorPromotionPackageService
         IReadOnlyList<string> RequiredSecretReferences,
         IReadOnlyList<OrchestratorObjectGrant>? ObjectGrants = null);
 
+    /// <summary>
+    /// The tenant an import writes into, chosen by the target host. Package tenant IDs are
+    /// provenance only (SA06 §4): with a target, every imported row is rewritten to it, collision
+    /// checks run inside it, and a package carrying more than one source tenant is refused.
+    /// </summary>
+    public sealed record ImportTarget
+    {
+        private ImportTarget(string? tenantId) => TenantId = tenantId;
+
+        /// <summary>The target tenant, or null for the unbound (Solo/Enterprise) scope.</summary>
+        public string? TenantId { get; }
+
+        /// <summary>The unbound scope of a single-tenant deployment.</summary>
+        public static ImportTarget Unbound { get; } = new((string?)null);
+
+        public static ImportTarget For(TenantContext tenant)
+        {
+            ArgumentNullException.ThrowIfNull(tenant);
+            return new(tenant.Tenant.Value);
+        }
+    }
+
     public sealed record ImportResult(int Jobs, int Schedules, int Notifications, int JobSchedules,
         int JobNotifications, int QualityRuns, int QualityFailures, int LineageEntries);
     public sealed record ValidationFinding(string Code, string Severity, string Resource, string Message);
@@ -183,18 +205,21 @@ public static partial class OrchestratorPromotionPackageService
         IJobCatalogStore catalog,
         ILineageCatalogStore lineage,
         IReadOnlyDictionary<string, string>? bindings = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        ImportTarget? target = null)
     {
         if (!string.Equals(package.SchemaVersion, SchemaVersion, StringComparison.Ordinal))
             throw new InvalidOperationException($"Unsupported Orchestrator promotion schema '{package.SchemaVersion}'.");
         var map = bindings ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string Bind(string value) => map.TryGetValue(value, out var replacement) ? replacement : value;
 
-        var validation = await ValidateAsync(package, history, catalog, map, ct);
+        var validation = await ValidateAsync(package, history, catalog, map, ct, target);
         if (!validation.IsValid)
             throw new InvalidOperationException(
                 "Promotion import validation failed: " + string.Join("; ", validation.Findings
                     .Where(f => f.Severity == "Error").Select(f => $"{f.Resource}: {f.Message}")));
+        if (target is not null)
+            package = Retarget(package, target);
 
         // Identity is deployment-local: the package's ids belong to the source and are used only to
         // correlate its own links below. The target assigns its own on insert, so Id is cleared here.
@@ -336,13 +361,27 @@ public static partial class OrchestratorPromotionPackageService
         IJobHistoryStore history,
         IJobCatalogStore catalog,
         IReadOnlyDictionary<string, string>? bindings = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        ImportTarget? target = null)
     {
         var findings = new List<ValidationFinding>();
         if (!string.Equals(package.SchemaVersion, SchemaVersion, StringComparison.Ordinal))
         {
             findings.Add(new("OP001", "Error", "package", $"Unsupported schema '{package.SchemaVersion}'."));
             return new(findings);
+        }
+        if (target is not null)
+        {
+            // One source tenant maps onto one target tenant. Two would merge into the target, and
+            // the message deliberately names neither: package tenant IDs are provenance only.
+            var sourceTenants = SourceTenants(package);
+            if (sourceTenants.Count > 1)
+            {
+                findings.Add(new("OP007", "Error", "package",
+                    $"The package holds objects for {sourceTenants.Count} source tenants; a tenant import accepts one."));
+                return new(findings);
+            }
+            package = Retarget(package, target);
         }
         var map = bindings ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string Bind(string value) => map.TryGetValue(value, out var replacement) ? replacement : value;
@@ -454,6 +493,39 @@ public static partial class OrchestratorPromotionPackageService
 
     /// <summary>The partition the untenanted lineage overload writes (the column's default).</summary>
     private const string UntenantedLineagePartition = "portal-host";
+
+    /// <summary>
+    /// The distinct source tenants a package carries, across every collection that has its own
+    /// tenant. Null and empty are the unbound scope; for lineage alone, so is the untenanted
+    /// partition. Links, quality failures and grants attach through these rows.
+    /// </summary>
+    private static HashSet<string> SourceTenants(Package package)
+    {
+        static string Key(string? tenantId) => tenantId?.Trim() ?? string.Empty;
+        static string LineageTenant(string? tenantId) =>
+            string.Equals(tenantId?.Trim(), UntenantedLineagePartition, StringComparison.Ordinal) ? string.Empty : Key(tenantId);
+
+        return package.Jobs.Select(j => Key(j.TenantId))
+            .Concat(package.Schedules.Select(s => Key(s.TenantId)))
+            .Concat(package.Notifications.Select(n => Key(n.TenantId)))
+            .Concat(package.QualityHistory.Select(r => Key(r.TenantId)))
+            .Concat(package.LineageAndTags.Select(l => LineageTenant(l.TenantId)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Rewrites every tenant-bearing row to the import target's tenant.</summary>
+    private static Package Retarget(Package package, ImportTarget target)
+    {
+        var tenant = target.TenantId;
+        return package with
+        {
+            Jobs = [.. package.Jobs.Select(j => j with { TenantId = tenant })],
+            Schedules = [.. package.Schedules.Select(s => s with { TenantId = tenant })],
+            Notifications = [.. package.Notifications.Select(n => n with { TenantId = tenant })],
+            QualityHistory = [.. package.QualityHistory.Select(r => r with { TenantId = tenant })],
+            LineageAndTags = [.. package.LineageAndTags.Select(l => l with { TenantId = tenant ?? UntenantedLineagePartition })]
+        };
+    }
 
     private static string LineageKey(LineageHistoryEntry row) => string.Join("\u001f",
         row.TenantId, row.RunAt.ToUniversalTime().ToString("O"), row.JobName, row.ScriptPath, row.TargetTable,

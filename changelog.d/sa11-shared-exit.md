@@ -13,5 +13,3 @@
   after the source is gone. Enterprise preflight lists every binding before anything changes, and
   nothing of the other tenant appears in the bundle. Backward promotion to Team or Solo stays
   refused.
-- The temporary tenant-import guard treats `portal-host` as "no tenant" only for lineage rows,
-  where it is the untenanted partition. Elsewhere it is a tenant ID like any other.

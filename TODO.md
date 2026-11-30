@@ -426,7 +426,7 @@ shifts, but a copied finding fails as new.
   verifies and decrypts with `ETL-SQL.TenantValidator` and the customer key without source contact,
   and preflight lists every Enterprise binding before mutation. No B marker in the bundle; `DP001`
   still refuses Shared → Team/Solo. Depends on: SA06.
-  **Progress (Claude, 2026-11-29, uncommitted):**
+  **Progress (Claude, 2026-11-29, `10d08d98b`):**
   - `SharedTenantExitJourneyTests` seeds tenants A and B with unique markers in one Shared Portal
     store and one Shared Orchestrator store (SQLite). It composes A's bundle from the real
     tenant-scoped `ConfigurationExportService` and `OrchestratorPromotionPackageService.ExportAsync`,
@@ -452,6 +452,30 @@ shifts, but a copied finding fails as new.
     is SA13.
   - Verified: portability, promotion and transition suites 107/107; Portal export suites 7/7.
   Changelog: `changelog.d/sa11-shared-exit.md`.
+  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+- [x] **SA32 — Tenant-scoped Orchestrator import (S, 2 days).** `OrchestratorPromotionPackageService.ImportAsync`
+  takes the target tenant, rewrites every imported row to it, refuses a package carrying more than
+  one source tenant, and keeps collision checks inside the target tenant. Remove the temporary
+  SA06 guard. Depends on: SA06.
+  **Progress (Claude, 2026-11-29, uncommitted):**
+  - New `OrchestratorPromotionPackageService.ImportTarget` (`For(TenantContext)` or `Unbound`), an
+    optional parameter on `ImportAsync` and `ValidateAsync`. With a target, jobs, schedules,
+    notifications, runs and lineage are rewritten to it before validation, so name lookups,
+    collision checks (OP003), link and run re-pointing all happen inside the target tenant. A
+    package with more than one source tenant is refused (OP007, naming neither). Without a
+    target, deployment promotion keeps its existing behaviour.
+  - `admin tenant import --tenant <id>` names the target; omitted, objects land in the unbound
+    single-tenant scope. `OrchestratorPackageTarget.CheckTargetAsync` now runs the import's own
+    validation against that target before the Portal half is applied (dry runs included), so an
+    Orchestrator collision no longer leaves a half-applied import.
+  - Removed the guard (`SharedStoreRefusalAsync`, `TenantImportSharedStoreGuardTests`). Fixture:
+    `TenantScopedOrchestratorImportTests` (7 tests). A package exported from A, using A's names,
+    imports into B beside A's own rows; A's job, links, runs and lineage are byte-for-byte
+    unchanged.
+  - Fixed the stale `--package`/`--rebind` example in `saas-operations-faq.md`.
+  - Not changed: `admin promotion import` and SaaS onboarding still call import without a target.
+    Onboarding writes into the tenant's own store; promotion is between deployments.
+  Changelog: `changelog.d/sa32-tenant-scoped-import.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark

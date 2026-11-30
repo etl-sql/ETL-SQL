@@ -219,6 +219,8 @@ public class CliContext
     public bool TenantRequireSignature { get; set; }
     public string[]? TenantBindings { get; set; }
     public string? TenantExportIdentity { get; set; }
+    /// <summary>`admin tenant import --tenant`: the target tenant every imported Orchestrator row lands in; null is the unbound scope.</summary>
+    public string? TenantImportTarget { get; set; }
     public string? TenantSourceProfile { get; set; }
     public string[]? TenantArtifactFiles { get; set; }
     public string? TenantArtifactRoot { get; set; }

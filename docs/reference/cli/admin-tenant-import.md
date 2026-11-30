@@ -21,6 +21,7 @@ etl-sql admin tenant import [options]
 | `--portal-url` | Portal base URL. Defaults to the ETLSQL_PORTAL_URL environment variable. |
 | `--recipient-key` | Recipient public key for export or tenant private key for import. |
 | `--require-signature` | Fail unless the bundle carries a signature that verifies against --operator-key. |
+| `--tenant` | Target tenant for the imported Orchestrator objects. Omit on a single-tenant (Solo, Team or Enterprise) target. |
 
 ## References
 

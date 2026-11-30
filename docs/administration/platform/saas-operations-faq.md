@@ -174,18 +174,24 @@ etl-sql admin tenant export \
 ### Importing to Client On-Premises:
 If the client graduates from SaaS to an on-premises Enterprise instance:
 ```bash
-# Preflight validation against local server
-etl-sql admin tenant preflight --package acme-corp-bundle.zip
+# Preflight against the local server: lists every binding the target must supply
+etl-sql admin tenant preflight --bundle ./acme-corp-bundle \
+  --operator-key operator-public.asc --require-signature
 
-# Import and rebind connection aliases to internal servers
-etl-sql admin tenant import \
-  --package acme-corp-bundle.zip \
-  --rebind "SHARED:analytics_db=MSSQL(SERVER='sql01.internal',DATABASE='Analytics')"
+# Import, binding the source alias to one the target already provides
+etl-sql admin tenant import --bundle ./acme-corp-bundle \
+  --operator-key operator-public.asc --require-signature \
+  --recipient-key acme-private.asc \
+  --binding SHARED:analytics_db=SHARED:analytics_onprem
 ```
 
-Import into an Orchestrator store that holds no other tenant. Until tenant-scoped import ships,
-`admin tenant import` refuses, before anything is applied, a bundle whose Orchestrator objects span
-more than one tenant or a target store that already holds a different tenant.
+The target host chooses the tenant the Orchestrator objects land in; the tenant IDs inside the
+bundle are provenance only. On a single-tenant (Solo, Team or Enterprise) target, omit `--tenant`
+and every object lands in that deployment's own scope. On a shared target, pass `--tenant <id>`.
+Import refuses, before anything is applied and on dry runs too, a bundle whose Orchestrator
+objects span more than one source tenant, or one that collides with an object of the same name
+already in the target tenant. Same-named objects in other tenants are not collisions and are
+never changed.
 
 ---
 

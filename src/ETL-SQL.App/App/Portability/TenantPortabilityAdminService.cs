@@ -4,6 +4,7 @@ using ETL_SQL.Connectors.Portal;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
+using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Portability;
 using ETL_SQL.Orchestrator.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -202,7 +203,11 @@ internal static class TenantPortabilityAdminService
         var orchestrator = new OrchestratorPackageTarget(
             Program.ServiceProvider.GetRequiredService<IJobHistoryStore>(),
             Program.ServiceProvider.GetRequiredService<IJobCatalogStore>(),
-            Program.ServiceProvider.GetRequiredService<ILineageCatalogStore>());
+            Program.ServiceProvider.GetRequiredService<ILineageCatalogStore>(),
+            string.IsNullOrWhiteSpace(ctx.TenantImportTarget)
+                ? OrchestratorPromotionPackageService.ImportTarget.Unbound
+                : OrchestratorPromotionPackageService.ImportTarget.For(
+                    TenantContext.FromHostConfiguration(ctx.TenantImportTarget.Trim())));
         var result = await TenantBundleImporter.ImportAsync(root,
             new TenantImportOptions(
                 bindings,

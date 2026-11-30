@@ -607,6 +607,10 @@ namespace ETL_SQL.App
         {
             Description = "Stable tenant export identity recorded in the bundle manifest."
         };
+        private static readonly Option<string?> TenantImportTargetOption = new("--tenant")
+        {
+            Description = "Target tenant for the imported Orchestrator objects. Omit on a single-tenant (Solo, Team or Enterprise) target."
+        };
         private static readonly Option<string?> TenantSourceProfileOption = new("--source-profile")
         {
             Description = "Source profile: Solo, Team, Enterprise, or SaaS."
@@ -1310,6 +1314,7 @@ namespace ETL_SQL.App
                 TenantCollisionOption,
                 TenantDryRunOption,
                 TenantBaseConsistencyPointOption,
+                TenantImportTargetOption,
             };
             tenantImportCommand.SetAction(context => Dispatch(context, "admin-tenant-import", handler));
             tenantCommand.Add(tenantImportCommand);
@@ -2143,6 +2148,7 @@ namespace ETL_SQL.App
                 cliContext.TenantCollisionPolicy = TryGetString(res, TenantCollisionOption);
                 cliContext.TenantDryRun = TryGetBool(res, TenantDryRunOption);
                 cliContext.TenantBaseConsistencyPoint = TryGetString(res, TenantBaseConsistencyPointOption);
+                cliContext.TenantImportTarget = TryGetString(res, TenantImportTargetOption);
             }
 
             if (commandName == "run")
