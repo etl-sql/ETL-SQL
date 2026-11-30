@@ -501,7 +501,17 @@ entry points is a separate future decision, not the measure of success.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| ST03 | **Unified beginner-experience acceptance pending.** The bounded Portal ETL exercise has evidence. Evaluate the paginated journey and helper/code transitions, and observe a learner explaining the generated SQL. Record remaining gaps and host-specific limits. [Assessment and host limits](docs/architecture/decisions/studio-beginner-acceptance-assessment.md) | ST01, ST02 and required journey evidence | S |
+| ST03 | **Unified beginner-experience acceptance pending.** Re-scored on 2026-11-29 after R15/R16: dashboards are Met for start and hand-off in both hosts, and the Portal ETL exercise is Met for start and run/repair. Still not accepted until ST60–ST64 close and ST16b observes a learner. [Assessment and host limits](docs/architecture/decisions/studio-beginner-acceptance-assessment.md) | ST16b, ST60–ST64 | S |
+| ST60 | **Report failure and repair, both hosts (R14).** As a Publisher in Portal and in desktop Studio, in one dashboard and one paginated report: type a code change, reopen a helper, cancel it, then make a visual edit. Assert the untouched text, selection and scroll position are kept. Then introduce a syntax error, check the diagnostic and that the last valid canvas is kept, repair it with the keyboard, and preview to the exact expected values. | — | M (3 days) |
+| ST61 | **Paginated print layout, both hosts (R17).** Through the page-setup controls, set the page size, orientation and margins, and add a header, a footer and a break. Assert PDF page dimensions from the MediaBox, the header and footer on every page, and one explicit row at a page boundary with no clipped or missing content. Fixture: the R16 SQLite products table extended to span pages. | R16 (done) | S (2 days) |
+| ST62 | **Paginated delivery remainder (R18).** For `All` and one category, assert page numbering in the exported PDF and the group totals inside the PDF itself. Today MATRIX renders as an image in static PDF export, and its totals are checked only in the preview manifest. If that needs a text rendering of MATRIX, split the product change into its own task first. | R16 (done) | S (1–2 days) |
+| ST63 | **Start every kind from Home as an ordinary author (R01 remainder).** As a Publisher, create a paginated report from Home in Portal and desktop, and a pipeline from Home in desktop. Save, reopen, and assert the workflow Studio infers for each. Open one mixed-mode report, choose a workflow, and assert the script is not dirtied. The dashboard from Home and the Portal pipeline from Home already pass. | — | S (1–2 days) |
+| ST64 | **Pipeline task lifecycle round trip, both hosts (E14).** Edit task fields, rename a connected task, reorder one task and remove another. Then hand-edit the script and reopen the task helper. Compare the untouched ranges, the references, the task order and the saved text exactly. | — | S (2 days) |
+
+ST60–ST64 run in local Playwright/Chromium against both production hosts: Portal through
+`PortalJourneyFixture` or `StudioAuthoringFixture`, desktop through `WorkstationEditorApp`. They
+need no external access. Fixtures extend the journeys named in the
+[re-assessment](docs/architecture/decisions/studio-beginner-acceptance-assessment.md#re-assessment-2026-11-29).
 | OR09 | **Complete the `/designer` to `/studio/` cutover in Portal.** Once the Studio beginner/authoring completeness gate (`ST03`) passes, redirect `/designer` and `/designer/new` in Portal to `/studio/` so Report and Pipeline authoring share one workbench, draft/approval pipeline, and capability boundary. | ST03 | S |
 
 #### Author, reader and beginner practice journeys

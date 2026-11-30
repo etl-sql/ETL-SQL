@@ -53,7 +53,7 @@ Publication requires the owner's explicit instruction.
   `report-demo.gif`, `vscode-demo.gif`, `vscode-demo.mp4` and `tui-demo.gif` (212 MB together)
   when the new captures land, and keep each new file small enough for the README.
 
-- [ ] **DOC-ACADEMY-SESSION · Align introductory examples and session guidance.** Document
+- [x] **DOC-ACADEMY-SESSION · Align introductory examples and session guidance.** Document
   when repeatable introductory scripts should opt in with `SET INTERACTIVE_MODE ON;` and
   when explicit resource lifecycle statements are useful. Verify consecutive same-file F5
   in the [Quickstart](docs/guides/onboarding/QUICKSTART.md) and bundled walkthrough.
@@ -63,6 +63,37 @@ Publication requires the owner's explicit instruction.
   sharing a session, scoped reset, and opt-in repeat execution. Preserve the engine and
   extension session contracts. The [Academy sample](samples/11_Academy/001_Cross_Source_Join/)
   demonstrates the opt-in workflow.
+  **Progress (Claude, 2026-11-29, uncommitted):** Verified by driving `ETL-SQL ui repl` the way
+  the extension does: one process per file, sending `run` commands in sequence.
+  - **Found:** the Quickstart `hello_pipeline.etlsql` and the bundled walkthrough
+    `pipeline.etlsql` both failed on the second F5 with `Connection 'demo' already exists`.
+    Quickstart Step 2's "rerun the whole script to see the rule fail" hit that error instead.
+    The Academy `direct`/`staged` scripts reran correctly.
+  - **Fixed:** added `SET INTERACTIVE_MODE ON;` to the walkthrough starter, its mirrored block in
+    the extension README, and the Quickstart Step 1 and Step 4 scripts. Step 1 explains the line.
+    Both starters now run twice, and a selection then reads the staged `#temp` table. North America
+    still returns 62 orders and 30373.67 (RC-DOC2), in the REPL and the CLI.
+  - **Reconciled:** `sessions-and-variables.md` claimed `--session` loads saved state and showed
+    connections carrying across `01_connect`/`02_extract`/`03_load` with `run --pass`. The engine
+    loads state only with `--resume`, and only into a script with the saved label
+    (`EngineRunner.cs:568`, `Evaluator.cs:1205`); `run` rejects `--pass`. The guide now has
+    separate editor-session and CLI-checkpoint sections, a table for `SET INTERACTIVE_MODE ON;`
+    vs `CREATE OR ALTER CONNECTION` vs `DROP CONNECTION` (each reran cleanly), the storage key,
+    and both reap rules (24 h `PersistentSessionTTLHours`, 7 days `StaleSessionRetentionDays`).
+    The checkpoint guide links back, and the generated `run.md` example (from
+    `CliReferenceGenerator.cs`) now shows `--session` then `--resume`. No engine or extension
+    behavior changed.
+  - **Coverage added:** `ReplUiSafetyTests.BundledStarters_RunTwiceAndThenASelectionInOneEditorSession`
+    and `RepeatedCreateConnection_FailsWithoutInteractiveMode`, which pins the default.
+  - **Coverage proposed (not built):** an extension `Integration.test.ts` case that presses F5
+    twice and then Run Selection on one file through `ReplManager`. It should also assert that
+    switching files restarts the engine (`ReplManager.ts:76`) and that a second file starts with
+    an empty session. The editor has no scoped reset today; reloading the window is the only
+    reset, so an `ETL-SQL: Reset Session` command is a separate product decision.
+  - Verified: `ReplUiSafetyTests`, `RunnableDocSampleTests`, `CliReferenceTests` and all doc tests
+    passed (350), `walkthrough.test.ts` passed 8/8, and `audit-docs --strict` and Slopwatch passed.
+    Changelog: `changelog.d/editor-session-reruns.md`.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 1.2 Release reliability and merge gates
 
@@ -75,7 +106,7 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. | — | S |
 | RG04 | Verify the first dependency and Action update PRs pass RG01. | RG01 | S |
 
-- [ ] **NODE26 · Move the build toolchain from Node.js 22 / npm 10 to Node.js 26 / npm 11 (S).**
+- [x] **NODE26 · Move the build toolchain from Node.js 22 / npm 10 to Node.js 26 / npm 11 (S).**
   Node 26 has been LTS since October 2026 and Node 22 leaves maintenance in April 2027. Update the
   `engines` pins and lock files (`scripts/typecheck`, `scripts/vsix`), the version guards
   (`browser-toolchain.cjs`, `vsix-toolchain.cjs`, `package-vsix.mjs`, `windows-payload.mjs`,
@@ -98,7 +129,11 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   - `docker build` succeeds for the Portal, Orchestrator, sandbox-worker and lean-worker images on
     `node:26-bookworm-slim` (`sha256:0042e17d…`). Each image's `browser-assets` stage runs
     `npm ci`, preparation and `sync-assets.js -Check`.
-  **Remaining:** get CI green on the branch, then check this item.
+  - CI is green on `release/v0.24.0` at `98aa1e0b1`, which includes the toolchain commit
+    `23d64ef5f`: CI (46335508114), Release Candidate Supervisor, CodeQL, MSI In-Place Upgrade,
+    Native Package Certification and DEB Installed Upgrade all passed (2026-11-29).
+  Changelog: `changelog.d/node26-toolchain.md`.
+  **Review:** pending — implemented by Claude in `23d64ef5f`; needs an agent other than Claude to review.
 
 ### 1.3 Repository hygiene
 
@@ -162,7 +197,7 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 
 ### 2.4 Studio beginner acceptance
 
-- [ ] **ST03 · Re-assess beginner acceptance after R15/R16 (S, 1 day).** R15 and R16 closed the
+- [x] **ST03 · Re-assess beginner acceptance after R15/R16 (S, 1 day).** R15 and R16 closed the
   paginated rows in the [ST03 assessment](docs/architecture/decisions/studio-beginner-acceptance-assessment.md),
   which still records them as gaps. Re-score the exercise matrix from the current journey tests
   (`StudioPaginatedJourneyTests`, `KitchenSinkOverviewStudioLayoutTests` and the dashboard and ETL
@@ -171,6 +206,23 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   sized task to the [Studio backlog](ROADMAP.md#unified-authoring-experience-and-completeness-criteria).
   The verdict stays **not yet accepted** until ST16b observes a learner, so OR09 (the `/designer`
   cutover) stays on the roadmap. Environment: local Playwright/Chromium. Depends on: R15, R16 (done).
+  **Progress (Claude, 2026-11-29, uncommitted):** Re-scored in the
+  [assessment](docs/architecture/decisions/studio-beginner-acceptance-assessment.md#re-assessment-2026-11-29).
+  The 12 journey classes (50 tests) passed at `98aa1e0b1` in 2 min 14 s, with assets in sync.
+  - Dashboard start is Met in both hosts (`StudioKeyboardJourneyTests` creates from Home as a
+    Publisher). Dashboard hand-off is Met (drafts, crash recovery, reader and RLS in Portal; crash
+    recovery on desktop).
+  - Paginated desktop moved from None to Partial on four criteria (R16 desktop journey). Paginated
+    Portal is still Partial, but the build no longer injects SQL. Preview and PDF now agree on
+    exact rows and totals, and the pre-save comparison reads three separate copies.
+  - ETL Portal start and run/repair are Met for a Publisher (ST21/ST21b). Its build is Partial
+    because the script is typed.
+  - Criterion 2 stays Partial everywhere until ST16b. **Verdict: not yet accepted**; OR09 stays.
+  - Sized the gaps and added them to the Studio backlog: ST60 (R14, M), ST61 (R17, S), ST62
+    (R18 remainder, S), ST63 (R01 remainder, S), ST64 (E14, S). The ST03 roadmap row now depends
+    on ST16b and ST60–ST64.
+  Changelog: `changelog.d/studio-beginner-reassessment.md`.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 2.5 Kitchen-sink dashboard layout
 
