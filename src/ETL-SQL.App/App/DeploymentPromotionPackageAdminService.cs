@@ -1,4 +1,7 @@
+using ETL_SQL.App.Admin;
+using ETL_SQL.App.Portability;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Portability;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Orchestrator.Storage;
@@ -22,8 +25,15 @@ internal static class DeploymentPromotionPackageAdminService
                 _ => await ImportAsync(ctx, logger, history, catalog, lineage, ct)
             };
         }
+        catch (AdminCliException ex)
+        {
+            logger.WriteLine($"Promotion {ctx.Command["admin-promotion-".Length..]} failed: {ex.Message} " +
+                             $"(exit {(int)ex.Code}: {ex.Code})", ConsoleColor.Red);
+            return (int)ex.Code;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
-                                   or InvalidOperationException or ArgumentException)
+                                   or InvalidOperationException or ArgumentException
+                                   or TenantBundleCompositionException)
         {
             logger.WriteLine($"Promotion {ctx.Command["admin-promotion-".Length..]} failed: {ex.Message}", ConsoleColor.Red);
             return 1;
@@ -59,11 +69,55 @@ internal static class DeploymentPromotionPackageAdminService
         var bindings = ParseBindings(ctx.PromotionBindings);
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
         var package = await OrchestratorPromotionPackageService.ReadAsync(stream, ct);
+        if (!string.IsNullOrWhiteSpace(ctx.TenantImportTarget))
+            return await ImportIntoSharedTenantAsync(ctx, logger, package, bindings, history, catalog, lineage, ct);
+        if (ctx.SaasPortalBootstrap is not null || ctx.TenantDryRun)
+            throw new ArgumentException("--portal-bootstrap and --dry-run apply to a Shared import; pass --tenant.");
         var result = await OrchestratorPromotionPackageService.ImportAsync(package, history, catalog, lineage, bindings, ct);
         logger.WriteLine(
             $"Imported {result.Jobs} job(s), {result.Schedules} schedule(s), {result.QualityRuns} quality run(s), " +
             $"and {result.LineageEntries} new lineage/tag row(s). Re-import is idempotent.",
             ConsoleColor.Green);
+        return 0;
+    }
+
+    /// <summary>
+    /// SA08: an Enterprise promotion into one tenant of a Shared deployment. Signs in to the Portal
+    /// with the tenant's administrator token and refuses, before anything is written, a collision in
+    /// the tenant or a binding to a connection the tenant does not own.
+    /// </summary>
+    private static async Task<int> ImportIntoSharedTenantAsync(CliContext ctx, ILogger logger,
+        OrchestratorPromotionPackageService.Package package, IReadOnlyDictionary<string, string> bindings,
+        IJobHistoryStore history, IJobCatalogStore catalog, ILineageCatalogStore lineage, CancellationToken ct)
+    {
+        var tenant = ctx.TenantImportTarget!.Trim();
+        var (connect, aliases) = await TenantPortabilityAdminService.ResolveSharedPromotionPortalAsync(
+            ctx.PortalUrl, tenant, logger, ct);
+        var bootstrap = ctx.SaasPortalBootstrap is null
+            ? null
+            : await File.ReadAllTextAsync(Path.GetFullPath(ctx.SaasPortalBootstrap), ct);
+        var result = await SharedPromotionImporter.ImportAsync(
+            new SharedPromotionImportRequest(package, bootstrap, bindings, tenant, ctx.TenantDryRun),
+            bootstrap is null ? null : new EnginePortalConfigurationTarget(Program.ServiceProvider, connect),
+            aliases, history, catalog, lineage, ct);
+
+        foreach (var entry in result.PortalPlan)
+            logger.WriteLine($"{entry.Action} {entry.Kind}: {entry.Name}",
+                entry.Action == "Collision" ? ConsoleColor.Yellow : ConsoleColor.Cyan);
+        if (result.Refusal is not null)
+        {
+            logger.WriteLine($"{result.Refusal} Nothing was applied.", ConsoleColor.Red);
+            return 1;
+        }
+        if (!result.Applied)
+        {
+            logger.WriteLine("Dry run: every check passed and nothing was applied.", ConsoleColor.Cyan);
+            return 0;
+        }
+        var imported = result.Orchestrator!;
+        logger.WriteLine(
+            $"Imported into tenant '{tenant}': {imported.Jobs} job(s) (disabled), {imported.Schedules} schedule(s), " +
+            $"{imported.Notifications} notification(s).", ConsoleColor.Green);
         return 0;
     }
 

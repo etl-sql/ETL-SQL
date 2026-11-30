@@ -664,6 +664,12 @@ namespace ETL_SQL.App
             Description = "Onboarding source profile: Solo or Enterprise.",
             Arity = ArgumentArity.ExactlyOne
         };
+        private static readonly Option<string?> PromotionPortalBootstrapOption = new("--portal-bootstrap", Array.Empty<string>())
+        {
+            Description = "Portal configuration bootstrap to apply into the --tenant tenant of a Shared target, " +
+                          "signed in with ETLSQL_PORTAL_IMPORT_TOKEN.",
+            Arity = ArgumentArity.ExactlyOne
+        };
         private static readonly Option<string?> SaasPortalBootstrapOption = new("--portal-bootstrap", Array.Empty<string>())
         {
             Description = "Optional secret-free Portal configuration bootstrap to stage for tenant replay.",
@@ -1211,6 +1217,10 @@ namespace ETL_SQL.App
             {
                 PromotionPackageOption,
                 PromotionBindingOption,
+                TenantImportTargetOption,
+                PortalUrlOption,
+                PromotionPortalBootstrapOption,
+                TenantDryRunOption,
             };
             promotionImportCommand.SetAction(context => Dispatch(context, "admin-promotion-import", handler));
             promotionCommand.Add(promotionImportCommand);
@@ -2296,6 +2306,13 @@ namespace ETL_SQL.App
                 cliContext.PromotionBindings = res.GetValue(PromotionBindingOption);
                 if (commandName == "admin-promotion-validate")
                     cliContext.PromotionOutput = res.GetValue(PromotionOutputOption);
+                else
+                {
+                    cliContext.TenantImportTarget = TryGetString(res, TenantImportTargetOption);
+                    cliContext.PortalUrl = TryGetString(res, PortalUrlOption);
+                    cliContext.SaasPortalBootstrap = TryGetString(res, PromotionPortalBootstrapOption);
+                    cliContext.TenantDryRun = TryGetBool(res, TenantDryRunOption);
+                }
             }
             else if (commandName == "admin-promotion-saas-onboard")
             {

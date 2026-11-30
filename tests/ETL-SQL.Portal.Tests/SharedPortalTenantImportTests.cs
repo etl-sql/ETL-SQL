@@ -10,7 +10,6 @@ using ETL_SQL.Portal.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using static ETL_SQL.Tests.Portability.SharedTenantSeed;
 using Target = ETL_SQL.Orchestrator.Storage.OrchestratorPromotionPackageService.ImportTarget;
 
@@ -215,21 +214,5 @@ public sealed class SharedPortalTenantImportTests : IDisposable
         var connections = await db.PortalSharedConnections.IgnoreQueryFilters().Where(c => c.TenantId == tenant)
             .OrderBy(c => c.Alias).Select(c => c.Alias).ToListAsync();
         return string.Join("|", users.Concat(groups).Concat(folders).Concat(reports).Concat(connections));
-    }
-
-    private sealed class SharedPortalFactory : PortalWebFactory
-    {
-        protected override void CustomizeConfiguration(Dictionary<string, string?> settings) =>
-            settings["Portal:SharedTenancy:Enabled"] = "true";
-
-        protected override void CustomizePortalConfig(PortalConfig config) =>
-            config.SharedTenancy.Enabled = true;
-
-        protected override void CustomizeServices(IServiceCollection services)
-        {
-            services.RemoveAll<TenantContext>();
-            services.AddScoped<TenantContext>(sp =>
-                sp.GetRequiredService<RequestTenantContextAccessor>().RequireCurrent());
-        }
     }
 }

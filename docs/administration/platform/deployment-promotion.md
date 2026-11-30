@@ -78,6 +78,38 @@ an administrator Portal connection. Source-controlled `.etlsql`, `.rptsql`, and
 Resolved secrets, password hashes, sessions, tokens, caches, and private keys never travel in either
 configuration package.
 
+### Into a Shared SaaS tenant
+
+An Enterprise promotion can land in one tenant of a Shared deployment. The platform operator first
+provisions the tenant through the Shared lifecycle saga. A tenant administrator then imports both
+halves in one command, signed in with their own access token:
+
+```powershell
+$env:ETLSQL_PORTAL_IMPORT_TOKEN = '<tenant-alpha administrator access token>'
+etl-sql admin promotion import `
+  --package artifacts\promotion\orchestrator.json `
+  --portal-bootstrap portal-bootstrap.etlsql `
+  --tenant tenant-alpha `
+  --portal-url https://alpha.example.test `
+  --bind 'SECRET:PORTAL_USER_ETL_PASSWORD=SECRET:alpha-etl-password' `
+  --dry-run
+```
+
+- The token's tenant must be the one `--tenant` names. Username and password sign-in is refused:
+  a Shared Portal accepts only single sign-on.
+- Before anything is written, and on `--dry-run`, import refuses a name collision with an object
+  already in the tenant, a Portal bootstrap object the tenant already holds, and any binding to a
+  `SHARED:` connection the tenant does not own. The tenant's connections are read from the Portal
+  with the same token, together with those the bootstrap creates. Another tenant's connections are
+  not visible, so the refusal never says whose connection was named.
+- Imported jobs arrive disabled. A tenant administrator enables them afterwards through the
+  Orchestrator; another tenant's request for the job finds nothing.
+- User passwords in the bootstrap bind to `SECRET:name` references, resolved through the importing
+  machine's secret provider. Copy report scripts to the tenant's script root first.
+- The route is certified for an Enterprise source only. The promotion package does not record its
+  source profile, so import cannot detect a Solo or Team package; promoting one into Shared is
+  unsupported.
+
 Direct Solo/Enterprise SaaS onboarding uses `admin promotion saas-onboard`; see
 [Deployment profile transitions](profile-transitions.md) for the isolated-boundary contract and
 activation checklist.

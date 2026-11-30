@@ -313,6 +313,33 @@ internal static class TenantPortabilityAdminService
     }
 
     /// <summary>
+    /// Sign-in for a promotion into a Shared tenant (SA08). Only a tenant administrator's access
+    /// token is accepted, because a Shared Portal refuses passwords and the token is what proves the
+    /// tenant: it must name exactly <paramref name="tenant"/>. The alias source lists that tenant's
+    /// connections through the same token.
+    /// </summary>
+    internal static async Task<(Func<IPortalAdminConnection> Connect, ITenantConnectionAliasSource Aliases)> ResolveSharedPromotionPortalAsync(
+        string? portalUrlOption, string tenant, ILogger logger, CancellationToken ct)
+    {
+        var portalUrl = PortalAdminCredentials.ResolveUrl(portalUrlOption);
+        var token = await ResolveOptionalPassphraseAsync("ETLSQL_PORTAL_IMPORT_TOKEN", ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(token))
+            throw new AdminCliException(AdminExitCode.AuthFailure,
+                "Importing into a Shared tenant needs ETLSQL_PORTAL_IMPORT_TOKEN: an access token issued " +
+                "to an administrator of that tenant.");
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ETLSQL_PORTAL_IMPORT_USERNAME")))
+            throw new AdminCliException(AdminExitCode.AuthFailure,
+                "Set either ETLSQL_PORTAL_IMPORT_TOKEN or ETLSQL_PORTAL_IMPORT_USERNAME, not both.");
+        var tokenTenant = ReadTokenTenant(token)
+            ?? throw new AdminCliException(AdminExitCode.AuthFailure,
+                "The Portal access token does not name a tenant. Use a token issued by the target tenant.");
+        RequireOneTargetTenant(tokenTenant, tenant);
+        var http = ETL_SQL.Core.Governance.PolicyBoundHttp.CreateClient(baseAddress: new Uri(portalUrl.TrimEnd('/') + "/"));
+        return (() => PortalDataSource.WithAccessToken(portalUrl, token, logger),
+            new PortalTenantConnectionAliases(http, token));
+    }
+
+    /// <summary>
     /// The Portal half lands in the token's tenant and the Orchestrator half in <c>--tenant</c>. They
     /// must be the same tenant, or one import would split a tenant across two. Checked before
     /// anything is read from the bundle or written to either store.

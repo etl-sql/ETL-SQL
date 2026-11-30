@@ -192,6 +192,38 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ASharedPromotionSignsInOnlyWithATokenIssuedByTheTargetTenant()
+    {
+        const string variable = "ETLSQL_PORTAL_IMPORT_TOKEN";
+        var original = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            async Task<AdminCliException> RefusedAsync(string? token)
+            {
+                Environment.SetEnvironmentVariable(variable, token);
+                return await Assert.ThrowsAsync<AdminCliException>(() =>
+                    TenantPortabilityAdminService.ResolveSharedPromotionPortalAsync(
+                        "https://portal.example.test", "tenant-alpha", new CapturingLogger(), CancellationToken.None));
+            }
+
+            Assert.Contains(variable, (await RefusedAsync(null)).Message, StringComparison.Ordinal);
+            Assert.Contains("does not name a tenant", (await RefusedAsync(Jwt("""{"sub":"1"}"""))).Message,
+                StringComparison.Ordinal);
+            Assert.Contains("different tenant", (await RefusedAsync(Jwt("""{"tenant_id":"tenant-beta"}"""))).Message,
+                StringComparison.Ordinal);
+
+            Environment.SetEnvironmentVariable(variable, Jwt("""{"tenant_id":"tenant-alpha"}"""));
+            var (_, aliases) = await TenantPortabilityAdminService.ResolveSharedPromotionPortalAsync(
+                "https://portal.example.test", "tenant-alpha", new CapturingLogger(), CancellationToken.None);
+            Assert.IsType<PortalTenantConnectionAliases>(aliases);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
     private static string Jwt(string payload) =>
         "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(payload))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";

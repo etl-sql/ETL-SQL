@@ -544,6 +544,39 @@ shifts, but a copied finding fails as new.
   - Not changed: report script content is still copied to the target separately, as the export
     header says; the test places it the way an operator would.
   Changelog: `changelog.d/sa35-shared-portal-import-sign-in.md`.
+  **Review:** pending — finished by Claude (`2442ea20c`); needs an agent other than Claude to review.
+- [x] **SA08 — Promotion into Shared (M, 4 days; done in about 1).** An Enterprise promotion
+  package and Portal bootstrap import into a saga-provisioned, disabled tenant A beside active B.
+  Collisions, bindings that name B's `SHARED:` alias, and activation naming B refuse with no rows
+  written. No other source topology. Depends on: SA32 (and SA35 for the Portal sign-in).
+  **Progress (Claude, 2026-11-30, uncommitted):** design choices by the owner (2026-11-30): alias
+  ownership is checked against the target Portal, activation is proved on the existing API, and
+  `admin promotion import` is extended rather than routing through a tenant bundle.
+  - `SharedPromotionImporter` (App/Portability): Orchestrator validation inside A (OP003 etc.), the
+    Portal bootstrap plan (collisions refuse), then alias ownership, all before any write and on
+    `--dry-run`. A's connections = the Portal's list for A's token (`PortalTenantConnectionAliases`,
+    `GET /api/admin/connections`, already tenant-scoped) plus the bootstrap's `CREATE CONNECTION`s.
+    Checked: every `SHARED:` binding target, each notification's connection and each `SHARED:` job
+    target, after binding. The refusal names the alias, never the tenant that owns it.
+  - CLI: `admin promotion import` gains `--tenant`, `--portal-url`, `--portal-bootstrap` and
+    `--dry-run`. With `--tenant`, sign-in is only `ETLSQL_PORTAL_IMPORT_TOKEN`, and the token must
+    name that tenant (`ResolveSharedPromotionPortalAsync`). Without `--tenant` the command is
+    unchanged, and `--portal-bootstrap`/`--dry-run` are refused. CLI reference regenerated.
+  - `SharedPromotionIntoTenantTests` (Portal.Tests): a real Enterprise Portal export and
+    Orchestrator package; tenant A provisioned by `SharedTenantLifecycleService` against the real
+    Orchestrator lifecycle endpoint; the import into A on a live Shared Portal and Orchestrator API
+    that already serve B. Everything lands in A disabled; B's administrator gets 404 enabling A's
+    job and the job stays disabled; A's administrator enables it; B unchanged on both planes. A
+    binding to B's real connection refuses with neither store changed.
+  - `SharedPromotionImporterTests` (8): landing in A, Orchestrator and Portal collisions, two
+    foreign-binding shapes, an unowned notification connection, a bootstrap-created connection,
+    dry run. `TenantPortabilityAdminServiceTests` (+1): token required, must name a tenant, must
+    name `--tenant`.
+  - Not enforced: "Enterprise source only". The promotion package does not record its source
+    profile, so a Solo or Team package is indistinguishable; documented as unsupported in
+    deployment-promotion.md. Aliases named inside job script text are not checked at import; they
+    resolve in the job's own tenant at run time.
+  Changelog: `changelog.d/sa08-promotion-into-shared.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark

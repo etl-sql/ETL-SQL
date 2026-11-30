@@ -75,7 +75,7 @@ public sealed partial class EnginePortalConfigurationTarget(
         return (evaluator, parsed, connection);
     }
 
-    private static IEnumerable<Statement> EnumerateAdminStatements(Script parsed)
+    internal static IEnumerable<Statement> EnumerateAdminStatements(Script parsed)
     {
         foreach (var outer in parsed.Statements)
         {

@@ -203,6 +203,11 @@ single-tenant Portal also accepts `ETLSQL_PORTAL_IMPORT_USERNAME` and
 importing machine's secret provider can resolve; report script files are copied to the target
 separately from the configuration.
 
+Promoting an Enterprise deployment into a Shared tenant uses `admin promotion import --tenant`
+with the Enterprise promotion package and Portal bootstrap, signed in the same way. It also refuses
+any binding to a `SHARED:` connection the tenant does not own. See
+[Deployment promotion](deployment-promotion.md#into-a-shared-saas-tenant).
+
 ---
 
 ## 7. Disaster Recovery & Split-Custody Key Management
