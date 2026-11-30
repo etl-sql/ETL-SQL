@@ -123,7 +123,7 @@ setInterval(() => {}, 1000);
                 [cancellableScript, cancellationPid], { ...options, cwd: root, capture: true });
         }
         if (options.label === failAt) throw new Error(`Injected failure: ${failAt}.`);
-        if (options.label === 'npm version') return { stdout: '10.9.9\n' };
+        if (options.label === 'npm version') return { stdout: '11.16.0\n' };
         if (options.label.startsWith('restore ') || options.label.includes('browser assets')) return { stdout: '' };
         if (options.label === 'build UI' || options.label === 'compile extension') {
             const output = args[args.indexOf('--outDir') + 1];

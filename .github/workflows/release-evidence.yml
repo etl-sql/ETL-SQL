@@ -75,7 +75,7 @@ jobs:
         timeout-minutes: 10
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -120,7 +120,7 @@ jobs:
         timeout-minutes: 10
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -175,7 +175,7 @@ jobs:
           path: release-validation/report-inputs
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Keep the latest attempt of each report
         timeout-minutes: 2
         run: node scripts/latest-attempt-artifacts.mjs release-validation/report-inputs "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
@@ -488,7 +488,7 @@ jobs:
         timeout-minutes: 5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       # Every attempt: "Re-run failed jobs" keeps the passing scenarios' attempt-1 artifacts.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

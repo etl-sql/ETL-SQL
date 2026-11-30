@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "node": "22.x",
-    "npm": "10.x"
+    "node": "26.x",
+    "npm": "11.x"
   },
   "description": "Pinned toolchain for the browser-side type gate (tsconfig.json at the repository root). Kept out of the root so the repository has no root package.json: node would then treat every .js file in the tree as belonging to a package with no \"type\", and warn on each one it has to detect as ESM.",
   "devDependencies": {

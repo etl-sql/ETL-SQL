@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { nodeCommandEnvironment } from './node-command-environment.mjs';
 
 // Each command owns its process group/console. Cancellation targets that child PID/tree only.
-// Node: https://nodejs.org/docs/latest-v22.x/api/child_process.html#optionsdetached
+// Node: https://nodejs.org/docs/latest-v26.x/api/child_process.html#optionsdetached
 // Windows: https://learn.microsoft.com/windows-server/administration/windows-commands/taskkill
 export async function runOwnedCommand(command, args, { cwd, label, capture = false, signal,
     maxOutputBytes = 32 * 1024 * 1024, shutdownTimeoutMs = 5000,

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectHostedEvidence } from './collect-hosted-release-evidence.mjs';
 import { windowsPackages } from './windows-release-packages.mjs';
+import { isCertifiedNodeVersion } from './lib/node-toolchain.mjs';
 
 export const certifiedWindowsPolicy = { schemaVersion: 1, maximumAgeHours: 168, workflows: [
   { file: 'native-packages.yml', events: ['workflow_dispatch'], releaseBranchesOnly: true,
@@ -83,7 +84,7 @@ export async function verifyCertifiedNative(directory, sha, version, platform, {
       webviews.passed !== true || !Array.isArray(webviews.errors) || webviews.errors.length !== 0 ||
       webviews.version !== version || !viewsValid ||
       webviews.views?.preview?.runtime !== true || webviews.installedAssets !== summary.vsixInstalledAssets ||
-      !cliLines.includes(`${version}+${sha}`) || !/^v22\.\d+\.\d+$/.test(summary.toolchain?.nodeVersion ?? '') ||
+      !cliLines.includes(`${version}+${sha}`) || !isCertifiedNodeVersion(summary.toolchain?.nodeVersion) ||
       !/^10\.\d+\.\d+$/.test(summary.toolchain?.dotnetVersion ?? '')) throw new Error('Native acceptance evidence is incomplete or mismatched.');
   if (platform === 'osx-x64') {
     const dmg = `ETL-SQL_v${version}.dmg`;

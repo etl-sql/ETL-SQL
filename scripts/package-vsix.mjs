@@ -34,7 +34,7 @@ export function packagingNpmCli(executable = process.execPath) {
     const candidates = [path.join(directory, 'node_modules/npm/bin/npm-cli.js'),
         path.resolve(directory, '../lib/node_modules/npm/bin/npm-cli.js')];
     const cli = candidates.find(candidate => fs.existsSync(candidate));
-    if (!cli) throw new Error('Use the Node.js 22 distribution with its pinned npm 10 installation.');
+    if (!cli) throw new Error('Use the Node.js 26 distribution with its pinned npm 11 installation.');
     return cli;
 }
 
@@ -131,7 +131,7 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
     assertNoLinks(root);
     const { platform, target } = resolveVsixPlatform(options.platform);
     const identity = packagingIdentity(root, options.version ?? process.env.ETL_SQL_VERSION);
-    if (process.versions.node.split('.')[0] !== '22') throw new Error('VSIX packaging requires Node.js 22.');
+    if (process.versions.node.split('.')[0] !== '26') throw new Error('VSIX packaging requires Node.js 26.');
     if (!['build', 'publish'].includes(options.mode)) throw new Error('Choose build or publish mode.');
     if (options.mode === 'publish' && !options.binDirectory) throw new Error('Publish mode requires --bin-dir.');
     if (options.mode === 'publish') {
@@ -141,7 +141,7 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
     const npmCli = packagingNpmCli();
     const npm = (args, cwd, label, capture = false) => run(process.execPath, [npmCli, ...args], { cwd, label, capture });
     const npmVersion = (await npm(['--version'], root, 'npm version', true)).stdout.trim();
-    if (!/^10\./.test(npmVersion)) throw new Error(`VSIX packaging requires npm 10; found ${npmVersion}.`);
+    if (!/^11\./.test(npmVersion)) throw new Error(`VSIX packaging requires npm 11; found ${npmVersion}.`);
     const outputDirectory = workspacePath(root, options.outputDirectory ?? path.join(root, 'release/vsix'));
     const lockFile = workspacePath(root, path.join(root, 'artifacts/vsix-package.lock'));
     fs.mkdirSync(path.dirname(lockFile), { recursive: true });

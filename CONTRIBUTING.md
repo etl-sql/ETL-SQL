@@ -27,7 +27,7 @@ Thank you for your interest in contributing! This document explains how to set u
 | Tool | Version | Notes |
 | :--- | :--- | :--- |
 | [.NET SDK](https://dotnet.microsoft.com/download) | **10.0+** | Required |
-| [Node.js](https://nodejs.org/) | **22.x** (npm 10.x) | Required for browser asset preparation before builds |
+| [Node.js](https://nodejs.org/) | **26.x** (npm 11.x) | Required for browser asset preparation before builds |
 | Git | Any recent | — |
 | Docker (optional) | 20+ | Required for Testcontainers integration tests only |
 

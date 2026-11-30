@@ -10,7 +10,7 @@
 # With an empty <previous.deb> (no public release to upgrade from yet) only the fresh install runs.
 #
 # Mutates the machine: run as root on a disposable host or WSL distro with systemd and no
-# etl-sql package installed. Node 22 must be on PATH (or set NODE) for the asset checks.
+# etl-sql package installed. Node 26 must be on PATH (or set NODE) for the asset checks.
 #
 # Usage: sudo scripts/test-deb-upgrade.sh <previous.deb|""> <current.deb> <prepared-checkout> <evidence-dir>
 set -uo pipefail

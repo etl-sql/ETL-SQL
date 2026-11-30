@@ -21,7 +21,7 @@
          release.
 
     Every check is reported; the script exits non-zero when any failed. Mutates the machine:
-    elevated, on a disposable runner with no ETL-SQL installed. Node 22 must be on PATH.
+    elevated, on a disposable runner with no ETL-SQL installed. Node 26 must be on PATH.
 
 .EXAMPLE
     .\scripts\Test-MsiPortalUpgrade.ps1 -PreviousMsi .\ETL-SQL-v0.22.0-x64-Setup.msi -CurrentMsi .\ETL-SQL-v0.23.0.msi

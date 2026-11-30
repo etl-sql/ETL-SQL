@@ -33,7 +33,7 @@ async function payload(directory, candidate = sha) {
     windowsPayload: { sourceSha: candidate, version, manifestSha256: 'd'.repeat(64), publishReadyToRun: true },
     zipSha256: manifest.packages[`ETL-SQL-v${version}-win-x64.zip`], vsixWebviewsVerified: true, vsixInstalledAssets: 59,
     packageManifestSha256: hash(readFileSync(path.join(directory, 'release/windows-package-inputs.json'))),
-    toolchain: { nodeVersion: 'v22.23.3', dotnetVersion: '10.0.306' }, startedAt: time(-8500), finishedAt: time(-6000),
+    toolchain: { nodeVersion: 'v26.13.1', dotnetVersion: '10.0.306' }, startedAt: time(-8500), finishedAt: time(-6000),
     releaseCandidateChecksPassedAt: time(-3000), runUrl: 'https://github.com/owner/repo/actions/runs/123' };
   const views = Object.fromEntries(['designer', 'preview'].map(kind => [kind, { kind, runtime: true, missingRejected: true, errors: [], text: kind === 'designer' ? 'AssetProof' : '21',
     resources: [{ name: 'fixture/deliberately-missing-module.js', status: 404 }] }]));
@@ -128,8 +128,8 @@ try {
   const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
   for (const mode of ['valid', 'changed-package', 'changed-selection', 'changed-payload', 'missing-manifest', 'download-failure']) {
     const executionRoot = path.join(root, `draft-command-${mode}`);
-    mkdirSync(path.join(executionRoot, 'scripts'), { recursive: true });
-    for (const name of ['collect-certified-windows.mjs', 'collect-hosted-release-evidence.mjs', 'hosted-release-policy.json', 'select-ci-lanes.mjs', 'ci-impact.json', 'windows-release-packages.mjs', 'release-package-manifest.mjs', 'check-windows-package-origin.mjs']) {
+    mkdirSync(path.join(executionRoot, 'scripts', 'lib'), { recursive: true });
+    for (const name of ['collect-certified-windows.mjs', 'collect-hosted-release-evidence.mjs', 'hosted-release-policy.json', 'select-ci-lanes.mjs', 'ci-impact.json', 'windows-release-packages.mjs', 'release-package-manifest.mjs', 'check-windows-package-origin.mjs', 'lib/node-toolchain.mjs']) {
       copyFileSync(new URL(`../${name}`, import.meta.url), path.join(executionRoot, 'scripts', name));
     }
     const retained = path.join(executionRoot, 'retained'); cpSync(path.join(root, 'input-0/release'), retained, { recursive: true });

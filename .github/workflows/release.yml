@@ -93,7 +93,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
 
       # Source preflight is not rerun here: the exact-candidate CI evidence required below includes
       # its Source preflight job. Rerunning all lanes on hosted Windows failed 7 of 66 on timeouts and
@@ -176,7 +176,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Require release evidence and approval for the candidate
         timeout-minutes: 8
         env:
@@ -349,7 +349,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Select exact-candidate DEB certification
         timeout-minutes: 15
         id: find
@@ -396,7 +396,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Require DEB candidate and receipt IDs
         timeout-minutes: 15
         env:
@@ -451,7 +451,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Require retained Windows artifact ID
         timeout-minutes: 1
         env:
@@ -505,7 +505,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Require certified pre-tag macOS packages
         id: selection
         timeout-minutes: 17
@@ -550,7 +550,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Require certified pre-tag macOS packages
         id: selection
         timeout-minutes: 17
@@ -595,7 +595,7 @@ jobs:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Require retained native artifact IDs
         timeout-minutes: 1
         env:
@@ -699,7 +699,7 @@ jobs:
             --pattern 'windows-package-inputs.json' --pattern 'osx-*-package-inputs.json'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Verify draft Windows packages against retained build
         timeout-minutes: 3
         env:
@@ -849,7 +849,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Recheck hosted evidence before publication
         timeout-minutes: 15
         env:

@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import { driveRealPortalOidcConsentFlow } from './st56BrowserFlowHelper';
 
 /**
- * Live Node 22 acceptance runner executed by St56HostedAcceptanceFixtureTests.
+ * Live Node 26 acceptance runner executed by St56HostedAcceptanceFixtureTests.
  * Loads the REAL compiled VS Code hosted modules (HostedSessionManager, HostedPipelineClient,
  * HostedExecutionController, loopbackPkceAuth) and drives all 8 ST56 acceptance steps +
  * dropped-202 recovery + revoked-session recovery + Stop against a real loopback Kestrel Portal

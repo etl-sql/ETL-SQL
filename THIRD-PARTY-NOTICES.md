@@ -130,7 +130,7 @@ and VS Code test tooling. These should be
 included in a generated dependency report for source distributions and CI
 artifacts, but they are usually not shown in product UI acknowledgements.
 `@vscode/test-electron` 3.1.0 (MIT) resolves current macOS VS Code bundle executables
-from their bundle metadata; it requires the existing Node.js 22 build toolchain.
+from their bundle metadata; it requires the existing Node.js 26 build toolchain.
 
 The pinned browser lint toolchain in `scripts/lint/package.json` uses `@eslint/js`,
 `eslint`, and `globals`, each under MIT. The dependency inventory records their

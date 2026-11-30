@@ -72,7 +72,7 @@ try {
     }
     $nodeVersion = & node --version
     Assert-CommandSucceeded 'Node version check'
-    if ($nodeVersion -notmatch '^v22\.') { throw 'Node.js 22 is required for release packaging.' }
+    if ($nodeVersion -notmatch '^v26\.') { throw 'Node.js 26 is required for release packaging.' }
     & (Join-Path $PSScriptRoot 'Test-InstallerSources.ps1')
     Assert-CommandSucceeded 'Installer source validation'
 

@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS browser-assets
+FROM node:26-bookworm-slim AS browser-assets
 WORKDIR /repo
 COPY scripts/typecheck/package.json scripts/typecheck/package-lock.json scripts/typecheck/.npmrc ./scripts/typecheck/
 RUN npm ci --prefix scripts/typecheck --no-audit --no-fund

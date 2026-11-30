@@ -21,7 +21,7 @@ namespace ETL_SQL.Portal.Tests;
 
 /// <summary>
 /// Live cross-process ST56 verification: runs the ACTUAL compiled VS Code hosted client
-/// (Node 22) and the REAL VS Code Electron Extension Host against a live loopback Kestrel Portal
+/// (Node 26) and the REAL VS Code Electron Extension Host against a live loopback Kestrel Portal
 /// and real Federated Orchestrator (ST55 §4.1).
 /// </summary>
 [Trait("Category", "Integration")]
@@ -47,7 +47,7 @@ public sealed class St56LiveEndToEndTests(ITestOutputHelper output)
         var repoRoot = FindRepoRoot();
         var node22 = Environment.GetEnvironmentVariable("ETLSQL_ST56_NODE") ?? "node";
         var runnerJs = Path.Combine(repoRoot, "src", "etl-sql-vscode", "out", "test", "st56LiveAcceptanceRunner.js");
-        await RequireNode22Async(node22, repoRoot);
+        await RequireNode26Async(node22, repoRoot);
         Assert.True(File.Exists(runnerJs), $"Compiled live runner not found at {runnerJs}. Run npm run compile first.");
 
         using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
@@ -100,7 +100,7 @@ public sealed class St56LiveEndToEndTests(ITestOutputHelper output)
         var runTestJs = Path.Combine(repoRoot, "src", "etl-sql-vscode", "out", "test", "runTest.js");
         var vscodeExe = Environment.GetEnvironmentVariable("ETLSQL_VSCODE_EXECUTABLE")
             ?? FindCachedVsCodeExecutable(Path.Combine(repoRoot, "src", "etl-sql-vscode", ".vscode-test"));
-        await RequireNode22Async(node22, repoRoot);
+        await RequireNode26Async(node22, repoRoot);
         Assert.True(File.Exists(runTestJs), $"Compiled Electron test launcher not found at {runTestJs}");
         Assert.True(vscodeExe is not null && File.Exists(vscodeExe), "Cached VS Code Electron executable not found under .vscode-test");
 
@@ -402,11 +402,11 @@ public sealed class St56LiveEndToEndTests(ITestOutputHelper output)
         return (proc.ExitCode, await stdoutTask, await stderrTask);
     }
 
-    private static async Task RequireNode22Async(string node, string repoRoot)
+    private static async Task RequireNode26Async(string node, string repoRoot)
     {
         var (exitCode, stdout, _) = await RunProcessAsync(node, "--version", repoRoot, [], TimeSpan.FromSeconds(10));
-        Assert.True(exitCode == 0 && stdout.Trim().StartsWith("v22.", StringComparison.Ordinal),
-            "The live ST56 fixture requires Node 22 on PATH or in ETLSQL_ST56_NODE.");
+        Assert.True(exitCode == 0 && stdout.Trim().StartsWith("v26.", StringComparison.Ordinal),
+            "The live ST56 fixture requires Node 26 on PATH or in ETLSQL_ST56_NODE.");
     }
 
     private static string FindRepoRoot()

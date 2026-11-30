@@ -321,9 +321,9 @@ receives `202 Accepted`:
 | 7. Lost response | Drop `202` response after Portal accepts `Idempotency-Key: K1`, recover | `POST .../runs` (dropped), `GET .../runs/by-request/K1`, `GET .../runs/{runId}` | Client recovers exact `runId`; Orchestrator history contains exactly **one** run for `K1` |
 | 8. Disconnect & offline | Disconnect `alice` (and verify clean restart defaults to `Local`), stop Portal, run local script | `POST /api/auth/client/logout`, local `ReplManager` | In-memory session cleared; server refresh token revoked; fresh startup defaults to `Local (Offline)` and runs locally offline under OS account |
 
-- **Live test setup**. Build the VS Code extension with Node 22. The Electron smoke test uses
+- **Live test setup**. Build the VS Code extension with Node 26. The Electron smoke test uses
   a cached Windows VS Code executable in `.vscode-test`. Set `ETLSQL_ST56_NODE` to the absolute path
-  to Node 22 if it is outside the test runner's PATH.
+  to Node 26 if it is outside the test runner's PATH.
 
 ```powershell
 Push-Location src\etl-sql-vscode

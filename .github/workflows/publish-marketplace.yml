@@ -72,7 +72,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         timeout-minutes: 3
         with:
-          node-version: 22
+          node-version: 26
 
       # vsce 4.1.1 is the first release whose OIDC token exchange the Marketplace accepts (it sends
       # api-version and the FederatedToken scheme); 4.0.0 failed v0.22.0 with 400 Bad Request.

@@ -40,7 +40,7 @@ try {
       const summary = { schemaVersion: 1, commit: candidate, version, dirty: false, rid: platform, architecture: platform === 'osx-arm64' ? 'arm64' : 'x64', status: 'Passed',
         publishReadyToRun: true,
         zipSha256: manifest.packages[names[0]], vsixWebviewsVerified: true, vsixInstalledAssets: 59, packageManifestSha256: hash(manifestBytes),
-        toolchain: { nodeVersion: 'v22.23.3', dotnetVersion: '10.0.306' }, startedAt: time(-8500), finishedAt: time(-6000),
+        toolchain: { nodeVersion: 'v26.13.1', dotnetVersion: '10.0.306' }, startedAt: time(-8500), finishedAt: time(-6000),
         releaseCandidateChecksPassedAt: time(-3000), runUrl: 'https://github.com/owner/repo/actions/runs/123' };
       if (platform === 'osx-x64') Object.assign(summary, { dmgMountedAndLaunched: true, dmgSha256: manifest.packages[names[2]] });
       writeFileSync(path.join(directory, summaryPath), JSON.stringify(summary));
@@ -128,9 +128,9 @@ try {
     assert.notEqual(execute('pwsh', ['-NoProfile', '-File', 'finalize.ps1'], { CANDIDATE_SHA: candidate, PACKAGE_RID: platform }).status, 0);
     console.log(`Certified ${platform}: original successful artifact, carried retries, API/evidence/package rejection and draft identity pass.`);
   }
-  mkdirSync(path.join(root, 'scripts'));
+  mkdirSync(path.join(root, 'scripts', 'lib'), { recursive: true });
   for (const name of ['collect-certified-macos.mjs', 'collect-certified-windows.mjs', 'collect-hosted-release-evidence.mjs', 'select-ci-lanes.mjs', 'ci-impact.json',
-    'hosted-release-policy.json', 'windows-release-packages.mjs', 'macos-release-packages.mjs', 'release-package-manifest.mjs']) {
+    'hosted-release-policy.json', 'windows-release-packages.mjs', 'macos-release-packages.mjs', 'release-package-manifest.mjs', 'lib/node-toolchain.mjs']) {
     copyFileSync(new URL(`../${name}`, import.meta.url), path.join(root, 'scripts', name));
   }
   const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';

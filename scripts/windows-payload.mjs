@@ -4,6 +4,7 @@ import { lstat, open, readdir, readFile, writeFile, mkdir, copyFile } from 'node
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isCertifiedNodeVersion, isSupportedNodeVersion, supportedNodeMajor } from './lib/node-toolchain.mjs';
 
 export const windowsHosts = Object.freeze([
     ['ETL-SQL.App', 'ETL-SQL'], ['ETL-SQL.TUI', 'ETL-SQL-TUI'],
@@ -61,7 +62,7 @@ async function inventory(root) {
 
 export async function createWindowsPayload(root, sha, version, dotnetVersion, readyToRun = true) {
     identity(sha, version);
-    if (!/^v22\.\d+\.\d+$/.test(process.version) || !/^10\.\d+\.\d+$/.test(dotnetVersion)) throw new Error('Windows payload requires Node 22 and .NET 10.');
+    if (!isSupportedNodeVersion(process.version) || !/^10\.\d+\.\d+$/.test(dotnetVersion)) throw new Error(`Windows payload requires Node ${supportedNodeMajor} and .NET 10.`);
     const value = { schemaVersion: 1, scope: 'WindowsBuildInputsOnly', sourceSha: sha, version,
         options: publishOptions(readyToRun), hosts: windowsHosts,
         toolchain: { nodeVersion: process.version, dotnetVersion }, files: await inventory(root) };
@@ -86,7 +87,7 @@ export async function verifyWindowsPayload(root, sha, version, expectedHash, rea
     const value = JSON.parse(contents);
     if (value.schemaVersion !== 1 || value.scope !== 'WindowsBuildInputsOnly' || value.sourceSha !== sha || value.version !== version ||
         !isDeepStrictEqual(value.options, publishOptions(readyToRun)) || !isDeepStrictEqual(value.hosts, windowsHosts) ||
-        !/^v22\.\d+\.\d+$/.test(value.toolchain?.nodeVersion ?? '') || !/^10\.\d+\.\d+$/.test(value.toolchain?.dotnetVersion ?? '') ||
+        !isCertifiedNodeVersion(value.toolchain?.nodeVersion) || !/^10\.\d+\.\d+$/.test(value.toolchain?.dotnetVersion ?? '') ||
         !isDeepStrictEqual(value.files, await inventory(root))) throw new Error('Windows payload identity, options or files changed.');
     return value;
 }

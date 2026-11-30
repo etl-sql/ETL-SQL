@@ -85,7 +85,7 @@ In [Academy 001](samples/11_Academy/001_Cross_Source_Join/), run a CSV join in V
 ### Prerequisites
 
 - [.NET 10.0 SDK](https://dotnet.microsoft.com/download)
-- [Node.js 22](https://nodejs.org/) — compiles and syncs the browser assets the .NET build verifies
+- [Node.js 26](https://nodejs.org/) — compiles and syncs the browser assets the .NET build verifies
 
 ### Build the CLI and tools
 

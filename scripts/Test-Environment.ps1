@@ -4,11 +4,11 @@
 
 .DESCRIPTION
     A missing tool otherwise shows up minutes into a run as an unrelated-looking failure: a fixture
-    that needs Node.js 22, an integration test that cannot reach Docker, a timing test measured on a
+    that needs Node.js 26, an integration test that cannot reach Docker, a timing test measured on a
     busy machine. Every problem found is listed, then the script exits 1.
 
 .PARAMETER For
-    PrePush      Node.js 22, PowerShell 7, the pinned .NET SDK, the repository hooks and free memory.
+    PrePush      Node.js 26, PowerShell 7, the pinned .NET SDK, the repository hooks and free memory.
     Integration  PrePush, plus a reachable Docker daemon and the SQL Server ODBC driver.
     Timing       PrePush, plus an idle processor and enough free memory for a measurement to mean
                  something. A timing tier must not start on a busy machine.
@@ -81,9 +81,9 @@ function Get-CpuPercent {
 
 # --- Every tier -------------------------------------------------------------------------------
 $node = Get-ToolOutput 'node' @('--version')
-if ($node -notmatch '^v22\.') {
+if ($node -notmatch '^v26\.') {
     $found = if ($node) { $node } else { 'none' }
-    $problems.Add("Node.js 22 is required on PATH (found: $found). The browser toolchain and several fixtures fail on other versions.")
+    $problems.Add("Node.js 26 is required on PATH (found: $found). The browser toolchain and several fixtures fail on other versions.")
 }
 
 if ($PSVersionTable.PSVersion.Major -lt 7) {

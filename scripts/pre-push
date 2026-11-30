@@ -24,7 +24,7 @@ if ! command -v pwsh >/dev/null 2>&1; then
     exit 1
 fi
 
-# Fails in seconds on a missing tool (Node.js 22, the pinned .NET SDK) instead of minutes into a
+# Fails in seconds on a missing tool (Node.js 26, the pinned .NET SDK) instead of minutes into a
 # fixture with an unrelated-looking error.
 pwsh -NoProfile -File ./scripts/Test-Environment.ps1 -For PrePush
 
