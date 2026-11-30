@@ -21,7 +21,7 @@ Shared SaaS keeps many tenants in one Portal and one Orchestrator, with tenant-p
 | Tenant-scoped Orchestrator package **export** | Built | `OrchestratorPromotionPackageService.ExportAsync(TenantContext, …)`; `SharedPortabilityIsolationTests` exports one verified tenant from a hostile two-tenant catalog |
 | Tenant bundle v2: sign, recipient-encrypt, validate offline, preflight | Built | `admin tenant export/validate/preflight`, `ETL-SQL.TenantValidator`, `TenantExitJourneyTests` (Managed Dedicated source) |
 | Orchestrator package **import** into a chosen tenant | **Missing** | `OrchestratorPromotionPackageService.ImportAsync` has no target `TenantContext`. Every job, schedule, notification and run is written under the `TenantId` carried in the package. In a Shared store that is the *source* tenant's ID, not the target tenant's |
-| Shared tenant backup and restore | **Inventory only** | `SharedBackupSurfaceInventory`: 107 surfaces (66 Portal, 33 Orchestrator, 8 artifact); 54 required and 8 optional for backup; 62 rebind and 45 excluded on restore. No capture or restore code |
+| Shared tenant backup and restore | **Inventory only** (at decision time; SA10a and SA10b since built) | `SharedBackupSurfaceInventory`: 107 surfaces (66 Portal, 33 Orchestrator, 8 artifact); 54 required and 8 optional for backup; 62 rebind and 45 excluded on restore. No capture or restore code |
 | Backward promotion refusal | Built | `DeploymentPromotionPreflightService` finding `DP001`; `SaasFleetRolloutPlanner` refuses a backward fleet rollout |
 | Certification lanes | Shared is `NotCertified` on every transition lane | `DeploymentCertification.Contracts.ps1`: `SaaSToEnterpriseExit` and `Upgrade` name Managed Dedicated only |
 
@@ -89,7 +89,7 @@ server-derived `TenantContext`, and refuse a package that contains more than one
 | SA08 | Promotion into Shared, as in §2. **Done 2026-11-30:** `admin promotion import --tenant`; tenant A's connection list comes from the Portal with A's token, and activation is the existing tenant-scoped job API. | SA32 | M (done) |
 | SA09 | Portable import, as in §2. | SA32 | M (3–4 days) |
 | SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional surfaces into the split-custody archive format, partitioned by the inventory's authoritative tenant column or root. Prove no B row or marker is captured. | SA06 | M (4–5 days) |
-| SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition, applying the 62 rebind dispositions, with the hostile negatives in §2. Re-estimate after SA10a; split again if it exceeds five days. | SA10a | M (5 days, provisional) |
+| SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition, applying the 62 rebind dispositions, with the hostile negatives in §2. Re-estimate after SA10a; split again if it exceeds five days. **Done 2026-11-30:** `SharedTenantRestoreService`, `admin tenant backup` and `admin tenant restore`; see the open question below for the restore rules. | SA10a | M (done) |
 | SA11 | Customer exit, as in §2. Extend `TenantExitJourneyTests` with a Shared two-tenant source. Import is out of scope, so SA32 is not needed. | SA06 | S (2 days) |
 | SA33 | **Durable applied-delta record** (found by SA09). The target records each tenant's applied consistency points and the final cutover delta, and import refuses replayed, out-of-order and post-final deltas against that record. Schema migration. | SA09 | M (3 days) |
 | SA34 | **Chunked content in tenant import** (found by SA09). Import and verify `ChunkedContent` before the Portal half; a tampered chunk refuses with nothing written. | SA09 | M (3–4 days) |
@@ -142,3 +142,17 @@ the cheapest route and puts the shared import prerequisite in front of the two r
 
   Each store is read in one transaction. The Portal and Orchestrator stores are two separate
   snapshots, not one point in time across both.
+- ~~How does SA10b restore rows whose keys and user references belong to the source host?~~
+  **Resolved (owner, 2026-11-30): keep every key and require the users.**
+  - Every row is inserted with its captured primary key. A key already used in the target refuses
+    the whole restore. Remapping ids is not supported; it would be a new task.
+  - Users are not backed up. A reference to a user missing from the target, or to another tenant's
+    user, refuses the restore. A missing user is named by id; another tenant's row never is.
+  - The tenant must be provisioned and `Active` on the target. Restore advances its fence epoch.
+    The target's own `shared_tenant_resources` and `shared_identity_authorities` rows are kept, and
+    the archive's are not applied.
+  - Restored jobs are disabled, unleased and `Idle`, with an advanced lease fence token. Pending or
+    running Portal executions are cancelled, and service-account security stamps are rotated.
+  - Both stores are written in immediate transactions. The partition, foreign-key and
+    cross-tenant checks run before either commits. The Orchestrator commits first, so a failed
+    Portal commit can leave only disabled jobs behind.

@@ -1340,7 +1340,7 @@ namespace ETL_SQL.App
 
         private readonly record struct BackupFile(string RelativePath, string Sha256, long Bytes);
 
-        private static string Resolve(string p, string baseDir) =>
+        internal static string Resolve(string p, string baseDir) =>
             Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(baseDir, p));
 
         internal static string AppVersion() =>

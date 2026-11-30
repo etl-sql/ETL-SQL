@@ -653,6 +653,29 @@ namespace ETL_SQL.App
         {
             Description = "Target's currently certified consistency digest, required when applying a delta."
         };
+        private static readonly Option<string?> TenantBackupTenantOption = new("--tenant")
+        {
+            Description = "The Shared tenant to back up or restore.",
+            Required = true
+        };
+        private static readonly Option<string?> TenantBackupOutputOption = new("--output-dir", "-o")
+        {
+            Description = "Directory to write the tenant's data and keys archives into (default: current directory)."
+        };
+        private static readonly Option<string?> TenantBackupDataOption = new("--from")
+        {
+            Description = "Path to the tenant data archive (etl-sql-tenant-backup-*.zip).",
+            Required = true
+        };
+        private static readonly Option<string?> TenantBackupKeysOption = new("--keys")
+        {
+            Description = "Path to the matching tenant keys archive (etl-sql-tenant-keys-*.zip).",
+            Required = true
+        };
+        private static readonly Option<bool> TenantRestoreDryRunOption = new("--dry-run")
+        {
+            Description = "Run every restore check, then roll back without changing the target."
+        };
 
         private static readonly Option<string?> SaasTenantOption = new("--tenant", Array.Empty<string>())
         {
@@ -1279,7 +1302,7 @@ namespace ETL_SQL.App
             promotionCommand.Add(saasDeleteCommand);
             adminCommand.Add(promotionCommand);
 
-            var tenantCommand = new Command("tenant", "Export, inspect, and import tenant portability bundles");
+            var tenantCommand = new Command("tenant", "Export, inspect, and import tenant portability bundles; back up and restore a Shared tenant");
             var tenantExportCommand = new Command("export", "Compose a signed, optionally tenant-encrypted portability bundle")
             {
                 TenantBundleOption,
@@ -1328,6 +1351,22 @@ namespace ETL_SQL.App
             };
             tenantImportCommand.SetAction(context => Dispatch(context, "admin-tenant-import", handler));
             tenantCommand.Add(tenantImportCommand);
+            var tenantBackupCommand = new Command("backup", "Back up one Shared tenant into split-custody data and keys archives")
+            {
+                TenantBackupTenantOption,
+                TenantBackupOutputOption,
+            };
+            tenantBackupCommand.SetAction(context => Dispatch(context, "admin-tenant-backup", handler));
+            tenantCommand.Add(tenantBackupCommand);
+            var tenantRestoreCommand = new Command("restore", "Restore a Shared tenant backup into that tenant's empty partition, with work disabled")
+            {
+                TenantBackupTenantOption,
+                TenantBackupDataOption,
+                TenantBackupKeysOption,
+                TenantRestoreDryRunOption,
+            };
+            tenantRestoreCommand.SetAction(context => Dispatch(context, "admin-tenant-restore", handler));
+            tenantCommand.Add(tenantRestoreCommand);
             adminCommand.Add(tenantCommand);
 
             var haSoakCommand = new Command("ha-soak", "Prepare and collect PostgreSQL HA soak certification artifacts");
@@ -2159,6 +2198,11 @@ namespace ETL_SQL.App
                 cliContext.TenantDryRun = TryGetBool(res, TenantDryRunOption);
                 cliContext.TenantBaseConsistencyPoint = TryGetString(res, TenantBaseConsistencyPointOption);
                 cliContext.TenantImportTarget = TryGetString(res, TenantImportTargetOption);
+                cliContext.TenantBackupTenant = TryGetString(res, TenantBackupTenantOption);
+                cliContext.TenantBackupOutputDir = TryGetString(res, TenantBackupOutputOption);
+                cliContext.TenantBackupData = TryGetString(res, TenantBackupDataOption);
+                cliContext.TenantBackupKeys = TryGetString(res, TenantBackupKeysOption);
+                cliContext.TenantRestoreDryRun = TryGetBool(res, TenantRestoreDryRunOption);
             }
 
             if (commandName == "run")

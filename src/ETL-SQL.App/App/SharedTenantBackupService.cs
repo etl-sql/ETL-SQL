@@ -24,7 +24,22 @@ namespace ETL_SQL.App
         string ScriptRoot,
         string DatasetRoot,
         string SnapshotRoot,
-        string MapRoot);
+        string MapRoot)
+    {
+        /// <summary>The configured stores and roots, resolved the way <c>admin backup</c> resolves them.</summary>
+        internal static SharedTenantBackupSources FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration config, string baseDir) =>
+            new(
+                BackupRestoreService.Resolve(config["Portal:DatabasePath"] ?? "./portal.db", baseDir),
+                BackupRestoreService.Resolve(
+                    config["Portal:Orchestrator:DatabasePath"]
+                    ?? config["Orchestrator:DatabasePath"]
+                    ?? config["Orchestrator:HistoryDbPath"]
+                    ?? "./etlsql.db", baseDir),
+                BackupRestoreService.Resolve(config["Portal:ScriptRootPath"] ?? "./Reports", baseDir),
+                BackupRestoreService.Resolve(config["Portal:DatasetRootPath"] ?? "./data/datasets", baseDir),
+                BackupRestoreService.Resolve(config["Portal:SnapshotDirectory"] ?? "./Snapshots", baseDir),
+                BackupRestoreService.Resolve(config["Portal:MapRootPath"] ?? "./data/maps", baseDir));
+    }
 
     /// <summary>One captured inventory surface: what the restore must account for.</summary>
     internal sealed record SharedTenantSurfaceCapture(
@@ -315,7 +330,7 @@ namespace ETL_SQL.App
             }
         }
 
-        private static string ArtifactRoot(SharedTenantBackupSources sources, SharedBackupSurface surface) =>
+        internal static string ArtifactRoot(SharedTenantBackupSources sources, SharedBackupSurface surface) =>
             surface.PhysicalName switch
             {
                 "scripts" => sources.ScriptRoot,
@@ -338,6 +353,21 @@ namespace ETL_SQL.App
             return connection;
         }
 
+        /// <summary>
+        /// The SQL predicate selecting one tenant's rows of a database surface, bound to
+        /// <c>$tenant</c>. Capture and restore both partition by it.
+        /// </summary>
+        internal static string TenantPredicate(SharedBackupSurface surface) => surface.PartitionMode switch
+        {
+            SurfacePartitionMode.DirectTenantColumn => $"[{surface.AuthoritativeRoot}] = $tenant",
+            SurfacePartitionMode.TenantRootJoin when JoinPredicates.TryGetValue((surface.Host, surface.PhysicalName), out var join) => join,
+            _ => throw new InvalidOperationException(
+                $"Surface {surface.SurfaceId} ({surface.PartitionMode}) has no tenant partition rule; it cannot be backed up.")
+        };
+
+        internal static bool IsCreatedOnFirstWrite(SharedBackupSurface surface) =>
+            CreatedOnFirstWrite.Contains((surface.Host, surface.PhysicalName));
+
         /// <summary>The tenant's rows of one table, one JSON object per line. Returns the row count.</summary>
         private static async Task<long> WriteRowsAsync(
             SqliteConnection connection,
@@ -347,13 +377,7 @@ namespace ETL_SQL.App
             string destination,
             CancellationToken cancellationToken)
         {
-            var predicate = surface.PartitionMode switch
-            {
-                SurfacePartitionMode.DirectTenantColumn => $"[{surface.AuthoritativeRoot}] = $tenant",
-                SurfacePartitionMode.TenantRootJoin when JoinPredicates.TryGetValue((surface.Host, surface.PhysicalName), out var join) => join,
-                _ => throw new InvalidOperationException(
-                    $"Surface {surface.SurfaceId} ({surface.PartitionMode}) has no tenant partition rule; it cannot be backed up.")
-            };
+            var predicate = TenantPredicate(surface);
             if (!await TableExistsAsync(connection, transaction, surface.PhysicalName, cancellationToken))
             {
                 if (CreatedOnFirstWrite.Contains((surface.Host, surface.PhysicalName)))
@@ -431,7 +455,7 @@ namespace ETL_SQL.App
                 throw new InvalidDataException($"Tenant backup refused: {path} is a link, which could reach outside the tenant's area.");
         }
 
-        private static async Task<bool> TableExistsAsync(
+        internal static async Task<bool> TableExistsAsync(
             SqliteConnection connection, SqliteTransaction transaction, string table, CancellationToken cancellationToken)
         {
             await using var command = connection.CreateCommand();
@@ -441,7 +465,7 @@ namespace ETL_SQL.App
             return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) > 0;
         }
 
-        private static async Task<string?> LastMigrationAsync(
+        internal static async Task<string?> LastMigrationAsync(
             SqliteConnection connection, SqliteTransaction transaction, CancellationToken cancellationToken)
         {
             if (!await TableExistsAsync(connection, transaction, "__EFMigrationsHistory", cancellationToken))

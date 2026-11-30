@@ -766,12 +766,11 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA10a, SA11, SA32 and SA35 are done (see TODO.md).
-Recommended order: SA10b, then SA33 and SA34.
+SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA10a, SA10b, SA11, SA32 and SA35 are done (see TODO.md).
+Recommended order: SA33, then SA34.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA10b | **Shared tenant restore.** Restore SA10a's archive (`SharedTenantBackupService.ReadAsync` output) into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. Expose capture and restore as `admin` commands (SA10a shipped the service only). No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
 | SA33 | **Durable applied-delta record for tenant import.** The target records, per tenant, each applied bundle's consistency point and whether it was the final cutover delta. `admin tenant import` checks a delta against that record instead of an operator-supplied `--base-consistency-point`, and refuses replayed, out-of-order and post-final deltas before mutation. Needs an Orchestrator schema migration. Found by SA09. | SA09 | M (3 days) |
 | SA34 | **Chunked content in tenant import.** Import a bundle's `ChunkedContent` through `TenantChunkTransfer.ImportAsync` into the target's artifact storage, verifying every stored and plaintext chunk hash before the Portal half is applied. A tampered, missing or reordered chunk refuses with nothing written. Found by SA09. | SA09 | M (3–4 days) |
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
@@ -821,7 +820,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | Done: SA07, SA08, SA09 and SA10a (with SA06, SA11, SA32 and SA35) | — | Register SA07 through SA09 and SA11 through SA13; next transition is SA10b. |
+| Establish one Shared transition | Done: SA07, SA08, SA09, SA10a and SA10b (with SA06, SA11, SA32 and SA35) | — | Register the SA07 through SA11 routes with SA13. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

@@ -33,6 +33,8 @@ internal static class TenantPortabilityAdminService
                 "admin-tenant-validate" => await ValidateAsync(ctx, logger, ct),
                 "admin-tenant-preflight" => await PreflightAsync(ctx, logger, ct),
                 "admin-tenant-import" => await ImportAsync(ctx, logger, ct),
+                "admin-tenant-backup" => await BackupAsync(ctx, logger, ct),
+                "admin-tenant-restore" => await RestoreAsync(ctx, logger, ct),
                 _ => throw new ArgumentException($"Unknown tenant portability command '{ctx.Command}'.")
             };
         }
@@ -91,6 +93,56 @@ internal static class TenantPortabilityAdminService
         logger.WriteLine(
             $"{manifest.Components.Count} component(s), {manifest.RequiredBindings.Count} required binding(s), " +
             $"{manifest.Exclusions.Count} explicit exclusion(s).", ConsoleColor.Cyan);
+        return (int)TenantPortabilityExitCode.Ok;
+    }
+
+    /// <summary>The configured Shared stores and artifact roots, resolved as <c>admin backup</c> resolves them.</summary>
+    private static SharedTenantBackupSources ConfiguredSharedStores() =>
+        SharedTenantBackupSources.FromConfiguration(
+            Program.ServiceProvider?.GetService<Microsoft.Extensions.Configuration.IConfiguration>()
+            ?? new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+            AppContext.BaseDirectory);
+
+    private static string RequireSharedTenant(CliContext ctx) =>
+        string.IsNullOrWhiteSpace(ctx.TenantBackupTenant)
+            ? throw new ArgumentException("--tenant is required.")
+            : ctx.TenantBackupTenant.Trim();
+
+    private static async Task<int> BackupAsync(CliContext ctx, ILogger logger, CancellationToken ct)
+    {
+        var tenant = RequireSharedTenant(ctx);
+        var output = string.IsNullOrWhiteSpace(ctx.TenantBackupOutputDir)
+            ? Directory.GetCurrentDirectory()
+            : Path.GetFullPath(ctx.TenantBackupOutputDir.Trim('"', '\'', ' '));
+        var result = await SharedTenantBackupService.CaptureAsync(tenant, ConfiguredSharedStores(), output, logger, ct)
+            .ConfigureAwait(false);
+
+        logger.WriteLine($"Tenant '{tenant}' backed up ({result.Surfaces.Count} surfaces, {result.Surfaces.Sum(s => s.Items)} items).", ConsoleColor.Green);
+        logger.WriteLine($"  Data: {result.DataArchive}", ConsoleColor.Cyan);
+        logger.WriteLine($"  Keys: {result.KeysArchive}", ConsoleColor.Cyan);
+        logger.WriteLine("Keep the two archives apart: neither is usable alone.", ConsoleColor.Yellow);
+        return (int)TenantPortabilityExitCode.Ok;
+    }
+
+    private static async Task<int> RestoreAsync(CliContext ctx, ILogger logger, CancellationToken ct)
+    {
+        var tenant = RequireSharedTenant(ctx);
+        if (string.IsNullOrWhiteSpace(ctx.TenantBackupData) || string.IsNullOrWhiteSpace(ctx.TenantBackupKeys))
+            throw new ArgumentException("--from and --keys are both required.");
+        var result = await SharedTenantRestoreService.RestoreAsync(
+            Path.GetFullPath(ctx.TenantBackupData.Trim('"', '\'', ' ')),
+            Path.GetFullPath(ctx.TenantBackupKeys.Trim('"', '\'', ' ')),
+            tenant, ConfiguredSharedStores(), ctx.TenantRestoreDryRun, logger, ct).ConfigureAwait(false);
+
+        var restored = result.Surfaces.Where(s => s.Outcome == SharedTenantSurfaceOutcome.Restored).ToList();
+        var kept = result.Surfaces.Count - restored.Count;
+        logger.WriteLine(result.DryRun
+                ? $"Dry run: tenant '{tenant}' would be restored from backup {result.BackupId}; nothing was changed."
+                : $"Tenant '{tenant}' restored from backup {result.BackupId}.",
+            ConsoleColor.Green);
+        logger.WriteLine($"{restored.Count} surfaces restored ({restored.Sum(s => s.Items)} items); {kept} kept as the target assigned them.", ConsoleColor.Cyan);
+        if (!result.DryRun)
+            logger.WriteLine("Every restored job is disabled. Review the tenant, then enable its jobs.", ConsoleColor.Yellow);
         return (int)TenantPortabilityExitCode.Ok;
     }
 

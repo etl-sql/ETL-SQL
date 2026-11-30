@@ -226,6 +226,35 @@ This produces two distinct, timestamped archives:
 
 Store these two archives in separate access-controlled locations (e.g., separate S3 buckets with distinct IAM policies or cloud HSM boundaries).
 
+### Backing Up and Restoring One Shared Tenant:
+On a Shared deployment, `admin backup` copies every tenant at once. To back up one tenant, run
+this on the host, with the same configuration as `admin backup`:
+```bash
+etl-sql admin tenant backup --tenant acme-corp --output-dir /secure/backups
+```
+This writes a data archive (`etl-sql-tenant-backup-*.zip`) and a keys archive
+(`etl-sql-tenant-keys-*.zip`). Only that tenant's rows and files are in them, and no host key.
+Neither archive is usable on its own, so store them apart.
+
+To restore, first provision the tenant on the target Shared store and create its users with the same
+user ids. Users are not backed up. Then run:
+```bash
+etl-sql admin tenant restore --tenant acme-corp \
+  --from etl-sql-tenant-backup-<id>.zip --keys etl-sql-tenant-keys-<id>.zip --dry-run
+```
+Drop `--dry-run` to apply it. Restore writes nothing and refuses when:
+- the archives are altered or come from different backups;
+- the backup is of a different tenant;
+- the tenant's partition already holds data;
+- the target is at a different Portal schema;
+- a restored row's id is already used in the target;
+- a restored row refers to a user that is missing or belongs to another tenant.
+
+Restored jobs arrive disabled and unleased, and queued Portal executions are cancelled. The
+tenant's own provisioning records on the target are kept. This restores one tenant into its own
+empty partition. It is not whole-platform disaster recovery, point-in-time recovery, or a way to
+move a tenant to a different tenant ID.
+
 ### Testing Backup Health:
 Run non-secret validation probes regularly:
 ```bash

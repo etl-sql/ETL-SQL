@@ -1,6 +1,6 @@
 # etl-sql admin tenant
 
-Export, inspect, and import tenant portability bundles
+Export, inspect, and import tenant portability bundles; back up and restore a Shared tenant
 
 ## Synopsis
 
@@ -12,9 +12,11 @@ etl-sql admin tenant <subcommand>
 
 | Subcommand | Description |
 | :--- | :--- |
+| [`backup`](admin-tenant-backup.md) | Back up one Shared tenant into split-custody data and keys archives |
 | [`export`](admin-tenant-export.md) | Compose a signed, optionally tenant-encrypted portability bundle |
 | [`import`](admin-tenant-import.md) | Preflight and apply a bundle with workloads disabled |
 | [`preflight`](admin-tenant-preflight.md) | Report what a target must supply before a bundle can be imported |
+| [`restore`](admin-tenant-restore.md) | Restore a Shared tenant backup into that tenant's empty partition, with work disabled |
 | [`validate`](admin-tenant-validate.md) | Verify a bundle's integrity and, with --operator-key, its authenticity |
 
 ## References

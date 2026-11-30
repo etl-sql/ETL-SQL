@@ -655,7 +655,75 @@ shifts, but a copied finding fails as new.
     inventory tests 9/9; portability, backup and promotion suites 200 passed and 2 skipped.
     Slopwatch is clean.
   Changelog: `changelog.d/sa10a-shared-tenant-backup-capture.md`.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** pending — implemented by Claude in `b66c12976`; needs an agent other than Claude to review.
+- [x] **SA10b — Shared tenant restore (M, 5 days, provisional; done in about half a day).** Restore SA10a's archive
+  (`SharedTenantBackupService.ReadAsync` output) into an empty, fenced partition for the same tenant
+  on a Shared store, applying the 62 restore dispositions. Refuse, with nothing written: a non-empty
+  target, an archive naming A restored into B, a tampered half, and mismatched halves. Expose capture
+  and restore as `admin` commands. No whole-platform disaster recovery claim. Depends on: SA10a.
+  **Design (owner decisions, 2026-11-30):**
+  - **Row IDs are preserved.** Every captured row is inserted with its own primary key. Any key that
+    already exists in the target refuses the whole restore before anything is written. Restoring
+    into a store where B already holds those IDs is unsupported; remapping IDs would be a new task.
+  - **Users must already exist.** Users are not backed up. A row that refers to a user missing from
+    the target refuses the restore, which names the missing references.
+  - **Target-owned rows stay.** Provisioning creates A's `shared_tenant_resources` and
+    `shared_identity_authorities` rows on the target, so those are kept, and the archive's are not
+    applied (§4: the target host assigns identity and scoped resources).
+  - **Restored work is inert.** Jobs arrive disabled, with no lease, an `Idle` run state and an
+    advanced fence token. Nothing queued in the archive can start.
+  - **Both stores or neither.** Restore checks everything, then writes the Portal and Orchestrator
+    in one transaction each and commits only when both are ready. Artifact files are staged and
+    then moved into an empty `<root>/<tenant>`.
+  **Progress (Claude, 2026-11-30):**
+  - New `SharedTenantRestoreService` (ETL-SQL.App). In order, it:
+    1. Reads and verifies both halves (`ReadAsync`).
+    2. Refuses an archive of another tenant, or one whose surfaces differ from this release's
+       inventory.
+    3. Opens both stores in immediate transactions with deferred foreign keys.
+    4. Checks:
+       - The Portal schema matches the backup's `catalogMigration`.
+       - The tenant is `Active` in `shared_tenant_control_planes`; its fence epoch is advanced.
+       - The partition is empty on every restored surface, including `<root>/<tenant>`.
+    5. Inserts every row by column name, after the inert resets above.
+    6. Proves, before either commits, that every restored row is inside the tenant's partition and
+       that every foreign key resolves, never to another tenant's row (generic, from
+       `pragma_foreign_key_list`). This also catches a crafted row hung off B's parent.
+    7. Stages artifact zips beside their root, refusing paths outside the area.
+    8. Moves the files into place, then commits the Orchestrator, then the Portal.
+  - `--dry-run` runs every step and rolls back.
+  - `admin tenant backup --tenant [--output-dir]` and `admin tenant restore --tenant --from --keys
+    [--dry-run]`. Store paths and roots resolve as `admin backup` resolves them
+    (`SharedTenantBackupSources.FromConfiguration`). CLI reference regenerated; SaaS operations
+    FAQ §7 documents both commands.
+  - `RelationalTenantMeteringLedger.EnsureSchemaAsync` is extracted, so restore creates the ledger
+    inside its own transaction on a store that has never metered.
+  - `SharedTenantRestoreTests` (ETL-SQL.Tests, 10). The source holds A and B; the target is a
+    second Shared store serving B, with A provisioned:
+    - **Positive:** all 62 surfaces are accounted for (60 restored, 2 kept as the target's).
+      Re-capturing A from the target matches the source row for row and file for file, apart from
+      the reset columns. The job is disabled, unleased and `Idle` with token +1, and the fence
+      epoch is +1. The pending execution is `Cancelled`. B's own capture is unchanged. After an
+      administrator enables it, the restored job leases, logs a run and commits it under its token.
+    - **Refused, with both stores and all roots byte-for-byte unchanged:** a dry run; a second
+      restore (partition not empty); A's archive restored as B (the message names neither tenant);
+      a tampered half; mismatched halves; a missing user (named by id); A's user id held by B (B is
+      not named); a report id already held by B; A not provisioned; a later Portal schema.
+  - Not covered:
+    - Two stores cannot commit atomically. If the Portal commit fails after the Orchestrator's,
+      only A's disabled jobs remain. This is documented, not tested.
+    - The zip path guard and the crafted-row partition guard are not tested, because an archive
+      cannot be crafted without re-implementing the encryption in the test.
+    - The CLI handlers are not run end to end; they are thin wrappers over the tested service.
+    - `job_history` rows left `Running` at backup time are restored as they were.
+    - Metering ledger rows are restored, as the inventory says (`Rebind`), although SA06 §4 lists
+      metering ledger rows as host-owned. The owner should decide which rule wins.
+    - PostgreSQL is a later instance.
+  - Verified: restore tests 10/10. Portability, backup, promotion, CLI and metering suites: 502
+    passed, 2 skipped, 1 failed. The failure was the CLI reference, which was regenerated and then
+    passed. Slopwatch is clean, and changelog coverage passes.
+  Changelog: `changelog.d/sa10b-shared-tenant-restore.md`.
+  **Review:** pending — implemented by Claude in the SA10b commit; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark
 

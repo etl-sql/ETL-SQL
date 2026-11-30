@@ -96,40 +96,53 @@ public sealed class RelationalTenantMeteringLedger(
             await using var connection = dialect.CreateConnection();
             await connection.OpenAsync(cancellationToken);
 
-            await using var command = connection.CreateCommand();
-            command.CommandText = $@"
-                CREATE TABLE IF NOT EXISTS tenant_metering_ledger (
-                    id {dialect.AutoIncrementPrimaryKey},
-                    tenant_id TEXT NOT NULL,
-                    source_event_id TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    workload_class TEXT NOT NULL,
-                    connector_class TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    rows {dialect.Int64Type} NOT NULL,
-                    bytes_read {dialect.Int64Type} NOT NULL,
-                    bytes_written {dialect.Int64Type} NOT NULL,
-                    sandbox_cpu_milliseconds {dialect.Int64Type} NOT NULL,
-                    sandbox_peak_memory_bytes {dialect.Int64Type} NOT NULL,
-                    sandbox_io_read_bytes {dialect.Int64Type} NOT NULL,
-                    sandbox_io_write_bytes {dialect.Int64Type} NOT NULL,
-                    gateway_ingress_bytes {dialect.Int64Type} NOT NULL,
-                    gateway_egress_bytes {dialect.Int64Type} NOT NULL,
-                    storage_bytes {dialect.Int64Type} NOT NULL,
-                    concurrency_units INTEGER NOT NULL,
-                    duration_milliseconds {dialect.Int64Type} NOT NULL,
-                    recorded_at_utc TEXT NOT NULL,
-                    UNIQUE (tenant_id, source, source_event_id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_tenant_metering_time
-                    ON tenant_metering_ledger (tenant_id, recorded_at_utc DESC);";
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await EnsureSchemaAsync(connection, null, dialect, cancellationToken);
             _initialized = true;
         }
         finally
         {
             _initializeGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Creates the ledger table if it is missing. The ledger is created on its first write, so a
+    /// tenant restore that brings ledger rows into a store that has never metered creates it here,
+    /// inside the restore's own transaction.
+    /// </summary>
+    public static async Task EnsureSchemaAsync(
+        DbConnection connection, DbTransaction? transaction, IOrchestratorStoreDialect dialect,
+        CancellationToken cancellationToken = default)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $@"
+            CREATE TABLE IF NOT EXISTS tenant_metering_ledger (
+                id {dialect.AutoIncrementPrimaryKey},
+                tenant_id TEXT NOT NULL,
+                source_event_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                workload_class TEXT NOT NULL,
+                connector_class TEXT NOT NULL,
+                status TEXT NOT NULL,
+                rows {dialect.Int64Type} NOT NULL,
+                bytes_read {dialect.Int64Type} NOT NULL,
+                bytes_written {dialect.Int64Type} NOT NULL,
+                sandbox_cpu_milliseconds {dialect.Int64Type} NOT NULL,
+                sandbox_peak_memory_bytes {dialect.Int64Type} NOT NULL,
+                sandbox_io_read_bytes {dialect.Int64Type} NOT NULL,
+                sandbox_io_write_bytes {dialect.Int64Type} NOT NULL,
+                gateway_ingress_bytes {dialect.Int64Type} NOT NULL,
+                gateway_egress_bytes {dialect.Int64Type} NOT NULL,
+                storage_bytes {dialect.Int64Type} NOT NULL,
+                concurrency_units INTEGER NOT NULL,
+                duration_milliseconds {dialect.Int64Type} NOT NULL,
+                recorded_at_utc TEXT NOT NULL,
+                UNIQUE (tenant_id, source, source_event_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_tenant_metering_time
+                ON tenant_metering_ledger (tenant_id, recorded_at_utc DESC);";
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static TenantMeteringRecord Read(DbDataReader reader)

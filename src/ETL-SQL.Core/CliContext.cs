@@ -221,6 +221,12 @@ public class CliContext
     public string? TenantExportIdentity { get; set; }
     /// <summary>`admin tenant import --tenant`: the target tenant every imported Orchestrator row lands in; null is the unbound scope.</summary>
     public string? TenantImportTarget { get; set; }
+    // admin tenant backup / restore (Shared SaaS, SA10b): the tenant, the archive pair and the output directory.
+    public string? TenantBackupTenant { get; set; }
+    public string? TenantBackupOutputDir { get; set; }
+    public string? TenantBackupData { get; set; }
+    public string? TenantBackupKeys { get; set; }
+    public bool TenantRestoreDryRun { get; set; }
     public string? TenantSourceProfile { get; set; }
     public string[]? TenantArtifactFiles { get; set; }
     public string? TenantArtifactRoot { get; set; }
