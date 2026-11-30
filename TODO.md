@@ -606,6 +606,56 @@ shifts, but a copied finding fails as new.
   - Docs: Shared paragraph in report-versioning-and-promotion.md §In-Place Upgrades.
   Changelog: `changelog.d/sa07-shared-in-place-upgrade.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+- [x] **SA10a — Shared tenant backup capture (M, 4–5 days).** Capture tenant A's 54 required and 8
+  optional `SharedBackupSurfaceInventory` surfaces into the split-custody archive, partitioned by
+  the inventory's authoritative tenant column or root; no B row or marker is captured.
+  Depends on: SA06.
+  **Progress (Claude, 2026-11-30, uncommitted):**
+  - New `SharedTenantBackupService` (ETL-SQL.App), format `etl-sql-shared-tenant-backup/1`:
+    - **Data half:** a manifest and one encrypted blob per surface.
+    - **Keys half:** the per-backup key plus the plaintext and manifest hashes. It holds no host key.
+    - **Encryption:** AES-256-GCM in 1 MiB frames under a per-surface HKDF key, with associated data
+      binding backup, surface, frame index and the final flag.
+    - **What is captured:** Portal and Orchestrator rows (each store read in one transaction) and
+      the tenant's `<root>/<tenant>` area of the script, dataset, snapshot and map roots; links are
+      refused.
+    - **Reading back:** `ReadAsync` checks that the halves belong together, plus every blob and
+      plaintext hash, before returning plaintext. That is the input SA10b restores from.
+    - The format decision is recorded in the
+      [SA06 record](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md) open questions.
+  - `SharedTenantBackupCaptureTests` (ETL-SQL.Tests, 6; one is `[SymlinkFact]`, skipped where
+    links cannot be made), with A and B in one Portal store, one Orchestrator store and shared
+    artifact roots:
+    - A's capture holds exactly the 62 backed-up surfaces (54 required, 8 optional).
+    - Every row with a tenant column is A's, and join surfaces carry A's ACLs, schedules,
+      notifications and object grants.
+    - No B marker, tenant ID or file name appears in any plaintext.
+    - The data half alone holds no tenant content.
+    - Mismatched halves (another backup, B's keys) and an altered blob or manifest are refused
+      before decryption.
+    - A missing backed-up table is refused with no archive left behind.
+  - **Found and fixed (inventory, unreleased):**
+    - 13 Portal surfaces were declared `DirectTenantColumn` on `tenant_id`, which their tables do
+      not have. Examples: `report_favorites`, `subscriptions`, `subscription_deliveries`,
+      `group_studio_capabilities`. They are now `TenantRootJoin` on their real parent column.
+    - `admin_service_runs` carries no tenant and is now `Global`.
+    - New `EveryDeclaredPortalSurfaceExistsWithItsAuthoritativeRoot` checks every declared table
+      and root against the EF model.
+  - **Found and fixed:** `tenant_metering_ledger` is created on its first write, so a Shared store
+    that has never metered a run has no such table. Capture treats only that table's absence as
+    zero rows; any other missing table still refuses.
+  - Cleanup failures are logged with the path, not swallowed, because staging can hold one
+    surface's plaintext if a capture stops partway.
+  - Not covered:
+    - No `admin` CLI command yet. It belongs with SA10b, when the archive can be restored.
+    - The two stores are separate snapshots, not one point in time across both.
+    - `ReadAsync` holds blobs in memory.
+    - PostgreSQL is a later instance.
+  - Verified: capture tests 5 passed and 1 skipped (symlinks unavailable on this machine);
+    inventory tests 9/9; portability, backup and promotion suites 200 passed and 2 skipped.
+    Slopwatch is clean.
+  Changelog: `changelog.d/sa10a-shared-tenant-backup-capture.md`.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark
 

@@ -230,6 +230,36 @@ public class SharedBackupSurfaceInventoryTests
     }
 
     [Fact]
+    public void EveryDeclaredPortalSurfaceExistsWithItsAuthoritativeRoot()
+    {
+        using var db = new PortalDbContext(new DbContextOptionsBuilder<PortalDbContext>()
+            .UseSqlite("Data Source=:memory:").Options);
+        var schema = db.Model.GetEntityTypes()
+            .Where(t => t.GetTableName() is not null)
+            .GroupBy(t => t.GetTableName()!)
+            .ToDictionary(g => g.Key, g => g
+                .SelectMany(t => t.GetProperties().Select(p => p.GetColumnName(
+                    Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(g.Key, t.GetSchema()))))
+                .Where(c => c is not null).Select(c => c!).ToHashSet(StringComparer.Ordinal));
+        var problems = new List<string>();
+
+        foreach (var surface in SharedBackupSurfaceInventory.Surfaces.Where(s => s.Host == SurfaceHost.Portal
+                     && s.PartitionMode is SurfacePartitionMode.DirectTenantColumn or SurfacePartitionMode.TenantRootJoin
+                         or SurfacePartitionMode.Tombstone))
+        {
+            if (!schema.TryGetValue(surface.PhysicalName, out var columns))
+                problems.Add($"{surface.SurfaceId}: declares table '{surface.PhysicalName}', which the Portal model does not map.");
+            else if (!columns.Contains(surface.AuthoritativeRoot))
+                problems.Add($"{surface.SurfaceId}: declares root '{surface.AuthoritativeRoot}' on '{surface.PhysicalName}', " +
+                    $"which has columns [{string.Join(", ", columns.Order(StringComparer.Ordinal))}].");
+            else if (surface.PartitionMode == SurfacePartitionMode.DirectTenantColumn && surface.AuthoritativeRoot != "tenant_id")
+                problems.Add($"{surface.SurfaceId}: DirectTenantColumn must partition on tenant_id, not '{surface.AuthoritativeRoot}'.");
+        }
+
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    [Fact]
     public async Task EveryOrchestratorTableTheStoreCreatesIsClassified()
     {
         var schema = await ReadOrchestratorSchemaAsync();

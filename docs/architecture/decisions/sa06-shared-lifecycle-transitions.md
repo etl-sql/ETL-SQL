@@ -123,5 +123,22 @@ the cheapest route and puts the shared import prerequisite in front of the two r
   not refused (SA33), and a Shared Portal refuses the importer's password sign-in, so the Portal
   half is proved only up to the target adapter (SA35, since done: `SharedPortalTenantImportTests`
   applies it to a live Shared Portal with A′'s token).
-- Does SA10's archive reuse the Managed Dedicated split-custody format unchanged, or add a
-  partitioned-surface manifest? SA10a decides this and records it here.
+- ~~Does SA10's archive reuse the Managed Dedicated split-custody format unchanged, or add a
+  partitioned-surface manifest?~~ **Resolved (SA10a, 2026-11-30): a new format with a
+  partitioned-surface manifest, keeping the split-custody principle.** The Managed Dedicated
+  archive copies whole databases and the host's key ring, and a Shared store holds other tenants
+  and host-owned keys, so neither can be reused. `SharedTenantBackupService` writes
+  `etl-sql-shared-tenant-backup/1`:
+  - **Data half.** A plaintext manifest listing each surface's id, disposition, item count and
+    ciphertext hash, plus one encrypted blob per backed-up inventory surface. Database surfaces are
+    the tenant's rows as JSON lines, selected by the surface's tenant column or parent join.
+    Artifact surfaces are a zip of `<root>/<tenant>`; links are refused.
+  - **Keys half.** The per-backup random key, each surface's plaintext hash and the data manifest's
+    hash. No host key is ever captured.
+  - **Encryption.** AES-256-GCM in 1 MiB frames under a per-surface HKDF key. The associated data
+    binds backup, surface, frame index and the final-frame flag.
+  - **Checks before decrypting.** A mismatched or altered half is refused before anything is
+    decrypted.
+
+  Each store is read in one transaction. The Portal and Orchestrator stores are two separate
+  snapshots, not one point in time across both.

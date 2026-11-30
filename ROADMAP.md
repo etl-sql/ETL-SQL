@@ -594,6 +594,52 @@ and an owner decision before implementation. [Database connector reference](docs
     - **Databricks SQL:** `ODBC` requires installing and configuring the Simba/Databricks ODBC driver on every Windows/Linux host, flattens `STRUCT`/`ARRAY`/`MAP` types to strings, and only writes row-by-row `INSERT`. Databricks exposes the **SQL Statement Execution REST API v2** + Unity Catalog Volumes upload over plain `HttpClient` + `System.Text.Json` (zero new NuGet packages, zero native OS driver install).
   - *Recommendation & estimate:* **Reject a separate native `REDSHIFT` connector for now**; if Redshift is prioritized, add a `POSTGRES` Redshift mode (sets the Npgsql compatibility mode, refuses `COPY FROM STDIN` writes with a message pointing to S3 staging, plus a container-free test against a recorded handshake or a real cluster) — `S–M`, ~1–2 days, not the 0.5-day cookbook-only estimate; **Propose native `DATABRICKS` connector (`L`, ~4–5 days)** over the REST Statement Execution API when a Databricks deployment is prioritized, keeping `ODBC` as the interim bridge.
 
+### Orchestrator — Business Schedule Visibility
+
+**Status:** Exploring
+
+**Horizon:** Later
+
+**Problem.** Business stakeholders often ask when a job runs or why it hasn't run yet. Example: a
+vendor file goes out Tuesdays at 9:00 AM, and someone asks on Monday why it hasn't been sent.
+Right now an operator has to answer that by hand. The `OrchestratorViewer` role is read-only, but
+it covers every job and shows operator detail (scripts, metrics, logs), so it is the wrong grant for
+a business user.
+
+**Outcome.** A business user who has been granted a job, directly or through a group, can open a
+read-only Portal page. It lists only the jobs granted to them, with:
+- the schedule in plain language and in the viewer's time zone ("Every Tuesday at 9:00 AM CT")
+- the next run time, or a clear "paused" / "disabled" state
+- recent runs with start time, outcome and duration
+
+They can answer "when does it run, and did it run?" without asking anyone.
+
+**Verified current state (2026-11-30).** Orchestrator objects already support per-object grants
+(`OrchestratorObjectGrant` in `IOrchestratorAuthorizationStore.cs`). Grants go to a `User`, `Group`
+or `Service` principal, with `Read` as the lowest permission. `IJobCatalogStore` and
+`IJobHistoryStore` already hold schedules and run history. The `OrchestratorAccess` policy is
+role-based (`Admin`, `OrchestratorManager`, `OrchestratorViewer`), so a user with only an object
+grant has no Portal path to the job today.
+
+**Boundaries.** Read only: no run-now, pause, edit or override. The page never shows script text,
+connection names, parameters, error detail or logs, only a coarse outcome (Succeeded / Failed /
+Running / Skipped). Holding an object `Read` grant does not unlock the operator Orchestrator pages.
+Tenant isolation and ACL-by-group rules ([permissions](docs/administration/portal/permissions.md))
+apply unchanged.
+
+**Dependencies.** Existing Orchestrator object grants, Portal group membership, job catalog and
+history stores.
+
+| ID | Task | Depends | Size |
+| :--- | :--- | :--- | :--- |
+| BV01 | **Decide the access shape.** Owner leaning (2026-11-30): a new `ScheduleReader` role, assigned to groups, gates the page, and per-job `Read` grants decide which jobs appear. This matches the role-plus-ACL split in [portal.md](docs/architecture/portal.md#role-based-authorization). Confirm that, or record why an object `Read` grant alone is enough. Decide the redacted run-summary contract (which fields, which failure wording) and whether jobs get an optional business-facing display name and description. Output: ADR or recorded decision. | — | D |
+| BV02 | **Grant-scoped schedule API.** A Portal endpoint that returns only the caller's granted jobs, with the plain-language schedule, next run and last N redacted runs. Tests prove that ungranted jobs, other tenants and operator-only fields never appear. | BV01 | S |
+| BV03 | **"My scheduled jobs" Portal page.** A read-only list and detail view in the viewer's time zone, reachable from navigation for users with any granted job. Includes accessibility and mobile-width checks. | BV02 | S–M |
+
+**Acceptance evidence.** A business user in a group granted `Read` on one job sees that job's next
+Tuesday 9:00 AM run and its last runs, sees no other jobs, and cannot reach scripts, logs or any
+mutating action. This is covered by API and UI tests.
+
 ### Agent Readiness — Make ETL-SQL the Tool Coding Agents Pick for Data Work
 
 **Status:** Exploring
@@ -720,13 +766,12 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA11, SA32 and SA35 are done (see TODO.md).
-Recommended order: SA10a, SA10b, then SA33 and SA34.
+SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA10a, SA11, SA32 and SA35 are done (see TODO.md).
+Recommended order: SA10b, then SA33 and SA34.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional `SharedBackupSurfaceInventory` surfaces into the split-custody archive; no B row or marker is captured. | SA06 | M (4–5 days) |
-| SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
+| SA10b | **Shared tenant restore.** Restore SA10a's archive (`SharedTenantBackupService.ReadAsync` output) into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. Expose capture and restore as `admin` commands (SA10a shipped the service only). No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
 | SA33 | **Durable applied-delta record for tenant import.** The target records, per tenant, each applied bundle's consistency point and whether it was the final cutover delta. `admin tenant import` checks a delta against that record instead of an operator-supplied `--base-consistency-point`, and refuses replayed, out-of-order and post-final deltas before mutation. Needs an Orchestrator schema migration. Found by SA09. | SA09 | M (3 days) |
 | SA34 | **Chunked content in tenant import.** Import a bundle's `ChunkedContent` through `TenantChunkTransfer.ImportAsync` into the target's artifact storage, verifying every stored and plaintext chunk hash before the Portal half is applied. A tampered, missing or reordered chunk refuses with nothing written. Found by SA09. | SA09 | M (3–4 days) |
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
@@ -776,7 +821,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | Done: SA07, SA08 and SA09 (with SA06, SA11, SA32 and SA35) | — | Register SA07 through SA09 and SA11 through SA13; next transition is SA10a. |
+| Establish one Shared transition | Done: SA07, SA08, SA09 and SA10a (with SA06, SA11, SA32 and SA35) | — | Register SA07 through SA09 and SA11 through SA13; next transition is SA10b. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

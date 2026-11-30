@@ -1343,7 +1343,7 @@ namespace ETL_SQL.App
         private static string Resolve(string p, string baseDir) =>
             Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(baseDir, p));
 
-        private static string AppVersion() =>
+        internal static string AppVersion() =>
             typeof(BackupRestoreService).Assembly.GetName().Version?.ToString() ?? "0.0.0.0";
 
         /// <summary>Copies a SQLite db plus its -wal/-shm sidecars into <paramref name="destDir"/>.</summary>
