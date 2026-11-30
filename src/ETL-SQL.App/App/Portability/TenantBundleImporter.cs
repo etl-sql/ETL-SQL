@@ -40,6 +40,13 @@ public interface IPortalConfigurationTarget
 /// <summary>Applies the Orchestrator half. Wraps <c>OrchestratorPromotionPackageService.ImportAsync</c>.</summary>
 public interface IOrchestratorPackageTarget
 {
+    /// <summary>
+    /// Returns a refusal message when this target must not receive <paramref name="package"/>, or
+    /// null to proceed. Runs before any mutation, including on a dry run.
+    /// </summary>
+    Task<string?> CheckTargetAsync(OrchestratorPromotionPackageService.Package package, CancellationToken ct)
+        => Task.FromResult<string?>(null);
+
     Task<int> ImportAsync(
         OrchestratorPromotionPackageService.Package package, bool leaveDisabled, CancellationToken ct);
 }
@@ -124,6 +131,25 @@ public static class TenantBundleImporter
                 ". Re-run with an explicit collision policy, or resolve them at the target first.");
         }
 
+        OrchestratorPromotionPackageService.Package? package = null;
+        var packageComponent = manifest.Components
+            .FirstOrDefault(c => c.LogicalId == "catalog:orchestrator-promotion");
+        if (packageComponent is not null && orchestrator is not null)
+        {
+            var json = Encoding.UTF8.GetString(await ReadComponentAsync(
+                bundleRoot, manifest, packageComponent.LogicalId, options, ct).ConfigureAwait(false));
+            package = JsonSerializer.Deserialize<OrchestratorPromotionPackageService.Package>(json)
+                ?? throw new TenantBundleCompositionException(
+                    "The bundle's Orchestrator promotion payload did not deserialize.");
+
+            // Checked before anything mutates, and on a dry run, so a refusal never leaves the
+            // Portal half applied without its Orchestrator half.
+            var refusal = await orchestrator.CheckTargetAsync(package, ct).ConfigureAwait(false);
+            if (refusal is not null)
+                return new TenantImportResult(TenantPortabilityExitCode.BundleInvalid, Applied: false,
+                    plan, preflight.Findings, 0, refusal);
+        }
+
         if (options.DryRun)
         {
             return new TenantImportResult(TenantPortabilityExitCode.Ok, Applied: false, plan,
@@ -133,19 +159,11 @@ public static class TenantBundleImporter
         await portal.ApplyAsync(script, options.Bindings, ct).ConfigureAwait(false);
 
         var orchestratorObjects = 0;
-        var packageComponent = manifest.Components
-            .FirstOrDefault(c => c.LogicalId == "catalog:orchestrator-promotion");
-        if (packageComponent is not null && orchestrator is not null)
+        if (package is not null)
         {
-            var json = Encoding.UTF8.GetString(await ReadComponentAsync(
-                bundleRoot, manifest, packageComponent.LogicalId, options, ct).ConfigureAwait(false));
-            var package = JsonSerializer.Deserialize<OrchestratorPromotionPackageService.Package>(json)
-                ?? throw new TenantBundleCompositionException(
-                    "The bundle's Orchestrator promotion payload did not deserialize.");
-
             // leaveDisabled is not configurable. An import that starts executing the tenant's
             // pipelines against a freshly bound environment is the failure mode this guards.
-            orchestratorObjects = await orchestrator
+            orchestratorObjects = await orchestrator!
                 .ImportAsync(package, leaveDisabled: true, ct).ConfigureAwait(false);
         }
 

@@ -398,11 +398,30 @@ shifts, but a copied finding fails as new.
 
 ### 3.5 Shared lifecycle transitions
 
-- [ ] **SA06 — Select supported Shared transitions (D, 1–2 days).** Name one source/target/version
+- [x] **SA06 — Select supported Shared transitions (D, 1–2 days).** Name one source/target/version
   fixture for each supported upgrade, promotion/import, restore and exit journey, and record the
   unsupported routes and the portable/host-owned boundary. Output: a decision record with
   estimates for SA07–SA11. Environment: none. Depends on: —.
   [Shared lifecycle backlog](ROADMAP.md#shared-lifecycle-transitions--one-journey-per-task)
+  **Progress (Claude, 2026-11-29, uncommitted):**
+  [SA06 decision record](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md).
+  - One fixture per route. Each holds two tenants (subject A, bystander B) in SQLite stores, with
+    release N = v0.23.1 (`TenantQualifyReportAlertNames`) and N+1 = the v0.24.0 candidate.
+    PostgreSQL is a separate later instance.
+  - Lists the unsupported routes and the portable/host-owned boundary: the target host assigns the
+    tenant ID, and package tenant IDs are provenance only.
+  - **Found:** `OrchestratorPromotionPackageService.ImportAsync` has no target tenant and writes
+    rows under the package's own `TenantId`. Export is already tenant-scoped. Added prerequisite
+    **SA32** (S, 2 days) in front of SA08 and SA09. The owner approved an interim guard:
+    `admin tenant import` now refuses, before any mutation and on dry runs too, a package spanning
+    tenants or a target store holding another tenant (`OrchestratorPackageTarget.CheckTargetAsync`,
+    `TenantImportSharedStoreGuardTests`, 7 tests). SA32's finish line says to remove it.
+  - **Found:** Shared backup is an inventory only (107 surfaces, 62 to rebind on restore), so SA10
+    is split into SA10a (capture, M 4–5 days) and SA10b (restore, M 5 days, provisional).
+  - Estimates: SA07 M (4), SA08 M (4), SA09 M (3–4), SA11 S (2). Recommended order: SA11, SA32,
+    SA09, SA08, SA07, SA10a, SA10b. ROADMAP rows and the sprint pickup row are updated.
+  Changelog: `changelog.d/sa06-shared-transitions.md`.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark
 

@@ -718,15 +718,22 @@ instances when another topology is selected.
 
 #### Shared lifecycle transitions — one journey per task
 
+Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
+[SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
+SQLite stores; PostgreSQL is a separate later instance. Recommended order: SA11, SA32, SA09, SA08,
+SA07, SA10a, SA10b.
+
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA07 | **Shared in-place upgrade.** One accepted N-to-N+1 fixture preserves tenant state, rejects stale scheduler authority and proves its rollback point while another tenant remains isolated. | SA06 | M |
-| SA08 | **Promotion into Shared.** One accepted source topology imports into a disabled Shared tenant, verifies ownership/bindings and rejects collisions or cross-tenant activation without partial changes. No additional source topologies. | SA06 | M |
-| SA09 | **Shared portable import.** One approved bundle-to-tenant import round-trips declared state and rejects tampering, replay and another tenant's bindings; no new package format. | SA06 | M |
-| SA10 | **Shared tenant backup/restore.** Restore one approved tenant fixture, validate usable state and prove another tenant is unaffected; include hostile target/tamper cases. No whole-platform disaster recovery claim. | SA06 | M |
-| SA11 | **Shared customer exit.** One Shared-to-self-hosted Enterprise fixture verifies/decrypts its portable bundle without source-operator contact and states required target bindings before mutation. Preserve backward-promotion refusal. | SA06 | M |
+| SA32 | **Tenant-scoped Orchestrator import.** `OrchestratorPromotionPackageService.ImportAsync` takes the target `TenantContext`, rewrites every imported row to it, refuses a package carrying more than one source tenant, and keeps collision checks inside the target tenant. Today import writes under the package's own tenant IDs. Fixture: a two-tenant store where importing into B cannot create, read or collide with A's rows. **Also remove the temporary guard** added on 2026-11-29: `OrchestratorPackageTarget.CheckTargetAsync` / `SharedStoreRefusalAsync` and `TenantImportSharedStoreGuardTests`, which refuse tenant import into a store holding another tenant. Replace them with the tenant-scoped fixture above. | — | S (2 days) |
+| SA07 | **Shared in-place upgrade.** Tenants A and B at v0.23.1 (`TenantQualifyReportAlertNames`) migrate to the v0.24.0 candidate with continuity by stable ID, count and hash. An N-epoch lease cannot commit after the fence, and a partial migration recovers from the restore point in a separate fenced store. | SA06 | M (4 days) |
+| SA08 | **Promotion into Shared.** An Enterprise promotion package and Portal bootstrap import into a saga-provisioned, disabled tenant A beside active B. Collisions, bindings that name B's `SHARED:` alias, and activation naming B refuse with no rows written. No other source topology. | SA32 | M (4 days) |
+| SA09 | **Shared portable import.** A tenant bundle v2 from tenant A on store 1 round-trips into disabled tenant A′ on store 2. Tampered chunks, replayed or post-final deltas, and B's bindings refuse before activation; no new package format. | SA32 | M (3–4 days) |
+| SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional `SharedBackupSurfaceInventory` surfaces into the split-custody archive; no B row or marker is captured. | SA06 | M (4–5 days) |
+| SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
+| SA11 | **Shared customer exit.** Tenant A exported from a two-tenant Shared store verifies and decrypts with `ETL-SQL.TenantValidator` and the customer key without source contact, and preflight lists every Enterprise binding before mutation. No B marker in the bundle; `DP001` still refuses Shared → Team/Solo. | SA06 | S (2 days) |
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
-| SA13 | **Publish Shared transition evidence through the runner.** Register only supported completed transition fixtures; emit topology-specific claim rows and fail missing/skipped/dirty evidence. Uncovered transitions remain NotCertified. | SA07–SA11 for selected supported routes | M |
+| SA13 | **Publish Shared transition evidence through the runner.** Register only supported completed transition fixtures; emit topology-specific claim rows and fail missing/skipped/dirty evidence. Uncovered transitions remain NotCertified. | SA07–SA11 (SA10a/SA10b) for selected supported routes | M |
 
 #### Physical hardened runtime
 
@@ -772,7 +779,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | One of SA07–SA11, after SA06 | 3–5 days | Register that supported route through SA13; other routes remain separate. |
+| Establish one Shared transition | SA11 (smallest; SA06 is done) | 2 days | Register that route through SA13; SA32 then unblocks SA08 and SA09. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

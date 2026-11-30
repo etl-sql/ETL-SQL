@@ -183,6 +183,10 @@ etl-sql admin tenant import \
   --rebind "SHARED:analytics_db=MSSQL(SERVER='sql01.internal',DATABASE='Analytics')"
 ```
 
+Import into an Orchestrator store that holds no other tenant. Until tenant-scoped import ships,
+`admin tenant import` refuses, before anything is applied, a bundle whose Orchestrator objects span
+more than one tenant or a target store that already holds a different tenant.
+
 ---
 
 ## 7. Disaster Recovery & Split-Custody Key Management

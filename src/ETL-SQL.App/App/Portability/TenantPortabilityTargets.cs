@@ -163,4 +163,46 @@ public sealed class OrchestratorPackageTarget(
                + result.JobSchedules + result.JobNotifications + result.QualityRuns
                + result.QualityFailures + result.LineageEntries;
     }
+
+    /// <summary>
+    /// TEMPORARY GUARD — remove with SA32 (tenant-scoped Orchestrator import).
+    /// <see cref="OrchestratorPromotionPackageService.ImportAsync"/> has no target tenant: it writes
+    /// every row under the <c>TenantId</c> carried in the package. In a store that holds other
+    /// tenants (a Shared store), that would put the rows under the source tenant's ID instead of
+    /// the target's. Until import takes the target <c>TenantContext</c>, refuse a package that
+    /// spans tenants and a target store that already holds a tenant the package does not name.
+    /// SA32 deletes this override, <see cref="SharedStoreRefusalAsync"/> and
+    /// <c>TenantImportSharedStoreGuardTests</c>.
+    /// </summary>
+    public Task<string?> CheckTargetAsync(
+        OrchestratorPromotionPackageService.Package package, CancellationToken ct) =>
+        SharedStoreRefusalAsync(package, history, catalog);
+
+    /// <summary>The SA32 guard's check. Returns the refusal message, or null to proceed.</summary>
+    internal static async Task<string?> SharedStoreRefusalAsync(
+        OrchestratorPromotionPackageService.Package package,
+        IJobHistoryStore history,
+        IJobCatalogStore catalog)
+    {
+        static string Key(string? tenantId) => tenantId?.Trim() ?? string.Empty;
+
+        var packageTenants = package.Jobs.Select(j => Key(j.TenantId))
+            .Concat(package.Schedules.Select(s => Key(s.TenantId)))
+            .Concat(package.Notifications.Select(n => Key(n.TenantId)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (packageTenants.Count == 0)
+            return null; // Nothing tenant-owned would be written.
+        if (packageTenants.Count > 1)
+            return $"The Orchestrator package holds objects for {packageTenants.Count} tenants. Tenant import " +
+                   "accepts one tenant per package until tenant-scoped import (SA32) is available.";
+
+        var targetTenants = (await history.GetAllJobsAsync().ConfigureAwait(false)).Select(j => Key(j.TenantId))
+            .Concat((await catalog.GetSchedulesAsync(int.MaxValue).ConfigureAwait(false)).Select(s => Key(s.TenantId)))
+            .Concat((await catalog.GetNotificationsAsync(int.MaxValue).ConfigureAwait(false)).Select(n => Key(n.TenantId)));
+        return targetTenants.Any(t => !packageTenants.Contains(t))
+            ? "The target Orchestrator store already holds objects for another tenant, so it may be shared " +
+              "between tenants. Tenant import cannot yet target one tenant in a shared store (SA32); " +
+              "import into a store that holds no other tenant."
+            : null;
+    }
 }
