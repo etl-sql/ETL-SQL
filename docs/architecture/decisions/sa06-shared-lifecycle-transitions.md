@@ -21,7 +21,7 @@ Shared SaaS keeps many tenants in one Portal and one Orchestrator, with tenant-p
 | Tenant-scoped Orchestrator package **export** | Built | `OrchestratorPromotionPackageService.ExportAsync(TenantContext, …)`; `SharedPortabilityIsolationTests` exports one verified tenant from a hostile two-tenant catalog |
 | Tenant bundle v2: sign, recipient-encrypt, validate offline, preflight | Built | `admin tenant export/validate/preflight`, `ETL-SQL.TenantValidator`, `TenantExitJourneyTests` (Managed Dedicated source) |
 | Orchestrator package **import** into a chosen tenant | **Missing** | `OrchestratorPromotionPackageService.ImportAsync` has no target `TenantContext`. Every job, schedule, notification and run is written under the `TenantId` carried in the package. In a Shared store that is the *source* tenant's ID, not the target tenant's |
-| Shared tenant backup and restore | **Inventory only** (at decision time; SA10a and SA10b since built) | `SharedBackupSurfaceInventory`: 107 surfaces (66 Portal, 33 Orchestrator, 8 artifact); 54 required and 8 optional for backup; 62 rebind and 45 excluded on restore. No capture or restore code |
+| Shared tenant backup and restore | **Inventory only** (at decision time; SA10a and SA10b since built) | `SharedBackupSurfaceInventory`: 107 surfaces (66 Portal, 33 Orchestrator, 8 artifact); 54 required and 8 optional for backup; 62 rebind and 45 excluded on restore. No capture or restore code. Since 2026-11-30 the metering ledger is host-owned: 53 required, 61 rebind, 46 excluded |
 | Backward promotion refusal | Built | `DeploymentPromotionPreflightService` finding `DP001`; `SaasFleetRolloutPlanner` refuses a backward fleet rollout |
 | Certification lanes | Shared is `NotCertified` on every transition lane | `DeploymentCertification.Contracts.ps1`: `SaaSToEnterpriseExit` and `Upgrade` name Managed Dedicated only |
 
@@ -88,8 +88,8 @@ server-derived `TenantContext`, and refuse a package that contains more than one
 | SA07 | In-place upgrade, as in §2. Build the v0.23.1 two-tenant SQLite fixture on the `UpgradePathDrillTests` pattern, pinned at `TenantQualifyReportAlertNames`. **Done 2026-11-30:** `SharedInPlaceUpgradeTests`; found and fixed a fence that left pre-fence lease tokens valid. | SA06 | M (done) |
 | SA08 | Promotion into Shared, as in §2. **Done 2026-11-30:** `admin promotion import --tenant`; tenant A's connection list comes from the Portal with A's token, and activation is the existing tenant-scoped job API. | SA32 | M (done) |
 | SA09 | Portable import, as in §2. | SA32 | M (3–4 days) |
-| SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional surfaces into the split-custody archive format, partitioned by the inventory's authoritative tenant column or root. Prove no B row or marker is captured. | SA06 | M (4–5 days) |
-| SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition, applying the 62 rebind dispositions, with the hostile negatives in §2. Re-estimate after SA10a; split again if it exceeds five days. **Done 2026-11-30:** `SharedTenantRestoreService`, `admin tenant backup` and `admin tenant restore`; see the open question below for the restore rules. | SA10a | M (done) |
+| SA10a | **Shared tenant backup capture.** Capture tenant A's required and optional surfaces (53 and 8 since the metering ledger became host-owned) into the split-custody archive format, partitioned by the inventory's authoritative tenant column or root. Prove no B row or marker is captured. | SA06 | M (4–5 days) |
+| SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition, applying the rebind dispositions (61), with the hostile negatives in §2. Re-estimate after SA10a; split again if it exceeds five days. **Done 2026-11-30:** `SharedTenantRestoreService`, `admin tenant backup` and `admin tenant restore`; see the open question below for the restore rules. | SA10a | M (done) |
 | SA11 | Customer exit, as in §2. Extend `TenantExitJourneyTests` with a Shared two-tenant source. Import is out of scope, so SA32 is not needed. | SA06 | S (2 days) |
 | SA33 | **Durable applied-delta record** (found by SA09). The target records each tenant's applied consistency points and the final cutover delta, and import refuses replayed, out-of-order and post-final deltas against that record. Schema migration. | SA09 | M (3 days) |
 | SA34 | **Chunked content in tenant import** (found by SA09). Import and verify `ChunkedContent` before the Portal half; a tampered chunk refuses with nothing written. | SA09 | M (3–4 days) |
@@ -156,3 +156,10 @@ the cheapest route and puts the shared import prerequisite in front of the two r
   - Both stores are written in immediate transactions. The partition, foreign-key and
     cross-tenant checks run before either commits. The Orchestrator commits first, so a failed
     Portal commit can leave only disabled jobs behind.
+- ~~The inventory marked the tenant metering ledger Required and Rebind, but §4 lists metering
+  ledger rows as host-owned. Which wins?~~ **Resolved (owner, 2026-11-30): §4.** The ledger records
+  work the host ran. Restored on another host, it would claim work that host never ran, and a
+  billing export could charge it twice. Its duplicate key holds only within one store. The ledger is
+  now `Excluded` for backup, `Exclude` on restore and `Retain` on deletion. That matches the Shared
+  delete path, which already kept it. A tenant's per-run usage (`tenant_usage_records`) still moves
+  with its job history.

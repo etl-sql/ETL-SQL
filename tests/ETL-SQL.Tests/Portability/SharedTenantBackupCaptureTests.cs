@@ -44,9 +44,9 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         Assert.Equal(TenantA, contents.TenantId);
         var expected = SharedBackupSurfaceInventory.Surfaces
             .Where(s => s.BackupDisposition != SurfaceBackupDisposition.Excluded).Select(s => s.SurfaceId).Order().ToList();
-        Assert.Equal(62, expected.Count);
+        Assert.Equal(61, expected.Count);
         Assert.Equal(expected, contents.Surfaces.Keys.Order().ToList());
-        Assert.Equal(54, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.Required));
+        Assert.Equal(53, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.Required));
         Assert.Equal(8, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.OptionalContent));
 
         // Every captured row that carries a tenant is A's; join-partitioned rows hang off A's parents.
@@ -62,7 +62,6 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         Assert.Equal(1, items["job_schedules@Orchestrator"]);
         Assert.Equal(1, items["job_notifications@Orchestrator"]);
         Assert.Equal(3, items["orchestrator_object_acls@Orchestrator"]);
-        Assert.Equal(1, items["tenant_metering_ledger@Orchestrator"]);
         Assert.Equal(2, items["scripts@Artifact"]);
         Assert.Equal(1, items["snapshots@Artifact"]);
         Assert.Equal(0, items["maps@Artifact"]);
@@ -112,17 +111,18 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
     }
 
     [Fact]
-    public async Task AStoreThatHasNeverMeteredCapturesAnEmptyLedger()
+    public async Task TheHostsMeteringLedgerIsNeverCaptured()
     {
-        // The metering ledger table is created on its first write, so a store with no metered run
-        // has no table at all. That is no rows, not an old store.
-        var sources = await SharedStoresAsync(metered: false);
+        // The ledger records work this host ran (SA06 §4); it stays with the host even though A has
+        // metered rows here.
+        var sources = await SharedStoresAsync();
 
         var backup = await SharedTenantBackupService.CaptureAsync(TenantA, sources, Path.Combine(_root, "out"));
         var contents = await SharedTenantBackupService.ReadAsync(backup.DataArchive, backup.KeysArchive);
 
-        Assert.Equal(0, backup.Surfaces.Single(s => s.SurfaceId == "orchestrator-tenantmeteringledger").Items);
-        Assert.Empty(contents.Surfaces["orchestrator-tenantmeteringledger"]);
+        Assert.DoesNotContain(backup.Surfaces, s => s.PhysicalName == "tenant_metering_ledger");
+        Assert.DoesNotContain("orchestrator-tenantmeteringledger", contents.Surfaces.Keys);
+        Assert.DoesNotContain("attempt-1", AllText(contents));
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
     }
 
     /// <summary>A Shared Portal store, Orchestrator store and artifact roots holding tenants A and B.</summary>
-    private async Task<SharedTenantBackupSources> SharedStoresAsync(bool metered = true)
+    private async Task<SharedTenantBackupSources> SharedStoresAsync()
     {
         Directory.CreateDirectory(_root);
         var sources = new SharedTenantBackupSources(
@@ -177,22 +177,19 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         await store.InitializeAsync();
         await SeedOrchestratorAsync(store, TenantA, MarkerA);
         await SeedOrchestratorAsync(store, TenantB, MarkerB);
-        if (metered)
-        {
-            var ledger = new RelationalTenantMeteringLedger(new SqliteOrchestratorDialect($"Data Source={sources.OrchestratorDatabase}"));
-            foreach (var tenant in new[] { TenantA, TenantB })
-                await ledger.AppendAsync(TenantContext.FromVerifiedCredential(tenant), new TenantMeteringEvent
-                {
-                    SourceEventId = "attempt-1",
-                    Source = TenantMeteringSource.Scheduler,
-                    WorkloadClass = TenantWorkloadClass.Script,
-                    ConnectorClass = TenantConnectorClass.None,
-                    Status = TenantMeteringStatus.Succeeded,
-                    Rows = 7,
-                    DurationMilliseconds = 10,
-                    RecordedAtUtc = new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero),
-                });
-        }
+        var ledger = new RelationalTenantMeteringLedger(new SqliteOrchestratorDialect($"Data Source={sources.OrchestratorDatabase}"));
+        foreach (var tenant in new[] { TenantA, TenantB })
+            await ledger.AppendAsync(TenantContext.FromVerifiedCredential(tenant), new TenantMeteringEvent
+            {
+                SourceEventId = "attempt-1",
+                Source = TenantMeteringSource.Scheduler,
+                WorkloadClass = TenantWorkloadClass.Script,
+                ConnectorClass = TenantConnectorClass.None,
+                Status = TenantMeteringStatus.Succeeded,
+                Rows = 7,
+                DurationMilliseconds = 10,
+                RecordedAtUtc = new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero),
+            });
 
         foreach (var (tenant, marker) in new[] { (TenantA, MarkerA), (TenantB, MarkerB) })
         {

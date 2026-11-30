@@ -121,16 +121,6 @@ namespace ETL_SQL.App
                 + " OR (object_kind = 'Notification' AND object_id IN (SELECT id FROM notifications WHERE tenant_id = $tenant))",
         };
 
-        /// <summary>
-        /// Tables whose store creates them on first write rather than at start-up
-        /// (<c>RelationalTenantMeteringLedger</c>), so a store that has never written one simply has
-        /// no rows. Any other missing table means a store older than this release, which is refused.
-        /// </summary>
-        private static readonly HashSet<(SurfaceHost, string)> CreatedOnFirstWrite =
-        [
-            (SurfaceHost.Orchestrator, "tenant_metering_ledger"),
-        ];
-
         /// <summary>The surfaces a Shared tenant backup captures, in inventory order.</summary>
         internal static IEnumerable<SharedBackupSurface> CapturedSurfaces =>
             SharedBackupSurfaceInventory.Surfaces.Where(s => s.BackupDisposition != SurfaceBackupDisposition.Excluded);
@@ -365,9 +355,6 @@ namespace ETL_SQL.App
                 $"Surface {surface.SurfaceId} ({surface.PartitionMode}) has no tenant partition rule; it cannot be backed up.")
         };
 
-        internal static bool IsCreatedOnFirstWrite(SharedBackupSurface surface) =>
-            CreatedOnFirstWrite.Contains((surface.Host, surface.PhysicalName));
-
         /// <summary>The tenant's rows of one table, one JSON object per line. Returns the row count.</summary>
         private static async Task<long> WriteRowsAsync(
             SqliteConnection connection,
@@ -379,15 +366,8 @@ namespace ETL_SQL.App
         {
             var predicate = TenantPredicate(surface);
             if (!await TableExistsAsync(connection, transaction, surface.PhysicalName, cancellationToken))
-            {
-                if (CreatedOnFirstWrite.Contains((surface.Host, surface.PhysicalName)))
-                {
-                    await File.WriteAllBytesAsync(destination, [], cancellationToken);
-                    return 0;
-                }
                 throw new InvalidDataException(
                     $"The {surface.Host} store has no {surface.PhysicalName} table; upgrade the store before backing up a tenant.");
-            }
 
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;

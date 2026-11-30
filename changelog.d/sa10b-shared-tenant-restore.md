@@ -13,4 +13,6 @@
     - the target is at a different Portal schema;
     - a row's id is already used in the target;
     - a row refers to a missing user or to another tenant's row.
+  - The tenant metering ledger stays with the host that ran the work. It is not backed up or
+    restored, and deleting a Shared tenant keeps it.
   - This is not whole-platform disaster recovery.

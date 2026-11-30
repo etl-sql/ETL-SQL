@@ -12,7 +12,6 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Portability;
-using ETL_SQL.Orchestrator.Storage;
 using Microsoft.Data.Sqlite;
 
 namespace ETL_SQL.App
@@ -127,11 +126,6 @@ namespace ETL_SQL.App
                     continue;
                 }
                 var rows = ParseRows(contents.Surfaces[surface.SurfaceId], surface);
-                if (rows.Count > 0 && surface.Host == SurfaceHost.Orchestrator && SharedTenantBackupService.IsCreatedOnFirstWrite(surface)
-                    && !await SharedTenantBackupService.TableExistsAsync(connection, transaction, surface.PhysicalName, cancellationToken))
-                    await RelationalTenantMeteringLedger.EnsureSchemaAsync(connection, transaction,
-                        new SqliteOrchestratorDialect(connection.ConnectionString), cancellationToken);
-
                 foreach (var row in rows)
                     Rebind(surface, row, now);
                 await InsertRowsAsync(connection, transaction, surface, rows, cancellationToken);
@@ -270,12 +264,8 @@ namespace ETL_SQL.App
 
                 var (connection, transaction) = stores[surface.Host];
                 if (!await SharedTenantBackupService.TableExistsAsync(connection, transaction, surface.PhysicalName, cancellationToken))
-                {
-                    if (SharedTenantBackupService.IsCreatedOnFirstWrite(surface))
-                        continue;
                     throw new InvalidDataException(
                         $"Restore refused: the target {surface.Host} store has no {surface.PhysicalName} table; it is not at this release.");
-                }
                 if (await CountInPartitionAsync(connection, transaction, surface, tenant, cancellationToken) > 0)
                     occupied.Add(surface.SurfaceId);
             }

@@ -626,7 +626,8 @@ shifts, but a copied finding fails as new.
   - `SharedTenantBackupCaptureTests` (ETL-SQL.Tests, 6; one is `[SymlinkFact]`, skipped where
     links cannot be made), with A and B in one Portal store, one Orchestrator store and shared
     artifact roots:
-    - A's capture holds exactly the 62 backed-up surfaces (54 required, 8 optional).
+    - A's capture holds exactly the 62 backed-up surfaces (54 required, 8 optional). Since the
+      SA10b follow-up that makes the metering ledger host-owned, it is 61 (53 required).
     - Every row with a tenant column is A's, and join surfaces carry A's ACLs, schedules,
       notifications and object grants.
     - No B marker, tenant ID or file name appears in any plaintext.
@@ -643,7 +644,8 @@ shifts, but a copied finding fails as new.
       and root against the EF model.
   - **Found and fixed:** `tenant_metering_ledger` is created on its first write, so a Shared store
     that has never metered a run has no such table. Capture treats only that table's absence as
-    zero rows; any other missing table still refuses.
+    zero rows; any other missing table still refuses. (Superseded by the SA10b follow-up: the ledger
+    is no longer captured, so that special case is gone.)
   - Cleanup failures are logged with the path, not swallowed, because staging can hold one
     surface's plaintext if a capture stops partway.
   - Not covered:
@@ -658,7 +660,7 @@ shifts, but a copied finding fails as new.
   **Review:** pending — implemented by Claude in `b66c12976`; needs an agent other than Claude to review.
 - [x] **SA10b — Shared tenant restore (M, 5 days, provisional; done in about half a day).** Restore SA10a's archive
   (`SharedTenantBackupService.ReadAsync` output) into an empty, fenced partition for the same tenant
-  on a Shared store, applying the 62 restore dispositions. Refuse, with nothing written: a non-empty
+  on a Shared store, applying the 62 restore dispositions (61 after the follow-up below). Refuse, with nothing written: a non-empty
   target, an archive naming A restored into B, a tampered half, and mismatched halves. Expose capture
   and restore as `admin` commands. No whole-platform disaster recovery claim. Depends on: SA10a.
   **Design (owner decisions, 2026-11-30):**
@@ -697,7 +699,8 @@ shifts, but a copied finding fails as new.
     (`SharedTenantBackupSources.FromConfiguration`). CLI reference regenerated; SaaS operations
     FAQ §7 documents both commands.
   - `RelationalTenantMeteringLedger.EnsureSchemaAsync` is extracted, so restore creates the ledger
-    inside its own transaction on a store that has never metered.
+    inside its own transaction on a store that has never metered. (Removed from restore by the
+    follow-up below; the method is private again.)
   - `SharedTenantRestoreTests` (ETL-SQL.Tests, 10). The source holds A and B; the target is a
     second Shared store serving B, with A provisioned:
     - **Positive:** all 62 surfaces are accounted for (60 restored, 2 kept as the target's).
@@ -716,14 +719,35 @@ shifts, but a copied finding fails as new.
       cannot be crafted without re-implementing the encryption in the test.
     - The CLI handlers are not run end to end; they are thin wrappers over the tested service.
     - `job_history` rows left `Running` at backup time are restored as they were.
-    - Metering ledger rows are restored, as the inventory says (`Rebind`), although SA06 §4 lists
-      metering ledger rows as host-owned. The owner should decide which rule wins.
+    - ~~Metering ledger rows are restored, as the inventory says (`Rebind`), although SA06 §4 lists
+      metering ledger rows as host-owned. The owner should decide which rule wins.~~ Decided: §4;
+      see the follow-up below.
     - PostgreSQL is a later instance.
   - Verified: restore tests 10/10. Portability, backup, promotion, CLI and metering suites: 502
     passed, 2 skipped, 1 failed. The failure was the CLI reference, which was regenerated and then
     passed. Slopwatch is clean, and changelog coverage passes.
+  **Follow-up: the metering ledger is host-owned (owner decision, 2026-11-30; Claude):**
+  - **Why:** the ledger records work this host ran. Restored on another host, it would claim work
+    that host never ran, and a billing export could charge it twice, because its duplicate key holds
+    only within one store. Nothing reads the ledger in product code yet.
+  - `SharedBackupSurfaceInventory`: `tenant_metering_ledger` is now `Excluded` for backup, `Exclude`
+    on restore and `Retain` on deletion. The Shared delete path (`DeleteTenantJobsAsync`) already
+    kept it, so the inventory now matches the code. `tenant_usage_records` still moves with the
+    tenant.
+  - Capture and restore lose their created-on-first-write special case, which existed only for the
+    ledger. `RelationalTenantMeteringLedger.EnsureSchemaAsync` is private again.
+  - Counts: 53 required and 8 optional for backup (61 captured), 61 rebind and 46 excluded on
+    restore. SA06 records the decision in its open questions.
+  - Tests:
+    - `TheHostsMeteringLedgerIsNeverCaptured` replaces the never-metered capture test.
+    - The restore test checks that A has no ledger rows on the target and that B keeps its own.
+    - `TheMeteringLedgerIsHostOwned` pins the inventory entry.
+    - `DeletingASharedTenantKeepsItsMeteringLedger` pins the delete path.
+  - Verified: inventory 11/11; capture and restore 15 passed, 1 skipped (symlinks). Portability,
+    backup, promotion, CLI, metering, tenant and lifecycle suites: 740 passed, 28 skipped in
+    ETL-SQL.Tests; Portal tenant, lifecycle, metering and backup suites: 160/160.
   Changelog: `changelog.d/sa10b-shared-tenant-restore.md`.
-  **Review:** pending — implemented by Claude in the SA10b commit; needs an agent other than Claude to review.
+  **Review:** pending — implemented by Claude in `d0aa359b2` and the ledger follow-up commit after it; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark
 

@@ -55,7 +55,7 @@ public sealed class SharedTenantRestoreTests : IDisposable
         var result = await SharedTenantRestoreService.RestoreAsync(backup.DataArchive, backup.KeysArchive, TenantA, target);
 
         // Every captured surface is accounted for: restored, or kept as the target assigned it.
-        Assert.Equal(62, result.Surfaces.Count);
+        Assert.Equal(61, result.Surfaces.Count);
         Assert.Equal(["portal-sharedidentityauthorities", "portal-sharedtenantresources"],
             result.Surfaces.Where(s => s.Outcome == SharedTenantSurfaceOutcome.KeptTarget).Select(s => s.SurfaceId).Order());
 
@@ -90,6 +90,10 @@ public sealed class SharedTenantRestoreTests : IDisposable
         Assert.Equal("Pending", (string?)Rows(original, "portal-portalexecutionjobs").Single()["status"]);
         Assert.Equal("Cancelled", (string?)execution["status"]);
 
+        // The source host's metering ledger stays with it: A has none on the target.
+        Assert.Equal(0, await LedgerRowsAsync(target, TenantA));
+        Assert.Equal(1, await LedgerRowsAsync(target, TenantB));
+
         // B is untouched: its own capture is unchanged.
         Assert.Equal(before, await TenantStateAsync(target, TenantB));
 
@@ -113,7 +117,7 @@ public sealed class SharedTenantRestoreTests : IDisposable
         var result = await SharedTenantRestoreService.RestoreAsync(backup.DataArchive, backup.KeysArchive, TenantA, target, dryRun: true);
 
         Assert.True(result.DryRun);
-        Assert.Equal(62, result.Surfaces.Count);
+        Assert.Equal(61, result.Surfaces.Count);
         Assert.Equal(before, Snapshot(target));
     }
 
@@ -442,6 +446,16 @@ public sealed class SharedTenantRestoreTests : IDisposable
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT fence_epoch FROM shared_tenant_control_planes WHERE tenant_id = '{TenantA}';";
+        return Convert.ToInt64(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task<long> LedgerRowsAsync(SharedTenantBackupSources target, string tenant)
+    {
+        await using var connection = new SqliteConnection($"Data Source={target.OrchestratorDatabase};Pooling=False");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM tenant_metering_ledger WHERE tenant_id = $tenant;";
+        command.Parameters.AddWithValue("$tenant", tenant);
         return Convert.ToInt64(await command.ExecuteScalarAsync());
     }
 

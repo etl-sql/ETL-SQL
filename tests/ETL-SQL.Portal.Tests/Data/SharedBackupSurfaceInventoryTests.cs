@@ -131,6 +131,53 @@ public class SharedBackupSurfaceInventoryTests
         }
     }
 
+    [Fact]
+    public void TheMeteringLedgerIsHostOwned()
+    {
+        // SA06 §4: metering records the work this host ran. It is never backed up or restored into
+        // another host, where it could be billed again, and deleting the tenant keeps it.
+        var ledger = SharedBackupSurfaceInventory.Surfaces.Single(s => s.PhysicalName == "tenant_metering_ledger");
+
+        Assert.Equal(SurfaceBackupDisposition.Excluded, ledger.BackupDisposition);
+        Assert.Equal(SurfaceRestoreDisposition.Exclude, ledger.RestoreDisposition);
+        Assert.Equal(SurfaceDeletionDisposition.Retain, ledger.DeletionDisposition);
+    }
+
+    [Fact]
+    public async Task DeletingASharedTenantKeepsItsMeteringLedger()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"etlsql-ledger-retain-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SQLiteJobHistoryStore(path);
+            await store.InitializeAsync();
+            var tenant = ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential("tenant-retained");
+            var ledger = new RelationalTenantMeteringLedger(new SqliteOrchestratorDialect($"Data Source={path}"));
+            await ledger.AppendAsync(tenant, new ETL_SQL.Core.Multitenancy.TenantMeteringEvent
+            {
+                SourceEventId = "attempt-1",
+                Source = ETL_SQL.Core.Multitenancy.TenantMeteringSource.Scheduler,
+                WorkloadClass = ETL_SQL.Core.Multitenancy.TenantWorkloadClass.Script,
+                ConnectorClass = ETL_SQL.Core.Multitenancy.TenantConnectorClass.None,
+                Status = ETL_SQL.Core.Multitenancy.TenantMeteringStatus.Succeeded,
+                RecordedAtUtc = DateTimeOffset.UtcNow,
+            });
+            foreach (var (kind, operation) in new[] { (SharedTenantLifecycleKind.Provision, "provision"), (SharedTenantLifecycleKind.Delete, "delete") })
+                await store.ApplySharedTenantLifecycleAsync(tenant, new SharedTenantLifecycleCommand(
+                    operation, kind, "operator", $"authorization-{operation}", "v0.24.0", 1, 128, 1, DateTimeOffset.UtcNow));
+
+            Assert.Equal("Deleted", (await store.GetSharedTenantStateAsync(tenant))!.State);
+            Assert.Single(await ledger.ListAsync(tenant));
+        }
+        finally
+        {
+            // Pools are cleared first, so nothing holds the files; a failed delete is a real leak.
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                if (File.Exists(path + suffix)) File.Delete(path + suffix);
+        }
+    }
+
     // ── Reconciliation against the real schema ────────────────────────────────
     //
     // Everything above checks the inventory against itself — duplicates, classification, disposition

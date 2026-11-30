@@ -233,7 +233,9 @@ this on the host, with the same configuration as `admin backup`:
 etl-sql admin tenant backup --tenant acme-corp --output-dir /secure/backups
 ```
 This writes a data archive (`etl-sql-tenant-backup-*.zip`) and a keys archive
-(`etl-sql-tenant-keys-*.zip`). Only that tenant's rows and files are in them, and no host key.
+(`etl-sql-tenant-keys-*.zip`). Only that tenant's rows and files are in them, and no host key. The
+tenant's metering ledger is not included either: it is this host's record of the work it ran, and it
+stays here.
 Neither archive is usable on its own, so store them apart.
 
 To restore, first provision the tenant on the target Shared store and create its users with the same

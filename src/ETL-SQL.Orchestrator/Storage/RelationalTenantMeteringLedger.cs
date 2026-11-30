@@ -105,12 +105,8 @@ public sealed class RelationalTenantMeteringLedger(
         }
     }
 
-    /// <summary>
-    /// Creates the ledger table if it is missing. The ledger is created on its first write, so a
-    /// tenant restore that brings ledger rows into a store that has never metered creates it here,
-    /// inside the restore's own transaction.
-    /// </summary>
-    public static async Task EnsureSchemaAsync(
+    /// <summary>Creates the ledger table if it is missing; the ledger is created on its first use.</summary>
+    private static async Task EnsureSchemaAsync(
         DbConnection connection, DbTransaction? transaction, IOrchestratorStoreDialect dialect,
         CancellationToken cancellationToken = default)
     {
