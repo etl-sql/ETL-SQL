@@ -1,38 +1,83 @@
 # Sessions and Variable Injection
 
-How execution sessions persist state between runs, and how variables flow into and out of a job.
+How execution sessions keep state between runs, and how variables flow into and out of a job.
 
 ## Session Persistence
 
-Sessions let connections and variables defined in one run survive into the next. This is most useful when you split your pipeline across multiple scripts or F5 runs.
+ETL-SQL has two kinds of session. In the VS Code editor, a session keeps state between
+runs of the same file. On the command line, `--session` saves checkpoints, and only
+`--resume` loads them.
 
-### How sessions work
+### Editor sessions (VS Code)
 
-When you pass `--session <id>`:
-1. At **start** of a run: the engine loads the saved state (connections + variables) for `<id>` into the evaluator.
-2. At **end** of a run: the engine saves the final evaluator state back to `<id>`.
+Each script file has its own engine session. **Run** (F5) and **Run Selection** in the
+same file share its connections, variables and `#temp` tables, so you can run the whole
+script once and then select and run a single query against its staged tables. Running a
+different file starts a new engine, so nothing carries over between files. To start a
+file with an empty session, reload the VS Code window.
 
-Session state is stored in an encrypted file on disk (keyed to your `--pass` password if provided).
+Because the connections survive, running the same file again re-runs its
+`CREATE CONNECTION` statements against connections that already exist. By default
+that stops the run:
 
-### Usage pattern
+```text
+Connection 'demo' already exists. Use ALTER CONNECTION to modify it.
+```
+
+Pick one of these for a script you will run more than once in the editor:
+
+| Statement | Effect on a repeat run | Use it for |
+| :--- | :--- | :--- |
+| `SET INTERACTIVE_MODE ON;` as the first statement | `CREATE CONNECTION` updates the existing connection and `CREATE VISUAL` replaces the existing visual. The Results panel also shows the row count for each `SELECT ... INTO`. | Introductory, tutorial and exploratory scripts that you edit and rerun. |
+| `CREATE OR ALTER CONNECTION` | Updates the existing connection. Other statements keep their usual behavior. | Scripts that must also run unchanged as batch jobs. |
+| `DROP CONNECTION name;` at the end | Removes the connection, so the next run creates it again. | Scripts that should leave nothing behind in the session. |
+
+`SELECT ... INTO #name` replaces an existing `#temp` table on every run, with or without
+`INTERACTIVE_MODE`. Keep `INTERACTIVE_MODE` out of scheduled and production scripts:
+there, a duplicate `CREATE CONNECTION` is usually a mistake and should fail.
+
+### Command-line sessions and checkpoints (`--session`, `--resume`)
+
+`--session <id>` turns on checkpointing for one script:
+
+1. At each top-level section label (`Extract:`, `Load:`) and at the end of the run, the
+   engine saves the session's connections, variables and `#temp` tables under `<id>`.
+2. A run **without** `--resume` does not load anything. It starts fresh and overwrites
+   the saved state.
+3. A run **with** `--resume` loads the saved state and skips to the last checkpoint label.
+   That label must exist in the script being run. The run stops with an error if no
+   session was saved or the session has no checkpoint label.
+
+A session therefore does not carry connections from one script to another. Define the
+connections in each script, or keep the stages in one script separated by section labels.
+For the full checkpoint and resume workflow, see
+[Script Resilience and Checkpoints](../../guides/pipelines/script-resilience-and-checkpoints.md#3-long-running-checkpoints-and-resume---session----resume).
 
 ```bash
-# Step 1: Set up long-lived connections once
-ETL-SQL run 01_connect.etlsql --session nightly --pass MyKey
+# First attempt: checkpoints are saved at each section label
+ETL-SQL run etl_pipeline.etlsql --session nightly
 
-# Step 2: Run the extract (connections from step 1 still live)
-ETL-SQL run 02_extract.etlsql --session nightly --pass MyKey
+# After fixing the failure: resume from the last checkpoint
+ETL-SQL run etl_pipeline.etlsql --session nightly --resume
 
-# Step 3: Load (connections still live)
-ETL-SQL run 03_load.etlsql --session nightly --pass MyKey
-
-# Cleanup: reset session to force fresh connections next time
+# Remove the saved state when you no longer need it
 ETL-SQL session clear nightly
 ```
 
-### Stale session cleanup
+Saved sessions are stored under `%LOCALAPPDATA%\ETL-SQL\Sessions\<id>` (the local
+application data folder on Linux and macOS). Saved `#temp` data is encrypted with a key
+derived from the machine key and the session ID.
 
-Sessions that have not been used for 7 days are automatically removed on the next `run` invocation. You can clear one manually at any time with `ETL-SQL session clear <id>`.
+### Session cleanup
+
+End a checkpointed script with `CLEAR SESSION;` to delete its saved state after a
+successful run, or clear it from the command line with `ETL-SQL session clear <id>`.
+The engine also removes stale sessions:
+
+- Every `run` removes sessions that have not been used for 7 days
+  (`Session:StaleSessionRetentionDays`).
+- A background pass also removes sessions other than scheduled-job sessions after
+  24 hours without use (`Session:PersistentSessionTTLHours`).
 
 ---
 

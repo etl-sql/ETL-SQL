@@ -60,6 +60,75 @@ namespace ETL_SQL.Tests.UI
             Assert.Contains("\"exitCode\":1", output.Text);
         }
 
+        private static readonly string RepoRoot =
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+
+        /// <summary>
+        /// The editor keeps one REPL evaluator per file, so F5 twice re-runs every CREATE CONNECTION
+        /// against a live session. The bundled walkthrough starter and the Quickstart's first script
+        /// opt in with SET INTERACTIVE_MODE ON and must run twice, then serve a selected query from
+        /// the staged #temp table (sessions-and-variables.md, "Editor sessions").
+        /// </summary>
+        [Fact]
+        public void BundledStarters_RunTwiceAndThenASelectionInOneEditorSession()
+        {
+            var walkthrough = File.ReadAllText(Path.Combine(RepoRoot, "src", "etl-sql-vscode", "media", "walkthrough", "pipeline.etlsql"));
+            var quickstart = ETL_SQL.Tests.Docs.CookbookVerificationTests
+                .ExtractSqlBlocks(File.ReadAllText(Path.Combine(RepoRoot, "docs", "guides", "onboarding", "QUICKSTART.md")), "QUICKSTART.md")
+                .Select(b => b.Item2)
+                .Single(code => code.Contains("-- hello_pipeline.etlsql", StringComparison.Ordinal));
+
+            var walkthroughRuns = RunInOneSession(walkthrough, walkthrough, "SELECT TotalOrders FROM #summary WHERE Region = 'North America';");
+            Assert.All(walkthroughRuns, run => Assert.Contains("\"exitCode\":0", run));
+            Assert.Contains("\"TotalOrders\":62", walkthroughRuns[2]);
+
+            var quickstartRuns = RunInOneSession(quickstart, quickstart, "SELECT COUNT(*) AS Regions FROM #regional_summary;");
+            Assert.All(quickstartRuns, run => Assert.Contains("\"exitCode\":0", run));
+            Assert.Contains("\"Regions\":4", quickstartRuns[2]);
+        }
+
+        /// <summary>Without the opt-in, a repeated CREATE CONNECTION stays an error, as the guide documents.</summary>
+        [Fact]
+        public void RepeatedCreateConnection_FailsWithoutInteractiveMode()
+        {
+            const string script = "CREATE CONNECTION demo AS MOCKDB();\nSELECT COUNT(*) AS n FROM demo.Orders;";
+            var runs = RunInOneSession(script, script);
+            Assert.Contains("\"exitCode\":0", runs[0]);
+            Assert.Contains("\"exitCode\":1", runs[1]);
+            // stdout is JSON, which escapes the quotes around the name, so match the rest.
+            Assert.Contains("already exists. Use ALTER CONNECTION to modify it.", runs[1]);
+        }
+
+        /// <summary>Sends each script as one editor "run" to a single REPL and returns each run's stdout.</summary>
+        private List<string> RunInOneSession(params string[] scripts)
+        {
+            var output = new SignallingWriter();
+            var input = new QueueReader();
+            Console.SetOut(output);
+            Console.SetIn(input);
+
+            var repl = new ReplUi(new CliContext { IsJsonMode = true }, ETL_SQL.TUI.Program.ServiceProvider);
+            var session = Task.Run(repl.RunAsync);
+            var runs = new List<string>();
+            try
+            {
+                Assert.True(output.WaitFor("\"status\":\"ready\"", TimeSpan.FromSeconds(30)), output.Text);
+                foreach (var script in scripts)
+                {
+                    var start = output.Text.Length;
+                    input.Push(System.Text.Json.JsonSerializer.Serialize(new { action = "run", script }));
+                    Assert.True(output.WaitFor("\"type\":\"done\"", TimeSpan.FromSeconds(60), start), output.Text[start..]);
+                    runs.Add(output.Text[start..]);
+                }
+            }
+            finally
+            {
+                input.Push("{\"action\":\"exit\"}");
+                session.Wait(TimeSpan.FromSeconds(10));
+            }
+            return runs;
+        }
+
         [Fact]
         public void UserVariables_MaskSecretAndSensitiveValues()
         {
@@ -144,19 +213,22 @@ namespace ETL_SQL.Tests.UI
                 lock (_gate) { _text.Append(value); Monitor.PulseAll(_gate); }
             }
 
-            public bool WaitFor(string marker, TimeSpan timeout)
+            /// <summary>Waits for <paramref name="marker"/> at or after character <paramref name="from"/>.</summary>
+            public bool WaitFor(string marker, TimeSpan timeout, int from = 0)
             {
                 var deadline = DateTime.UtcNow + timeout;
                 lock (_gate)
                 {
-                    while (!_text.ToString().Contains(marker, StringComparison.Ordinal))
+                    while (!Seen())
                     {
                         var left = deadline - DateTime.UtcNow;
                         if (left <= TimeSpan.Zero || !Monitor.Wait(_gate, left))
-                            return _text.ToString().Contains(marker, StringComparison.Ordinal);
+                            return Seen();
                     }
                     return true;
                 }
+
+                bool Seen() => _text.ToString(from, _text.Length - from).Contains(marker, StringComparison.Ordinal);
             }
         }
     }

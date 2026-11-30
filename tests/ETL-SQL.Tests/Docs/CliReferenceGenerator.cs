@@ -36,9 +36,9 @@ ETL-SQL run nightly_load.etlsql --json --silent
 # Counts-only quality summary plus a versioned CI evidence artifact
 ETL-SQL run nightly_load.etlsql --quality-summary --output-json artifacts/quality.json
 
-# Persistent session — connections survive between runs
-ETL-SQL run setup_connections.etlsql --session prod-session
+# Checkpoint at each section label, then resume from the last one after a failure
 ETL-SQL run nightly_load.etlsql --session prod-session
+ETL-SQL run nightly_load.etlsql --session prod-session --resume
 
 # Live progress tree in the terminal
 ETL-SQL run heavy_transform.etlsql --progress --perf

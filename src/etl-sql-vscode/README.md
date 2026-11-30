@@ -121,6 +121,9 @@ them without a database server, credentials, or network access.
 ### ETL Pipeline (`pipeline.etlsql`)
 
 ```sql
+-- Lets CREATE CONNECTION update 'demo' when you press F5 again in the same file.
+SET INTERACTIVE_MODE ON;
+
 CREATE CONNECTION demo AS MOCKDB();
 
 BEGIN TRY

@@ -27,6 +27,7 @@ Save this as `hello_pipeline.etlsql`:
 
 ```sql
 -- hello_pipeline.etlsql
+SET INTERACTIVE_MODE ON;
 PRINT 'Initializing demo pipeline...';
 
 -- 1. Connect to the built-in in-memory mock database
@@ -59,6 +60,9 @@ Press **F5** with no selection in VS Code, or run `ETL-SQL run hello_pipeline.et
 Inspect the order count and revenue by region in the **ETL-SQL Results** panel or terminal.
 Octocolee reads the mock source into its own `#staged_orders` table, checks that rows arrived,
 and calculates the summary in engine context. Run the whole script so those stages share a session.
+The editor keeps that session between runs of the same file, so `SET INTERACTIVE_MODE ON;` lets
+`CREATE CONNECTION` update the `demo` connection when you press **F5** again. Without it, the second
+run stops because `demo` already exists. See [editor sessions](../../administration/orchestration/sessions-and-variables.md#editor-sessions-vs-code).
 
 ---
 
@@ -141,6 +145,7 @@ Save this as `order_filter.etlsql`. An `INPUT` variable lets the caller change t
 without editing the query:
 
 ```sql
+SET INTERACTIVE_MODE ON;
 DECLARE @minTotal DECIMAL INPUT = 100.00;
 
 CREATE CONNECTION demo AS MOCKDB();

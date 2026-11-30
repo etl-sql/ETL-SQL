@@ -92,6 +92,8 @@ Cleanup:
 
 - **Missing `CLEAR SESSION`**: Always invoke `CLEAR SESSION` in your final cleanup step when using `--session`. This purges temporary checkpoint files from disk once the job completes successfully.
 - **Session without `--resume`**: Running `etl-sql run script.etlsql --session my_session` without the `--resume` flag always initializes a fresh session from the beginning.
+- **Resuming a different script**: `--resume` skips to the saved checkpoint label, so that label must exist in the script you resume. A session does not carry connections or variables from one script into another.
+- **Editor runs**: VS Code keeps one session per file between F5 runs without `--session`. See [editor sessions](../../administration/orchestration/sessions-and-variables.md#editor-sessions-vs-code) for repeat runs with `SET INTERACTIVE_MODE ON;`.
 
 ---
 
