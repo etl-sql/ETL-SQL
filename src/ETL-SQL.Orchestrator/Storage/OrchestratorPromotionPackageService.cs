@@ -223,13 +223,18 @@ public static partial class OrchestratorPromotionPackageService
 
         // Identity is deployment-local: the package's ids belong to the source and are used only to
         // correlate its own links below. The target assigns its own on insert, so Id is cleared here.
+        // Source ids of the objects this import creates, as opposed to identical ones already there.
+        var created = new HashSet<(OrchestratorObjectKind Kind, string Id)>();
         foreach (var schedule in package.Schedules)
         {
             ct.ThrowIfCancellationRequested();
             var desired = schedule with { Version = 1, Id = ScheduleId.None };
             var existing = await catalog.GetScheduleAsync(schedule.TenantId, schedule.Name);
             if (existing is null)
+            {
                 await catalog.SaveScheduleAsync(desired);
+                created.Add((OrchestratorObjectKind.Schedule, schedule.Id.Value));
+            }
         }
         foreach (var notification in package.Notifications)
         {
@@ -241,7 +246,10 @@ public static partial class OrchestratorPromotionPackageService
             };
             var existing = await catalog.GetNotificationAsync(notification.TenantId, notification.Name);
             if (existing is null)
+            {
                 await catalog.SaveNotificationAsync(desired);
+                created.Add((OrchestratorObjectKind.Notification, notification.Id.Value));
+            }
         }
         foreach (var job in package.Jobs)
         {
@@ -256,7 +264,10 @@ public static partial class OrchestratorPromotionPackageService
             };
             var existing = await history.GetJobAsync(job.TenantId, job.Name);
             if (existing is null)
+            {
                 await history.SaveJobAsync(desired);
+                created.Add((OrchestratorObjectKind.Job, job.Id.Value));
+            }
         }
 
         // Links are re-resolved against the target. The package's link rows carry source ids, which
@@ -293,6 +304,9 @@ public static partial class OrchestratorPromotionPackageService
 
             foreach (var grant in package.ObjectGrants!)
             {
+                // A tenant import grants only on objects it created. An identical object the target
+                // tenant already held keeps the ACL it has; the package's principals do not join it.
+                if (target is not null && !created.Contains((grant.ObjectKind, grant.ObjectId))) continue;
                 var targetId = await ResolveImportedObjectIdAsync(package, grant, history, catalog, ct);
                 if (targetId is null) continue;
                 await authorization.SaveObjectGrantAsync(grant with { ObjectId = targetId, Version = 1 }, ct);
@@ -379,6 +393,15 @@ public static partial class OrchestratorPromotionPackageService
             {
                 findings.Add(new("OP007", "Error", "package",
                     $"The package holds objects for {sourceTenants.Count} source tenants; a tenant import accepts one."));
+                return new(findings);
+            }
+            // The unbound target is the single-tenant scope. A store that already partitions jobs,
+            // schedules or notifications by tenant serves several tenants, and an unbound import
+            // there would land outside every one of them: the caller must name the tenant.
+            if (target.TenantId is null && await StoreHoldsTenantRowsAsync(history, catalog))
+            {
+                findings.Add(new("OP008", "Error", "target",
+                    "The target store holds tenant-partitioned objects. Name the tenant to import into."));
                 return new(findings);
             }
             package = Retarget(package, target);
@@ -511,6 +534,18 @@ public static partial class OrchestratorPromotionPackageService
             .Concat(package.QualityHistory.Select(r => Key(r.TenantId)))
             .Concat(package.LineageAndTags.Select(l => LineageTenant(l.TenantId)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whether the target store already holds a job, schedule or notification in a named tenant,
+    /// which marks it as a tenant-partitioned (Shared) store.
+    /// </summary>
+    private static async Task<bool> StoreHoldsTenantRowsAsync(IJobHistoryStore history, IJobCatalogStore catalog)
+    {
+        static bool Named(string? tenantId) => !string.IsNullOrWhiteSpace(tenantId);
+        return (await history.GetAllJobsAsync()).Any(j => Named(j.TenantId))
+            || (await catalog.GetSchedulesAsync(int.MaxValue)).Any(s => Named(s.TenantId))
+            || (await catalog.GetNotificationsAsync(int.MaxValue)).Any(n => Named(n.TenantId));
     }
 
     /// <summary>Rewrites every tenant-bearing row to the import target's tenant.</summary>

@@ -140,6 +140,53 @@ public sealed class TenantScopedOrchestratorImportTests : IDisposable
         Assert.DoesNotContain(await enterprise.GetRecentLineageAsync(), l => l.TenantId == TenantA);
     }
 
+    [Fact]
+    public async Task TheUnboundTargetIsRefusedOnAStoreThatPartitionsByTenant()
+    {
+        var package = await PackageFromAsync(TenantA);
+        var shared = await StoreAsync("shared");
+        await SeedTenantAsync(shared, TenantB, script: "RUN SCRIPT 'pipelines/beta-own.etlsql';");
+
+        var validation = await OrchestratorPromotionPackageService.ValidateAsync(package, shared, shared,
+            target: Target.Unbound);
+
+        var finding = Assert.Single(validation.Findings);
+        Assert.Equal("OP008", finding.Code);
+        Assert.DoesNotContain(TenantB, finding.Message, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OrchestratorPromotionPackageService.ImportAsync(
+            package, shared, shared, shared, target: Target.Unbound));
+        Assert.Null(await shared.GetJobAsync((string?)null, "load"));
+    }
+
+    [Fact]
+    public async Task ATenantImportGrantsOnlyOnObjectsItCreated()
+    {
+        var source = await StoreAsync("source");
+        await SeedTenantAsync(source, TenantA, script: "RUN SCRIPT 'pipelines/source.etlsql';");
+        var sourceJob = (await source.GetJobAsync(TenantA, "load"))!;
+        var sourceSchedule = (await source.GetScheduleAsync(TenantA, "nightly"))!;
+        await source.SaveObjectGrantAsync(new OrchestratorObjectGrant(sourceJob.Id.Value, OrchestratorObjectKind.Job,
+            OrchestratorPrincipalKind.User, "alpha-user", OrchestratorObjectPermission.Manage, "alpha-admin"));
+        await source.SaveObjectGrantAsync(new OrchestratorObjectGrant(sourceSchedule.Id.Value,
+            OrchestratorObjectKind.Schedule, OrchestratorPrincipalKind.User, "alpha-user",
+            OrchestratorObjectPermission.Manage, "alpha-admin"));
+        var package = await OrchestratorPromotionPackageService.ExportAsync(
+            TenantContext.FromVerifiedCredential(TenantA), source, source, source);
+        Assert.Equal(2, package.ObjectGrants!.Count);
+
+        // B already holds an identical schedule: it matches, so the import leaves it and its ACL alone.
+        var shared = await StoreAsync("shared");
+        await shared.SaveScheduleAsync(new ScheduleDefinition("nightly", "0 2 * * *", "UTC", TenantId: TenantB));
+        var existing = (await shared.GetScheduleAsync(TenantB, "nightly"))!;
+
+        await OrchestratorPromotionPackageService.ImportAsync(package, shared, shared, shared,
+            target: Target.For(TenantContext.FromHostConfiguration(TenantB)));
+
+        Assert.Empty(await shared.GetObjectGrantsAsync(existing.Id.Value));
+        var job = (await shared.GetJobAsync(TenantB, "load"))!;
+        Assert.Equal("alpha-user", Assert.Single(await shared.GetObjectGrantsAsync(job.Id.Value)).PrincipalId);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

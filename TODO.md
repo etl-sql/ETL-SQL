@@ -93,7 +93,7 @@ Publication requires the owner's explicit instruction.
   - Verified: `ReplUiSafetyTests`, `RunnableDocSampleTests`, `CliReferenceTests` and all doc tests
     passed (350), `walkthrough.test.ts` passed 8/8, and `audit-docs --strict` and Slopwatch passed.
     Changelog: `changelog.d/editor-session-reruns.md`.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
 
 ### 1.2 Release reliability and merge gates
 
@@ -457,7 +457,7 @@ shifts, but a copied finding fails as new.
   takes the target tenant, rewrites every imported row to it, refuses a package carrying more than
   one source tenant, and keeps collision checks inside the target tenant. Remove the temporary
   SA06 guard. Depends on: SA06.
-  **Progress (Claude, 2026-11-29, uncommitted):**
+  **Progress (Claude, 2026-11-29, `3f00b7f8e`):**
   - New `OrchestratorPromotionPackageService.ImportTarget` (`For(TenantContext)` or `Unbound`), an
     optional parameter on `ImportAsync` and `ValidateAsync`. With a target, jobs, schedules,
     notifications, runs and lineage are rewritten to it before validation, so name lookups,
@@ -472,6 +472,10 @@ shifts, but a copied finding fails as new.
     `TenantScopedOrchestratorImportTests` (7 tests). A package exported from A, using A's names,
     imports into B beside A's own rows; A's job, links, runs and lineage are byte-for-byte
     unchanged.
+  - Security follow-up (2026-11-30): an unbound import into a store that already holds named
+    tenant rows is refused (OP008), so omitting `--tenant` on a Shared target fails closed. With
+    a target, ACL grants attach only to objects the import created; an identical object the
+    target tenant already held keeps its own ACL. Two more tests (9 in total).
   - Fixed the stale `--package`/`--rebind` example in `saas-operations-faq.md`.
   - Not changed: `admin promotion import` and SaaS onboarding still call import without a target.
     Onboarding writes into the tenant's own store; promotion is between deployments.

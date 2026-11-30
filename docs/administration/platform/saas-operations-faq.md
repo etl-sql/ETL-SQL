@@ -187,11 +187,12 @@ etl-sql admin tenant import --bundle ./acme-corp-bundle \
 
 The target host chooses the tenant the Orchestrator objects land in; the tenant IDs inside the
 bundle are provenance only. On a single-tenant (Solo, Team or Enterprise) target, omit `--tenant`
-and every object lands in that deployment's own scope. On a shared target, pass `--tenant <id>`.
+and every object lands in that deployment's own scope. On a shared target, pass `--tenant <id>`;
+without it, import refuses a store that already holds objects for named tenants.
 Import refuses, before anything is applied and on dry runs too, a bundle whose Orchestrator
 objects span more than one source tenant, or one that collides with an object of the same name
 already in the target tenant. Same-named objects in other tenants are not collisions and are
-never changed.
+never changed. Access grants carried in the bundle attach only to objects the import creates.
 
 ---
 

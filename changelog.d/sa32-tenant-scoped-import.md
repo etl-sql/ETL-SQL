@@ -12,3 +12,6 @@
   is applied, dry runs included, so an Orchestrator conflict no longer leaves the Portal half
   imported on its own. This replaces the temporary refusal to import into a store that already
   holds another tenant.
+- Without `--tenant`, `admin tenant import` refuses a target store that already holds objects for
+  named tenants. Access grants carried in the bundle attach only to objects the import creates,
+  never to a matching object the target tenant already had.
