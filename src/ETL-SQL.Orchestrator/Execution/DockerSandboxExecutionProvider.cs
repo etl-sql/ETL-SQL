@@ -130,6 +130,20 @@ public sealed record DockerSandboxExecutionOptions
     public string? IopsThrottleDevice { get; init; }
 
     /// <summary>
+    /// How often a running sandbox's cgroup CPU and memory counters are read from the host side.
+    /// Metered sandbox CPU and peak memory come only from these samples, never from the engine's
+    /// own envelope, so a run shorter than one interval is metered with neither.
+    /// </summary>
+    public TimeSpan HostCounterSampleInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long a run may go without a successful counter read, counted back from its end, before
+    /// the unread time is charged at the profile's limits (fail closed). Covers container start-up,
+    /// the exit race and a slow <c>docker exec</c>; must be at least the sample interval.
+    /// </summary>
+    public TimeSpan HostCounterGracePeriod { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// The host group the sandbox shares its writable mounts through. It is the orchestrator's own
     /// effective group; it is settable only so tests can exercise both shapes on any host.
     /// </summary>
@@ -274,7 +288,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             var evidence = new SandboxProviderEvidence(
                 "docker-oci", version.Trim(), _options.Runtime, tier, image, _options.HostPolicyVersion);
             return new DockerSandboxAttempt(
-                _options, _commands, containerName, request.Limits.MaxDuration, evidence);
+                _options, _commands, containerName, request.Limits, evidence);
         }
         catch (Exception preparationFailure)
         {
@@ -641,6 +655,11 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             if (HardenedRuntimes.Contains(options.Runtime))
                 throw new ArgumentException("Standard sandbox mode cannot use a Hardened runtime.", nameof(options));
         }
+        if (options.HostCounterSampleInterval <= TimeSpan.Zero)
+            throw new ArgumentException("The sandbox counter sample interval must be positive.", nameof(options));
+        if (options.HostCounterGracePeriod < options.HostCounterSampleInterval)
+            throw new ArgumentException(
+                "The sandbox counter grace period must be at least the sample interval.", nameof(options));
         if (!Path.IsPathFullyQualified(options.SessionRoot))
             throw new ArgumentException("The sandbox session root must be absolute.", nameof(options));
         if (!Path.IsPathFullyQualified(options.MachineKeyRoot))
@@ -655,7 +674,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         DockerSandboxExecutionOptions options,
         ISandboxCommandRunner commands,
         string containerName,
-        TimeSpan maxDuration,
+        SandboxResourceLimits limits,
         SandboxProviderEvidence evidence) : ISandboxAttempt
     {
         public SandboxProviderEvidence Evidence { get; } = evidence;
@@ -663,17 +682,36 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         public async Task<SandboxExecutionOutcome> RunAsync(CancellationToken cancellationToken)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(maxDuration);
+            timeout.CancelAfter(limits.MaxDuration);
+            using var sampling = new CancellationTokenSource();
+            var counters = new HostCounters();
+            var clock = Stopwatch.StartNew();
+            var sampler = SampleHostCountersAsync(counters, clock, sampling.Token);
             try
             {
-                var result = await commands.RunAsync(
-                    options.DockerExecutable, ["start", "--attach", containerName], timeout.Token);
+                SandboxCommandResult result;
+                try
+                {
+                    result = await commands.RunAsync(
+                        options.DockerExecutable, ["start", "--attach", containerName], timeout.Token);
+                }
+                finally
+                {
+                    counters.End(clock.Elapsed);
+                    await sampling.CancelAsync();
+                    await sampler;
+                }
+
                 var parsed = ProcessJobExecutor.ParseResult(
                     result.ExitCode, result.StandardOutput, result.StandardError, 0, 0);
                 if (!parsed.CountersAvailable)
                 {
                     parsed = await EnrichMissingEnvelopeFailureAsync(parsed, result.ExitCode);
                 }
+
+                // SA31: CPU and peak memory are what the host measured, never the engine's own claim;
+                // the envelope keeps only engine-internal counters (rows, spill bytes).
+                parsed = WithHostCounters(parsed, counters);
 
                 // Success is the container's exit code, not only the envelope's claim (ParseResult
                 // already discards an envelope that contradicts the exit code).
@@ -695,12 +733,78 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                         : SandboxTerminalStatus.Failed,
                     null,
                     message,
-                    new ScriptExecutionResult(
-                        false,
-                        0,
-                        message,
-                        WasCancelled: wasCancelled,
-                        CountersAvailable: false));
+                    WithHostCounters(
+                        new ScriptExecutionResult(
+                            false,
+                            0,
+                            message,
+                            WasCancelled: wasCancelled,
+                            CountersAvailable: false),
+                        counters));
+            }
+        }
+
+        /// <summary>
+        /// Puts the host's measurements on <paramref name="result"/>. Time at the end of the run that
+        /// no successful read covers, beyond the grace period, is charged at the profile's limits:
+        /// <c>MaxCpuCores</c> for every unread second and <c>MaxMemoryBytes</c> as the peak. The
+        /// cgroup counters are cumulative, so a gap between two successful reads loses nothing;
+        /// only the unread tail can hide usage.
+        /// </summary>
+        private ScriptExecutionResult WithHostCounters(ScriptExecutionResult result, HostCounters counters)
+        {
+            var unread = counters.UnreadTail(options.HostCounterGracePeriod);
+            SandboxCounterObservability.RecordUnread(unread);
+            if (unread <= TimeSpan.Zero)
+            {
+                return result with
+                {
+                    CpuTimeSeconds = counters.CpuMicroseconds / 1_000_000d,
+                    PeakMemoryBytes = counters.PeakMemoryBytes
+                };
+            }
+
+            Trace.TraceWarning(
+                "Sandbox {0}: no counter read covered the last {1:F1} s; charging it at the profile limits.",
+                containerName, unread.TotalSeconds);
+            return result with
+            {
+                CpuTimeSeconds = counters.CpuMicroseconds / 1_000_000d + unread.TotalSeconds * limits.MaxCpuCores,
+                PeakMemoryBytes = Math.Max(counters.PeakMemoryBytes, limits.MaxMemoryBytes)
+            };
+        }
+
+        /// <summary>
+        /// Reads the container's cgroup v2 counters until the run ends. The files are kernel-maintained
+        /// and the root and <c>/sys</c> are read-only, so tenant code cannot rewrite them. A sample that
+        /// fails (the container has exited, or the runtime exposes no cgroup v2 files) is skipped.
+        /// </summary>
+        private async Task SampleHostCountersAsync(HostCounters counters, Stopwatch clock, CancellationToken stop)
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(options.HostCounterSampleInterval, stop);
+                    // The counters a read returns are at least as fresh as the moment it was sent.
+                    var sentAt = clock.Elapsed;
+                    var sample = await commands.RunAsync(
+                        options.DockerExecutable,
+                        ["exec", containerName, "cat", "/sys/fs/cgroup/cpu.stat",
+                         "/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.peak"],
+                        stop);
+                    var measured = counters.Observe(sample.StandardOutput, sentAt);
+                    SandboxCounterObservability.RecordSample(measured);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+                {
+                    SandboxCounterObservability.RecordSample(measured: false);
+                    System.Diagnostics.Trace.TraceWarning("Sandbox counter sample failed: {0}", ex.GetType().Name);
+                }
             }
         }
 
@@ -749,6 +853,81 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 options.DockerExecutable, ["inspect", containerName], cancellationToken);
             if (!IsContainerAbsent(inspect))
                 throw new InvalidOperationException("Sandbox removal did not prove runtime detachment.");
+        }
+    }
+}
+
+/// <summary>The largest host-observed cgroup counters of one sandbox attempt.</summary>
+internal sealed class HostCounters
+{
+    private long _cpuMicroseconds;
+    private long _peakMemoryBytes;
+    private long _lastMeasuredTicks;
+    private long _endTicks = -1;
+
+    public long CpuMicroseconds => Interlocked.Read(ref _cpuMicroseconds);
+    public long PeakMemoryBytes => Interlocked.Read(ref _peakMemoryBytes);
+
+    /// <summary>Records when the run ended, measured on the same clock as the reads.</summary>
+    public void End(TimeSpan elapsed) => Interlocked.Exchange(ref _endTicks, elapsed.Ticks);
+
+    /// <summary>
+    /// The end of the run that no successful CPU read covered, less <paramref name="grace"/>. A run
+    /// with no successful read is unread from its start.
+    /// </summary>
+    public TimeSpan UnreadTail(TimeSpan grace)
+    {
+        var end = Interlocked.Read(ref _endTicks);
+        if (end < 0) return TimeSpan.Zero;
+        var unread = TimeSpan.FromTicks(end - Interlocked.Read(ref _lastMeasuredTicks)) - grace;
+        return unread > TimeSpan.Zero ? unread : TimeSpan.Zero;
+    }
+
+    /// <summary>Observes one read sent at <paramref name="sentAt"/>; true when it carried CPU usage.</summary>
+    public bool Observe(string output, TimeSpan sentAt)
+    {
+        var measured = Observe(output);
+        if (measured) Raise(ref _lastMeasuredTicks, sentAt.Ticks);
+        return measured;
+    }
+
+    /// <summary>
+    /// Parses <c>cat cpu.stat memory.current memory.peak</c>: <c>usage_usec N</c> from cpu.stat, and
+    /// bare numbers from the memory files, the largest of which is the peak. A partial read (an
+    /// older kernel without <c>memory.peak</c>) still counts what it holds; anything else is ignored.
+    /// </summary>
+    public bool Observe(string output)
+    {
+        var measured = false;
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.StartsWith("usage_usec ", StringComparison.Ordinal))
+            {
+                if (long.TryParse(line.AsSpan("usage_usec ".Length), System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var usec))
+                {
+                    Raise(ref _cpuMicroseconds, usec);
+                    measured = true;
+                }
+            }
+            else if (long.TryParse(line, System.Globalization.NumberStyles.None,
+                         System.Globalization.CultureInfo.InvariantCulture, out var bytes))
+            {
+                Raise(ref _peakMemoryBytes, bytes);
+            }
+        }
+
+        return measured;
+    }
+
+    private static void Raise(ref long field, long value)
+    {
+        var current = Interlocked.Read(ref field);
+        while (value > current)
+        {
+            var seen = Interlocked.CompareExchange(ref field, value, current);
+            if (seen == current) return;
+            current = seen;
         }
     }
 }

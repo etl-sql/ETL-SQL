@@ -77,6 +77,41 @@ All four sandbox counters are written by `SchedulerService.cs:1229-1237` only wh
 | `SandboxIoReadBytes` | bytes (`long`) | Sum of `statementMetrics[].SpillReadBytes` | `SchedulerService.cs:1232-1234` sums `lastResult.StatementMetrics` | **Engine external-operator spill read bytes only.** Not container block I/O, not connector/file reads, and truncated if statements exceed `Orchestrator:MaxStatementsPerRun`. |
 | `SandboxIoWriteBytes` | bytes (`long`) | Sum of `statementMetrics[].SpilledBytes` | `SchedulerService.cs:1235-1237` sums `lastResult.StatementMetrics` | **Engine external-operator spill write bytes only.** Same cap (`Orchestrator:MaxStatementsPerRun`) and scope limits as read bytes. |
 
+**Superseded for CPU and memory by SA31.** The two rows above describe the original
+self-reported design. For a Docker sandbox, `DockerSandboxAttempt` now replaces both values with
+what the host sampled while the container ran. About once a second
+(`DockerSandboxExecutionOptions.HostCounterSampleInterval`), it runs `docker exec <container> cat
+/sys/fs/cgroup/cpu.stat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak` and keeps the
+largest values it sees:
+
+- `SandboxCpuMilliseconds` is cgroup `usage_usec`: CPU used by every process in the container,
+  not only the .NET worker.
+- `SandboxPeakMemoryBytes` is cgroup `memory.peak` (or the largest `memory.current` sampled on a
+  kernel without it), so it includes page cache and tmpfs scratch.
+- Reads are counted in `etlsql.orchestrator.sandbox.counter_samples{outcome}`; attempts charged
+  for unread time in `etlsql.orchestrator.sandbox.unread_charged` and `unread_ms`.
+
+The envelope's `cpuTimeSeconds` and `peakMemoryBytes` are ignored for these two fields.
+
+Measuring fails closed. Both counters are cumulative, so a gap between two successful reads loses
+nothing, and the only usage reads can miss is the end of the run after the last successful read.
+That unread tail, less `HostCounterGracePeriod` (default 5 s), is charged at the profile's limits:
+`MaxCpuCores` per unread second, and `MaxMemoryBytes` as the peak. A run with no successful read is
+unread from its start. The attempt's status is unchanged. This applies to cancelled and timed-out
+attempts too.
+
+Limits and consequences:
+
+- A run shorter than the grace period is charged only what was read, which may be 0.
+- Only cgroup v2 files are read. On a cgroup v1 host, or a runtime with no cgroup v2 files inside
+  the sandbox (not verified for gVisor or Kata), every run longer than the grace period is charged
+  at its limits. The operator checks are in
+  [Orchestrator configuration](../../administration/platform/config/orchestrator-configuration.md#sandbox-cpu-and-memory-metering).
+- Reads run inside the container. A workload that blocks them (by using its whole pids limit) is
+  charged at its limits for the blocked tail rather than escaping it. A same-uid tenant process able
+  to ptrace the reader could still falsify a read.
+- Up to the grace period of usage at the end of a run can go unmetered.
+
 Other fields on the same `Scheduler` ledger event:
 
 - `Rows`: CLI `rowsProcessed` (`evaluator?.Telemetry.RowsProcessed ?? 0`).

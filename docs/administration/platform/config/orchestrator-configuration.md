@@ -184,6 +184,44 @@ Workspace allocation writes a server-owned recovery record under `WorkspaceRoot/
 > [!NOTE]
 > See [SaaS Tenant Isolation Architecture](../../../architecture/saas-tenant-isolation.md) for the full sandbox profile and tenant entitlement model.
 
+### Sandbox CPU and memory metering
+
+Tenant metering takes a sandbox's CPU time and peak memory from the host, not from the engine
+inside it. While a sandbox runs, the Orchestrator reads the container's cgroup v2 counters about
+once a second (`docker exec <container> cat /sys/fs/cgroup/cpu.stat …`). The counters are
+cumulative, so a missed read in the middle of a run loses nothing.
+
+Measuring fails closed. If no read covered the end of a run, the unread time beyond a 5-second grace
+period is charged at the profile's limits: `MaxCpuCores` for each unread second, and `MaxMemoryBytes`
+as the peak. The job's own outcome does not change. A run shorter than the grace period is charged
+only what was read, which may be nothing.
+
+Nothing has to be enabled in Docker, but the host must use **cgroup v2**. Otherwise no read ever
+succeeds and every run that lasts more than about 5 seconds is charged at its limits. Check
+before enabling sandbox execution:
+
+```bash
+docker info --format '{{.CgroupVersion}}'     # must print 2
+docker run --rm --entrypoint cat <worker image> /sys/fs/cgroup/cpu.stat   # must print usage_usec
+```
+
+Current Linux distributions and Docker Desktop use cgroup v2 by default. Hardened runtimes (gVisor,
+Kata) may not show these files inside the sandbox. Check them with the second command, adding
+`--runtime <runtime>`.
+
+The `ETL-SQL.Orchestrator` meter reports how measuring is going:
+
+| Metric | Meaning |
+| :--- | :--- |
+| `etlsql.orchestrator.sandbox.counter_samples{outcome=measured\|failed}` | Counter reads. A few `failed` reads at the end of each run are normal: the container exited mid-read. |
+| `etlsql.orchestrator.sandbox.unread_charged` | Attempts charged at their limits because reads stopped. Should stay at 0. |
+| `etlsql.orchestrator.sandbox.unread_ms` | Total unread time those attempts were charged for. |
+
+If `unread_charged` rises, check the cgroup version and runtime as above. A non-zero count on a
+correctly set up host means a workload blocked the reads (for example by using its whole process
+limit) or the host was too slow to answer them. A charged attempt is also logged as a trace warning
+naming its container.
+
 ---
 
 ## Related

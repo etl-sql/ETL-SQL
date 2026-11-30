@@ -140,6 +140,9 @@ public sealed class DockerSandboxMeteringEvidenceTests : IAsyncLifetime
         Assert.Equal(1, meteredB.ConcurrencyUnits);
         Assert.True(meteredA.SandboxCpuMilliseconds > 0, "A completed sandbox attempt reports its CPU.");
         Assert.True(meteredB.SandboxCpuMilliseconds > 0, "A completed sandbox attempt reports its CPU.");
+        // SA31: both are host-sampled cgroup values, so a multi-second run has a measured peak.
+        Assert.True(meteredA.SandboxPeakMemoryBytes > 0, "The host measured tenant A's sandbox memory.");
+        Assert.True(meteredB.SandboxPeakMemoryBytes > 0, "The host measured tenant B's sandbox memory.");
 
         // The lost attempt is recorded, invents nothing, and is not charged to anyone else.
         var lost = aRows.Single(r => r.Event.SourceEventId == $"history-{crashed}").Event;

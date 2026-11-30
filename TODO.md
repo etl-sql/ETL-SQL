@@ -414,7 +414,7 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
 - [x] **SA05 — Sandbox producer isolation/replay evidence (M, 3–4 days).** Interleave two tenant
   attempts, duplicate deliveries and a restart; verify partitioned counts, no double accounting and
   no secret or script data in events. Environment: local Docker. Depends on: SA03, SA04.
-  **Done (Claude, uncommitted):** `DockerSandboxMeteringEvidenceTests` (Category=Integration,
+  **Done (Claude, `ed0486a1a`):** `DockerSandboxMeteringEvidenceTests` (Category=Integration,
   Standard tier, so CI's Docker integration lane runs it).
   - **Setup.** The real `SchedulerService`, SQLite store, relational ledger and SA04 outbox, with
     real `SandboxScheduledJobExecutor` and Docker provider on `etlsql-sandbox-worker-test:local`.
@@ -434,11 +434,34 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
     behind. No product change was needed.
   - **Not covered.** Hardened (gVisor/Kata) runtime evidence, and host-measured counters (SA31).
   - **Review:** pending — needs an agent other than Claude to review.
-- [ ] **SA31 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
+- [x] **SA31 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
   engine's own `done` envelope inside the container. `ParseResult` now discards an envelope that
   contradicts the exit code, but a consistent envelope is still self-reported. Sample the
   container's cgroup CPU and memory from the host (`docker stats` or the cgroup files) and meter
   the host value, keeping the envelope only for engine-internal counters such as spill bytes.
+  **Done (Claude, uncommitted).** Owner chose `docker exec` sampling. After a security review
+  finding, the owner chose fail-closed charging over metering 0 when reads are missing.
+  - **Change.** `DockerSandboxAttempt.RunAsync` samples while `docker start --attach` runs, every
+    `HostCounterSampleInterval` (default 1 s): `docker exec <container> cat cpu.stat memory.current
+    memory.peak` under `/sys/fs/cgroup`. `HostCounters` keeps the largest `usage_usec` and memory
+    value. The result's `CpuTimeSeconds` and `PeakMemoryBytes` are replaced by them, so metering
+    and job history both show host values. Rows and spill bytes still come from the envelope.
+  - **Fail closed.** The counters are cumulative, so only the unread tail can hide usage. The time
+    from the last successful read (or the start) to the end, less `HostCounterGracePeriod` (5 s),
+    is charged at `MaxCpuCores` per second with `MaxMemoryBytes` as the peak. Status is kept.
+    Cancelled and timed-out attempts are measured the same way. Metrics:
+    `etlsql.orchestrator.sandbox.counter_samples{outcome}`, `unread_charged`, `unread_ms`.
+    Operator checks (cgroup v2) are in `orchestrator-configuration.md`.
+  - **Tests.** Provider: an envelope claiming tiny usage is metered at the sampled values; a failed
+    sample contributes nothing; an instant run meters 0; parsing ignores malformed, negative and
+    overflowing values; a non-positive interval or a grace shorter than it is rejected; a run whose
+    reads never succeed, or stop, is charged at the limits; the unread-tail arithmetic. The real-Docker SA05 lane now asserts
+    host-measured CPU and peak memory above 0 for both tenants.
+  - **Known limits.** Up to the 5 s grace of usage at the end of a run can go unmetered, and a run
+    shorter than that is charged only what was read. A cgroup v1 host, or a runtime with no cgroup
+    v2 files inside the sandbox (not verified on gVisor or Kata here), charges every longer run at
+    its limits. A same-uid tenant process able to ptrace the reader could falsify a read.
+  - **Review:** pending — implemented by Claude Opus 5.5; needs a second agent (a different model, such as Fable) to review.
 
 ### 3.4 Slopwatch baseline burn-down
 

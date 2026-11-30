@@ -961,8 +961,12 @@ sandboxed jobs at once through the scheduler, loses every ledger acknowledgement
 also outboxed, restarts the Orchestrator over the same files and replays the duplicates. Each tenant
 then holds exactly its own attempts, once each, with rows matching its own history, and neither the
 ledger nor the outbox contains script text or a value the script held. That is Standard (runc)
-evidence, not a hostile-tenant boundary result, and these paths still do not certify physical-runtime
-measurements (SA31). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
+evidence, not a hostile-tenant boundary result. Sandbox CPU and peak memory are not the engine's own
+report: the Orchestrator samples the running container's cgroup v2 counters about once a second
+through `docker exec` (SA31). Measuring fails closed: time at the end of a run that no read covered,
+beyond a 5-second grace period, is charged at the profile's CPU and memory limits, so blocking the
+reads cannot hide usage. A host without cgroup v2 therefore charges every run at its limits (see
+[SA01](decisions/sa01-scheduled-sandbox-metering-semantics.md)). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
 tracks the remaining metering and hosted evidence.
 
 ## 15. Availability, Upgrade, and Recovery

@@ -1327,7 +1327,8 @@ namespace ETL_SQL.Tests.Orchestration
                 SessionRoot = Path.Combine(_throttleRoot, "sessions"),
                 MachineKeyRoot = keyRoot,
                 DedicatedTenantId = "tenant-alpha",
-                DedicatedPoolId = "dedicated-tenant-alpha"
+                DedicatedPoolId = "dedicated-tenant-alpha",
+                HostCounterSampleInterval = TimeSpan.FromMilliseconds(5)
             };
             var artifacts = new FileSystemImmutableSandboxArtifactStore(
                 new ImmutableSandboxArtifactStoreOptions { RootPath = Path.Combine(_throttleRoot, "artifacts") });
@@ -1378,6 +1379,27 @@ namespace ETL_SQL.Tests.Orchestration
             var failEnvelope = "{\"type\":\"done\",\"exitCode\":1,\"rowsProcessed\":3,\"peakMemoryBytes\":4096," +
                                "\"cpuTimeSeconds\":0.25,\"totalSpillReadBytes\":100,\"totalSpilledBytes\":200,\"error\":\"script failed\"}";
             var cancelStartReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // SA31: the host's cgroup readings, deliberately unlike the envelopes' own claims. A
+            // measured run does not exit until the host has read its counters at least once.
+            (string Output, TaskCompletionSource Seen)? hostReading = null;
+            SandboxCommandResult ReadHostCounters()
+            {
+                var reading = hostReading;
+                if (reading is null) return new SandboxCommandResult(1, "", "container is not running");
+                reading.Value.Seen.TrySetResult();
+                return new SandboxCommandResult(0, reading.Value.Output, "");
+            }
+            Func<CancellationToken, Task<SandboxCommandResult>> MeasuredRun(string cgroup, SandboxCommandResult exit) =>
+                async ct =>
+                {
+                    var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    hostReading = (cgroup, seen);
+                    await seen.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                    hostReading = null;
+                    return exit;
+                };
+
             var runner = new ScriptedSandboxCommands(
                 // Attempt 1 (Success with uncapped spill totals)
                 _ => Task.FromResult(new SandboxCommandResult(0, imageJson, "")),
@@ -1385,7 +1407,7 @@ namespace ETL_SQL.Tests.Orchestration
                 _ => Task.FromResult(new SandboxCommandResult(0, runtimeJson, "")),
                 _ => Task.FromResult(new SandboxCommandResult(0, "c1", "")),
                 _ => Task.FromResult(new SandboxCommandResult(0, "created", "")),
-                _ => Task.FromResult(new SandboxCommandResult(0, okEnvelope, "")),
+                MeasuredRun("usage_usec 2000000\n12000\n16384\n", new SandboxCommandResult(0, okEnvelope, "")),
                 _ => Task.FromResult(new SandboxCommandResult(0, "c1", "")),
                 _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")),
                 // Attempt 2 (Clean script failure with done envelope)
@@ -1394,7 +1416,7 @@ namespace ETL_SQL.Tests.Orchestration
                 _ => Task.FromResult(new SandboxCommandResult(0, runtimeJson, "")),
                 _ => Task.FromResult(new SandboxCommandResult(0, "c2", "")),
                 _ => Task.FromResult(new SandboxCommandResult(0, "created", "")),
-                _ => Task.FromResult(new SandboxCommandResult(1, failEnvelope, "script failed")),
+                MeasuredRun("usage_usec 500000\n6000\n", new SandboxCommandResult(1, failEnvelope, "script failed")),
                 _ => Task.FromResult(new SandboxCommandResult(0, "c2", "")),
                 _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")),
                 // Attempt 3 (OOM kill without done envelope -> Ambiguous)
@@ -1422,7 +1444,10 @@ namespace ETL_SQL.Tests.Orchestration
                     return new SandboxCommandResult(0, "", "");
                 },
                 _ => Task.FromResult(new SandboxCommandResult(0, "c4", "")),
-                _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")));
+                _ => Task.FromResult(new SandboxCommandResult(1, "", "No such object")))
+            {
+                Sample = ReadHostCounters
+            };
 
             var provider = new DockerSandboxExecutionProvider(options, runner, artifacts);
             var sandboxExecutor = new SandboxScheduledJobExecutor(
@@ -1486,8 +1511,9 @@ namespace ETL_SQL.Tests.Orchestration
             var success = records.Single(r => r.Event.SourceEventId == "history-1").Event;
             Assert.Equal(TenantMeteringStatus.Succeeded, success.Status);
             Assert.Equal(12, success.Rows);
-            Assert.Equal(1250, success.SandboxCpuMilliseconds);
-            Assert.Equal(8192, success.SandboxPeakMemoryBytes);
+            // Host-measured, not the envelope's 1.25 s and 8192 bytes.
+            Assert.Equal(2000, success.SandboxCpuMilliseconds);
+            Assert.Equal(16384, success.SandboxPeakMemoryBytes);
             Assert.Equal(4096, success.SandboxIoReadBytes);
             Assert.Equal(8192, success.SandboxIoWriteBytes);
             Assert.Equal(1, success.ConcurrencyUnits);
@@ -1495,7 +1521,8 @@ namespace ETL_SQL.Tests.Orchestration
             var failed = records.Single(r => r.Event.SourceEventId == "history-2").Event;
             Assert.Equal(TenantMeteringStatus.Failed, failed.Status);
             Assert.Equal(3, failed.Rows);
-            Assert.Equal(250, failed.SandboxCpuMilliseconds);
+            Assert.Equal(500, failed.SandboxCpuMilliseconds);
+            Assert.Equal(6000, failed.SandboxPeakMemoryBytes);
             Assert.Equal(100, failed.SandboxIoReadBytes);
             Assert.Equal(200, failed.SandboxIoWriteBytes);
             Assert.Equal(1, failed.ConcurrencyUnits);
@@ -1606,11 +1633,16 @@ namespace ETL_SQL.Tests.Orchestration
         {
             private readonly Queue<Func<CancellationToken, Task<SandboxCommandResult>>> _handlers = new(handlers);
 
+            /// <summary>Answers host counter reads (<c>docker exec</c>) outside the scripted order.</summary>
+            public Func<SandboxCommandResult>? Sample { get; init; }
+
             public Task<SandboxCommandResult> RunAsync(
                 string executable,
                 IReadOnlyList<string> arguments,
                 CancellationToken cancellationToken = default)
             {
+                if (arguments.Count > 0 && arguments[0] == "exec")
+                    return Task.FromResult(Sample?.Invoke() ?? new SandboxCommandResult(1, "", "No such container"));
                 if (_handlers.Count == 0)
                     throw new InvalidOperationException($"Unexpected command: {executable} {string.Join(' ', arguments)}");
                 return _handlers.Dequeue()(cancellationToken);
