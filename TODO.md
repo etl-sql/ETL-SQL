@@ -364,7 +364,7 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
   stale attempt to a new run. Fixture: `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering`
   extended with worker-process kill and lease expiry mid-attempt, plus
   `DockerSandboxExecutionProviderTests`. Environment: local Docker. Depends on: SA02 (done).
-  **Done (Claude, uncommitted):**
+  **Done (Claude, `8299ff38c`):**
   - **The gap.** In-process endings were already metered (SA02): a killed or OOM worker is
     `Ambiguous` with no counters, and a lost lease is `Cancelled`. An attempt whose Orchestrator
     process died never ran its metering, and its `RUNNING` row was later marked `INTERRUPTED` with
@@ -411,9 +411,29 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
     metering, sandbox, scheduler, multitenancy and portability: 1071 passed, 27 skipped.
     Portal.Tests revision-run, inventory and Orchestrator suites: 261 passed, 3 skipped.
   - **Review:** pending — needs an agent other than Claude to review.
-- [ ] **SA05 — Sandbox producer isolation/replay evidence (M, 3–4 days).** Interleave two tenant
+- [x] **SA05 — Sandbox producer isolation/replay evidence (M, 3–4 days).** Interleave two tenant
   attempts, duplicate deliveries and a restart; verify partitioned counts, no double accounting and
   no secret or script data in events. Environment: local Docker. Depends on: SA03, SA04.
+  **Done (Claude, uncommitted):** `DockerSandboxMeteringEvidenceTests` (Category=Integration,
+  Standard tier, so CI's Docker integration lane runs it).
+  - **Setup.** The real `SchedulerService`, SQLite store, relational ledger and SA04 outbox, with
+    real `SandboxScheduledJobExecutor` and Docker provider on `etlsql-sandbox-worker-test:local`.
+    The plain script executor is a strict mock, so only the sandbox path can run.
+  - **Interleaving.** Tenant A (2 rows) and tenant B (7 rows) are triggered together; the test
+    asserts both succeeded and that their history intervals overlap.
+  - **Duplicate delivery.** Phase 1's ledger commits each append and then throws, as if the
+    acknowledgement was lost, so every event is also outboxed and not drained.
+  - **Restart.** A second scheduler over the same files replays both events and reconciles a
+    `RUNNING` row a "crashed" third attempt left behind (aged past `MaxJobRuntimeHours`).
+  - **Assertions.** Each tenant's ledger view holds exactly its own attempts, once each, though both
+    completed attempts were delivered twice. Metered rows equal each run's own history rows and
+    differ between tenants. The lost attempt is `Ambiguous` with zero usage. The outbox empties.
+    The canary value, variable and table names, `WAITFOR` and job names appear nowhere in the
+    ledger or outbox files, including their WAL files.
+  - **Result.** Passed 3 of 3 locally on Docker 29.6.2 (about 5 s); no sandbox containers left
+    behind. No product change was needed.
+  - **Not covered.** Hardened (gVisor/Kata) runtime evidence, and host-measured counters (SA31).
+  - **Review:** pending — needs an agent other than Claude to review.
 - [ ] **SA31 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
   engine's own `done` envelope inside the container. `ParseResult` now discards an envelope that
   contradicts the exit code, but a consistent envelope is still self-reported. Sample the

@@ -956,8 +956,13 @@ its own metering ran is metered when its stale `RUNNING` row is reconciled to `I
 concurrency unit, at zero. If the attempt's real event reached the ledger first, the ledger's
 unique key keeps it, and the lost attempt can never be charged to a later run.
 Gateway and artifact-operation producers also append counts-only events with their connector
-classes. These paths do not certify physical-runtime measurements or cross-tenant replay behavior
-under load (SA05). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
+classes. A real-runtime lane (`DockerSandboxMeteringEvidenceTests`, Standard tier) runs two tenants'
+sandboxed jobs at once through the scheduler, loses every ledger acknowledgement so each event is
+also outboxed, restarts the Orchestrator over the same files and replays the duplicates. Each tenant
+then holds exactly its own attempts, once each, with rows matching its own history, and neither the
+ledger nor the outbox contains script text or a value the script held. That is Standard (runc)
+evidence, not a hostile-tenant boundary result, and these paths still do not certify physical-runtime
+measurements (SA31). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
 tracks the remaining metering and hosted evidence.
 
 ## 15. Availability, Upgrade, and Recovery

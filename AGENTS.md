@@ -348,6 +348,9 @@ pwsh -File scripts/Test-SandboxWorkerImage.ps1 -Tag etlsql-sandbox-worker-test:l
 # Standard tier (ordinary runc) — NOT a hostile-tenant boundary result
 dotnet test ETL-SQL.slnx --filter "FullyQualifiedName~DockerStandardSandboxLifecycleTests"
 
+# Metering partitioning and replay through the real scheduler (SA05), same image, Standard tier
+dotnet test ETL-SQL.slnx --filter "FullyQualifiedName~DockerSandboxMeteringEvidenceTests"
+
 # Hardened tier (gVisor/Kata, digest-pinned image) — the citable Hardened evidence.
 # Linux host only; prepare once, then export the pinned image reference:
 #   sudo bash scripts/enable-hardened-sandbox-lane.sh
