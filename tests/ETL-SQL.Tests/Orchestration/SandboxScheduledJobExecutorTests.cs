@@ -22,14 +22,14 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
             Groups = ["Learners"],
             Scopes = ["reports:execute"]
         };
-        await executor.ExecuteAsync(Job("tenant-a"), 12, 1, "session-identity", false, 0, null, default, identity);
+        await executor.ExecuteAsync(Job("tenant-a"), "history-12", 1, "session-identity", false, 0, null, default, identity);
         var carried = Assert.IsType<ETL_SQL.Core.Governance.ExecutionIdentity>(provider.Request!.ExecutionIdentity);
         Assert.NotSame(identity, carried);
         Assert.Equal("learner", carried.EffectiveUser);
         Assert.True(carried.EffectiveHasRole("Publisher"));
         Assert.True(carried.EffectiveHasGroup("Learners"));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => executor.ExecuteAsync(
-            Job("tenant-a"), 13, 1, "session-foreign", false, 0, null, default, identity with { TenantId = "tenant-b" }));
+            Job("tenant-a"), "history-13", 1, "session-foreign", false, 0, null, default, identity with { TenantId = "tenant-b" }));
     }
 
     private readonly string _root = Path.Combine(
@@ -43,7 +43,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         var job = Job("tenant-a");
 
         var result = await executor.ExecuteAsync(
-            job, 42, 2, "session-a", true, 11,
+            job, "history-42", 2, "session-a", true, 11,
             new Dictionary<string, string> { ["region"] = "west" }, default);
 
         Assert.True(result.Success);
@@ -71,7 +71,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         var executor = CreateExecutor(provider, hostTenant: "tenant-a");
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => executor.ExecuteAsync(
-            Job("tenant-b"), 1, 1, "session-a", false, 0, null, default));
+            Job("tenant-b"), "history-1", 1, "session-a", false, 0, null, default));
 
         Assert.Null(provider.Request);
     }
@@ -91,7 +91,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         var executor = CreateExecutor(provider, hostTenant: "tenant-a");
 
         var result = await executor.ExecuteAsync(
-            Job("tenant-a"), 43, 1, "session-status", false, 0, null, default);
+            Job("tenant-a"), "history-43", 1, "session-status", false, 0, null, default);
 
         Assert.False(result.Success);
         Assert.Equal(expectedCancelled, result.WasCancelled);

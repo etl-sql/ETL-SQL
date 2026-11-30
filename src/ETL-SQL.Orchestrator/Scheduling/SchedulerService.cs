@@ -94,7 +94,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
         private readonly JobThrottle _throttle;
         private readonly ETL_SQL.Core.Execution.ISessionStateManager _sessionManager;
         private readonly INodeCapacityMonitor _capacityMonitor;
-        private readonly ITenantMeteringLedger? _meteringLedger;
+        private readonly TenantMeteringDelivery? _meteringDelivery;
         private readonly IScheduledToolPrincipalLookup? _toolPrincipalLookup;
         // Decides when a schedule link is due and where it is armed next. Leases and history
         // stamps stay on the system clock.
@@ -120,7 +120,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
             INodeCapacityMonitor? capacityMonitor = null,
             ITenantMeteringLedger? meteringLedger = null,
             TimeProvider? clock = null,
-            IScheduledToolPrincipalLookup? toolPrincipalLookup = null)
+            IScheduledToolPrincipalLookup? toolPrincipalLookup = null,
+            TenantMeteringDelivery? meteringDelivery = null)
         {
             _clock = clock ?? TimeProvider.System;
             _serviceProvider = serviceProvider;
@@ -130,7 +131,11 @@ namespace ETL_SQL.Orchestrator.Scheduling
             _configuration = configuration;
             _sessionManager = sessionManager;
             _capacityMonitor = capacityMonitor ?? new NodeCapacityMonitor(configuration);
-            _meteringLedger = meteringLedger;
+            // Without a configured outbox, a refused event is logged and counted but not kept.
+            _meteringDelivery = meteringDelivery ?? (meteringLedger is null
+                ? null
+                : new TenantMeteringDelivery(meteringLedger, configuration["Orchestrator:TenantId"], logger,
+                    outbox: null, options: null, clock: null, jitter: null));
             _toolPrincipalLookup = toolPrincipalLookup;
         }
 
@@ -167,6 +172,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
         private DateTime _lastHistoryPrune = DateTime.MinValue;
         private Task? _runTask;
         private Task? _cancelPollTask;
+        private Task? _meteringDrainTask;
 
         /// <summary>Starts the background scheduler loop.</summary>
         public void Start()
@@ -178,6 +184,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
             _runTask = Task.Run(() => RunAsync(_cts.Token));
             if (_store is IJobRunCancelStore cancels)
                 _cancelPollTask = Task.Run(() => PollRunCancelsAsync(cancels, _cts.Token));
+            if (_meteringDelivery is { HasOutbox: true } delivery)
+                _meteringDrainTask = Task.Run(() => DrainMeteringOutboxAsync(delivery, _cts.Token));
             _ = _runTask.ContinueWith(t =>
                 _logger.LogError(t.Exception, "Scheduler background task terminated unexpectedly."),
                 TaskContinuationOptions.OnlyOnFaulted);
@@ -225,6 +233,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     catch (OperationCanceledException) when (!shutdown.IsCancellationRequested)
                     {
                         // The scheduler loop exits when its own cancellation token is signalled.
+                        _logger.LogDebug("Scheduler loop stopped on cancellation.");
                     }
                     catch (Exception ex) when (_runTask.IsCompleted && !shutdown.IsCancellationRequested)
                     {
@@ -233,6 +242,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 }
                 if (_cancelPollTask != null)
                     await _cancelPollTask.WaitAsync(shutdown.Token).ConfigureAwait(false);
+                if (_meteringDrainTask != null)
+                    await _meteringDrainTask.WaitAsync(shutdown.Token).ConfigureAwait(false);
                 await Task.WhenAll(_jobTasks.Values).WaitAsync(shutdown.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1020,6 +1031,11 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     {
                         _logger.LogError(ex, "Failed to log job start for {JobName}.", job.Name);
                     }
+                    // SA30 §2.4: one identity per attempt, shared by the sandbox run and its metering
+                    // event, even when no history row exists to name it.
+                    var attemptRunId = historyId > 0
+                        ? $"history-{historyId}"
+                        : FallbackAttemptRunId(job.Id, attempt);
 
                     if (revision is not null)
                     {
@@ -1077,7 +1093,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             sandboxAttempted = true;
                             lastResult = await sandboxExecutor.ExecuteAsync(
                                 revision is null ? job : job with { Script = script },
-                                historyId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs,
+                                attemptRunId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs,
                                 variableOverrides, attemptToken, effectiveIdentity);
                             usedSandbox = true;
                         }
@@ -1242,62 +1258,60 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                     "Failed to persist tenant usage for job {JobName}, history {HistoryId}.",
                                     job.Name, historyId);
                             }
+                        }
 
-                            if (_meteringLedger is not null)
+                        // The ledger records every tenant attempt, with or without a history row.
+                        if (_meteringDelivery is not null && !string.IsNullOrWhiteSpace(job.TenantId))
+                        {
+                            try
                             {
-                                try
+                                var statements = lastResult?.StatementMetrics ?? [];
+                                var meteringStatus = attemptStatus switch
                                 {
-                                    var configuredTenant = _configuration["Orchestrator:TenantId"];
-                                    var tenant = string.IsNullOrWhiteSpace(configuredTenant)
-                                        ? ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential(job.TenantId)
-                                        : ETL_SQL.Core.Multitenancy.TenantContext.FromHostConfiguration(configuredTenant);
-                                    tenant.RequireTenant(job.TenantId);
-                                    var statements = lastResult?.StatementMetrics ?? [];
-                                    var meteringStatus = attemptStatus switch
-                                    {
-                                        "SUCCESS" => TenantMeteringStatus.Succeeded,
-                                        "CANCELLED" => TenantMeteringStatus.Cancelled,
-                                        "AMBIGUOUS" => TenantMeteringStatus.Ambiguous,
-                                        _ when attemptAmbiguous || (usedSandbox && lastResult?.CountersAvailable == false) => TenantMeteringStatus.Ambiguous,
-                                        _ => TenantMeteringStatus.Failed
-                                    };
-                                    long ioReadBytes = !usedSandbox
-                                        ? 0
-                                        : lastResult is { TotalSpillReadBytes: >= 0 }
-                                            ? lastResult.TotalSpillReadBytes
-                                            : statements.Sum(metric => Math.Max(0, metric.SpillReadBytes));
-                                    long ioWriteBytes = !usedSandbox
-                                        ? 0
-                                        : lastResult is { TotalSpilledBytes: >= 0 }
-                                            ? lastResult.TotalSpilledBytes
-                                            : statements.Sum(metric => Math.Max(0, metric.SpilledBytes));
-                                    await _meteringLedger.AppendAsync(tenant, new TenantMeteringEvent
-                                    {
-                                        SourceEventId = $"history-{historyId}",
-                                        Source = TenantMeteringSource.Scheduler,
-                                        WorkloadClass = job.JobType == JobTargetKind.Report
-                                            ? TenantWorkloadClass.Report
-                                            : TenantWorkloadClass.Script,
-                                        ConnectorClass = TenantConnectorClass.None,
-                                        Status = meteringStatus,
-                                        Rows = attemptRows,
-                                        SandboxCpuMilliseconds = usedSandbox
-                                            ? ToMilliseconds(attemptCpuSeconds)
-                                            : 0,
-                                        SandboxPeakMemoryBytes = usedSandbox ? attemptPeakMemory : 0,
-                                        SandboxIoReadBytes = ioReadBytes,
-                                        SandboxIoWriteBytes = ioWriteBytes,
-                                        ConcurrencyUnits = (!sandboxAttempted || usedSandbox) ? 1 : 0,
-                                        DurationMilliseconds = attemptSw.ElapsedMilliseconds,
-                                        RecordedAtUtc = DateTimeOffset.UtcNow
-                                    }, CancellationToken.None);
-                                }
-                                catch (Exception ex)
+                                    "SUCCESS" => TenantMeteringStatus.Succeeded,
+                                    "CANCELLED" => TenantMeteringStatus.Cancelled,
+                                    "AMBIGUOUS" => TenantMeteringStatus.Ambiguous,
+                                    _ when attemptAmbiguous || (usedSandbox && lastResult?.CountersAvailable == false) => TenantMeteringStatus.Ambiguous,
+                                    _ => TenantMeteringStatus.Failed
+                                };
+                                long ioReadBytes = !usedSandbox
+                                    ? 0
+                                    : lastResult is { TotalSpillReadBytes: >= 0 }
+                                        ? lastResult.TotalSpillReadBytes
+                                        : statements.Sum(metric => Math.Max(0, metric.SpillReadBytes));
+                                long ioWriteBytes = !usedSandbox
+                                    ? 0
+                                    : lastResult is { TotalSpilledBytes: >= 0 }
+                                        ? lastResult.TotalSpilledBytes
+                                        : statements.Sum(metric => Math.Max(0, metric.SpilledBytes));
+                                await _meteringDelivery.DeliverAsync(job.TenantId, new TenantMeteringEvent
                                 {
-                                    _logger.LogError(ex,
-                                        "Failed to append counts-only tenant metering for job {JobName}, history {HistoryId}.",
-                                        job.Name, historyId);
-                                }
+                                    SourceEventId = attemptRunId,
+                                    Source = TenantMeteringSource.Scheduler,
+                                    WorkloadClass = job.JobType == JobTargetKind.Report
+                                        ? TenantWorkloadClass.Report
+                                        : TenantWorkloadClass.Script,
+                                    ConnectorClass = TenantConnectorClass.None,
+                                    Status = meteringStatus,
+                                    Rows = attemptRows,
+                                    SandboxCpuMilliseconds = usedSandbox
+                                        ? ToMilliseconds(attemptCpuSeconds)
+                                        : 0,
+                                    SandboxPeakMemoryBytes = usedSandbox ? attemptPeakMemory : 0,
+                                    SandboxIoReadBytes = ioReadBytes,
+                                    SandboxIoWriteBytes = ioWriteBytes,
+                                    ConcurrencyUnits = (!sandboxAttempted || usedSandbox) ? 1 : 0,
+                                    DurationMilliseconds = attemptSw.ElapsedMilliseconds,
+                                    RecordedAtUtc = DateTimeOffset.UtcNow
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                // Delivery never throws; this guards building the event. Metering is
+                                // evidence, never execution authority.
+                                _logger.LogError(ex,
+                                    "Failed to record counts-only tenant metering for job {JobName}, run {RunId}.",
+                                    job.Name, attemptRunId);
                             }
                         }
                     }
@@ -1384,6 +1398,50 @@ namespace ETL_SQL.Orchestrator.Scheduling
             // lost the job's lease no longer decides its state: the new owner does.
             if (revision is null && !fencedOut)
                 await QuarantineIfRepeatedlyFailingAsync(job);
+        }
+
+        /// <summary>
+        /// The run id of an attempt that has no history row. It is canonical for the metering ledger
+        /// (<c>^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$</c>) and unique per attempt.
+        /// </summary>
+        internal static string FallbackAttemptRunId(JobId jobId, int attempt)
+        {
+            // This runs on the attempt path before its try, so it must not throw for any job id.
+            var id = jobId.Value ?? string.Empty;
+            var segment = new StringBuilder("job-", 4 + Math.Min(id.Length, 64) + 1);
+            foreach (var c in id.AsSpan(0, Math.Min(id.Length, 64)))
+                segment.Append(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ':' or '-' ? c : '-');
+            if (id.Length > 0) segment.Append('-');
+            return $"{segment}a{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{Guid.NewGuid():N}";
+        }
+
+        private async Task DrainMeteringOutboxAsync(TenantMeteringDelivery delivery, CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await delivery.DrainOnceAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // The outbox file itself failed. Metering never stops scheduling; the next pass retries.
+                    _logger.LogError(ex, "The metering outbox drain pass failed.");
+                }
+
+                try
+                {
+                    await Task.Delay(delivery.PollInterval, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
         }
 
         private static long ToMilliseconds(double seconds)

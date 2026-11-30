@@ -261,6 +261,15 @@ namespace ETL_SQL.Orchestrator
                 .CreateTenantMeteringLedger(string.IsNullOrWhiteSpace(configuration["Orchestrator:DatabasePath"])
                     ? null
                     : configuration["Orchestrator:DatabasePath"]));
+            // SA30: events the ledger refuses wait in a node-local outbox and the scheduler replays them.
+            services.AddSingleton(_ => MeteringOutboxOptions.FromConfiguration(configuration));
+            services.AddSingleton(sp => new SqliteMeteringOutbox(sp.GetRequiredService<MeteringOutboxOptions>().Path!));
+            services.AddSingleton(sp => new TenantMeteringDelivery(
+                sp.GetRequiredService<ITenantMeteringLedger>(),
+                configuration,
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<TenantMeteringDelivery>>(),
+                sp.GetRequiredService<SqliteMeteringOutbox>(),
+                sp.GetRequiredService<MeteringOutboxOptions>()));
             // Engine→Orchestrator seam for ASSERT JOB ... WITHIN ... OF HISTORICAL. Absent in
             // pure-engine/CLI hosts, where HISTORICAL predicates fail cleanly instead.
             services.AddSingleton<IJobMetricsProvider>(sp =>

@@ -947,10 +947,13 @@ bytes, sandbox CPU/peak-memory/I/O, Gateway traffic, storage, concurrency, and d
 field for scripts, parameters, connector targets, resource/object names, row samples, secrets, or an
 authorization decision, and no execution policy consumes the ledger. Scheduled sandbox attempts now
 append rows/CPU/memory/spill-I/O evidence; the CLI completion envelope carries process peak-memory and
-CPU across the OCI boundary. A metering outage is logged after execution and cannot alter its result.
+CPU across the OCI boundary. A metering outage is logged after execution and cannot alter its result;
+the event waits in a node-local outbox and is replayed with backoff under the same ledger identity
+([SA30](decisions/sa30-metering-delivery-failure-and-retry-policy.md)). An attempt with no history
+row is metered under the run id its sandbox ran with.
 Gateway and artifact-operation producers also append counts-only events with their connector
 classes. These paths do not certify physical-runtime measurements, interrupted attempts or
-delivery/replay behavior. The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
+cross-tenant replay behavior under load (SA05). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
 tracks the remaining metering and hosted evidence.
 
 ## 15. Availability, Upgrade, and Recovery

@@ -4,21 +4,26 @@ using ETL_SQL.Core.Multitenancy;
 
 namespace ETL_SQL.Orchestrator.Execution;
 
+/// <remarks>
+/// <c>runId</c> is the attempt's run identity, minted once by the scheduler. The scheduler meters the
+/// attempt under the same id, so a sandbox run and its metering event always correlate, including
+/// when no history row could be written.
+/// </remarks>
 public interface ISandboxScheduledJobExecutor
 {
     bool SupportsSubmitterIdentity => false;
 
     Task<ScriptExecutionResult> ExecuteAsync(
-        JobDefinition job, long historyId, int attempt, string sessionId, bool resumeFromCheckpoint,
+        JobDefinition job, string runId, int attempt, string sessionId, bool resumeFromCheckpoint,
         long queueWaitMs, IReadOnlyDictionary<string, string>? variableOverrides,
         CancellationToken cancellationToken, ExecutionIdentity? executionIdentity) =>
         executionIdentity is null
-            ? ExecuteAsync(job, historyId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs, variableOverrides, cancellationToken)
+            ? ExecuteAsync(job, runId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs, variableOverrides, cancellationToken)
             : throw new InvalidOperationException("This sandbox executor cannot carry a submitter identity.");
 
     Task<ScriptExecutionResult> ExecuteAsync(
         JobDefinition job,
-        long historyId,
+        string runId,
         int attempt,
         string sessionId,
         bool resumeFromCheckpoint,
@@ -75,27 +80,27 @@ public sealed class SandboxScheduledJobExecutor(
 
     public Task<ScriptExecutionResult> ExecuteAsync(
         JobDefinition job,
-        long historyId,
+        string runId,
         int attempt,
         string sessionId,
         bool resumeFromCheckpoint,
         long queueWaitMs,
         IReadOnlyDictionary<string, string>? variableOverrides,
         CancellationToken cancellationToken) => ExecuteAsync(
-            job, historyId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs, variableOverrides, cancellationToken, null);
+            job, runId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs, variableOverrides, cancellationToken, null);
 
     public async Task<ScriptExecutionResult> ExecuteAsync(
-        JobDefinition job, long historyId, int attempt, string sessionId, bool resumeFromCheckpoint,
+        JobDefinition job, string runId, int attempt, string sessionId, bool resumeFromCheckpoint,
         long queueWaitMs, IReadOnlyDictionary<string, string>? variableOverrides,
         CancellationToken cancellationToken, ExecutionIdentity? executionIdentity)
     {
         ArgumentNullException.ThrowIfNull(job);
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         if (attempt <= 0) throw new ArgumentOutOfRangeException(nameof(attempt));
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         var tenant = tenants.Resolve(job);
         var policy = policies.Resolve(job, tenant);
         var artifact = await artifacts.PutScriptAsync(job.Script, cancellationToken);
-        var runId = historyId > 0 ? $"history-{historyId}" : $"run-{Guid.NewGuid():N}";
         var request = new SandboxWorkloadRequest
         {
             Assignment = new SandboxAssignmentIdentity(tenant, runId, $"attempt-{attempt}"),

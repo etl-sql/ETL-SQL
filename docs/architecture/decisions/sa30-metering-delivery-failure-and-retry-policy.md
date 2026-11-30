@@ -1,6 +1,6 @@
 # SA30: Metering Delivery Failure and Retry Policy
 
-- **Status:** Decided (ready for SA04 implementation)
+- **Status:** Decided; implemented by SA04 (see §4)
 - **Backlog item:** `SA30` in [TODO.md](../../../TODO.md#33-sandbox-metering-semantics)
 - **Prerequisite:** [SA01: Scheduled Sandbox Metering Semantics](sa01-scheduled-sandbox-metering-semantics.md) (complete) and `SA02` (complete)
 - **Implements in:** `SA04` (metering delivery failure/retry) and `SA05` (producer isolation/replay evidence)
@@ -80,3 +80,30 @@ Target backlog item: `SA04` (**Metering delivery failure/retry**, Size **M**).
 | **3. Observable outage & backlog telemetry** | Add `SchedulerObservability` counters/gauge (`append_failed`, `outbox_enqueued`, `outbox_delivered`, `outbox_dropped`, `outbox_pending`) and structured outage/recovery logs. | 0.5 day |
 | **4. SA04 verification suite** | Add fault-injection tests for inline ledger outage -> outbox enqueue -> recovery drain -> duplicate replay idempotency -> `historyId == 0` correlation -> TTL/cap eviction -> admission/outcome invariance (`SharedMeteringLedgerFailureCannotChangeSuccessfulOutcome` extended). | 0.5–1.0 day |
 | **Total** | | **3.0–3.5 days (M)** |
+
+---
+
+## 4. As Implemented (SA04)
+
+- **Identity.** `SchedulerService` mints the attempt's run id once (`history-{historyId}`, or
+  `job-{job id}-a{attempt}-{guid}` when `LogJobStartAsync` failed) and passes it to
+  `ISandboxScheduledJobExecutor.ExecuteAsync`, which now takes `string runId` in place of
+  `long historyId`. The executor no longer mints ids. Tenant jobs are metered with or without a
+  history row; `tenant_usage_records` still needs one, since it is keyed by history id.
+- **Delivery.** `TenantMeteringDelivery` (in `ETL-SQL.Orchestrator.Scheduling`) owns tenant
+  resolution, the inline append, the outbox and replay. `SqliteMeteringOutbox` holds
+  `tenant_metering_outbox` with `UNIQUE (tenant_id, source, source_event_id)`, so the same attempt
+  outboxed twice is one row.
+- **Drain loop.** It runs inside the scheduler's lifetime, beside the run-cancel poll, not as a
+  hosted service: the CLI and the TUI start the scheduler without a .NET host, and a hosted service
+  would never drain there. A pass prunes expired rows, then replays due rows oldest first and stops
+  at the first refusal, since the rest would fail the same way.
+- **One added drop reason.** `outbox_dropped{reason=invalid}` counts an event this host may not
+  write for its tenant (for example after `Orchestrator:TenantId` changed). It can never succeed,
+  so it is dropped and logged instead of retried until expiry.
+- **Settings and telemetry.** The `Orchestrator:MeteringOutbox` keys and metric names are listed in
+  the [Orchestrator configuration reference](../../administration/platform/config/orchestrator-configuration.md#metering-outbox).
+- **Evidence.** `TenantMeteringDeliveryTests` (outage, recovery, restart, replay idempotency
+  against the relational ledger, backoff schedule, TTL, capacity, spool failure, tenant refusal) and
+  `SchedulerServiceTests.SharedMeteringLedgerOutage_IsOutboxedAndReplayedWithoutChangingTheOutcome`
+  and `TenantAttemptWithoutAHistoryRow_IsMeteredUnderTheSandboxRunId`.

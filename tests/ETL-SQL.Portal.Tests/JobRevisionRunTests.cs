@@ -171,7 +171,7 @@ public sealed class JobRevisionRunTests : IDisposable
         public int Calls => Volatile.Read(ref calls);
 
         public Task<ETL_SQL.Core.ScriptExecutionResult> ExecuteAsync(
-            JobDefinition job, long historyId, int attempt, string sessionId, bool resumeFromCheckpoint,
+            JobDefinition job, string runId, int attempt, string sessionId, bool resumeFromCheckpoint,
             long queueWaitMs, IReadOnlyDictionary<string, string>? variableOverrides, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref calls);

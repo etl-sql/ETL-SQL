@@ -32,6 +32,28 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | `Orchestrator:DatabasePath` | string | `null` | SQLite database path. `null` uses the canonical `%LocalAppData%/ETL-SQL/etlsql.db` default. |
 | `Orchestrator:ScriptRoot` | string | `""` | Target folder for Orchestrator scripts and scheduling plans. |
 
+### Metering outbox
+
+When the tenant metering ledger refuses a scheduled attempt's counts-only event, the scheduler keeps
+the event in a SQLite outbox on this node and replays it until the ledger accepts it. The first
+retry is after 5 seconds, then the wait doubles up to 5 minutes, with ±20% jitter. A replay that
+the ledger already holds is ignored by the ledger's unique key, so nothing is counted twice. The
+outbox is never written while the ledger is healthy, and nothing here can fail, retry or change a
+job.
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `Orchestrator:MeteringOutbox:Path` | string | `metering-outbox.db` beside `Orchestrator:DatabasePath` (or its default) | Outbox file. Keep it on local disk: with `Postgres`, a database outage must not also take the outbox. |
+| `Orchestrator:MeteringOutbox:RetentionDays` | int | `7` | Events older than this are dropped and counted as `outbox_dropped{reason=expired}`. |
+| `Orchestrator:MeteringOutbox:MaxPendingEvents` | int | `100000` | At this size the oldest events are dropped first (`reason=capacity`), so recent evidence survives. |
+| `Orchestrator:MeteringOutbox:BatchSize` | int | `50` | Events replayed per pass, oldest first. A pass stops at the first refusal. |
+| `Orchestrator:MeteringOutbox:PollIntervalSeconds` | int | `5` | How often the scheduler looks for due events. |
+
+The `ETL-SQL.Orchestrator` meter reports `etlsql.orchestrator.metering.append_failed`
+(`stage=inline|outbox`), `outbox_enqueued`, `outbox_delivered`, `outbox_dropped`
+(`reason=expired|capacity|spool_failed|invalid`) and the `outbox_pending` gauge. None of them
+affects health checks, leases or admission.
+
 ### Scheduled-job activity API
 
 For v0.21.0, `GET /api/scheduled-jobs/activity` provides tenant-scoped activity and outcome filters.

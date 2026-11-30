@@ -43,7 +43,8 @@ namespace ETL_SQL.Tests.Orchestration
                 Dictionary<string, string?>? config = null,
                 Mock<ISandboxScheduledJobExecutor>? sandboxExecutor = null,
                 Mock<ITenantMeteringLedger>? meteringLedger = null,
-                Mock<ISessionStateManager>? sessionManager = null)
+                Mock<ISessionStateManager>? sessionManager = null,
+                TenantMeteringDelivery? meteringDelivery = null)
         {
             capacityMonitor ??= new FixedCapacityMonitor(isOverloaded: false);
             var mockStore = new Mock<IJobHistoryStore>();
@@ -69,7 +70,7 @@ namespace ETL_SQL.Tests.Orchestration
 
             return (BuildService(mockStore, mockExecutor, capacityMonitor, config,
                 sessionManager: sessionManager, sandboxExecutor: sandboxExecutor,
-                meteringLedger: meteringLedger), mockStore, mockExecutor);
+                meteringLedger: meteringLedger, meteringDelivery: meteringDelivery), mockStore, mockExecutor);
         }
 
         private SchedulerService BuildService(
@@ -82,7 +83,8 @@ namespace ETL_SQL.Tests.Orchestration
             Mock<ITenantMeteringLedger>? meteringLedger = null,
             IScheduledToolPrincipalLookup? toolPrincipalLookup = null,
             ISandboxScheduledJobExecutor? sandboxExecutorInstance = null,
-            ITenantMeteringLedger? meteringLedgerInstance = null)
+            ITenantMeteringLedger? meteringLedgerInstance = null,
+            TenantMeteringDelivery? meteringDelivery = null)
         {
             capacityMonitor ??= new FixedCapacityMonitor(isOverloaded: false);
             // IServiceProvider.CreateScope() is an extension that calls
@@ -130,7 +132,8 @@ namespace ETL_SQL.Tests.Orchestration
                 sessionManager.Object,
                 capacityMonitor,
                 meteringLedgerInstance ?? meteringLedger?.Object,
-                toolPrincipalLookup: toolPrincipalLookup);
+                toolPrincipalLookup: toolPrincipalLookup,
+                meteringDelivery: meteringDelivery);
         }
 
         public void Dispose()
@@ -539,7 +542,7 @@ namespace ETL_SQL.Tests.Orchestration
                 TenantId: "tenant-a");
             var sandbox = new Mock<ISandboxScheduledJobExecutor>();
             sandbox.Setup(executor => executor.ExecuteAsync(
-                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
                     It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
                 .ReturnsAsync(new ScriptExecutionResult(true, 3));
             var (service, _, processExecutor) = Build(
@@ -550,7 +553,7 @@ namespace ETL_SQL.Tests.Orchestration
             service.Stop();
 
             sandbox.Verify(executor => executor.ExecuteAsync(
-                job, It.IsAny<long>(), 1, It.IsAny<string>(), false,
+                job, It.IsAny<string>(), 1, It.IsAny<string>(), false,
                 It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null), Times.AtLeastOnce());
             processExecutor.Verify(executor => executor.ExecuteTextAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(),
@@ -599,7 +602,7 @@ namespace ETL_SQL.Tests.Orchestration
                 StatementMetrics: metrics);
             var sandbox = new Mock<ISandboxScheduledJobExecutor>();
             sandbox.Setup(executor => executor.ExecuteAsync(
-                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
                     It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
                 .ReturnsAsync(result);
             var metering = new Mock<ITenantMeteringLedger>();
@@ -653,6 +656,78 @@ namespace ETL_SQL.Tests.Orchestration
             store.Verify(s => s.LogJobEndAsync(
                 1L, "SUCCESS", null, 5, It.IsAny<long>(), It.IsAny<double>(),
                 It.IsAny<string?>(), It.IsAny<bool?>()), Times.AtLeastOnce());
+        }
+
+        [Fact]
+        public async Task SharedMeteringLedgerOutage_IsOutboxedAndReplayedWithoutChangingTheOutcome()
+        {
+            var job = new JobDefinition(
+                "SharedMeterOutage", "SELECT 1;", 1, "HOUR", null, null, null,
+                TenantId: "tenant-alpha");
+            var metering = new Mock<ITenantMeteringLedger>();
+            metering.SetupSequence(ledger => ledger.AppendAsync(
+                    It.IsAny<ETL_SQL.Core.Multitenancy.TenantContext>(),
+                    It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new IOException("metering unavailable"))
+                .Returns(Task.CompletedTask);
+            Directory.CreateDirectory(_throttleRoot);
+            var outbox = new SqliteMeteringOutbox(Path.Combine(_throttleRoot, $"outbox-{Guid.NewGuid():N}.db"));
+            var delivery = new TenantMeteringDelivery(
+                metering.Object, hostTenant: null, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                outbox, new MeteringOutboxOptions { PollIntervalSeconds = 1 }, clock: null, jitter: () => 0);
+            var (service, store, _) = Build(
+                [job], new ScriptExecutionResult(true, 5), meteringLedger: metering, meteringDelivery: delivery);
+
+            service.Start();
+            await WaitUntilAsync(() => metering.Invocations.Count(i =>
+                i.Method.Name == nameof(ITenantMeteringLedger.AppendAsync)) >= 2);
+            service.Stop();
+
+            store.Verify(s => s.LogJobEndAsync(
+                1L, "SUCCESS", null, 5, It.IsAny<long>(), It.IsAny<double>(),
+                It.IsAny<string?>(), It.IsAny<bool?>()), Times.Once());
+            var replayed = metering.Invocations
+                .Where(i => i.Method.Name == nameof(ITenantMeteringLedger.AppendAsync))
+                .Select(i => (TenantMeteringEvent)i.Arguments[1])
+                .ToList();
+            Assert.Equal(["history-1", "history-1"], replayed.Select(e => e.SourceEventId));
+            Assert.Equal(replayed[0], replayed[1]);
+            Assert.Equal(0, await outbox.CountAsync());
+        }
+
+        [Fact]
+        public async Task TenantAttemptWithoutAHistoryRow_IsMeteredUnderTheSandboxRunId()
+        {
+            var job = new JobDefinition(
+                "NoHistoryRow", "SELECT 1;", 1, "HOUR", null, null, null,
+                TenantId: "tenant-alpha");
+            var runIds = new List<string>();
+            var sandbox = new Mock<ISandboxScheduledJobExecutor>();
+            sandbox.Setup(executor => executor.ExecuteAsync(
+                    job, Capture.In(runIds), It.IsAny<int>(), It.IsAny<string>(), false,
+                    It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
+                .ReturnsAsync(new ScriptExecutionResult(true, 3));
+            var metering = new Mock<ITenantMeteringLedger>();
+            metering.Setup(ledger => ledger.AppendAsync(
+                    It.IsAny<ETL_SQL.Core.Multitenancy.TenantContext>(),
+                    It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var (service, store, _) = Build(
+                [job], new ScriptExecutionResult(true, 0), sandboxExecutor: sandbox, meteringLedger: metering);
+            store.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>()))
+                .ThrowsAsync(new IOException("history store unavailable"));
+
+            service.Start();
+            await WaitUntilAsync(() => Invoked(metering, nameof(ITenantMeteringLedger.AppendAsync)));
+            service.Stop();
+
+            var runId = Assert.Single(runIds);
+            Assert.StartsWith("job-", runId, StringComparison.Ordinal);
+            metering.Verify(ledger => ledger.AppendAsync(
+                It.Is<ETL_SQL.Core.Multitenancy.TenantContext>(tenant => tenant.Tenant.Value == "tenant-alpha"),
+                It.Is<TenantMeteringEvent>(usage => usage.SourceEventId == runId && usage.Rows == 3),
+                CancellationToken.None), Times.Once());
+            store.Verify(s => s.SaveTenantUsageAsync(It.IsAny<TenantUsageRecord>()), Times.Never());
         }
 
         [Fact]
@@ -1311,7 +1386,7 @@ namespace ETL_SQL.Tests.Orchestration
             // 1. Provider-reported cancellation (lease loss / host shutdown without _cancelRequested)
             var cancelledSandbox = new Mock<ISandboxScheduledJobExecutor>();
             cancelledSandbox.Setup(e => e.ExecuteAsync(
-                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
                     It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
                 .ReturnsAsync(new ScriptExecutionResult(false, 0, "lease lost", WasCancelled: true, CountersAvailable: false));
             var cancelledMetering = new Mock<ITenantMeteringLedger>();
@@ -1329,7 +1404,7 @@ namespace ETL_SQL.Tests.Orchestration
             // 2. Teardown failure -> SandboxTeardownException maps to Ambiguous and stops retries
             var teardownSandbox = new Mock<ISandboxScheduledJobExecutor>();
             teardownSandbox.Setup(e => e.ExecuteAsync(
-                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
                     It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
                 .ThrowsAsync(new SandboxTeardownException(new IOException("detach failed"), "adm-1"));
             var teardownMetering = new Mock<ITenantMeteringLedger>();
@@ -1347,7 +1422,7 @@ namespace ETL_SQL.Tests.Orchestration
             // 3. Pre-start failure (prepare/admission failure before container start) -> ConcurrencyUnits == 0
             var preStartSandbox = new Mock<ISandboxScheduledJobExecutor>();
             preStartSandbox.Setup(e => e.ExecuteAsync(
-                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
                     It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
                 .ThrowsAsync(new InvalidOperationException("IOPS limit unsupported on host"));
             var preStartMetering = new Mock<ITenantMeteringLedger>();
@@ -1374,7 +1449,7 @@ namespace ETL_SQL.Tests.Orchestration
             SandboxExecutionCoordinator.MarkTenantCodeStarted(midRunFailure);
             var midRunSandbox = new Mock<ISandboxScheduledJobExecutor>();
             midRunSandbox.Setup(e => e.ExecuteAsync(
-                    job, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
                     It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
                 .ThrowsAsync(midRunFailure);
             var midRunMetering = new Mock<ITenantMeteringLedger>();

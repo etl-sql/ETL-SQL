@@ -364,11 +364,27 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
   stale attempt to a new run. Fixture: `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering`
   extended with worker-process kill and lease expiry mid-attempt, plus
   `DockerSandboxExecutionProviderTests`. Environment: local Docker. Depends on: SA02 (done).
-- [ ] **SA04 — Metering delivery failure/retry (M, 3.0–3.5 days).** Implement the SA30 policy: stable
+- [x] **SA04 — Metering delivery failure/retry (M, 3.0–3.5 days).** Implement the SA30 policy: stable
   attempt identity when `historyId == 0`, a node-local SQLite outbox with drain worker, outage
   telemetry, and the fault-injection suite in SA30 §3. Execution admission, authority and the reported
   outcome must not change (`SharedMeteringLedgerFailureCannotChangeSuccessfulOutcome`). Fixture: an
   injected ledger outage and recovery. Environment: local, no containers. Depends on: SA02, SA30 (done).
+  **Done (Claude, uncommitted):** as recorded in [SA30 §4](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md#4-as-implemented-sa04).
+  - **Identity.** The scheduler mints one run id per attempt and passes it to the sandbox
+    executor; `ISandboxScheduledJobExecutor.ExecuteAsync` takes `string runId` instead of
+    `long historyId`. Tenant attempts with no history row are now metered under that id.
+  - **Outbox.** `TenantMeteringDelivery` and `SqliteMeteringOutbox` implement inline append,
+    outbox on failure, FIFO replay with 5 s→5 min backoff and ±20% jitter, 7-day TTL, a
+    100,000-event cap and the SA30 §2.1 metrics. The drain loop runs in the scheduler's lifetime
+    (the CLI and TUI have no .NET host). One drop reason was added: `invalid`, for an event the
+    host may no longer write for its tenant.
+  - **Settings.** `Orchestrator:MeteringOutbox:*` is documented in the Orchestrator configuration
+    reference.
+  - **Evidence.** `TenantMeteringDeliveryTests` (22) and two new `SchedulerServiceTests`. The
+    scheduler, sandbox executor and delivery suites: 62/62. ETL-SQL.Tests orchestration,
+    metering, sandbox, scheduler, multitenancy and portability: 1071 passed, 27 skipped.
+    Portal.Tests revision-run, inventory and Orchestrator suites: 261 passed, 3 skipped.
+  - **Review:** pending — needs an agent other than Claude to review.
 - [ ] **SA05 — Sandbox producer isolation/replay evidence (M, 3–4 days).** Interleave two tenant
   attempts, duplicate deliveries and a restart; verify partitioned counts, no double accounting and
   no secret or script data in events. Environment: local Docker. Depends on: SA03, SA04.
