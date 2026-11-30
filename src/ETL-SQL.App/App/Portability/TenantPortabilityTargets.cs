@@ -184,14 +184,25 @@ public sealed class OrchestratorPackageTarget(
         IJobHistoryStore history,
         IJobCatalogStore catalog)
     {
-        static string Key(string? tenantId) => tenantId?.Trim() ?? string.Empty;
+        // Null, empty and the "portal-host" lineage partition all mean "no tenant" (the unbound
+        // Solo/Enterprise scope), so they are one key; anything else is a real tenant.
+        static string Key(string? tenantId) =>
+            string.IsNullOrWhiteSpace(tenantId)
+            || string.Equals(tenantId.Trim(), "portal-host", StringComparison.OrdinalIgnoreCase)
+                ? string.Empty
+                : tenantId.Trim();
 
+        // Every collection import writes that carries its own tenant. Quality failures, object
+        // grants and the job/schedule/notification links carry none: they attach only through a
+        // run or job in this package, so they cannot land without one of these.
         var packageTenants = package.Jobs.Select(j => Key(j.TenantId))
             .Concat(package.Schedules.Select(s => Key(s.TenantId)))
             .Concat(package.Notifications.Select(n => Key(n.TenantId)))
+            .Concat(package.QualityHistory.Select(r => Key(r.TenantId)))
+            .Concat(package.LineageAndTags.Select(l => Key(l.TenantId)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (packageTenants.Count == 0)
-            return null; // Nothing tenant-owned would be written.
+            return null; // The package carries no tenant-owned rows, so nothing would be written.
         if (packageTenants.Count > 1)
             return $"The Orchestrator package holds objects for {packageTenants.Count} tenants. Tenant import " +
                    "accepts one tenant per package until tenant-scoped import (SA32) is available.";

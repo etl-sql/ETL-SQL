@@ -415,7 +415,7 @@ shifts, but a copied finding fails as new.
     **SA32** (S, 2 days) in front of SA08 and SA09. The owner approved an interim guard:
     `admin tenant import` now refuses, before any mutation and on dry runs too, a package spanning
     tenants or a target store holding another tenant (`OrchestratorPackageTarget.CheckTargetAsync`,
-    `TenantImportSharedStoreGuardTests`, 7 tests). SA32's finish line says to remove it.
+    `TenantImportSharedStoreGuardTests`, 9 tests). SA32's finish line says to remove it.
   - **Found:** Shared backup is an inventory only (107 surfaces, 62 to rebind on restore), so SA10
     is split into SA10a (capture, M 4–5 days) and SA10b (restore, M 5 days, provisional).
   - Estimates: SA07 M (4), SA08 M (4), SA09 M (3–4), SA11 S (2). Recommended order: SA11, SA32,

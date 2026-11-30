@@ -84,6 +84,36 @@ public sealed class TenantImportSharedStoreGuardTests : IDisposable
         Assert.Null(await OrchestratorPackageTarget.SharedStoreRefusalAsync(PackageWith(), store, store));
     }
 
+    [Fact]
+    public async Task APackageCarryingOnlyAnotherTenantsRunsIsRefused()
+    {
+        // No jobs, schedules or notifications, but import still writes runs under their own tenant.
+        var store = await StoreHoldingAsync(Job("a-load", "tenant-a"));
+        var started = new DateTime(2026, 11, 1, 2, 0, 0, DateTimeKind.Utc);
+        var package = PackageWith() with
+        {
+            QualityHistory = [new JobHistoryEntry(7, "b-load", started, started.AddMinutes(1), "SUCCESS", null,
+                TenantId: "tenant-b")]
+        };
+
+        Assert.NotNull(await OrchestratorPackageTarget.SharedStoreRefusalAsync(package, store, store));
+    }
+
+    [Fact]
+    public async Task AnUntenantedPackageWithPortalHostLineageProceedsIntoAnUntenantedStore()
+    {
+        // Solo/Enterprise rows have a null tenant, and their lineage sits in the "portal-host"
+        // partition. Both mean "no tenant", so this ordinary single-tenant import is not refused.
+        var store = await StoreHoldingAsync(Job("existing", null));
+        var package = PackageWith(Job("load", null)) with
+        {
+            LineageAndTags = [new LineageHistoryEntry(1, DateTime.UtcNow, "load", null, "warehouse.t", null,
+                [], "INSERT", new Dictionary<string, string>(), null, 0)]
+        };
+
+        Assert.Null(await OrchestratorPackageTarget.SharedStoreRefusalAsync(package, store, store));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
