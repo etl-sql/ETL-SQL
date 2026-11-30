@@ -113,14 +113,20 @@ function propose(refs, date, { evidence = false } = {}) {
 }
 
 // Decisions already recorded by the owner, keyed by the item column.
+// Read without checking first: a separate existence check is a time-of-check race (CodeQL
+// js/file-system-race), and a missing ledger simply means no decisions yet.
 const decisions = new Map();
-if (fs.existsSync(ledgerPath)) {
-    for (const line of fs.readFileSync(ledgerPath, 'utf8').split('\n')) {
-        const cells = line.split('|').map(cell => cell.trim());
-        if (cells.length < 4 || !cells[1].startsWith('`')) continue;
-        const decision = cells[cells.length - 2];
-        if (decision) decisions.set(cells[1], decision);
-    }
+let existingLedger = '';
+try {
+    existingLedger = fs.readFileSync(ledgerPath, 'utf8');
+} catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+}
+for (const line of existingLedger.split('\n')) {
+    const cells = line.split('|').map(cell => cell.trim());
+    if (cells.length < 4 || !cells[1].startsWith('`')) continue;
+    const decision = cells[cells.length - 2];
+    if (decision) decisions.set(cells[1], decision);
 }
 
 function table(headers, rows) {
