@@ -307,9 +307,10 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 int maxRuntimeHours = _configuration.GetValue<int>("Orchestrator:MaxJobRuntimeHours", 24);
                 if (maxRuntimeHours > 0)
                 {
-                    int reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
-                    if (reconciled > 0)
-                        _logger.LogWarning("Marked {Count} orphaned RUNNING job-history row(s) as INTERRUPTED on startup.", reconciled);
+                    var reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
+                    if (reconciled.Count > 0)
+                        _logger.LogWarning("Marked {Count} orphaned RUNNING job-history row(s) as INTERRUPTED on startup.", reconciled.Count);
+                    await MeterInterruptedRunsAsync(reconciled);
                 }
             }
             catch (Exception ex)
@@ -399,9 +400,10 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             {
                                 if (maxRuntimeHours > 0)
                                 {
-                                    int reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
-                                    if (reconciled > 0)
-                                        _logger.LogWarning("Marked {Count} RUNNING job-history row(s) exceeding the max runtime ({Hours}h) as INTERRUPTED.", reconciled, maxRuntimeHours);
+                                    var reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
+                                    if (reconciled.Count > 0)
+                                        _logger.LogWarning("Marked {Count} RUNNING job-history row(s) exceeding the max runtime ({Hours}h) as INTERRUPTED.", reconciled.Count, maxRuntimeHours);
+                                    await MeterInterruptedRunsAsync(reconciled);
                                 }
 
                                 // Roll up BEFORE pruning raw rows, so daily trend captures rows about to
@@ -1399,6 +1401,40 @@ namespace ETL_SQL.Orchestrator.Scheduling
             if (revision is null && !fencedOut)
                 await QuarantineIfRepeatedlyFailingAsync(job);
         }
+
+        /// <summary>
+        /// SA03: meters a tenant attempt whose process died before its own metering ran. The event
+        /// uses the attempt's own identity (<c>history-{id}</c>), so it can never be charged to a later
+        /// run, and if the attempt's real event reached the ledger before the loss, the ledger's unique
+        /// key keeps that one. Nothing about the lost attempt is known, so nothing is invented: the
+        /// status is <see cref="TenantMeteringStatus.Ambiguous"/> and every measure, including the
+        /// concurrency unit and duration, is zero.
+        /// </summary>
+        internal async Task MeterInterruptedRunsAsync(IReadOnlyList<InterruptedJobRun>? runs)
+        {
+            if (_meteringDelivery is null || runs is null) return;
+            foreach (var run in runs)
+            {
+                if (string.IsNullOrWhiteSpace(run.TenantId)) continue;
+                // Delivery never throws; an outage keeps the event in the outbox.
+                await _meteringDelivery.DeliverAsync(run.TenantId, InterruptedAttemptEvent(run, DateTimeOffset.UtcNow));
+            }
+        }
+
+        internal static TenantMeteringEvent InterruptedAttemptEvent(InterruptedJobRun run, DateTimeOffset recordedAtUtc) => new()
+        {
+            SourceEventId = $"history-{run.HistoryId.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+            Source = TenantMeteringSource.Scheduler,
+            WorkloadClass = run.JobType switch
+            {
+                JobTargetKind.Report => TenantWorkloadClass.Report,
+                null => TenantWorkloadClass.Other,
+                _ => TenantWorkloadClass.Script
+            },
+            ConnectorClass = TenantConnectorClass.None,
+            Status = TenantMeteringStatus.Ambiguous,
+            RecordedAtUtc = recordedAtUtc
+        };
 
         /// <summary>
         /// The run id of an attempt that has no history row. It is canonical for the metering ledger

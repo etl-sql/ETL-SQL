@@ -359,17 +359,43 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 Implementation follows [SA01](docs/architecture/decisions/sa01-scheduled-sandbox-metering-semantics.md)
 and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md).
 
-- [ ] **SA03 — Meter interrupted attempts (M, 3–5 days).** Record worker loss or termination with
+- [x] **SA03 — Meter interrupted attempts (M, 3–5 days).** Record worker loss or termination with
   an explicit `Ambiguous` or incomplete outcome. Recovery must not invent counters or attribute a
   stale attempt to a new run. Fixture: `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering`
   extended with worker-process kill and lease expiry mid-attempt, plus
   `DockerSandboxExecutionProviderTests`. Environment: local Docker. Depends on: SA02 (done).
+  **Done (Claude, uncommitted):**
+  - **The gap.** In-process endings were already metered (SA02): a killed or OOM worker is
+    `Ambiguous` with no counters, and a lost lease is `Cancelled`. An attempt whose Orchestrator
+    process died never ran its metering, and its `RUNNING` row was later marked `INTERRUPTED` with
+    no ledger record.
+  - **Recovery.** `ReconcileStaleRunningAsync` now claims rows with `UPDATE … RETURNING` and returns
+    each lost run's history id, tenant and job type (`InterruptedJobRun`), so when several nodes
+    reconcile, one of them meters each run. The scheduler meters each tenant run as `Ambiguous`
+    under `history-{id}`, with every measure, the concurrency unit and the duration at zero, through
+    the SA04 delivery path. The workload class is `Other` when the job has been dropped.
+  - **No overwrite, no misattribution.** Because the key is the lost attempt's own, an event that
+    landed before the crash is kept by the ledger's unique key, and a later run (a new history id)
+    is never charged for it.
+  - **Known limits.** A lost run is metered only once its row is older than
+    `Orchestrator:MaxJobRuntimeHours` (default 24 h). A run still alive past that horizon is
+    recorded `Ambiguous` and its eventual real event is dropped as a duplicate; its history row
+    still self-heals to the real status. The claim and the ledger append are not one transaction: a
+    crash between them loses that one `Ambiguous` event. A ledger outage at that point is covered by
+    the SA04 outbox.
+  - **Evidence.** `SchedulerServiceTests`: `InterruptedTenantRun_IsMeteredAmbiguousUnderItsOwnIdentityWithoutInventedCounters`,
+    `InterruptedRunWhoseEventAlreadyLanded_KeepsTheRealEvent` (relational ledger) and
+    `LeaseLostMidAttempt_MetersThatAttemptAloneAndNeverItsSuccessor`.
+    `SQLiteJobHistoryStoreTests.ReconcileStaleRunning_ReportsEachLostRunOnceWithItsTenantAndJobType`.
+    `DockerSandboxExecutionProviderTests.RunAsync_WhenTheWorkerIsKilledWithoutEnvelope_ReportsAFailureWithNoCounters`.
+    The provider tests use scripted Docker commands, so they did not need a local Docker daemon.
+  - **Review:** pending — needs an agent other than Claude to review.
 - [x] **SA04 — Metering delivery failure/retry (M, 3.0–3.5 days).** Implement the SA30 policy: stable
   attempt identity when `historyId == 0`, a node-local SQLite outbox with drain worker, outage
   telemetry, and the fault-injection suite in SA30 §3. Execution admission, authority and the reported
   outcome must not change (`SharedMeteringLedgerFailureCannotChangeSuccessfulOutcome`). Fixture: an
   injected ledger outage and recovery. Environment: local, no containers. Depends on: SA02, SA30 (done).
-  **Done (Claude, uncommitted):** as recorded in [SA30 §4](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md#4-as-implemented-sa04).
+  **Done (Claude, `7762d23b6`):** as recorded in [SA30 §4](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md#4-as-implemented-sa04).
   - **Identity.** The scheduler mints one run id per attempt and passes it to the sandbox
     executor; `ISandboxScheduledJobExecutor.ExecuteAsync` takes `string runId` instead of
     `long historyId`. Tenant attempts with no history row are now metered under that id.

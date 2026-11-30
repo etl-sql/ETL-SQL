@@ -78,15 +78,38 @@ namespace ETL_SQL.Tests.Orchestration
             await _store.LogJobEndAsync(done, "SUCCESS");
 
             // maxRuntime far in the future prunes nothing (the RUNNING row is recent).
-            Assert.Equal(0, await _store.ReconcileStaleRunningAsync(TimeSpan.FromDays(1)));
+            Assert.Empty(await _store.ReconcileStaleRunningAsync(TimeSpan.FromDays(1)));
 
             // maxRuntime of zero treats every RUNNING row as overdue → the recent one is marked
             // INTERRUPTED, while the already-terminal SUCCESS row is untouched.
-            Assert.Equal(1, await _store.ReconcileStaleRunningAsync(TimeSpan.Zero));
+            Assert.Single(await _store.ReconcileStaleRunningAsync(TimeSpan.Zero));
 
             var rows = (await _store.GetHistoryAsync(limit: 100)).ToList();
             Assert.Equal("INTERRUPTED", rows.Single(r => r.JobName == "RecentRunning").Status);
             Assert.Equal("SUCCESS", rows.Single(r => r.JobName == "Finished").Status);
+        }
+
+        [Fact]
+        public async Task ReconcileStaleRunning_ReportsEachLostRunOnceWithItsTenantAndJobType()
+        {
+            await _store.InitializeAsync();
+            await _store.SaveJobAsync(new JobDefinition(
+                "TenantReport", "SELECT 1;", 1, "HOUR", null, null, null,
+                JobType: JobTargetKind.Report, TenantId: "tenant-alpha"));
+            await _store.SaveJobAsync(new JobDefinition("Legacy", "SELECT 1;", 1, "HOUR", null, null, null));
+            var tenantJob = (await _store.GetJobAsync("tenant-alpha", "TenantReport"))!;
+            var legacyJob = (await _store.GetJobAsync((string?)null, "Legacy"))!;
+            var tenantRun = await _store.LogJobStartAsync(tenantJob.Id);
+            var legacyRun = await _store.LogJobStartAsync(legacyJob.Id);
+
+            var lost = await _store.ReconcileStaleRunningAsync(TimeSpan.Zero);
+
+            Assert.Equal(
+                [new InterruptedJobRun(tenantRun, "tenant-alpha", JobTargetKind.Report),
+                 new InterruptedJobRun(legacyRun, "", JobTargetKind.Script)],
+                lost.OrderBy(run => run.HistoryId));
+            // A second reconciler (another node, or the next maintenance pass) claims nothing.
+            Assert.Empty(await _store.ReconcileStaleRunningAsync(TimeSpan.Zero));
         }
 
         [Fact]
@@ -96,7 +119,7 @@ namespace ETL_SQL.Tests.Orchestration
 
             // A job whose RUNNING row is reconciled to INTERRUPTED while it was actually still running.
             var id = await _store.LogJobStartAsync("SlowJob");
-            Assert.Equal(1, await _store.ReconcileStaleRunningAsync(TimeSpan.Zero));
+            Assert.Single(await _store.ReconcileStaleRunningAsync(TimeSpan.Zero));
 
             // The eventual completion write overwrites INTERRUPTED with the real terminal status.
             await _store.LogJobEndAsync(id, "SUCCESS", rowsProcessed: 3);

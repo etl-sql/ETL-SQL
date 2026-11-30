@@ -950,10 +950,14 @@ append rows/CPU/memory/spill-I/O evidence; the CLI completion envelope carries p
 CPU across the OCI boundary. A metering outage is logged after execution and cannot alter its result;
 the event waits in a node-local outbox and is replayed with backoff under the same ledger identity
 ([SA30](decisions/sa30-metering-delivery-failure-and-retry-policy.md)). An attempt with no history
-row is metered under the run id its sandbox ran with.
+row is metered under the run id its sandbox ran with. An attempt whose Orchestrator died before
+its own metering ran is metered when its stale `RUNNING` row is reconciled to `INTERRUPTED`: an
+`Ambiguous` event under the attempt's own `history-{id}` with every measure, including the
+concurrency unit, at zero. If the attempt's real event reached the ledger first, the ledger's
+unique key keeps it, and the lost attempt can never be charged to a later run.
 Gateway and artifact-operation producers also append counts-only events with their connector
-classes. These paths do not certify physical-runtime measurements, interrupted attempts or
-cross-tenant replay behavior under load (SA05). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
+classes. These paths do not certify physical-runtime measurements or cross-tenant replay behavior
+under load (SA05). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
 tracks the remaining metering and hosted evidence.
 
 ## 15. Availability, Upgrade, and Recovery

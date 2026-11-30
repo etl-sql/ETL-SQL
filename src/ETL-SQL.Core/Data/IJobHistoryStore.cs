@@ -487,9 +487,10 @@ public interface IJobHistoryStore
     /// <paramref name="maxRuntime"/> with no completion recorded — as INTERRUPTED, so a crash that
     /// prevented the completion write does not leave a row RUNNING forever (unprunable and invisible to
     /// failure reporting). Self-healing: if such a job is in fact still running, its eventual
-    /// completion write overwrites INTERRUPTED with the real terminal status. Returns rows updated.
+    /// completion write overwrites INTERRUPTED with the real terminal status. Returns the rows this
+    /// call marked, so exactly one caller meters each lost attempt even when several nodes reconcile.
     /// </summary>
-    Task<int> ReconcileStaleRunningAsync(TimeSpan maxRuntime);
+    Task<IReadOnlyList<InterruptedJobRun>> ReconcileStaleRunningAsync(TimeSpan maxRuntime);
 
     /// <summary>
     /// Recomputes the daily job-history roll-up for every day still present in the raw table
@@ -543,3 +544,10 @@ public interface IJobScheduleQueryStore
 {
     Task<IEnumerable<JobDefinition>> GetDueJobsAsync(DateTime now);
 }
+
+/// <summary>
+/// A run whose RUNNING history row was marked INTERRUPTED because no completion was ever written:
+/// its process died or lost the run. <paramref name="TenantId"/> is empty for an unbound job, and
+/// <paramref name="JobType"/> is null when the job has since been dropped.
+/// </summary>
+public sealed record InterruptedJobRun(long HistoryId, string TenantId, JobTargetKind? JobType);

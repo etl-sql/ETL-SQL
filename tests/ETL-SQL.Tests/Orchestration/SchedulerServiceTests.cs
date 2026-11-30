@@ -731,6 +731,143 @@ namespace ETL_SQL.Tests.Orchestration
         }
 
         [Fact]
+        public async Task InterruptedTenantRun_IsMeteredAmbiguousUnderItsOwnIdentityWithoutInventedCounters()
+        {
+            var metering = new Mock<ITenantMeteringLedger>();
+            metering.Setup(ledger => ledger.AppendAsync(
+                    It.IsAny<ETL_SQL.Core.Multitenancy.TenantContext>(),
+                    It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var (service, store, _) = Build([], new ScriptExecutionResult(true, 0), meteringLedger: metering);
+            // A previous process died mid-attempt: its rows were never completed.
+            store.Setup(s => s.ReconcileStaleRunningAsync(It.IsAny<TimeSpan>())).ReturnsAsync(
+            [
+                new InterruptedJobRun(7, "tenant-alpha", JobTargetKind.Report),
+                new InterruptedJobRun(8, "", JobTargetKind.Script),
+                new InterruptedJobRun(9, "tenant-beta", null)
+            ]);
+
+            service.Start();
+            await WaitUntilAsync(() => metering.Invocations.Count(i =>
+                i.Method.Name == nameof(ITenantMeteringLedger.AppendAsync)) >= 2);
+            service.Stop();
+
+            var events = metering.Invocations
+                .Where(i => i.Method.Name == nameof(ITenantMeteringLedger.AppendAsync))
+                .Select(i => (Tenant: ((ETL_SQL.Core.Multitenancy.TenantContext)i.Arguments[0]).Tenant.Value,
+                    Event: (TenantMeteringEvent)i.Arguments[1]))
+                .ToList();
+            Assert.Equal(
+                ["tenant-alpha:history-7:Report", "tenant-beta:history-9:Other"],
+                events.Select(e => $"{e.Tenant}:{e.Event.SourceEventId}:{e.Event.WorkloadClass}"));
+            Assert.All(events, e =>
+            {
+                Assert.Equal(TenantMeteringStatus.Ambiguous, e.Event.Status);
+                Assert.Equal(TenantMeteringSource.Scheduler, e.Event.Source);
+                Assert.Equal(0, e.Event.Rows);
+                Assert.Equal(0, e.Event.SandboxCpuMilliseconds);
+                Assert.Equal(0, e.Event.SandboxPeakMemoryBytes);
+                Assert.Equal(0, e.Event.SandboxIoReadBytes);
+                Assert.Equal(0, e.Event.SandboxIoWriteBytes);
+                Assert.Equal(0, e.Event.ConcurrencyUnits);
+                Assert.Equal(0, e.Event.DurationMilliseconds);
+            });
+        }
+
+        [Fact]
+        public async Task InterruptedRunWhoseEventAlreadyLanded_KeepsTheRealEvent()
+        {
+            // The process died after the ledger accepted the attempt's event but before its history
+            // row was completed. Recovery must not replace measured evidence with an Ambiguous guess.
+            Directory.CreateDirectory(_throttleRoot);
+            var ledger = new RelationalTenantMeteringLedger(new SqliteOrchestratorDialect(
+                $"Data Source={Path.Combine(_throttleRoot, $"ledger-{Guid.NewGuid():N}.db")}"));
+            var tenant = ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential("tenant-alpha");
+            await ledger.AppendAsync(tenant, new TenantMeteringEvent
+            {
+                SourceEventId = "history-7",
+                Source = TenantMeteringSource.Scheduler,
+                WorkloadClass = TenantWorkloadClass.Script,
+                ConnectorClass = TenantConnectorClass.None,
+                Status = TenantMeteringStatus.Succeeded,
+                Rows = 42,
+                ConcurrencyUnits = 1,
+                RecordedAtUtc = DateTimeOffset.UtcNow
+            });
+            var service = BuildService(new Mock<IJobHistoryStore>(), new Mock<IScriptExecutor>(),
+                meteringLedgerInstance: ledger);
+
+            await service.MeterInterruptedRunsAsync(
+                [new InterruptedJobRun(7, "tenant-alpha", JobTargetKind.Script),
+                 new InterruptedJobRun(8, "tenant-alpha", JobTargetKind.Script)]);
+
+            var recorded = (await ledger.ListAsync(tenant)).ToDictionary(r => r.Event.SourceEventId);
+            Assert.Equal(2, recorded.Count);
+            Assert.Equal(TenantMeteringStatus.Succeeded, recorded["history-7"].Event.Status);
+            Assert.Equal(42, recorded["history-7"].Event.Rows);
+            Assert.Equal(TenantMeteringStatus.Ambiguous, recorded["history-8"].Event.Status);
+        }
+
+        [Fact]
+        public async Task LeaseLostMidAttempt_MetersThatAttemptAloneAndNeverItsSuccessor()
+        {
+            var job = new JobDefinition(
+                "LeaseLostMidRun", "SELECT 1;", 1, "HOUR", null, null, null,
+                TenantId: "tenant-alpha", MaxRetries: 0);
+            var sandbox = new Mock<ISandboxScheduledJobExecutor>();
+            sandbox.Setup(executor => executor.ExecuteAsync(
+                    job, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), false,
+                    It.IsAny<long>(), null, It.IsAny<CancellationToken>(), null))
+                .Returns(async (JobDefinition _, string _, int _, string _, bool _, long _,
+                    IReadOnlyDictionary<string, string>? _, CancellationToken token, ExecutionIdentity? _) =>
+                {
+                    // The container runs until the lost lease cancels it; the provider then reports
+                    // the cancel without counters, because the worker never wrote its envelope.
+                    var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (token.Register(() => cancelled.TrySetResult()))
+                        await cancelled.Task;
+                    return new ScriptExecutionResult(
+                        false, 0, "lease lost", WasCancelled: true, CountersAvailable: false);
+                });
+            var metering = new Mock<ITenantMeteringLedger>();
+            metering.Setup(ledger => ledger.AppendAsync(
+                    It.IsAny<ETL_SQL.Core.Multitenancy.TenantContext>(),
+                    It.IsAny<TenantMeteringEvent>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            // The shortest lease (30 s), so the heartbeat checks it every 10 s.
+            var (service, store, _) = Build(
+                [job], new ScriptExecutionResult(true, 0),
+                config: new Dictionary<string, string?> { ["Scheduler:JobLeaseSeconds"] = "30" },
+                sandboxExecutor: sandbox, meteringLedger: metering);
+            long nextHistoryId = 0;
+            store.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>()))
+                .ReturnsAsync(() => Interlocked.Increment(ref nextHistoryId));
+            store.Setup(s => s.TryRenewJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>()))
+                .ReturnsAsync(false);
+
+            service.Start();
+            // The heartbeat renews every lease/3: 10 s for the 30 s minimum lease.
+            await WaitUntilAsync(() => Invoked(metering, nameof(ITenantMeteringLedger.AppendAsync)), timeoutMs: 40000);
+            service.Stop();
+
+            var events = metering.Invocations
+                .Where(i => i.Method.Name == nameof(ITenantMeteringLedger.AppendAsync))
+                .Select(i => (TenantMeteringEvent)i.Arguments[1])
+                .ToList();
+            var lost = Assert.Single(events, e => e.SourceEventId == "history-1");
+            Assert.Equal(TenantMeteringStatus.Cancelled, lost.Status);
+            Assert.Equal(0, lost.SandboxCpuMilliseconds);
+            Assert.Equal(0, lost.SandboxPeakMemoryBytes);
+            Assert.Equal(0, lost.SandboxIoReadBytes);
+            Assert.Equal(0, lost.SandboxIoWriteBytes);
+            // Every event carries its own attempt's identity; none is a second claim on history-1.
+            Assert.Equal(events.Count, events.Select(e => e.SourceEventId).Distinct().Count());
+            store.Verify(s => s.LogJobEndAsync(
+                1L, "SUCCESS", It.IsAny<string>(), It.IsAny<long>(), It.IsAny<long>(), It.IsAny<double>(),
+                It.IsAny<string?>(), It.IsAny<bool?>()), Times.Never());
+        }
+
+        [Fact]
         public async Task LegacyUnboundJob_DoesNotWriteTenantUsage()
         {
             var job = new JobDefinition("LegacyJob", "SELECT 1;", 1, "HOUR", null, null, null);

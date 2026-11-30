@@ -183,6 +183,11 @@ also what `ASSERT JOB … WITHIN … OF HISTORICAL` reads to build its baseline 
 restarted or the job was killed; reconciled from a stale `RUNNING` row). A failure digest should treat
 everything except `SUCCESS` and `RUNNING` as a problem.
 
+A `RUNNING` row becomes `INTERRUPTED` once it is older than `Orchestrator:MaxJobRuntimeHours`
+(default 24), at startup or during history maintenance. For a tenant job, the run is then metered
+as `Ambiguous` with no usage, because nothing about the lost run is known. If the run's own metering
+was recorded before it was lost, that record stands.
+
 ## `eng.host_metrics` — Host Utilization (Capacity Planning)
 
 Returns the host-utilization time series — per node, the last 24 hours of memory-load %, CPU %, and

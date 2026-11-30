@@ -2153,21 +2153,49 @@ namespace ETL_SQL.Orchestrator.Storage
             return await command.ExecuteNonQueryAsync();
         }
 
-        public async Task<int> ReconcileStaleRunningAsync(TimeSpan maxRuntime)
+        public async Task<IReadOnlyList<InterruptedJobRun>> ReconcileStaleRunningAsync(TimeSpan maxRuntime)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
 
             var now = DateTime.Now;
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "UPDATE job_history SET status = 'INTERRUPTED', end_time = @end, " +
-                "error_message = 'No completion recorded within the maximum job runtime; the orchestrator likely restarted or the job was killed.' " +
-                "WHERE status = 'RUNNING' AND start_time < @cutoff;";
-            command.AddParam("@end", now.ToString("O"));
-            command.AddParam("@cutoff", now.Subtract(maxRuntime).ToString("O"));
-            return await command.ExecuteNonQueryAsync();
+            // RETURNING names exactly the rows this statement changed, so when several nodes
+            // reconcile at once each lost run is reported to one of them only.
+            var claimed = new List<(long Id, string TenantId, string JobId)>();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    "UPDATE job_history SET status = 'INTERRUPTED', end_time = @end, " +
+                    "error_message = 'No completion recorded within the maximum job runtime; the orchestrator likely restarted or the job was killed.' " +
+                    "WHERE status = 'RUNNING' AND start_time < @cutoff " +
+                    "RETURNING id, tenant_id, job_id;";
+                command.AddParam("@end", now.ToString("O"));
+                command.AddParam("@cutoff", now.Subtract(maxRuntime).ToString("O"));
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    claimed.Add((
+                        Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
+                        reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        reader.IsDBNull(2) ? string.Empty : reader.GetString(2)));
+            }
+
+            var runs = new List<InterruptedJobRun>(claimed.Count);
+            foreach (var (id, tenantId, jobId) in claimed)
+            {
+                JobTargetKind? jobType = null;
+                if (!string.IsNullOrEmpty(jobId))
+                {
+                    using var lookup = connection.CreateCommand();
+                    lookup.CommandText = "SELECT job_type FROM jobs WHERE id = @id;";
+                    lookup.AddParam("@id", jobId);
+                    if (await lookup.ExecuteScalarAsync() is string raw
+                        && Enum.TryParse<JobTargetKind>(raw, ignoreCase: true, out var parsed))
+                        jobType = parsed;
+                }
+                runs.Add(new InterruptedJobRun(id, tenantId, jobType));
+            }
+            return runs;
         }
 
         // ── Host utilization time series (IHostMetricsStore) ─────────────────────────

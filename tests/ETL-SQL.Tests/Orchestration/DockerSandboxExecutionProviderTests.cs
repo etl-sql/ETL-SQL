@@ -125,6 +125,39 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_WhenTheWorkerIsKilledWithoutEnvelope_ReportsAFailureWithNoCounters()
+    {
+        // SA03: a worker terminated from outside (SIGTERM, exit 143) before writing its completion
+        // envelope. Nothing it used is known, so no counter may be reported as a measured zero.
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            new SandboxCommandResult(143, "partial output\n", ""),
+            Ok("false|143"),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'long';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-killed" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.Equal(143, outcome.ExitCode);
+        var result = Assert.IsType<ScriptExecutionResult>(outcome.Result);
+        Assert.False(result.Success);
+        Assert.False(result.CountersAvailable);
+        Assert.Equal(0, result.CpuTimeSeconds);
+        Assert.Equal(0, result.PeakMemoryBytes);
+        Assert.DoesNotContain("out-of-memory", outcome.SanitizedDiagnostic ?? "", StringComparison.OrdinalIgnoreCase);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
     public async Task RunAsync_ParsesUncappedSpillTotalsAndCancelledStatus()
     {
         var envelope = "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":5,\"peakMemoryBytes\":2048," +
