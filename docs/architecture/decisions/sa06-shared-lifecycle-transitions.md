@@ -85,7 +85,7 @@ server-derived `TenantContext`, and refuse a package that contains more than one
 | ID | Task | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | SA32 | **Tenant-scoped Orchestrator import (new prerequisite).** Add a target `TenantContext` to `OrchestratorPromotionPackageService.ImportAsync`. Rewrite every imported row to that tenant, refuse a package carrying more than one source tenant ID, and keep collision checks inside the target tenant. Wire `OrchestratorPackageTarget` to pass it. Unit fixture: a two-tenant store where importing into B must not create, read or collide with A's rows. | — | S (2 days) |
-| SA07 | In-place upgrade, as in §2. Build the v0.23.1 two-tenant SQLite fixture on the `UpgradePathDrillTests` pattern, pinned at `TenantQualifyReportAlertNames`. | SA06 | M (4 days) |
+| SA07 | In-place upgrade, as in §2. Build the v0.23.1 two-tenant SQLite fixture on the `UpgradePathDrillTests` pattern, pinned at `TenantQualifyReportAlertNames`. **Done 2026-11-30:** `SharedInPlaceUpgradeTests`; found and fixed a fence that left pre-fence lease tokens valid. | SA06 | M (done) |
 | SA08 | Promotion into Shared, as in §2. **Done 2026-11-30:** `admin promotion import --tenant`; tenant A's connection list comes from the Portal with A's token, and activation is the existing tenant-scoped job API. | SA32 | M (done) |
 | SA09 | Portable import, as in §2. | SA32 | M (3–4 days) |
 | SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional surfaces into the split-custody archive format, partitioned by the inventory's authoritative tenant column or root. Prove no B row or marker is captured. | SA06 | M (4–5 days) |

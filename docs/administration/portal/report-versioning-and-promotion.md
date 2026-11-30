@@ -96,6 +96,8 @@ Rolling upgrade migrations follow an expand/migrate/contract discipline. New col
 > [!WARNING]
 > **Rollback is restore-from-backup, not a down-migration.** EF migrations ship `Down` methods, but reverting a partially-applied or completed upgrade by running them against production data is **not a supported recovery path**. Redeploy the previous binaries and restore the pre-upgrade coordinated backup. Keep the pre-upgrade backup until the new release has been verified in production.
 
+**Shared SaaS deployments.** Fence each tenant with the Shared lifecycle upgrade (`saas-upgrade`) before taking the backup, so the restore point is itself fenced: a tenant's jobs are disabled, its lifecycle state is `Upgrading`, and no scheduler can claim its work. The fence also invalidates every lease a scheduler took on that tenant's jobs before it; such a scheduler may finish its run, but it can no longer record it. Completing the upgrade re-enables only the jobs the fence disabled. If the migration stops part way, restore the fenced backup into a separate store and keep the partly migrated store for diagnosis; do not migrate it down. The restored tenants stay fenced until their upgrade is replayed.
+
 ---
 
 ## Dataset Orphan Reconciliation

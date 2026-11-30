@@ -369,6 +369,19 @@ public partial class RelationalJobHistoryStore
             if (await fenceState.ExecuteNonQueryAsync(ct) != 1)
                 throw new InvalidOperationException("Tenant is already fenced by another lifecycle operation.");
         }
+        // Advance every one of the tenant's lease fence tokens. A scheduler that claimed a job before
+        // the fence keeps its lease, so the drain still waits for it, but its token is now stale: the
+        // fenced completion write (TryUpdateJobLastRunFenced) matches no row, and the run it finishes
+        // cannot move the job's schedule after the fence. Disabling the job alone did not stop that.
+        await using (var invalidate = connection.CreateCommand())
+        {
+            invalidate.Transaction = transaction;
+            invalidate.CommandText = @"
+                UPDATE jobs SET lease_fence_token = lease_fence_token + 1
+                 WHERE tenant_id = @tenant;";
+            invalidate.AddParam("@tenant", tenantId);
+            await invalidate.ExecuteNonQueryAsync(ct);
+        }
         await using (var remember = connection.CreateCommand())
         {
             remember.Transaction = transaction;

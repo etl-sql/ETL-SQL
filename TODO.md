@@ -577,6 +577,34 @@ shifts, but a copied finding fails as new.
     deployment-promotion.md. Aliases named inside job script text are not checked at import; they
     resolve in the job's own tenant at run time.
   Changelog: `changelog.d/sa08-promotion-into-shared.md`.
+  **Review:** pending — finished by Claude (`bbd2b55fe`); needs an agent other than Claude to review.
+- [x] **SA07 — Shared in-place upgrade (M, 4 days; done in about half a day).** Tenants A and B at
+  v0.23.1 (`TenantQualifyReportAlertNames`) migrate to the v0.24.0 candidate with continuity by
+  stable ID, count and hash. An N-epoch lease cannot commit after the fence, and a partial migration
+  recovers from the restore point in a separate fenced store. Depends on: SA06.
+  **Progress (Claude, 2026-11-30, uncommitted):**
+  - **Found and fixed (shipped since v0.22.0):** the Shared lifecycle fence (upgrade and delete)
+    disabled the tenant's jobs but left lease fence tokens unchanged, so a scheduler that claimed a
+    job before the fence could still record its run (`TryUpdateJobLastRunFenced`) during the drain
+    or after the upgrade completed. `SharedTenantLifecycleStore.FenceJobsAsync` now advances every
+    lease token of the tenant; the holder keeps its lease, so the drain still waits for it.
+  - `SharedInPlaceUpgradeTests` (ETL-SQL.Tests, 4): a pre-fence lease on A cannot commit while
+    draining or after completion, B's lease still commits, and an N+1 lease does; the upgrade
+    re-enables only the jobs it fenced and leaves B's jobs and release alone; A and B on a real
+    v0.23.1 Portal schema and a shared Orchestrator store, provisioned and upgraded through
+    `SharedTenantLifecycleService` with its Orchestrator half on the real store, migrate to HEAD
+    with identical per-tenant continuity (Portal users, groups, folders, ACLs, reports, connections;
+    Orchestrator jobs, schedules, notifications, by stable ID, count and SHA-256) and the new
+    tables; a migration stopped after `AddNativeClientAuth` is recovered by restoring the fenced
+    restore point (SQLite online backup) into a separate store, which is at release N, still
+    `Upgrading` and unclaimable, while the partial store is left as evidence.
+  - The Orchestrator schema is unchanged between v0.23.1 and v0.24.0, so its "N store" is the
+    current schema reopened by N+1 code. Post-N Portal migrations: `AddSnapshotSharedConnectionDependencies`
+    (one column on `report_snapshots`), `AddNativeClientAuth`, `AddStudioRunIdempotency`.
+  - Not covered: the restore point here is an SQLite online backup, not `admin backup`'s
+    split-custody archive (SA10a/SA10b cover tenant backup); PostgreSQL is a later instance.
+  - Docs: Shared paragraph in report-versioning-and-promotion.md §In-Place Upgrades.
+  Changelog: `changelog.d/sa07-shared-in-place-upgrade.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark

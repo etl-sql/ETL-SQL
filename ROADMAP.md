@@ -720,12 +720,11 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. SA08, SA09, SA11, SA32 and SA35 are done (see TODO.md). Recommended
-order: SA07, SA10a, SA10b, then SA33 and SA34.
+SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA11, SA32 and SA35 are done (see TODO.md).
+Recommended order: SA10a, SA10b, then SA33 and SA34.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA07 | **Shared in-place upgrade.** Tenants A and B at v0.23.1 (`TenantQualifyReportAlertNames`) migrate to the v0.24.0 candidate with continuity by stable ID, count and hash. An N-epoch lease cannot commit after the fence, and a partial migration recovers from the restore point in a separate fenced store. | SA06 | M (4 days) |
 | SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional `SharedBackupSurfaceInventory` surfaces into the split-custody archive; no B row or marker is captured. | SA06 | M (4–5 days) |
 | SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
 | SA33 | **Durable applied-delta record for tenant import.** The target records, per tenant, each applied bundle's consistency point and whether it was the final cutover delta. `admin tenant import` checks a delta against that record instead of an operator-supplied `--base-consistency-point`, and refuses replayed, out-of-order and post-final deltas before mutation. Needs an Orchestrator schema migration. Found by SA09. | SA09 | M (3 days) |
@@ -777,7 +776,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | Done: SA08 and SA09 (with SA06, SA11, SA32 and SA35) | — | Register SA08, SA09 and SA11 through SA13; next transition is SA07. |
+| Establish one Shared transition | Done: SA07, SA08 and SA09 (with SA06, SA11, SA32 and SA35) | — | Register SA07 through SA09 and SA11 through SA13; next transition is SA10a. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;
