@@ -113,7 +113,7 @@ CREATE VISUAL VisualName AS BAR (
 - **LEGEND_POSITION = TOP|RIGHT|BOTTOM|LEFT** - Places the legend outside the plot. Default is `BOTTOM`.
 - **DATA_LABELS = ON|OFF WITH (...)** - Shows value labels and configures their position, color, font, numeric format, background, and border. Default is `OFF`. Extended options:
   - **POSITION = INSIDE_TOP|...** - Placement relative to bars.
-  - **FONT_SIZE = n** - Label text size in SVG user units / browser CSS pixels (`px` suffix accepted; server SVG defaults `9`, 1:1 browser painter defaults `11` and clamps `5..72`).
+  - **FONT_SIZE = n** - Label text size in SVG user units / browser CSS pixels (`px` suffix accepted, clamped `5..72`; server SVG defaults `9`, 1:1 browser painter defaults `11`).
   - **COLOR = '#rrggbb'** - Label text fill color.
   - **LABEL_BACKGROUND = '#rrggbb'** - Padded background rectangle drawn behind the label text.
   - **LABEL_BORDER = 'width style #rrggbb'** - Border around the data label background (e.g., `'1px solid #334155'`; style is `solid`, `dashed`, or `dotted`).

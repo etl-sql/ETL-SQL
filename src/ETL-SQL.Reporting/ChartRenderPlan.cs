@@ -145,6 +145,10 @@ public sealed record ChartRenderPlan(
     [JsonPropertyName("sizeScale")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ChartRenderSizeScale? SizeScale { get; init; }
+
+    [JsonPropertyName("dlFs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? DataLabelFontSize { get; init; }
 }
 
 public sealed record ChartRenderSizeStop(
@@ -704,7 +708,8 @@ internal static class ChartRenderPlanBuilder
         {
             InnerRadius = innerRadius,
             Slices = slices,
-            LegendPosition = legendPosition
+            LegendPosition = legendPosition,
+            DataLabelFontSize = TryParseFontSize(GetStyle(plan, "DATA_LABELS:FONT_SIZE"), 5d, 72d)
         };
     }
 
@@ -1100,7 +1105,8 @@ internal static class ChartRenderPlanBuilder
             CellBorderWidth = cellBorder ? cellBorderWidth : null,
             AxisFontSize = TryParseFontSize(GetStyle(plan, "AXIS_FONT_SIZE"), 5d, 48d),
             AxisTitleFontSize = TryParseFontSize(GetStyle(plan, "AXIS_TITLE_FONT_SIZE"), 5d, 48d),
-            AxisFontColor = ResolveAxisFontColor(plan)
+            AxisFontColor = ResolveAxisFontColor(plan),
+            DataLabelFontSize = showLabels ? TryParseFontSize(GetStyle(plan, "DATA_LABELS:FONT_SIZE"), 5d, 72d) : null
         };
     }
 
@@ -1168,7 +1174,8 @@ internal static class ChartRenderPlanBuilder
             Slices = slices,
             FunnelShape = isPyramid ? "pyramid" : "funnel",
             ShowValues = showValues,
-            ShowPercent = showPercent
+            ShowPercent = showPercent,
+            DataLabelFontSize = TryParseFontSize(GetStyle(plan, "DATA_LABELS:FONT_SIZE"), 5d, 72d)
         };
     }
 

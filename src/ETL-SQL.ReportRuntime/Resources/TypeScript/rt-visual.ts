@@ -100,8 +100,13 @@ interface MaximizedVisualCard extends EtlSqlVisualHost {
 
 let _maximizedVisualCard: MaximizedVisualCard | null = null;
 
+interface ClientPainterHost extends EtlSqlVisualHost {
+    _repaintClientPainter?: () => void;
+}
+
 export function resizeChartsIn(section: HTMLElement): void {
-    section.querySelectorAll('.chart-wrapper').forEach(() => {
+    section.querySelectorAll<HTMLElement>('.chart-wrapper').forEach(wrapper => {
+        ((wrapper as unknown) as ClientPainterHost)._repaintClientPainter?.();
     });
 }
 

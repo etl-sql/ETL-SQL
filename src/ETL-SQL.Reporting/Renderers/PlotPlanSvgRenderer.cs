@@ -837,6 +837,7 @@ internal sealed class PlotPlanSvgRenderer
                         var labelX = endX + (positive ? 4m : -4m);
                         var anchor = positive ? "start" : "end";
                         var labelColor = SafePaint(Style(plan, "DATA_LABELS:COLOR"), _theme.TitleColor);
+                        var labelFontSize = FontSize(Style(plan, "DATA_LABELS:FONT_SIZE"));
                         if (position.Contains("INSIDE", StringComparison.OrdinalIgnoreCase))
                         {
                             var ratio = position.Contains("MIDDLE", StringComparison.OrdinalIgnoreCase) ? .5m
@@ -846,8 +847,8 @@ internal sealed class PlotPlanSvgRenderer
                             anchor = "middle";
                             labelColor = SafePaint(Style(plan, "DATA_LABELS:COLOR"), "white");
                         }
-                        RenderDataLabelBackground(builder, plan, datum.RowIndex, labelX, y + 3m, anchor, FontSize(Style(plan, "DATA_LABELS:FONT_SIZE")), rectLabel);
-                        builder.AppendLine($"<text x='{N(labelX)}' y='{N(y + 3m)}' text-anchor='{anchor}' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(labelColor)}'>{Esc(rectLabel)}</text>");
+                        RenderDataLabelBackground(builder, plan, datum.RowIndex, labelX, y + 3m, anchor, labelFontSize, rectLabel);
+                        builder.AppendLine($"<text x='{N(labelX)}' y='{N(y + 3m)}' text-anchor='{anchor}' font-size='{N(labelFontSize)}' fill='{Esc(labelColor)}'>{Esc(rectLabel)}</text>");
                     }
                 }
                 else if (layer.Mark == MarkKind.Rule)
@@ -1733,7 +1734,7 @@ internal sealed class PlotPlanSvgRenderer
                 }
                 else if (position.Contains("TOP", StringComparison.OrdinalIgnoreCase))
                 {
-                    labelY = top + 13m;
+                    labelY = top + Math.Max(13m, Math.Round(labelFontSize * 0.9m) + 4m);
                     labelColor = SafePaint(labelColorToken, "white");
                 }
                 else if (position.Contains("LEFT", StringComparison.OrdinalIgnoreCase))
@@ -1750,7 +1751,7 @@ internal sealed class PlotPlanSvgRenderer
                 }
                 // Paint bar labels outside the plot clip group so OUTSIDE labels on tallest bars are not clipped.
                 RenderDataLabelBackground(labelBuilder, plan, datum.RowIndex, labelX, labelY, anchor, labelFontSize, label);
-                labelBuilder.AppendLine($"<text x='{N(labelX)}' y='{N(labelY)}' text-anchor='{anchor}' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(labelColor)}' font-weight='{Esc(Style(plan, "DATA_LABELS:FONT_WEIGHT") ?? "normal")}'>{Esc(label)}</text>");
+                labelBuilder.AppendLine($"<text x='{N(labelX)}' y='{N(labelY)}' text-anchor='{anchor}' font-size='{N(labelFontSize)}' fill='{Esc(labelColor)}' font-weight='{Esc(Style(plan, "DATA_LABELS:FONT_WEIGHT") ?? "normal")}'>{Esc(label)}</text>");
             }
         }
     }
@@ -2264,7 +2265,7 @@ internal sealed class PlotPlanSvgRenderer
                 RenderDataLabelBackground(labelBuilder, plan, datum.RowIndex, x, labelY, "middle",
                     labelFontSize,
                     FormatDataLabel(value.Value, DataFormat(plan)));
-                labelBuilder.AppendLine($"<text x='{N(x)}' y='{N(labelY)}' text-anchor='middle' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(SafePaint(Style(plan, "DATA_LABELS:COLOR"), "#444"))}'>{Esc(FormatDataLabel(value.Value, DataFormat(plan)))}</text>");
+                labelBuilder.AppendLine($"<text x='{N(x)}' y='{N(labelY)}' text-anchor='middle' font-size='{N(labelFontSize)}' fill='{Esc(SafePaint(Style(plan, "DATA_LABELS:COLOR"), "#444"))}'>{Esc(FormatDataLabel(value.Value, DataFormat(plan)))}</text>");
             }
         }
         Flush();
@@ -2802,11 +2803,12 @@ internal sealed class PlotPlanSvgRenderer
                 fullLabel = label;
             }
 
+            var dlFontSize = ClampedDataLabelFontSize(Style(plan, "DATA_LABELS:FONT_SIZE"), 10m);
             if (showValues || showPercent)
             {
-                RenderDataLabelBackground(builder, plan, data[index].RowIndex, labelX, midY + 4m, "start", 10m, fullLabel);
+                RenderDataLabelBackground(builder, plan, data[index].RowIndex, labelX, midY + 4m, "start", dlFontSize, fullLabel);
             }
-            builder.AppendLine($"<text x='{N(labelX)}' y='{N(midY + 4m)}' text-anchor='start' font-size='10' fill='#374151'>{Esc(fullLabel)}</text>");
+            builder.AppendLine($"<text x='{N(labelX)}' y='{N(midY + 4m)}' text-anchor='start' font-size='{N(dlFontSize)}' fill='#374151'>{Esc(fullLabel)}</text>");
         }
 
         builder.AppendLine("</g>");
@@ -3073,9 +3075,10 @@ internal sealed class PlotPlanSvgRenderer
                     if (showLabels)
                     {
                         var valText = N(val);
-                        RenderDataLabelBackground(builder, plan, datum.RowIndex, cellX + cellWidth / 2m, cellY + cellHeight / 2m + 4m, "middle", 9m, valText);
+                        var dlFontSize = FontSize(Style(plan, "DATA_LABELS:FONT_SIZE"));
+                        RenderDataLabelBackground(builder, plan, datum.RowIndex, cellX + cellWidth / 2m, cellY + cellHeight / 2m + 4m, "middle", dlFontSize, valText);
                         var ratio = maximum <= minimum ? 1m : Math.Clamp((val - minimum) / (maximum - minimum), 0m, 1m);
-                        builder.AppendLine($"<text class='plot-data-label' x='{N(cellX + cellWidth / 2m)}' y='{N(cellY + cellHeight / 2m + 4m)}' text-anchor='middle' font-size='9' fill='{(ratio > .55m ? "white" : "#1f2937")}'>{valText}</text>");
+                        builder.AppendLine($"<text class='plot-data-label' x='{N(cellX + cellWidth / 2m)}' y='{N(cellY + cellHeight / 2m + 4m)}' text-anchor='middle' font-size='{N(dlFontSize)}' fill='{(ratio > .55m ? "white" : "#1f2937")}'>{valText}</text>");
                     }
                 }
                 else
@@ -4401,10 +4404,10 @@ internal sealed class PlotPlanSvgRenderer
 
     private static string DashAttribute(string? value) => LineStyleAttributes(value);
 
-    private static decimal FontSize(string? value) =>
-        decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
-            ? Math.Clamp(parsed, 7m, 24m)
-            : 9m;
+    private static decimal FontSize(string? value) => ClampedDataLabelFontSize(value, 9m);
+
+    private static decimal ClampedDataLabelFontSize(string? value, decimal fallback) =>
+        Math.Clamp(FontSize(value, fallback), 5m, 72m);
 
     private void RenderSmartLabels(
         StringBuilder builder,
@@ -5197,9 +5200,10 @@ internal sealed class PlotPlanSvgRenderer
                     var leaderDash = LeaderLineDash(Style(plan, "DATA_LABELS:LEADER_LINE:STYLE"));
                     builder.AppendLine($"<path class='plot-arc-label-leader' d='M {N(item.Label.AnchorX)} {N(item.Label.AnchorY)} L {N(item.Label.ElbowX)} {N(item.Y)} L {N(lineEndX)} {N(item.Y)}' fill='none' stroke='{Esc(leaderColor)}' stroke-width='1'{leaderDash}/>");
                 }
+                var arcLabelSize = FontSize(Style(plan, "DATA_LABELS:FONT_SIZE"));
                 RenderDataLabelBackground(builder, plan, null, textX, item.Y + 3m,
-                    item.Label.IsRight ? "start" : "end", FontSize(Style(plan, "DATA_LABELS:FONT_SIZE")), item.Label.Text);
-                builder.AppendLine($"<text class='plot-arc-label' x='{N(textX)}' y='{N(item.Y + 3m)}' text-anchor='{(item.Label.IsRight ? "start" : "end")}' font-size='{Esc(Style(plan, "DATA_LABELS:FONT_SIZE") ?? "9")}' fill='{Esc(SafePaint(Style(plan, "DATA_LABELS:COLOR"), _theme.TitleColor))}'>{Esc(item.Label.Text)}</text>");
+                    item.Label.IsRight ? "start" : "end", arcLabelSize, item.Label.Text);
+                builder.AppendLine($"<text class='plot-arc-label' x='{N(textX)}' y='{N(item.Y + 3m)}' text-anchor='{(item.Label.IsRight ? "start" : "end")}' font-size='{N(arcLabelSize)}' fill='{Esc(SafePaint(Style(plan, "DATA_LABELS:COLOR"), _theme.TitleColor))}'>{Esc(item.Label.Text)}</text>");
             }
         }
     }

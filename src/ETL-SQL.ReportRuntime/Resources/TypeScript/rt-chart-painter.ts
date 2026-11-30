@@ -153,6 +153,7 @@ export interface ChartRenderPlan {
     axTitleFs?: number;
     axColor?: string;
     sizeScale?: ChartRenderSizeScale;
+    dlFs?: number;
 }
 
 export interface ChartRenderGaugeGoal {
@@ -996,9 +997,10 @@ function paintPolarChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEle
             const labelR = innerR > 0 ? (innerR + outerR) / 2 : outerR * 0.65;
             const lx = cx + Math.cos(mid) * labelR;
             const ly = cy + Math.sin(mid) * labelR;
+            const pctFontSize = plan.dlFs ?? (outerR >= 110 ? 13 : 11);
             const pctLabel = svgEl('text', {
-                x: fmt(lx), y: fmt(ly + 4), 'text-anchor': 'middle',
-                fill: inkOn(slice.c), 'font-size': outerR >= 110 ? 13 : 11, 'font-weight': '600',
+                x: fmt(lx), y: fmt(ly + pctFontSize * 0.35), 'text-anchor': 'middle',
+                fill: inkOn(slice.c), 'font-size': pctFontSize, 'font-weight': '600',
                 'pointer-events': 'none',
             });
             pctLabel.textContent = `${Math.round(slice.pct)}%`;
@@ -1734,12 +1736,13 @@ function paintHeatMapChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGE
         marksGroup.appendChild(rect);
 
         if (plan.showLabels && cell.vl && cellW >= 26 && cellH >= 15) {
+            const dlFontSize = plan.dlFs ?? (cellH < 22 ? 9 : 10);
             const text = svgEl('text', {
-                x: fmt(cx + w / 2), y: fmt(cy + h / 2 + 3.5), 'text-anchor': 'middle',
-                fill: inkOn(cell.c), 'font-size': cellH < 22 ? 9 : 10, 'font-weight': '600',
+                x: fmt(cx + w / 2), y: fmt(cy + h / 2 + dlFontSize * 0.35), 'text-anchor': 'middle',
+                fill: inkOn(cell.c), 'font-size': dlFontSize, 'font-weight': '600',
                 'pointer-events': 'none',
             });
-            text.textContent = truncate(cell.vl, w - 4, 5.8);
+            text.textContent = truncate(cell.vl, w - 4, dlFontSize * 0.58);
             marksGroup.appendChild(text);
         }
     }
@@ -1856,22 +1859,24 @@ function paintFunnelChart(plan: ChartRenderPlan, opts: PainterOptions): SVGSVGEl
             const innerText = plan.showVal
                 ? (plan.showPct ? `${stage.vl} (${pctStr})` : stage.vl)
                 : stage.l;
+            const dlFontSize = plan.dlFs ?? 11;
             const inner = svgEl('text', {
-                x: fmt(center), y: fmt((y1 + y2) / 2 + 3.5), 'text-anchor': 'middle',
-                fill: inkOn(stage.c), 'font-size': 11, 'font-weight': '600',
+                x: fmt(center), y: fmt((y1 + y2) / 2 + dlFontSize * (3.5 / 11)), 'text-anchor': 'middle',
+                fill: inkOn(stage.c), 'font-size': dlFontSize, 'font-weight': '600',
                 'pointer-events': 'none',
             });
-            inner.textContent = truncate(innerText, Math.min(topW, botW) - 8, 6.2);
+            inner.textContent = truncate(innerText, Math.min(topW, botW) - 8, dlFontSize * (6.2 / 11));
             if (inner.textContent) marksGroup.appendChild(inner);
         }
 
         if (labelGutter > 0) {
             const sideText = plan.showPct ? `${stage.l} (${pctStr})` : stage.l;
+            const sideFontSize = plan.dlFs ?? 11;
             const label = svgEl('text', {
-                x: fmt(labelX), y: fmt((y1 + y2) / 2 + 3.5), 'text-anchor': 'start',
-                fill: palette.text, 'font-size': 11,
+                x: fmt(labelX), y: fmt((y1 + y2) / 2 + sideFontSize * (3.5 / 11)), 'text-anchor': 'start',
+                fill: palette.text, 'font-size': sideFontSize,
             });
-            label.textContent = truncate(sideText, labelGutter - 16, 6.2);
+            label.textContent = truncate(sideText, labelGutter - 16, sideFontSize * (6.2 / 11));
             marksGroup.appendChild(label);
         }
     }

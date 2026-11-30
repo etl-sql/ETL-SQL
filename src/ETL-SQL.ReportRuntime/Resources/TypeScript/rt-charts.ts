@@ -112,10 +112,12 @@ export function renderNativeSvg(container: HTMLElement, visual: ChartVisual, man
         ? pageTheme.toLowerCase().includes('dark')
         : Boolean(visual.renderPlan?.dark);
 
+    let initialW = 0;
+    let initialH = 0;
     if (useClientPainter && visual.renderPlan) {
         container.appendChild(wrapper);
-        const initialW = wrapper.clientWidth || container.clientWidth || 600;
-        const initialH = wrapper.clientHeight || 260;
+        initialW = wrapper.clientWidth || container.clientWidth || 600;
+        initialH = wrapper.clientHeight || 260;
         wrapper.appendChild(paintCartesianChart(visual.renderPlan, { width: initialW, height: initialH, isDark }));
         wrapper.dataset.painter = '1to1';
     } else {
@@ -140,7 +142,7 @@ export function renderNativeSvg(container: HTMLElement, visual: ChartVisual, man
     let activeRow: ChartRow | null = null;
 
     if (useClientPainter && visual.renderPlan) {
-        observeClientPainterResize(wrapper, visual, visual.renderPlan, interaction, isDark);
+        observeClientPainterResize(wrapper, visual, visual.renderPlan, interaction, isDark, initialW, initialH);
     } else {
         observeNativeLayout(wrapper, visual);
     }
@@ -895,16 +897,21 @@ function applyNativeHighlight(wrapper: HTMLElement, visual: ChartVisual, interac
     });
 }
 
+interface ClientPainterHost extends EtlSqlVisualHost {
+    _repaintClientPainter?: () => void;
+}
+
 function observeClientPainterResize(
     wrapper: HTMLElement,
     visual: ChartVisual,
     plan: ChartRenderPlan,
     interaction: ChartInteraction,
-    isDark: boolean
+    isDark: boolean,
+    initialW: number,
+    initialH: number
 ): void {
-    if (typeof ResizeObserver === 'undefined') return;
-    let lastW = Math.round(wrapper.clientWidth);
-    let lastH = Math.round(wrapper.clientHeight);
+    let lastW = Math.round(initialW);
+    let lastH = Math.round(initialH);
     let rafId = 0;
 
     const repaint = (w: number, h: number) => {
@@ -922,6 +929,23 @@ function observeClientPainterResize(
         detailSurface?.refresh?.();
     };
 
+    // An explicit repaint (page switch, maximize, first mount) paints now. It cancels any frame the
+    // observer queued, which would otherwise repaint afterwards at the older size it captured.
+    const syncFromDom = () => {
+        const w = Math.round(wrapper.clientWidth);
+        const h = Math.round(wrapper.clientHeight);
+        if (w < 40 || h < 40 || (w === lastW && h === lastH)) return;
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        lastW = w;
+        lastH = h;
+        repaint(w, h);
+    };
+    ((wrapper as unknown) as ClientPainterHost)._repaintClientPainter = syncFromDom;
+
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => {
         const entry = entries[entries.length - 1];
         const w = Math.round(entry?.contentRect?.width ?? wrapper.clientWidth);
@@ -932,7 +956,8 @@ function observeClientPainterResize(
         if (rafId) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(() => {
             rafId = 0;
-            repaint(w, h);
+            // Paint the latest recorded size, not the one this callback saw.
+            repaint(lastW, lastH);
         });
     });
     observer.observe(wrapper);

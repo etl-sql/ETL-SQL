@@ -409,6 +409,33 @@ public sealed class ChartRenderPlanBuilderTests
         Assert.Equal(48d, plan!.AxisFontSize);
         Assert.Equal(5d, plan.AxisTitleFontSize);
         Assert.Equal(72d, Assert.Single(plan.Layers!).DataLabelFontSize);
+
+        var serverSvg = new SvgChartRenderer().Render(await Build(Data +
+            "CREATE VISUAL V AS BAR (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), " +
+            "MAPPINGS (X = region, Y = amt), " +
+            "OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = '120px', LABEL_BACKGROUND = '#ffffff')));" + Page)
+            is var clampedManifest
+            ? clampedManifest.Visuals.Single(v => v.Name == "V").PlotPlan!
+            : throw new InvalidOperationException());
+        Assert.Contains("font-size='72'", serverSvg, StringComparison.Ordinal);
+        // Server label background height = clampedFontSize(72) + padY*2(4) + 2 = 78.
+        Assert.Contains("height='78'", serverSvg, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PieFunnelAndHeatmap_ProjectDataLabelFontSize_WhileOmittingDefaults()
+    {
+        var pieDefault = await PlanFor("CREATE VISUAL V AS PIE (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), MAPPINGS (LABEL = region, VALUE = amt));");
+        Assert.Null(pieDefault!.DataLabelFontSize);
+
+        var pieStyled = await PlanFor("CREATE VISUAL V AS PIE (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), MAPPINGS (LABEL = region, VALUE = amt), OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = 19)));");
+        Assert.Equal(19d, pieStyled!.DataLabelFontSize);
+
+        var funnelStyled = await PlanFor("CREATE VISUAL V AS FUNNEL (SOURCE = (SELECT region, SUM(amt) AS amt FROM #sales GROUP BY region), MAPPINGS (CATEGORY = region, VALUE = amt), OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = 18)));");
+        Assert.Equal(18d, funnelStyled!.DataLabelFontSize);
+
+        var heatmapStyled = await PlanFor("CREATE VISUAL V AS HEATMAP (SOURCE = #sales, MAPPINGS (X = region, Y = product, VALUE = amt), OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = 16)));");
+        Assert.Equal(16d, heatmapStyled!.DataLabelFontSize);
     }
 
     private const string Page = " CREATE PAGE P AS DASHBOARD (LAYOUT (STRUCTURE = 'A', MAP ('A' = V)));";

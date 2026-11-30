@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using ETL_SQL.App;
+using ETL_SQL.Core.Parser;
+using ETL_SQL.Engine;
 using ETL_SQL.Portal.Data;
 using ETL_SQL.ReportHosting;
 using ETL_SQL.Reporting;
@@ -244,6 +246,139 @@ public sealed class ChartPainterPilotTests(StudioAuthoringFixture fixture, ITest
 
         Assert.Equal(0, layoutRequests);
         Assert.Empty(session.PageErrors);
+    }
+
+    [Fact]
+    public async Task PainterFontParity_AppliesAuthoredAxisAndDataLabelFontSizes_1to1AcrossPortalAndOfflineViewer()
+    {
+        const string scriptText = """
+            SELECT 'North' AS Region, 'A' AS Product, 30373.67 AS Revenue INTO #sales
+            UNION ALL SELECT 'LATAM', 'A', 33089.14
+            UNION ALL SELECT 'APAC', 'B', 38485.76
+            UNION ALL SELECT 'EMEA', 'B', 31484.87;
+
+            CREATE VISUAL RegionalSalesChart AS BAR (
+                SOURCE = #sales,
+                TITLE = 'Revenue by Region',
+                MAPPINGS (X = Region, Y = Revenue),
+                OPTIONS (
+                    AXIS_FONT_SIZE = 44,
+                    AXIS_FONT_COLOR = '#1e293b',
+                    DATA_LABELS = ON WITH (POSITION = INSIDE_TOP, FONT_SIZE = 44, COLOR = '#FFFFFF')
+                )
+            );
+
+            CREATE VISUAL PieShare AS PIE (
+                SOURCE = #sales,
+                TITLE = 'Share by Region',
+                MAPPINGS (LABEL = Region, VALUE = Revenue),
+                OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = 19))
+            );
+
+            CREATE VISUAL FunnelStages AS FUNNEL (
+                SOURCE = #sales,
+                TITLE = 'Stage Funnel',
+                MAPPINGS (CATEGORY = Region, VALUE = Revenue),
+                OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = 18))
+            );
+
+            CREATE VISUAL HeatMatrix AS HEATMAP (
+                SOURCE = #sales,
+                TITLE = 'Region x Product',
+                MAPPINGS (X = Region, Y = Product, VALUE = Revenue),
+                OPTIONS (DATA_LABELS = ON WITH (FONT_SIZE = 16))
+            );
+
+            CREATE PAGE Overview AS DASHBOARD (
+                TITLE = 'Font Parity Overview',
+                STRUCTURE = 'A A / B C / D D',
+                MAP ('A' = RegionalSalesChart, 'B' = PieShare, 'C' = FunnelStages, 'D' = HeatMatrix)
+            );
+
+            CREATE NAVIGATION MainNav AS TAB (DEFAULT = Overview, PAGES (Overview));
+            """;
+
+        // 1. Offline snapshot viewer at 1760x750: verify synchronous repaint on mount (no 600x260 stretch)
+        //    and exact 44px / 19px / 18px / 16px computed sizes right when export-ready resolves.
+        var provider = DependencyInjectionSetup.BuildServiceProvider();
+        var evaluator = provider.GetRequiredService<Evaluator>();
+        evaluator.RedirectOutput = true;
+        evaluator.DisplayExecuteTree = false;
+        await evaluator.Evaluate(new Parser(new Lexer(scriptText).Tokenize(), scriptText).Parse());
+        var manifest = await new ManifestBuilder(evaluator).BuildAsync("font-parity.rptsql");
+        var offlineHtml = OfflineSnapshotViewer.Build(manifest, new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero));
+
+        await using (var offlineSession = await fixture.NewSessionAsync())
+        {
+            var offlinePage = offlineSession.Page;
+            await offlinePage.SetViewportSizeAsync(1760, 750);
+            await offlinePage.SetContentAsync(offlineHtml);
+            await offlinePage.EvaluateAsync("() => window.__etlSqlReportWhenExportReady(10000)");
+
+            var inspectOffline = await offlinePage.EvaluateAsync<JsonElement>(
+                """
+                () => ['RegionalSalesChart', 'PieShare', 'FunnelStages', 'HeatMatrix'].map(name => {
+                    const wrapper = document.querySelector(`[data-visual-name="${name}"] .native-chart-wrapper`);
+                    const svg = wrapper?.querySelector('svg');
+                    const wRect = wrapper?.getBoundingClientRect();
+                    const sRect = svg?.getBoundingClientRect();
+                    const vb = (svg?.getAttribute('viewBox') || '').trim().split(/\s+/).map(Number);
+                    const scale = (vb.length === 4 && vb[2] > 0 && sRect) ? Math.min(sRect.width / vb[2], sRect.height / vb[3]) : 0;
+                    const readFonts = sel => Array.from(svg?.querySelectorAll(sel) || []).map(el => Number(parseFloat(getComputedStyle(el).fontSize).toFixed(2)));
+                    return {
+                        name,
+                        painter: svg?.getAttribute('data-painter') || null,
+                        svgW: Number(svg?.getAttribute('width') || 0),
+                        wrapperW: Math.round(wRect?.width || 0),
+                        scale: Number(scale.toFixed(4)),
+                        axisFonts: readFonts('.plot-axis text'),
+                        markFonts: readFonts('.plot-marks text'),
+                        legendFonts: readFonts('.plot-legend text')
+                    };
+                })
+                """);
+
+            var results = inspectOffline.EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!);
+            var bar = results["RegionalSalesChart"];
+            Assert.Equal("1to1", bar.GetProperty("painter").GetString());
+            Assert.True(bar.GetProperty("wrapperW").GetInt32() > 1000, "Offline viewer chart wrapper should fill the 1760px viewport.");
+            Assert.InRange(Math.Abs(bar.GetProperty("svgW").GetInt32() - bar.GetProperty("wrapperW").GetInt32()), 0, 2);
+            Assert.InRange(bar.GetProperty("scale").GetDouble(), 0.98, 1.02);
+            Assert.All(bar.GetProperty("axisFonts").EnumerateArray().Select(e => e.GetDouble()), f => Assert.InRange(f, 43.5, 44.5));
+            Assert.All(bar.GetProperty("markFonts").EnumerateArray().Select(e => e.GetDouble()), f => Assert.InRange(f, 43.5, 44.5));
+
+            Assert.All(results["PieShare"].GetProperty("markFonts").EnumerateArray().Select(e => e.GetDouble()), f => Assert.InRange(f, 18.5, 19.5));
+            Assert.All(results["FunnelStages"].GetProperty("markFonts").EnumerateArray().Select(e => e.GetDouble()), f => Assert.InRange(f, 17.5, 18.5));
+            Assert.All(results["HeatMatrix"].GetProperty("markFonts").EnumerateArray().Select(e => e.GetDouble()), f => Assert.InRange(f, 15.5, 16.5));
+            Assert.Empty(offlineSession.PageErrors);
+        }
+
+        // 2. Portal viewer at 1760x750: verify live hosted dashboard paints the exact same sizes 1:1.
+        await using var portalSession = await fixture.NewSessionAsync();
+        var portalPage = portalSession.Page;
+        await portalPage.SetViewportSizeAsync(1760, 750);
+        await fixture.SignInAsync(portalPage);
+        var reportId = await CreateReportAsync(portalPage, scriptText);
+        await portalPage.GotoWithDiagnosticsAsync($"/index.html?pilot=1to1#report-{reportId}");
+        var execute = portalPage.Locator("#execBtn");
+        var refresh = portalPage.Locator("#refreshBtn");
+        await Expect(execute.Or(refresh).First).ToBeVisibleAsync(new() { Timeout = 30_000 });
+        if (await execute.IsVisibleAsync()) await execute.ClickAsync();
+        else await refresh.ClickAsync();
+
+        var report = portalPage.FrameLocator("#reportFrame iframe");
+        await Expect(report.Locator(".page.active [data-visual-name='RegionalSalesChart'] svg[data-painter='1to1']").First)
+            .ToBeVisibleAsync(new() { Timeout = 60_000 });
+        var metrics = await MeasureNamedChartsAsync(report, ["RegionalSalesChart", "PieShare", "FunnelStages", "HeatMatrix"]);
+        Assert.Equal(4, metrics.Count);
+        foreach (var m in metrics)
+        {
+            Assert.Equal("1to1", m.Painter);
+            Assert.True(m.UnusedTilePercent <= 2.0, $"Portal {m.Name} had {m.UnusedTilePercent:F1}% unused space.");
+        }
+        var portalBar = metrics.Single(m => m.Name == "RegionalSalesChart");
+        Assert.InRange(portalBar.EffectiveTickFontPx, 43.5, 44.5);
+        Assert.Empty(portalSession.PageErrors);
     }
 
     private static async Task<List<ChartMetric>> MeasureNamedChartsAsync(IFrameLocator report, string[] names)

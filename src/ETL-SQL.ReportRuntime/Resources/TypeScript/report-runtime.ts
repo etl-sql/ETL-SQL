@@ -393,6 +393,8 @@ export function renderManifest(inputManifest: unknown): void {
         if (activeSection) {
             resizeChartsIn(activeSection);
         }
+    } else {
+        resizeChartsIn(root);
     }
 
     // Synchronize parameter values to any newly rendered controls
