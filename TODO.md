@@ -480,6 +480,36 @@ shifts, but a copied finding fails as new.
   - Not changed: `admin promotion import` and SaaS onboarding still call import without a target.
     Onboarding writes into the tenant's own store; promotion is between deployments.
   Changelog: `changelog.d/sa32-tenant-scoped-import.md`.
+  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+- [x] **SA09 — Shared portable import (M, 3–4 days).** A tenant bundle v2 from tenant A on Shared
+  store 1 round-trips into a new, disabled tenant A′ on Shared store 2 beside B. Hostile bundles
+  refuse before activation with no partial authority; no new package format. Depends on: SA32.
+  Scope split by the owner (2026-11-30) into SA33, SA34 and SA35 (see below and ROADMAP).
+  **Progress (Claude, 2026-11-30, uncommitted):**
+  - `SharedPortableImportTests` (5 tests). Store 1 holds A and B in one Shared Portal store and one
+    Shared Orchestrator store, each seeded per SA06 (job, schedule, notification, both links, an
+    ACL, a run, lineage, folder ACL, report, `SHARED:` alias). A's bundle is composed from the real
+    tenant-scoped exports, encrypted to the customer key and signed by the operator.
+  - Positive: preflight lists A's bindings and none of B's, and `TenantBundleImporter` applies into
+    target tenant A′ (what `--tenant` selects). Every package job, schedule and notification lands
+    in A′ with the source definition, the inventory owner and the inventory ACL entries; links,
+    run and lineage resolve inside A′. The Portal script handed to the target matches its
+    component plaintext hash and inventory hash and carries no B marker. Every exclusion has a
+    reason. A′ jobs are disabled and A′ has no execution-authority record. B's rows on store 2 are
+    byte-for-byte unchanged.
+  - Negatives, each with no A′ row, no authority record, no Portal apply and B unchanged: a
+    tampered component (`BundleInvalid`); a required binding naming B's `SHARED:` alias added to
+    the manifest after export (`SignatureUnverified`); a replayed delta after its first
+    application and an out-of-order delta (both `BundleInvalid`, from the base-point check).
+  - Writes `SharedSaaSPortableImport` scenario evidence with its limits; runner registration is
+    SA13. Seeding shared with SA11 moved to `SharedTenantSeed`.
+  - **Found, split out:** the importer reads no chunked content (SA34); the target keeps no record
+    of applied deltas, so a delta after the final one is not refused (SA33); and a Shared Portal
+    refuses the importer's password sign-in, so the Portal half cannot be applied to a Shared
+    target yet (SA35). The test proves the Portal half up to the target adapter only.
+  - Verified: portability, promotion and onboarding suites 170/170; format, slopwatch, docs audit
+    and changelog coverage clean.
+  Changelog: `changelog.d/sa09-shared-portable-import.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark

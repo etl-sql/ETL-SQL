@@ -3,7 +3,7 @@
 - **Status:** Decided (ready for SA07–SA11 selection)
 - **Backlog item:** `SA06` in [TODO.md](../../../TODO.md#35-shared-lifecycle-transitions)
 - **Decided:** 2026-11-29 at `f76c2388a`, from the current source and tests. No code was changed.
-- **Implements in:** `SA07`–`SA11`, the new prerequisite `SA32`, and `SA13` (runner registration)
+- **Implements in:** `SA07`–`SA11`, the new prerequisite `SA32`, the SA09 follow-ups `SA33`–`SA35`, and `SA13` (runner registration)
 - **Invariant:** A Shared transition is supported only for the one route and fixture named here.
   Managed Dedicated evidence never certifies a Shared route, and every route not listed stays
   `NotCertified` in the certification report.
@@ -91,6 +91,9 @@ server-derived `TenantContext`, and refuse a package that contains more than one
 | SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional surfaces into the split-custody archive format, partitioned by the inventory's authoritative tenant column or root. Prove no B row or marker is captured. | SA06 | M (4–5 days) |
 | SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition, applying the 62 rebind dispositions, with the hostile negatives in §2. Re-estimate after SA10a; split again if it exceeds five days. | SA10a | M (5 days, provisional) |
 | SA11 | Customer exit, as in §2. Extend `TenantExitJourneyTests` with a Shared two-tenant source. Import is out of scope, so SA32 is not needed. | SA06 | S (2 days) |
+| SA33 | **Durable applied-delta record** (found by SA09). The target records each tenant's applied consistency points and the final cutover delta, and import refuses replayed, out-of-order and post-final deltas against that record. Schema migration. | SA09 | M (3 days) |
+| SA34 | **Chunked content in tenant import** (found by SA09). Import and verify `ChunkedContent` before the Portal half; a tampered chunk refuses with nothing written. | SA09 | M (3–4 days) |
+| SA35 | **Tenant-scoped Portal sign-in for import** (found by SA09). A Shared Portal refuses password sign-in, so the importer cannot apply the Portal half there. Add a tenant-bound credential and rerun SA09 against an in-process Shared Portal. | SA09 | M (3–4 days) |
 
 All tasks run locally: SQLite stores and in-process Portal and Orchestrator test hosts. They need no
 Docker and no external access until a PostgreSQL instance is selected. SA13 registers each
@@ -112,5 +115,12 @@ the cheapest route and puts the shared import prerequisite in front of the two r
   an explicit target (`OrchestratorPromotionPackageService.ImportTarget`, `admin tenant import
   --tenant`) and rewrites every row to it; the guard and its tests are gone, and
   `CheckTargetAsync` runs the import's own validation against the target tenant instead.
+- ~~Can SA09 prove every hostile negative in §2 with the existing importer?~~ **Resolved (owner,
+  2026-11-30): no; split.** SA09 (`SharedPortableImportTests`) proves the Orchestrator round trip
+  into A′ beside B, a tampered component payload, a manifest edited after signing to name B's
+  alias, and replayed and out-of-order deltas. Three gaps became tasks: the importer reads no
+  chunked content (SA34), the target keeps no record of applied deltas so a post-final delta is
+  not refused (SA33), and a Shared Portal refuses the importer's password sign-in, so the Portal
+  half is proved only up to the target adapter (SA35).
 - Does SA10's archive reuse the Managed Dedicated split-custody format unchanged, or add a
   partitioned-surface manifest? SA10a decides this and records it here.

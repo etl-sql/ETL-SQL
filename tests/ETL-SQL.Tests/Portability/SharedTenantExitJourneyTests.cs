@@ -12,6 +12,7 @@ using ETL_SQL.Portal.Data;
 using ETL_SQL.Portal.Services;
 using ETL_SQL.TestSupport;
 using Microsoft.EntityFrameworkCore;
+using static ETL_SQL.Tests.Portability.SharedTenantSeed;
 
 namespace ETL_SQL.Tests.Portability;
 
@@ -47,7 +48,7 @@ public sealed class SharedTenantExitJourneyTests : IDisposable
     public async Task ATenantLeavesSharedSaasForSelfHostedEnterpriseWithOnlyItsOwnState()
     {
         Directory.CreateDirectory(_root);
-        var (tenantPub, tenantPriv, operatorPub, operatorPriv) = await KeysAsync();
+        var (tenantPub, tenantPriv, operatorPub, operatorPriv) = await KeysAsync(_root);
 
         // --- Source: one Shared Portal store and one Shared Orchestrator store, two tenants each ---
         var portalOptions = new DbContextOptionsBuilder<PortalDbContext>()
@@ -178,87 +179,10 @@ public sealed class SharedTenantExitJourneyTests : IDisposable
             });
     }
 
-    /// <summary>Hands the composer the Portal's real tenant-scoped export.</summary>
-    private sealed class ExportedPortal(ConfigurationExportService.ExportResult export, string tenant)
-        : IPortalConfigurationSource
-    {
-        public Task<PortalConfigurationPlan> GetPlanAsync(CancellationToken ct) =>
-            Task.FromResult(new PortalConfigurationPlan(
-                "plan-" + Hash(Encoding.UTF8.GetBytes(export.Script)),
-                export.RequiredSecrets,
-                export.Skipped,
-                [.. export.ContentManifest.Select(i => new PortalContentManifestItem(i.Kind, i.Logical, i.Source, i.Action))],
-                tenant));
-
-        public Task<string> GetScriptAsync(string acknowledgedPlanHash, CancellationToken ct) =>
-            Task.FromResult(export.Script);
-    }
-
-    private static async Task SeedPortalTenantAsync(PortalDbContext db, string tenant, int userId, int groupId,
-        int folderId, string marker)
-    {
-        db.AddRange(
-            new PortalUser
-            {
-                Id = userId,
-                TenantId = tenant,
-                UserName = $"{marker}-user",
-                NormalizedUserName = $"{marker}-user".ToUpperInvariant(),
-                Email = $"{marker}@example.test"
-            },
-            new Group { Id = groupId, TenantId = tenant, Name = $"{marker}-group" },
-            new Folder { Id = folderId, TenantId = tenant, Name = $"{marker}-folder", Path = $"/{marker}-folder", OwnerId = userId },
-            new UserGroup { TenantId = tenant, UserId = userId, GroupId = groupId },
-            new FolderAcl { FolderId = folderId, GroupId = groupId, Permission = FolderPermission.Manage },
-            new Report
-            {
-                TenantId = tenant,
-                FolderId = folderId,
-                Name = $"{marker}-report",
-                ScriptPath = $"{marker}/report.rptsql",
-                ScriptLastModified = DateTime.UtcNow,
-                CreatedBy = userId
-            },
-            new PortalSharedConnection
-            {
-                TenantId = tenant,
-                Alias = marker.Replace('-', '_') + "_connection",
-                ConnectorType = "MSSQL",
-                OptionsJson = "{}"
-            });
-        await db.SaveChangesAsync();
-    }
-
-    private static async Task SeedOrchestratorTenantAsync(SQLiteJobHistoryStore store, string tenant, string marker)
-    {
-        await store.SaveJobAsync(new JobDefinition(
-            $"{marker}-load", $"RUN SCRIPT 'pipelines/{marker}.etlsql';", 1, "HOUR", null, null, null,
-            CreatedBy: $"{marker}@example.test", TenantId: tenant));
-        await store.SaveScheduleAsync(new ScheduleDefinition(
-            $"{marker}-nightly", "0 2 * * *", "UTC", CreatedBy: $"{marker}@example.test", TenantId: tenant));
-        await store.SaveNotificationAsync(new NotificationDefinition(
-            $"{marker}-alert", "SHARED:mail", "ops@example.test",
-            Options: $"{{\"password\":\"SECRET:{marker}-smtp\"}}", CreatedBy: $"{marker}@example.test", TenantId: tenant));
-    }
-
     private static async Task<int> CountRowsAsync(SQLiteJobHistoryStore store) =>
         (await store.GetAllJobsAsync()).Count()
         + (await store.GetSchedulesAsync(int.MaxValue)).Count
         + (await store.GetNotificationsAsync(int.MaxValue)).Count;
-
-    private async Task<(string TenantPub, string TenantPriv, string OperatorPub, string OperatorPriv)> KeysAsync()
-    {
-        var keys = Path.Combine(_root, "keys");
-        Directory.CreateDirectory(keys);
-        var tenantPub = Path.Combine(keys, "tenant-public.asc");
-        var tenantPriv = Path.Combine(keys, "tenant-private.asc");
-        var operatorPub = Path.Combine(keys, "operator-public.asc");
-        var operatorPriv = Path.Combine(keys, "operator-private.asc");
-        using var pgp = new PgpCore.PGP();
-        await pgp.GenerateKeyAsync(new FileInfo(tenantPub), new FileInfo(tenantPriv), "tenant@example.test", string.Empty, 1024);
-        await pgp.GenerateKeyAsync(new FileInfo(operatorPub), new FileInfo(operatorPriv), "operator@example.test", string.Empty, 1024);
-        return (tenantPub, tenantPriv, operatorPub, operatorPriv);
-    }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunValidatorAsync(params string[] args)
     {
@@ -296,6 +220,4 @@ public sealed class SharedTenantExitJourneyTests : IDisposable
         sha.TransformFinalBlock([], 0, 0);
         return Convert.ToHexString(sha.Hash!);
     }
-
-    private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 }
