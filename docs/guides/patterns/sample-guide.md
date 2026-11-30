@@ -22,7 +22,7 @@ This guide describes the provided sample scripts in the `samples/` folder. These
 | `08_Reporting` | Report-SQL interaction, inputs, dashboards, and targeted report behavior checks. |
 | `09_Conversions` | Multi-script conversion/check workflows. |
 | `10_Kitchen_Sinks` | Broad release-readiness coverage for report visuals and language features. |
-| [`11_Academy`](../../../samples/11_Academy/001_Cross_Source_Join/) | Guided introductory examples with reproducible inputs and expected results. |
+| [`11_Academy`](../../../samples/11_Academy/001_Cross_Source_Join/README.md) | Guided introductory examples with reproducible inputs and expected results. |
 | `transforms` | Declarative data prep and transformations (`GENERATE CALENDAR`, `COMPARE DATASETS`, `TRANSFORM ... USING`). |
 | `visual_analytics` | End-to-end analytical dashboards (Pareto, Sales Funnel, Cohort Heatmap, Waterfall, Trends). |
 | `visual_gallery` | 39 standalone visual chart, grid, and control references with clean semantic names. |

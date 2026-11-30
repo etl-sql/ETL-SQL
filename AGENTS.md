@@ -157,9 +157,36 @@ documents when a canonical reference already owns them.
 Architecture documentation must match the live source. Grammar documentation must match parser-tested
 syntax. Check `TODO.md` and `ROADMAP.md` before describing unfinished work as shipped.
 
+
 ---
 
 ## 7. Documentation Stewardship Rules
+
+### Work item lifecycle — ROADMAP, TODO, CHANGELOG
+
+Every work item moves through these files in order. Each item lives in exactly one of them at a time,
+so nothing stays on the roadmap after its work has started.
+
+1. **ROADMAP.md — not started.** Add new work here, sized and shaped as its authoring contract requires.
+2. **TODO.md — selected.** When the owner selects a roadmap task, *move* it: add it to `TODO.md` with
+   its fixture, dependencies, environment and estimate, and delete it from `ROADMAP.md` in the same
+   change. If only part of an entry is selected, rewrite the roadmap entry to the part that remains.
+   Do not leave "scheduled in TODO" pointers behind.
+3. **Checked — done by one agent.** The implementing agent checks the item `[x]`, records the evidence
+   on the item, writes its changelog entry as a `changelog.d/<item>.md` fragment (`### Added`,
+   `### Changed`, `### Fixed`, `### Security`, `### Deprecated`, or `### Internal` for work with no
+   user-facing change), and adds `**Review:** pending — implemented by <agent> in <commit>`.
+   Use a fragment rather than editing `CHANGELOG.md`, so concurrent agents never collide;
+   `scripts/Compile-Changelog.ps1` merges the fragments into `## [Unreleased]` during pre-release.
+   Never delete or move a `TODO.md` item when you finish it.
+4. **Reviewed — checked by a second agent.** A different agent verifies the work and the changelog
+   fragment and replaces the review line with `**Review:** <agent>, <date>, <outcome>` (`accepted` or
+   `changes requested` with findings). Findings that are new work go to `ROADMAP.md`, unless the
+   owner puts them straight into `TODO.md`.
+5. **Removed — on the owner's instruction.** Only the owner decides when an accepted item leaves
+   `TODO.md`. After that, the work exists only in its changelog entry (a fragment until pre-release
+   compiles it into `CHANGELOG.md`) and git history.
+
 
 When you create or modify any documentation, follow these standards:
 
@@ -277,7 +304,7 @@ node scripts\sync-assets.js
 node scripts\sync-assets.js -Check
 ```
 
-Use Node.js 22, as pinned in CI and container build stages. Install dependencies again when the lock
+Use Node.js 26, as pinned in CI and container build stages. Install dependencies again when the lock
 file changes. `Directory.Build.targets` verifies the prepared source/asset hashes without invoking
 Node; missing, changed, or newly added browser sources require preparation before the next build.
 
@@ -558,7 +585,19 @@ A **breaking change** is any modification that could produce different results f
 2. Add an entry to `BREAKING_CHANGES.md` at repo root (format: `version | category | description | migration path`)
 3. Write a regression test proving old vs. new behavior — mark the test class with `[Trait("CompatBreak", "x.y")]`
 
-For **parser syntax removals**: keep the old form parsing (with a lint warning emitted) for one minor version before removing it entirely.
+**Deprecation window** (owner decision 2026-11-29; details in the
+[repository hygiene strategy](docs/architecture/roadmaps/repository-hygiene-strategy.md#policy-hy01-owner-decisions)).
+It covers what users write or run: syntax, options, CLI commands and flags, configuration keys,
+file formats, and extension and Portal behavior.
+
+- **Major break** (it breaks for most users, or changes results with no error): before 1.0, keep the
+  old form working with a warning for at least 3 months and at least 3 releases. From 1.0, remove it
+  only in the next major version.
+- **Minor break** (it affects a small, lesser-used part, such as a new required argument on a rarely
+  used function): before 1.0, remove it in the next minor version, still with a warning in between.
+- **Every deprecation** emits a lint or runtime warning, names its removal version in the warning and
+  in `BREAKING_CHANGES.md`, and gets a `### Deprecated` changelog entry.
+- **Internal code, scripts, docs and evidence** have no window. Remove them once nothing needs them.
 
 ### High-risk sites — apply extra scrutiny here:
 - `ExpressionEvaluator.cs` — operator precedence, NULL propagation, implicit coercions

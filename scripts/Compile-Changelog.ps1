@@ -174,22 +174,110 @@ if ($fragments.Count -eq 0) {
 
 Write-Output "Found $($fragments.Count) changelog fragment(s). Compiling..."
 
-$combinedContent = New-Object System.Collections.Generic.List[string]
-foreach ($file in $fragments) {
-    Write-Output "Processing fragment: $($file.Name)"
-    $content = Get-Content -LiteralPath $file.FullName -Raw
-    if (-not [string]::IsNullOrWhiteSpace($content)) {
-        $combinedContent.Add($content.Trim())
-        $combinedContent.Add("") # Space between fragments
-    }
+# Keep a Changelog order, with this repository's Breaking Changes first and its Documentation and
+# Internal sections last. A heading outside this list keeps its first-seen position after them.
+$CanonicalSections = @(
+    'Breaking Changes', 'Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security',
+    'Documentation', 'Internal'
+)
+
+function Get-ChangelogSectionName {
+    param([string]$Heading)
+
+    $name = ($Heading -replace '^###\s+', '').Trim()
+    $canonical = $CanonicalSections | Where-Object { $_ -ieq $name } | Select-Object -First 1
+    if ($canonical) { return $canonical }
+    return $name
 }
 
-$changelogLines = Get-Content -LiteralPath $ChangelogFile
-if (@($changelogLines | Where-Object { $_.Trim() -eq '## [Unreleased]' }).Count -ne 1) {
+function Add-ChangelogBlocks {
+    # Splits Markdown into '### ' sections and appends each section's body to $Sections, so
+    # several sources that share a heading end up under one heading.
+    param(
+        [string[]]$Lines,
+        [System.Collections.Specialized.OrderedDictionary]$Sections,
+        [System.Collections.Generic.List[string]]$Preamble,
+        [string]$Source,
+        [switch]$RequireHeading
+    )
+
+    $current = $null
+    $body = New-Object System.Collections.Generic.List[string]
+    $flush = {
+        $text = (($body -join "`n").Trim("`r", "`n"))
+        if ($text.Trim().Length -gt 0) {
+            if ($null -eq $current) {
+                if ($RequireHeading) {
+                    throw "Changelog fragment '$Source' has text before its first '### ' heading. Put every entry under a heading such as '### Added' or '### Fixed'."
+                }
+                $Preamble.Add($text)
+            }
+            else {
+                if (-not $Sections.Contains($current)) {
+                    $Sections[$current] = New-Object System.Collections.Generic.List[string]
+                }
+                $Sections[$current].Add($text)
+            }
+        }
+        $body.Clear()
+    }
+
+    foreach ($line in $Lines) {
+        if ($line -match '^###\s+\S') {
+            & $flush
+            $current = Get-ChangelogSectionName $line
+            continue
+        }
+        $body.Add($line)
+    }
+    & $flush
+}
+
+function Join-ChangelogBlocks {
+    # Adjacent bullet lists stay one list; any other block is separated by a blank line.
+    param([System.Collections.Generic.List[string]]$Blocks)
+
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($block in $Blocks) {
+        if ($out.Count -gt 0 -and $block -notmatch '^\s*[-*]\s') {
+            $out.Add('')
+        }
+        foreach ($subLine in ($block -split "`r?\n")) { $out.Add($subLine) }
+    }
+    return $out
+}
+
+$changelogLines = @(Get-Content -LiteralPath $ChangelogFile)
+$unreleasedIndexes = @(for ($i = 0; $i -lt $changelogLines.Count; $i++) {
+    if ($changelogLines[$i].Trim() -eq '## [Unreleased]') { $i }
+})
+if ($unreleasedIndexes.Count -ne 1) {
     throw "CHANGELOG.md must contain exactly one '## [Unreleased]' section."
 }
 
-if ($combinedContent.Count -eq 0) {
+$sections = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
+$preamble = New-Object System.Collections.Generic.List[string]
+$fragmentEntries = 0
+
+# Entries already under [Unreleased] come first, so compiling twice never reorders them.
+$sectionStart = $unreleasedIndexes[0] + 1
+$sectionEnd = $sectionStart
+while ($sectionEnd -lt $changelogLines.Count -and $changelogLines[$sectionEnd] -notmatch '^##\s') {
+    $sectionEnd++
+}
+$existing = if ($sectionEnd -gt $sectionStart) { $changelogLines[$sectionStart..($sectionEnd - 1)] } else { @() }
+Add-ChangelogBlocks -Lines $existing -Sections $sections -Preamble $preamble -Source 'CHANGELOG.md'
+
+foreach ($file in $fragments) {
+    Write-Output "Processing fragment: $($file.Name)"
+    $content = Get-Content -LiteralPath $file.FullName -Raw
+    if ([string]::IsNullOrWhiteSpace($content)) { continue }
+    $before = ($sections.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum
+    Add-ChangelogBlocks -Lines ($content -split "`r?\n") -Sections $sections -Preamble $preamble -Source $file.Name -RequireHeading
+    $fragmentEntries += (($sections.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum - $before)
+}
+
+if ($fragmentEntries -eq 0) {
     Write-Output "All fragments were empty. Deleting them."
     foreach ($file in $fragments) {
         Remove-Item -LiteralPath $file.FullName -Force
@@ -197,20 +285,27 @@ if ($combinedContent.Count -eq 0) {
     exit 0
 }
 
-$newLines = New-Object System.Collections.Generic.List[string]
+$ordered = @($CanonicalSections | Where-Object { $sections.Contains($_) }) +
+    @($sections.Keys | Where-Object { $CanonicalSections -notcontains $_ })
 
-foreach ($line in $changelogLines) {
-    $newLines.Add($line)
-    if ($line.Trim() -eq "## [Unreleased]") {
-        $newLines.Add("")
-        foreach ($cLine in $combinedContent) {
-            # Handle multi-line strings split by newlines
-            foreach ($subLine in ($cLine -split "`r?\n")) {
-                $newLines.Add($subLine)
-            }
-        }
-    }
+$unreleased = New-Object System.Collections.Generic.List[string]
+$unreleased.Add('## [Unreleased]')
+$unreleased.Add('')
+foreach ($text in $preamble) {
+    foreach ($subLine in ($text -split "`r?\n")) { $unreleased.Add($subLine) }
+    $unreleased.Add('')
 }
+foreach ($name in $ordered) {
+    $unreleased.Add("### $name")
+    $unreleased.Add('')
+    foreach ($subLine in (Join-ChangelogBlocks $sections[$name])) { $unreleased.Add($subLine) }
+    $unreleased.Add('')
+}
+
+$newLines = New-Object System.Collections.Generic.List[string]
+for ($i = 0; $i -lt $unreleasedIndexes[0]; $i++) { $newLines.Add($changelogLines[$i]) }
+foreach ($line in $unreleased) { $newLines.Add($line) }
+for ($i = $sectionEnd; $i -lt $changelogLines.Count; $i++) { $newLines.Add($changelogLines[$i]) }
 
 $unreleasedHeadings = @($newLines | Where-Object { $_.Trim() -eq '## [Unreleased]' }).Count
 if ($unreleasedHeadings -ne 1) {

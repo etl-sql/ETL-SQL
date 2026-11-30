@@ -770,3 +770,9 @@ scripts/vsix/node_modules/
 
 # Docker compose secrets (docker-compose.yml reads ORCH_IDENTITY_SIGNING_SECRET from .env)
 /.env
+
+# Run output the tools write into the working folder (HY04/HY05)
+*.trx
+/themes/
+/tui-theme.json
+/manifest_dump.json

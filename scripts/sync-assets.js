@@ -106,7 +106,7 @@ async function syncAssetsCore({ root, toolchain, check, quiet, compiler }) {
     // into report-runtime.bundle.js, which is what ETL-SQL.Reporting embeds.
     //
     // The transform is line-based, which is why the parts obey a constrained export style (see
-    // docs/superpowers/specs/2026-09-07-browser-file-split-design.md). Anything it cannot handle is an
+    // docs/architecture/standards/report-runtime-asset-standards.md). Anything it cannot handle is an
     // error rather than a silent omission: a part that vanished from a snapshot would fail only for a
     // user opening an .etlsnap, which is the furthest possible place from this script.
     const RUNTIME_PARTS = [

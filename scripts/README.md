@@ -273,11 +273,11 @@ The extension test driver uses the actual bundled LSP, report CLI, and productio
 - `ETLSQL_ACCEPTANCE_INVENTORY`: the package source's `artifacts/browser-assets.json`.
 - `ETLSQL_ACCEPTANCE_FIXTURE`: absolute `asset-proof.rptsql` path created by the runtime check above.
 
-Use a Node-free `PATH` for the installed-package run. The watcher variant needs Node 22 and a
+Use a Node-free `PATH` for the installed-package run. The watcher variant needs Node 26 and a
 disposable prepared checkout: run the extension's `npm run compile` first, select its source folder
 as `--extensionDevelopmentPath`, and configure `etlsql.server.path` and
 `etlsql.report.executable.path` in the isolated profile to the built LSP and report executables.
-Also set `ETLSQL_ACCEPTANCE_WATCH_SOURCE` to that checkout, `ETLSQL_ACCEPTANCE_NODE` to Node 22,
+Also set `ETLSQL_ACCEPTANCE_WATCH_SOURCE` to that checkout, `ETLSQL_ACCEPTANCE_NODE` to Node 26,
 and `ETLSQL_ACCEPTANCE_NPM` to its `node_modules/npm/bin/npm-cli.js`. The driver starts both npm
 watchers, edits and restores the disposable browser source, verifies rendered markers, and stops
 its watchers. Do not run watch acceptance against a checkout with unsaved work.
@@ -372,13 +372,14 @@ Candidate artifacts are not product claims until the public certification matrix
 | **[`test-service-capacity-smoke.mjs`](./checks/test-service-capacity-smoke.mjs)** | Node.js | Cross-platform | Runs the capacity harness against local mock endpoints to verify report generation without deployed services. |
 | **[`Test-PreRelease.ps1`](./Test-PreRelease.ps1)** / **[`test-pre-release.sh`](./test-pre-release.sh)** | PowerShell / Bash | Cross-platform | Runs the local-first pre-release validation gate with resumable phases, optional Docker/Standard-scale/installer checks, and JSON/Markdown reports under `release-validation/`. |
 | **[`Publish-TenantValidator.ps1`](./Publish-TenantValidator.ps1)** | PowerShell | Windows / Linux / macOS targets | Publishes the offline, self-contained tenant-bundle validator for customer-held signature and recipient keys. |
-| **[`Compile-Changelog.ps1`](./Compile-Changelog.ps1)** | PowerShell | Cross-platform | Compiles literal `changelog.d/*.md` paths into the checkout's `CHANGELOG.md`, requiring one Unreleased heading before and after compilation. Coverage includes committed, staged, unstaged and untracked feature paths, both rename paths, Unicode and embedded newlines; empty fragments cannot provide it. Invalid/missing comparison commits, failed Git queries and parent-repository discovery stop verification. `-CoverageBase` supplies a commit when no main-branch merge base or release tag is available. `-CheckCoverageOnly` preserves files and directories; it is mutually exclusive with `-SkipCoverageCheck`. |
+| **[`repo-inventory.mjs`](./repo-inventory.mjs)** | Node.js | Cross-platform | Writes the repository hygiene ledger (`docs/architecture/roadmaps/repository-hygiene-ledger.md`): folders, docs subtrees, large tracked files, certification results, sample sets, top-level scripts and `COMPAT_BREAK` versions, each with references, last change and a proposed action. Keeps the owner's Decision column across reruns. `--stdout` prints instead of writing. See the repository hygiene strategy. |
+| **[`Compile-Changelog.ps1`](./Compile-Changelog.ps1)** | PowerShell | Cross-platform | Compiles literal `changelog.d/*.md` paths into the checkout's `CHANGELOG.md`, requiring one Unreleased heading before and after compilation. Entries sharing a `###` heading merge under one heading, after any entries already under Unreleased, in the order Breaking Changes, Added, Changed, Deprecated, Removed, Fixed, Security, Documentation, Internal (other headings follow in first-seen order). A fragment with text before its first `###` heading fails the compile without changing anything. Coverage includes committed, staged, unstaged and untracked feature paths, both rename paths, Unicode and embedded newlines; empty fragments cannot provide it. Invalid/missing comparison commits, failed Git queries and parent-repository discovery stop verification. `-CoverageBase` supplies a commit when no main-branch merge base or release tag is available. `-CheckCoverageOnly` preserves files and directories; it is mutually exclusive with `-SkipCoverageCheck`. |
 | **[`test-changelog-compiler.mjs`](./checks/test-changelog-compiler.mjs)** | Node.js / PowerShell | Cross-platform | Exercises read-only checking, conflicting switches, invalid headings, literal checkout/fragment names, neighboring-checkout preservation, Unicode/untracked coverage, comparison failures and tag fallback through public commands in private unsigned Git fixtures. Runs in the shared source preflight. |
 | **[`test-vsix-module-identity.mjs`](./checks/test-vsix-module-identity.mjs)** | Node.js | Cross-platform | Verifies that packaged-webview acceptance finds the activated module through filesystem aliases and rejects other copies. Runs in the shared source preflight. |
 | **[`Test-VulnerablePackages.ps1`](./Test-VulnerablePackages.ps1)** | PowerShell | Cross-platform | CI gate that fails when any NuGet package (direct or transitive) has a known vulnerability. Requires a prior `dotnet restore`; response procedure in `SECURITY.md` §13. |
 | **[`sync-assets.ps1`](./sync-assets.ps1)** / **[`sync-assets.js`](./sync-assets.js)** | PowerShell / JavaScript | Cross-platform | Synchronizes canonical shared browser assets from `src/ETL-SQL.ReportRuntime` to dependent shell host directories (VS Code extension, portal, player). |
 | **[`generate-syntax-index.js`](./generate-syntax-index.js)** | JavaScript | Cross-platform | Regenerates the canonical token inventory appendix inside `docs/syntax-index.md` from `LanguageMetadata.cs`. |
-| **[`Master-Release.ps1`](./Master-Release.ps1)** | PowerShell 7 | Windows / Linux / macOS | Builds portable bundles and the host's native package. Validates installer sources before publishing, checks every command and collects a fresh nonempty MSI/DEB/Intel DMG into `release/`. Requires Node.js 22; restores caller location and version environment state. |
+| **[`Master-Release.ps1`](./Master-Release.ps1)** | PowerShell 7 | Windows / Linux / macOS | Builds portable bundles and the host's native package. Validates installer sources before publishing, checks every command and collects a fresh nonempty MSI/DEB/Intel DMG into `release/`. Requires Node.js 26; restores caller location and version environment state. |
 | **[`publish-release.ps1`](./publish-release.ps1)** | PowerShell | Windows | Publishes the CLI applications for different platforms (Windows, Linux, macOS) targeting x64 and arm64 architectures. |
 | **[`build-msi.ps1`](./build-msi.ps1)** | PowerShell | Windows | Bundles Windows published binaries into an MSI setup package using the WiX candle/light compilation toolset. |
 | **[`Test-MsiUpgrade.ps1`](./Test-MsiUpgrade.ps1)** | PowerShell | Windows (Administrator) | Installs release N then N+1, proves a single upgraded uninstall entry, sentinel preservation, installed CLI version, and complete uninstall, with verbose MSI logs and JSON evidence. |
@@ -630,7 +631,7 @@ The scripts update `Directory.Build.props`, the VS Code extension manifest and l
 
 ## 4. Web Asset Synchronization
 
-Use Node.js 22.x and npm 10.x, as pinned in the browser toolchain's package engines. TypeScript is
+Use Node.js 26.x and npm 11.x, as pinned in the browser toolchain's package engines. TypeScript is
 locked to 6.0.3. From a fresh checkout, prepare assets
 before .NET build/test/publish, an IDE build, extension packaging, or the UI sandbox:
 

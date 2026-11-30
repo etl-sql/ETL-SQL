@@ -5,42 +5,6 @@
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
-      "hash": "67722830e5a4659b",
-      "ruleId": "SW003",
-      "filePath": "review/2026-10-01/repro/RestReproductions.cs",
-      "lineNumber": 87,
-      "codeSnippet": "catch (Exception) { /* inspected above */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.477911+00:00"
-    },
-    {
-      "hash": "647e9e4ef7a9e282",
-      "ruleId": "SW003",
-      "filePath": "review/2026-10-01/repro/RestReproductions.cs",
-      "lineNumber": 150,
-      "codeSnippet": "catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.47794+00:00"
-    },
-    {
-      "hash": "1821748218572cea",
-      "ruleId": "SW003",
-      "filePath": "review/2026-10-01/repro/RestReproductions.cs",
-      "lineNumber": 151,
-      "codeSnippet": "catch (IOException) when (_stop.IsCancellationRequested) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4779431+00:00"
-    },
-    {
-      "hash": "1ad03b27c5770a94",
-      "ruleId": "SW003",
-      "filePath": "review/2026-10-01/repro/RestReproductions.cs",
-      "lineNumber": 152,
-      "codeSnippet": "catch (SocketException) when (_stop.IsCancellationRequested) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4779446+00:00"
-    },
-    {
       "hash": "4e64ac40986b10ca",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Analysis/Linting/Linter.cs",

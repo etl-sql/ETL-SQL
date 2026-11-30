@@ -1,7 +1,15 @@
 # ETL-SQL Development TODO List
 
-The execution ledger for v0.24.0 development. Shipped work is recorded in [CHANGELOG.md](CHANGELOG.md)
-and the release notes. Deferred work and selection rules are in [ROADMAP.md](ROADMAP.md).
+The execution ledger for v0.24.0 development. Deferred work and selection rules are in
+[ROADMAP.md](ROADMAP.md).
+
+**Work item lifecycle.** Every agent follows the
+[work item lifecycle in AGENTS.md](AGENTS.md#work-item-lifecycle--roadmap-todo-changelog):
+ROADMAP.md → TODO.md → checked with a changelog entry → second-agent review → owner-approved
+removal. When you finish an item, check it `[x]`, record the evidence, write a `changelog.d/<item>.md` fragment,
+and add `**Review:** pending — implemented by <agent> in <commit>`. Do not
+delete or move the item. A different agent replaces that line with
+`**Review:** <agent>, <date>, <outcome>`. Only the owner removes a reviewed item.
 
 ## v0.24.0 Release evidence
 
@@ -27,68 +35,23 @@ Publication requires the owner's explicit instruction.
   output and quarantine rows with expected results. Verify rejection without writes for invalid
   single and multi-dataset contracts and verify that PDF trimming produces a PDF. On the installed
   VSIX, use a controlled text provider to verify the compiler handoff, sanitized errors, cancellation,
-  and temporary JSON cleanup. Depends on the specification work in §1.3.
+  and temporary JSON cleanup. The SDD1–SDD5 specification work is complete.
 - [ ] **RC-CLAIMS · Release copy.** Compare README, onboarding, Marketplace, and release copy with
-  the tested artifacts and the scoped controls in §2.7. Record the mode, inputs, output, and version
+  the tested artifacts and the scoped claims from DOC11–DOC19. Record the mode, inputs, output, and version
   for PDF exports and configured security and governance checks. Record support, limitations, and
   evidence for each release-facing claim. Obtain owner approval for public copy and the final package.
 
 ## Tier 1 — release reliability
 
-### 1.0 v0.24.0 code review findings
-
-Tracked from [v0.24.0 code review](docs/releases/v0.24.0-code-review.md). Fix P0 silent wrong-answer / data-corruption bugs and P1 security / multi-tenancy boundaries before candidate freeze.
-
-#### P0 — Silent wrong answers & data corruption
-
-- [x] **CR-P0-1 (`ExternalJoinEngine` / `ColumnBatchPartitioning`)** — Pass `caseSensitive` into `HashPartitionNormalized` / `HashPartitionNormalizedUtf8` so recursive columnar repartitioning (`depth >= 1`) matches depth-0 `SET CASE_SENSITIVE OFF` hashing.
-- [x] **CR-P0-2 (`SelectExecutionEngine`)** — Disable `canPrunePostWhere` after `DISTINCT` or `ExternalAggregateEngine` projection so `ProjectRequiredStream` does not null out projected output columns before `WINDOW` / `ORDER BY`.
-- [x] **CR-P0-3 (`SpillStore` Arrow reader)** — Add `TIME` (`TimeSpan`) decoding in `ArrowSpillReader.ConvertArray`, `ExtractValue`, `ExtractSortKey`, and `DecodeArrowString` so spilled `TIME` values do not corrupt into today's `DateTime` or `string`.
-- [x] **CR-P0-4 (`ExternalWindowEngine`)** — Key partition-replay state with `CompoundKey.CreateJoinKey` (fixing case-insensitive strings, decimal scales, and `byte[]` collisions) and remove `IsIntegerValue` `AVG` truncation on Arrow `Int64` batches.
-- [x] **CR-P0-5 (`Evaluator.Fork`)** — Propagate full `EvaluatorOptions`, `MasterPassword`, dataset context, `DateTextOrder`, and `ExecutionPolicy` (`Security:RequireSpillEncryption`) into `PARALLEL` / `PARALLEL FOR` forks.
-- [x] **CR-P0-6 (`TransformStatementHandler`)** — Honor `context.CaseSensitiveComparison` in `BuildGroupKey`, `CompareValues`, `SCD2`, `DEDUPLICATE`, `IMPUTE MODE`, and `BY_GROUP`.
-- [x] **CR-P0-7 (`ExcelDataSource`)** — Preserve untouched worksheets in multi-sheet `.xlsx` writes without synthesizing `"Column1"` / `"_2"` headers, stripping formulas/styles, or applying `NeutralizeFormula` to untouched cells.
-- [x] **CR-P0-8 (`MongodbDataSource`)** — Stop coercing `{...}` / `[...]` `VARCHAR` strings into BSON documents/arrays by default, and handle `decimal` explicitly before `BsonValue.Create`.
-
-#### P1 — Security, multi-tenant isolation & governance
-
-- [x] **CR-P1-1 (`JobApiEndpoints` / `SchedulerService`)** — Enforce `history.TenantId` and `history.JobId == job.Id` on `POST /api/job-runs/{historyId}/resume` to block cross-tenant checkpoint resume.
-- [x] **CR-P1-2 (`JobApiEndpoints` / `SchedulerService`)** — Thread `CallerIdentity(ctx)` into `ResumeJobAsync` so resumed jobs retain `ToolPrincipal` for governed `EXECUTE TOOL` runs.
-- [x] **CR-P1-3 (`JobApiEndpoints` / `PortalBridge`)** — Prevent tenant-scoped `Admin` / `FleetReader` assertions on Shared Orchestrator from calling `/management/stop`, host-wide `/api/admin/secrets*` and `/api/admin/connections*` (including unscoped `/impact`), or viewing other tenants' `OpenAdmissions` on `/api/fleet/nodes-sandboxes`.
-- [x] **CR-P1-4 (`JobApiEndpoints`)** — Scope `/api/history`, `/api/data-quality/status`, and `/api/data-quality/failures` by tenant (`ITenantJobEvidenceStore` + `TenantId`/`JobId` checks in `FilterReadableJobRowsAsync`) to prevent cross-tenant leakage on job-name collision.
-- [x] **CR-P1-5 (`OrchestratorDataSource` / `OrchestratorConnector`)** — Enforce `SafePath.IsWithinRoot`, `FileSystemPolicyAuthorizer`, and `IncrementOperationCount` on `PUBLISH BUNDLE` / `VALIDATE BUNDLE` / `EXPORT SCRIPT`, and validate `PORTAL_HOST` through `ConnectorPolicyAuthorizer`.
-- [x] **CR-P1-6 (`SpecializedNativeSvgRenderer`)** — Validate data-driven and option-driven colors with `ChartPalette.IsSafePaint` and XML-escape attributes in `TREEMAP`, `SUNBURST`, `SANKEY`, `MAP`, and `MATRIX`.
-- [x] **CR-P1-7 (`FileTransferStatementHandler`)** — Enforce `IncrementOperationCount(OperationType.FileSystem, ...)` on `SEND FILE` / `RECEIVE FILE`, and stage `RECEIVE FILE ... WITH (VERIFY = ON)` to a temp `.part` file before replacing the target.
-- [x] **CR-P1-8 (`rt-layout.ts`)** — Validate the inner URL of `BACKGROUND_IMAGE = 'url(...)'` through `safeImageSrc` instead of passing `url(` strings verbatim.
-
-#### P2 — Concurrency, reliability, cross-platform & performance
-
-- [x] **CR-P2-1 (`Evaluator.Fork` / `Parallel*Handler`)** — Add fork disposal (`DisposeForkAsync`) to unsubscribe `_logger.OnMessage`, unregister from `_bufferManager`, and clean up fork-private `SpillStore` instances.
-- [x] **CR-P2-2 (`DashboardService` / `rt-charts.ts` / `rt-layout.ts`)** — Synchronize `GetManifestAsync` under `_lock`, abort/revision-gate in-flight `/layout` patches on `renderManifest`, and clean up `matchMedia` listeners in `renderResponsiveLayout`.
-- [x] **CR-P2-3 (`JobDependencyGraphBuilder`)** — Paginate past 1,000 jobs and replace sequential per-job HTTP fan-out with a bulk endpoint or bounded cached fan-out.
-- [x] **CR-P2-4 (`SyncDirectoryStatementHandler`)** — Use case-sensitive `StringComparer.Ordinal` on Linux/S3/Azure/SFTP paths and pass `context.CancellationToken` to `DownloadFileAsync`.
-- [x] **CR-P2-5 (`TransformStatementHandler`)** — Handle `null` elements inside JSON object arrays in `SPLIT`, and skip `TruncateAsync()` on non-relational `IDataSource` targets in `TransformOutputSink`.
-
 ### 1.1 Post-release follow-ups
 
-- [x] Reconcile the v0.23.0 and v0.23.1 release timelines against the
-  [release checklist](docs/releases/release-checklist.md). Recorded candidate, tag, publication,
-  and Marketplace timestamps with separate engineering, queue, owner approval, and Marketplace wait
-  breakdowns in
-  [v0.23.0 and v0.23.1 Release Timeline Reconciliation](docs/releases/v0.23-release-timeline-reconciliation.md).
-- **DOC10 VS Code Get Started walkthrough (owner).** The v0.23.1 follow-up is covered by
-  [RC-DOC2](#product-communication-acceptance-on-v0240) for the v0.24.0 candidate.
 - [ ] **README demo GIFs (owner).** Replace or re-record `docs/assets/report-demo.gif`,
   `tui-demo.gif` and `vscode-demo.gif` at README-friendly size with smooth, scripted navigation.
   The current captures are hard to size and read as choppy. Tutorial videos are tracked separately in
-  the `ETL-SQL-Media` workspace.
-- [x] **Triage six pre-existing Reporting unit failures.** Fixed `DashboardService.CloneManifest` (preserving `[JsonIgnore]` `PlotPlan`/`ResolvedMapFile`/`GeographicGeometry`, `RowDetailKeys` CLR types, and case-insensitive `Options`) and seeded `NativeChartLayoutTests` via `RebuildAsync` (32/32 tests pass). Originally failing on `release/v0.24.0` since before
-  the 2.5 work (reproduced at `b1210e30f`): `RowDetailTests.RowDetail_BuildsIndexAndRetainsMetadata`,
-  `TableRowAlignmentTests.DefaultSortKeepsRowDetailKeysWithTheirRows`,
-  `VisualMappingTests.Card_SparklineColorAndReferenceLine_GeneratesExpectedLayers`,
-  `VisualMappingTests.Card_ConditionalValueColor_And_ValueColorOption`,
-  `VisualMappingTests.NativeMicroCharts_BuildOneSemanticPlanPerCardAndTableCell`, and
-  `NativeChartLayoutTests.DashboardService_CachesByReportVisualTier_AndPreservesInteractionState`.
+  the `ETL-SQL-Media` workspace. This item also carries the media cleanup
+  ([HY07](ROADMAP.md#repository-hygiene--inventory-removal-and-a-ratchet-gate)): remove the old
+  `report-demo.gif`, `vscode-demo.gif`, `vscode-demo.mp4` and `tui-demo.gif` (212 MB together)
+  when the new captures land, and keep each new file small enough for the README.
 
 - [ ] **DOC-ACADEMY-SESSION · Align introductory examples and session guidance.** Document
   when repeatable introductory scripts should opt in with `SET INTERACTIVE_MODE ON;` and
@@ -112,32 +75,82 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. | — | S |
 | RG04 | Verify the first dependency and Action update PRs pass RG01. | RG01 | S |
 
-### 1.3 Specification-driven development — v0.24.0
+- [ ] **NODE26 · Move the build toolchain from Node.js 22 / npm 10 to Node.js 26 / npm 11 (S).**
+  Node 26 has been LTS since October 2026 and Node 22 leaves maintenance in April 2027. Update the
+  `engines` pins and lock files (`scripts/typecheck`, `scripts/vsix`), the version guards
+  (`browser-toolchain.cjs`, `vsix-toolchain.cjs`, `package-vsix.mjs`, `windows-payload.mjs`,
+  `Master-Release.ps1`, `Test-Environment.ps1`, `St56LiveEndToEndTests`), every `node-version: 22`
+  in `.github/`, the four `node:22-bookworm-slim` Dockerfile stages, and the contributor docs.
+  Evidence: `npm ci` restores under engine-strict, browser preparation reproduces byte-identical
+  assets, the type/lint/asset-generation gates and the .NET build pass, and CI is green on the
+  branch. Environment: local Node 26.13.1 / npm 11.16.0, then GitHub Actions. Depends on: —.
+  **Progress (Claude, 2026-11-29, uncommitted):** Pins, guards, 54 `node-version` lines, four
+  Dockerfile stages and current-state docs moved to 26 / 11. The supported major is now in
+  `scripts/lib/node-toolchain.mjs`. New builds must use Node 26, while recorded evidence may show
+  22 or 26, so v0.23.0's real release evidence (`native-906128b33.json`) still verifies. Lock files
+  changed only their `engines` lines. Local evidence on Node 26.13.1 / npm 11.16.0:
+  - `npm ci` passes in `scripts/typecheck`, `scripts/lint`, `scripts/vsix` and the VS Code extension.
+  - All 2,216 prepared asset files are byte-identical to the Node 22 output.
+  - The type and lint gates are clean, and the solution builds with 0 warnings.
+  - The VS Code extension compiles and lints clean.
+  - `Test-Environment.ps1` reports the PrePush tier ready.
+  - `check-consumer-contracts.mjs` passes 188/188 after fixture updates.
+  - `docker build` succeeds for the Portal, Orchestrator, sandbox-worker and lean-worker images on
+    `node:26-bookworm-slim` (`sha256:0042e17d…`). Each image's `browser-assets` stage runs
+    `npm ci`, preparation and `sync-assets.js -Check`.
+  **Remaining:** get CI green on the branch, then check this item.
 
-- [x] **SDD1 · Generator correctness.** Date and fixed-width hints remain in source layout comments.
-  [PipelineGeneratorTests](tests/ETL-SQL.Tests/App/PipelineGeneratorTests.cs) generated a starter,
-  added the extraction query, and independently checked accepted record 101 in the CSV and rejected
-  record 202 in `#rejected_data`. The local generator and PDF test selection passed 33/33.
-- [x] **SDD2 · Contract parity and compatibility.** Aligned required nullability, single versus multiple
-  datasets, enum values, supported connector fields, and evidence objects. The schema and local CLI
-  agreed on four accepted and seven rejected fixtures. Regression tests confirmed rejected inputs
-  leave new and existing outputs untouched, including a syntax failure in a later module. Recorded canonical
-  JSON, tolerated CLI syntax, and migration expectations in the [guide](docs/spec-import/spec-driven-development.md)
-  and [Breaking Changes](BREAKING_CHANGES.md).
-- [x] **SDD3 · Editor privacy and cleanup.** Per-invocation temporary JSON is removed after the
-  compiler closes. [Controlled-provider tests](src/etl-sql-vscode/src/test/generateScriptFromSpec.test.ts)
-  passed 16/16 and covered success, failure, cancellation, and sanitized diagnostics. A compiled
-  command with bundled instructions also invoked the local CLI against a synthetic provider reply.
-  It validated three rows, quarantined two, and produced the expected CSV row. Fresh VSIX installation
-  remains part of RC-SPEC.
-- [x] **SDD4 · Specification documentation.** The [guide](docs/spec-import/spec-driven-development.md)
-  requires developer review, lists editor formats, and describes the provider and sensitive-data
-  boundary. It and the [historical release notes](docs/releases/v0.10.0.md) identify `extract-spec`
-  output as a best-effort trimmed PDF.
-- [x] **SDD5 · Capability wording.** The [README](README.md) and [guide](docs/spec-import/spec-driven-development.md)
-  use “Specification-driven development with AI assistance” for the supported workflow. They explain
-  best-effort PDF trimming and developer review of AI interpretation. Historical beta changelog entries
-  remain. RC-SPEC and RC-CLAIMS own candidate and publication acceptance.
+### 1.3 Repository hygiene
+
+- [x] **HY02 · Repository hygiene ledger and generator (S).** `scripts/repo-inventory.mjs` writes
+  [`repository-hygiene-ledger.md`](docs/architecture/roadmaps/repository-hygiene-ledger.md): top-level
+  and local-only folders, docs subtrees, large tracked files, certification results, sample sets,
+  top-level scripts and `COMPAT_BREAK` versions, each with references, last change and a proposed
+  action, keeping the owner's Decision column across reruns. Strategy:
+  [repository hygiene](docs/architecture/roadmaps/repository-hygiene-strategy.md). Finish line: the
+  owner records a Decision for every `Review` and `Delete candidate` row, and rerunning keeps them.
+  Remaining slices HY01 and HY03–HY11 are in
+  [ROADMAP.md](ROADMAP.md#repository-hygiene--inventory-removal-and-a-ratchet-gate).
+  Environment: local. Depends on: —.
+  **Progress (Claude, 2026-11-29, uncommitted):** generator and first ledger written (30 s run).
+  The owner accepted the proposed handling on 2026-11-29, and every non-Keep row now has a Decision
+  that a regenerate keeps (112 rows). HY01's deprecation window is recorded in the strategy and
+  AGENTS.md. Changelog: `changelog.d/repository-hygiene-ledger.md`.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+
+- [x] **HY04 · Finished working notes (S).** Remove `docs/superpowers/` and `review/` after moving
+  any lasting decision into a standard or ADR. Finish line: doc tests and `audit-docs --strict` pass.
+  Environment: local. Depends on: HY02.
+  **Progress (Claude, 2026-11-29, uncommitted):**
+  - Removed `docs/superpowers/` (6 finished plans and specs) and `review/` (two October 2026 review
+    snapshots whose fixes have regression tests in `tests/`).
+  - Moved the browser-split spec's two lasting rules into
+    `report-runtime-asset-standards.md`: the banned export forms and the webview `script-src` rule
+    for module scripts. Repointed the `sync-assets.js` comment there.
+  - Removed `themes/`, the TUI preset files that `TuiTheme.cs` writes into whatever folder it runs
+    from. Ignored `/themes/`.
+  - Dropped the 4 `.slopwatch/baseline.json` entries for `review/` files (787 → 783) and
+    regenerated `THIRD-PARTY-INVENTORY.md`, which listed the review test project.
+  - Fixed `Testing.md`, whose only link pointed at itself; it now points to
+    `docs/guides/testing/README.md`.
+  - Verified: doc tests 344 passed, `audit-docs --strict` passed, `sync-assets.js -Check` passed
+    after regenerating the asset manifest. Changelog: `changelog.d/repository-cleanup.md`.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+
+- [x] **HY05 · Committed run output (S).** Remove committed test results and result CSVs and add
+  ignore rules. Finish line: affected tests pass and the files are ignored.
+  Environment: local. Depends on: HY02.
+  **Progress (Claude, 2026-11-29, uncommitted):**
+  - Removed `tests/ETL-SQL.Tests/TestResults/test_results.trx` (16 MB), which was force-added past
+    the existing `TestResults/` rule.
+  - Removed `testdata/test_StressResult.csv` (64 MB) and `testdata/StressResult.csv`, outputs of
+    the `99_Experimental` stress sample, which writes to `samples/output/`.
+  - Removed `manifest_dump.json`, an August 2026 debug dump of a report manifest with an absolute
+    path from an old checkout, and `tui-theme.json`, the TUI's saved theme choice.
+  - Nothing references any of these files. Added ignore rules for `*.trx`, `StressResult.csv`,
+    `/tui-theme.json` and `/manifest_dump.json`.
+  - A force-add can still get past `.gitignore`; HY10's gate is what blocks that.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ## Tier 2 — next
 
@@ -147,99 +160,57 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | :--- | :--- | :--- | :--- |
 | RG02 | Retain a hosted failure receipt for a test-only PR with one failing test outside the smoke filters, then verify that the required Merge Gate blocks it. The lane routing and local contract tests already shipped. | RG01 | S |
 
-### 2.2 Portal catalog — verified on `release/v0.24.0`
+### 2.4 Studio beginner acceptance
 
-Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
-
-- [x] **ST45** — `StudioCatalogPagingTests` and 2,500-document `StudioCatalogScaleJourneyTests` passed (4/4 Playwright journeys).
-- [x] **ST46** — External create/rename/move/delete refresh and stale-open recovery verified in `StudioCatalogScaleJourneyTests`.
-
-### 2.3 Hosted client execution — verified on `release/v0.24.0`
-
-Integrated via PR #140 (`bddc11d7c`) and verified on `release/v0.24.0`:
-
-- [x] **ST55** — [Sign-in and execution decisions](docs/architecture/decisions/hosted-client-sign-in-and-execution.md) matched to v0.24.0.
-- [x] **ST56** — `NativeClientAuthTests`, `St56HostedAcceptanceFixtureTests`, and the Windows Electron hosted smoke passed.
-- [x] **ST57** — `HostedClientTests` and live `St57TuiHostedLiveTests` (`ETLSQL_ST57_LIVE=1`) passed.
-- [x] **ST58** — `WorkstationHostedTests` passed.
-- [x] **ST59** — `St59HostedJobsTreeTests` and the Windows Electron sidebar smoke passed.
-
-### 2.4 Paginated report authoring
-
-- [x] **R15 — Guided parameter binding for Portal paginated reports.**
-  Implemented and verified in [R15 guided paginated parameter binding](docs/architecture/decisions/r15-guided-paginated-parameter-binding.md):
-  Step 2 filter-column binding onto `&filtered_<table>`, Step 3 data-source selector, same-offset
-  `DECLARE`-before-`CREATE DATASET` ordering in `DesignerScriptPatcher`, and ordinary-author
-  Playwright proof (`StudioPaginatedJourneyTests`, zero `editor.setValue` rewrites).
-
-- [x] **R16 — Verify paginated detail rows and totals after reopening.** Depends on R15.
-  Extended `StudioPaginatedJourneyTests` with both a Portal `Publisher` (with explicit connection
-  grant) and Desktop Studio (`WorkstationEditorApp` + disposable `StudioTempWorkspace`) running
-  against the same seeded SQLite `Products` fixture (2 categories, 5 rows, known prices: `Hardware`
-  = 105, `Electronics` = 180, grand total = 285). Fixed `MatrixPivotBuilder` so row-only group
-  summaries (`ROW = Category, VALUE = Price`) aggregate into a single summary column instead of
-  falling back to positional column 1 as a `COL` pivot (`MatrixPivotBuilderTests`). Verified
-  pre-save/saved/reopened text parity, bindings, every detail row, each group total, and the grand
-  total for `All` and `Hardware` after reopening on both hosts.
+- [ ] **ST03 · Re-assess beginner acceptance after R15/R16 (S, 1 day).** R15 and R16 closed the
+  paginated rows in the [ST03 assessment](docs/architecture/decisions/studio-beginner-acceptance-assessment.md),
+  which still records them as gaps. Re-score the exercise matrix from the current journey tests
+  (`StudioPaginatedJourneyTests`, `KitchenSinkOverviewStudioLayoutTests` and the dashboard and ETL
+  journeys) and size the gaps that have no task yet: R14 (report failure and repair), R17–R18,
+  R01 (start from Home as an ordinary author) and E14 (pipeline hand-edit round trip). Add each
+  sized task to the [Studio backlog](ROADMAP.md#unified-authoring-experience-and-completeness-criteria).
+  The verdict stays **not yet accepted** until ST16b observes a learner, so OR09 (the `/designer`
+  cutover) stays on the roadmap. Environment: local Playwright/Chromium. Depends on: R15, R16 (done).
 
 ### 2.5 Kitchen-sink dashboard layout
 
-Use the [kitchen-sink report](samples/10_Kitchen_Sinks/report_kitchen_sink.rptsql) as the v0.24.0
-acceptance fixture. Start with Overview and use the rest of the report to check for regressions.
-
-- [x] **Arrange the Overview page in Studio.** Extended
-  [FitPageSizingTests.cs](tests/ETL-SQL.Portal.BrowserTests/FitPageSizingTests.cs) with
-  `KitchenSinkOverviewStudioLayoutTests` against `samples/10_Kitchen_Sinks/report_kitchen_sink.rptsql`.
-  Fixed two `DesignerScriptGenerationService` bugs uncovered by arranging Overview in Studio:
-  `GeneratePage` now excludes container children (`KpiRevenue`..`KpiAvgTxn`) from top-level page
-  slots, and `BuildStructure` now collapses columns only when identical across all rows so multi-row
-  slots (`RegionSlicer`) keep rectangular CSS `grid-template-areas` (`DesignerScriptPatcherTests`).
-  Verified save/reopen persistence, screen-fit geometry and internal `TxnTable` scrolling at both
-  1440 × 900 and 1280 × 800, live `RegionSlicer` filtering, `BarByRegion` drill-down/cross-filter,
-  and non-Overview page regression check (`Trends`).
-- [x] **Pilot the 1:1 painter on BarByRegion and LineTrend.** Implemented on branch
-  `feat/chart-painter-1to1-pilot` via `ChartRenderPlan` (`ChartRenderPlan.cs`) + `rt-chart-painter.ts`
-  and benchmarked in [ChartPainterPilotTests.cs](tests/ETL-SQL.Portal.BrowserTests/ChartPainterPilotTests.cs)
-  ([pilot report](docs/benchmarks/chart-painter-1to1-pilot-2026-11-28.md)). Across `1440 × 900` and
-  `1280 × 800`, unused tile space dropped from `71.5% / 66.4%` (`BarByRegion`) and `52.9% / 44.0%`
-  (`LineTrend`) to **`0.3%`**, effective tick font rose from `3.0–3.5 px` to **`11.0 px`**, resize
-  `/layout` requests dropped from `4` to **`0`**, and gzipped payloads shrank by **`41.7%`**
-  (`968 B → 564 B`) and **`43.3%`** (`1,674 B → 949 B`). Dark theme, live `BarByRegion` drill-down,
-  `RegionSlicer`, and static `PlotPlanSvgRenderer` export output all verified intact.
-- [x] **Review of the Overview layout and 1:1 painter.** Fixed:
-  `DesignerScriptGenerationService.BuildStructure` collapsed full-width rows to one token
-  (`'A / B B C / E D C / F'`), which the runtime pads with `.`, so after a Studio save the KPI strip
-  and detail table spanned one column of three. Every row now keeps every surviving column.
-  `ChartRenderPlanBuilder` now falls back to `nativeSvg` for encodings the painter does not draw
-  (SIZE, SHAPE, OPACITY, X/Y offsets, range channels, JITTER/NUDGE positions, confidence areas), and
-  for transposed charts with reference rules, several bar layers or reversed axes. Before this, a
-  SCATTER with SIZE lost its bubble sizes and an HBAR lost its GOAL line. Axis titles now follow the
-  server precedence (`axis:x:label`). The painter no longer replays the entry fade on every resize
-  repaint. It draws data labels on line and point marks, compacts unformatted linear ticks
-  (`562834.05` → `563K`), drops the Y spine for a zero line, sizes overlay callouts to their text,
-  picks label ink by fill contrast, inherits the report font, and uses the slate theme scale
-  (`ChartRenderPlanBuilderTests`). The browser payload budget was re-blessed for the painter
-  module (`report-runtime.js` +8.2% raw / +7.9% gzip).
-- [x] **Stop shipping both `nativeSvg` and `renderPlan`.** `BrowserDeliveryProjection` now omits `nativeSvg` on the wire whenever `renderPlan` is present (both `Serialize` and `ProjectStoredJson`, fixing camelCase `SemanticFallback` deserialization too); Studio (`studio-data.ts` + Portal `pages/studio.ts`), VS Code (`ReportTab.tsx`), and `ManifestBuilder.ClearHighlightRows` updated while `PdfExporter` and `DesignerSnapshotService` continue using server `PlotPlan`/`NativeSvg` (52/52 unit, 3/3 Chromium, VS Code UI lint/build, browser type/lint/sync clean). Originally: Painted charts still carry the server SVG,
-  so the pilot's payload reduction is per chart field, not per manifest. Studio snapshots, the VS Code
-  `ReportTab`, `PdfExporter` and the `/layout` patch still read `nativeSvg`; move them off it before
-  dropping it for painted charts.
-
-- [ ] **RPT-CHART-FONT-PARITY · Investigate authored label sizes in the offline BAR view.**
-  On the Media development build `0.24.0+490fab18429d683b77663e33e3f26d737fb8f521`, add
-  AXIS_FONT_SIZE = 44 and DATA_LABELS = ON WITH (POSITION = INSIDE_TOP, FONT_SIZE = 44, COLOR = '#FFFFFF')
-  to the onboarding Quickstart RegionalSalesChart OPTIONS. Run
-  `ETL-SQL-Report build sales.rptsql --format json --output sales.report.json --strict` and
-  `ETL-SQL-Report offline sales.rptsql --output sales.offline.html`. Load the HTML in
-  Edge 158.0.4370.45 at a 1760 by 750 CSS-pixel viewport. Inspect computed font sizes under
-  `.native-chart-wrapper svg[role=img] text`. The manifest contained both 44 settings,
-  while the axis and in-bar value labels measured 11 CSS px. The Media video enlarged the
-  generated labels during capture. See the media sibling repository's
-  Phase 2C review record (`episodes/phase-2c-product-introduction/REVIEW.md`, section "Code and chart refinement 2026-11-29").
-  Reproduce on the release candidate and compare with the server SVG path. Check the documented
-  units and precedence. A supported explicit size should take effect in the relevant host,
-  or the docs should identify that host's behavior and limitations. Record the finding before
-  deciding whether a renderer change is needed.
+- [x] **RPT-CHART-FONT-PARITY · Investigate authored label sizes in the offline BAR view.** Reproduced
+  the Quickstart `RegionalSalesChart` (`AXIS_FONT_SIZE = 44`, `DATA_LABELS = ON WITH (POSITION = INSIDE_TOP, FONT_SIZE = 44, COLOR = '#FFFFFF')`)
+  across `ETL-SQL-Report build` and `ETL-SQL-Report offline`: server SVG (`PlotPlanSvgRenderer.cs`,
+  `viewBox='0 0 600 350'`) emitted `font-size='44'` (`5..48` axis clamp, un-clamped BAR `DATA_LABELS:FONT_SIZE`),
+  whereas `BrowserDeliveryProjection.Serialize` stripped `nativeSvg` in favor of `renderPlan` and
+  `ChartRenderPlanBuilder` (`ChartRenderPlan.cs`) never projected `axFs`, `axTitleFs`, `axColor`, or
+  `dlFs`, leaving `rt-chart-painter.ts` hardcoded at `11` CSS px. Fixed `ChartRenderPlanBuilder` and
+  `rt-chart-painter.ts` (cartesian `paintStandardCartesian`, `paintTransposedBarChart`, `paintWaterfallChart`,
+  `paintBoxPlotChart`, `paintHeatMapChart`, `appendPointLabel`) to honor authored sizes/colors
+  while omitting unauthored properties so omitted defaults remain `11` px with zero payload increase,
+  and clarified SVG user-unit / CSS-px defaults and bounds in [visual.md](docs/reference/visuals-reporting/report/visual.md)
+  and [bar.md](docs/reference/visuals-reporting/visuals/bar.md). Verified: offline HTML in headless Edge
+  at `1760x750` (`44px` on X/Y ticks and `#FFFFFF` `INSIDE_TOP` bar labels), `ChartRenderPlanBuilderTests` /
+  `ReportPayloadBudgetTests` / `LineGeometryAndPanelStylingTests` / `OfflineSnapshotViewerTests` 37/37 passed,
+  browser sync/typecheck/lint gates clean, and VS Code UI `npm run lint` + `npm run build` clean.
+  **Review:** Claude, 2026-11-29, changes requested. Confirmed at `2edbd8fc3` in a clean worktree: unit
+  tests 41/41, browser type and lint gates clean, and the offline HTML in headless Edge at 1760 × 750
+  computes 44 px for the axis ticks and the white in-bar labels. Open findings: (1) the offline viewer
+  paints at the 600 × 260 fallback and stretches it to 1664 × 300 without repainting, so labels show at
+  about 51 screen px and the chart letterboxes. This is older than `2edbd8fc3` (`rt-charts.ts` initial
+  size plus the ResizeObserver `lastW` guard). (2) PIE/DONUT, FUNNEL and HEATMAP labels still ignore
+  `DATA_LABELS FONT_SIZE` in the browser, but `visual.md` now implies the browser painter honors it.
+  (3) Server SVG writes the raw `FONT_SIZE` text, while its label background and collision box use the
+  7–24 clamp, so the browser (5–72) and server disagree. (4) No browser test asserts painter font sizes.
+  **Follow-up (uncommitted):** Gemini addressed all four findings before running out of usage, and
+  Claude finished the work. (1) `rt-charts.ts` seeds the resize observer with the first-paint size
+  and adds `_repaintClientPainter`, which `resizeChartsIn` (`rt-visual.ts`) and `renderManifest`
+  (`report-runtime.ts`) call. Claude made an explicit repaint cancel a queued observer frame, and
+  the frame paint the latest size. Without that, a page switch after a viewport change left PIE at
+  its old width (15.8% unused). (2) Plan-level `dlFs` drives PIE/DONUT, FUNNEL and HEATMAP labels.
+  (3) Server SVG clamps label text, background and collision box to `5..72`. (4)
+  `PainterFontParity_AppliesAuthoredAxisAndDataLabelFontSizes_1to1AcrossPortalAndOfflineViewer`
+  checks the offline viewer and the Portal. Verified: the offline Quickstart HTML in headless Edge
+  at 1760 × 750 now paints `1664x300` with 44 px text. The reporting unit suite passed (5,649), as
+  did 458 Chromium chart, report, fit and dashboard tests and the browser type and lint gates.
+  `visual.md`, `bar.md` and `changelog.d/chart-label-font-sizes.md` are updated.
+  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 2.6 Reporting & presentation polish (from roadmap)
 
@@ -247,50 +218,55 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   HOSTED | BROWSER`, `HOST` and `BROWSER_PATH` and moved the ReportPlayer to `STATIC`: its AUTO
   path printed a blank page. In the next release remove those options from the parser, grammar and
   docs, and delete `BrowserReportPdfExporter` with its DevTools client and process handling.
-- [ ] **Static PDF layout flaws (S).** Seen on samples: the tallest bar's value label is dropped
-  (`first_dashboard`, East $18,500), and a visual's heading can be left at the bottom of a page
-  while its chart starts the next (`custom_statistical_financial_layers`, DistributionAndMean).
-
-- [x] **Composable Visual Card Shell — Slice 1: semantic header & CSS token cascade (S).** Grouped title, subtitle, and in-flow toolbar inside `.visual-header` and content inside `.visual-body` (`rt-visual.ts`, `report-runtime.css`); exposed `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` (`data-header-position`), `HEADER_BACKGROUND`/`HEADER_BORDER` -> `--visual-header-*`, scoped `--visual-*` card/title/subtitle custom properties, and `--etl-chart-*` SVG tokens with static fallbacks (`rt-chart-painter.ts`, `rt-theme.ts`). Verified in Chromium (`VisualCardShell_HeaderPositionsAndCssTokenCascade_WorkInChromium`, `FitPageSizingTests`, `KitchenSinkOverviewStudioLayoutTests`, `ChartPainterPilotTests`: 6/6 passed), VS Code UI lint/build, and browser asset sync/type/lint gates. Originally: Group
-  title, subtitle and in-flow toolbar inside `.visual-header` and content inside `.visual-body`;
-  expose `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` and scoped `--visual-*` /
-  `--etl-chart-*` CSS variables with static `#hex` fallbacks for PDF/Markdown exports.
-  [Card shell backlog](ROADMAP.md#reporting--presentation--composable-visual-card-shell-css-token-cascade--bookshelf-collapse)
-- [x] **Composable Visual Card Shell — Slice 2: bookshelf horizontal collapse (S).** Added `COLLAPSE_DIRECTION = 'AUTO' | 'HORIZONTAL' | 'VERTICAL'` (defaulting `HEADER_POSITION = 'LEFT'` cards to horizontal collapse) in `rt-visual.ts`, `syncGridCollapsedColumns` in `rt-layout.ts` (switching collapsed single-column grid tracks to `auto` so neighboring visuals expand across the freed width without collapsing rows), and `.visual-collapsed-horizontal` vertical spine (`writing-mode: vertical-rl` + expand button) in `report-runtime.css`. Verified in Chromium (`CardShellSlices2And3_BookshelfHorizontalCollapse_AndContainerQueryKpiDensity_WorkInChromium`, 4/4 `FitPageSizingTests` passed). Originally: Allow
-  left-header or side-column cards to collapse horizontally into a vertical spine
-  (`writing-mode: vertical-rl` title + expand toggle), switching that grid column to `auto` so
-  neighboring visuals expand across the freed width.
-- [x] **Composable Visual Card Shell — Slice 3: `@container` responsive KPI cards (S).** Tagged `CARD`/`KPI` visuals with `.visual-card-kpi` (`container-type: inline-size` by default, `container-type: size` when authored with explicit `HEIGHT` via `data-fixed-height="true"` + `flex: 0 0 auto`) and added `@container kpi-card` Full (`>= 180×120`), Compact (`<= 179w` or `<= 109h`), and Micro (`<= 119w` or `<= 69h`) density rules with fluid `clamp()` typography in `report-runtime.css`. Verified in Chromium (`CardShellSlices2And3_BookshelfHorizontalCollapse_AndContainerQueryKpiDensity_WorkInChromium`), VS Code UI lint/build, and browser sync/type/lint gates. Originally: Add
-  `@container` size breakpoints on `.visual-card` with fluid `clamp()` typography for Full
-  (`>= 180×120`), Compact (`< 180w` or `< 110h`), and Micro (`< 120w` or `< 70h`) KPI density
-  steps with zero clipping.
-- [x] **1:1 Chart Painter — Phase 2 & host parity (M).** Extended `ChartRenderPlan` / `ChartRenderPlanBuilder` (`ChartRenderPlan.cs`) and `rt-chart-painter.ts` to paint `WATERFALL`, `BOXPLOT`, `HEATMAP`, and `FUNNEL` 1:1 in CSS pixels with pre-resolved server colors, connectors, quartile/mean geometry, and funnel/pyramid percentages while keeping unsupported variants (horizontal waterfall/boxplot, notched/violin boxplots, stacked/faceted/geographic charts) on server `nativeSvg`. All four hosts (Portal, ReportPlayer, Studio Preview, VS Code `ReportTab`) share `rt-chart-painter.ts` via synced assets. Verified: 36/36 reporting unit tests (`ChartRenderPlanBuilderTests`, `BrowserDeliveryCompatBreakTests`, `ChartInteractionContractTests`), 5/5 Chromium tests (`FitPageSizingTests`, `ChartPainterPilotTests`), VS Code UI lint/build, and browser sync/type/lint gates. Originally: Verify 1:1 painter parity across Portal,
-  ReportPlayer, Studio Preview and VS Code, and extend `ChartRenderPlan` + `rt-chart-painter.ts`
-  to the next chart types (`WATERFALL`, `BOXPLOT`, `HEATMAP`, `FUNNEL`).
-  [1:1 painter backlog](ROADMAP.md#reporting--presentation--client-side-11-gog-chart-painter-fluid-resize-without-letterboxing)
+- [x] **Static PDF layout flaws (S).** Deferred `RenderRects` and `RenderStackedLine` data labels
+  past the closing `</g>` of `<clipPath id='...-plot-clip'>` (and clamped `OUTSIDE` bar label
+  top `y >= fontSize`) in `PlotPlanSvgRenderer.cs` so `OUTSIDE` value labels on tallest bars
+  (such as `first_dashboard` East `$18,500` at `y = area.Top`) are no longer clipped out of SVG
+  and `Svg.Skia` PNG rasterization; set `heading.Format.KeepWithNext = true` (plus `KeepWithNext`
+  on card labels and pre-table spacer paragraphs) and wrapped chart/image shapes inside `Paragraph`
+  containers in `PdfExporter.cs` so visual headings move with their chart/table across page
+  breaks (`custom_statistical_financial_layers`, `DistributionAndMean`). Verified: exported
+  `first_dashboard` and `custom_statistical_financial_layers` PDFs show `$18,500` above East
+  and `DistributionAndMean` heading on Page 2 with its chart; `PdfExportTests` /
+  `PdfLayoutRegressionTests` / `PaginatedPdfExportTests` / `NativeSvgGeometryGoldenTests` /
+  `MarkdownAndSvgRendererTests` / `CardSvgPresentationTests` 78/78 passed.
+  **Review:** Claude, 2026-11-29, accepted. The diff matches the record, and the reporting unit suite
+  (5,649, including `PdfExportTests` and the SVG goldens) passes. Nit: labels now draw outside the
+  plot clip, so a bar cut off by `Y_AXIS (MAX = ...)` shows its value label in the top margin
+  (`y = 9` above a plot starting at `14`). Before this change the clip hid that label. Changelog:
+  `changelog.d/static-pdf-layout.md`.
+- [x] **1:1 painter: SIZE encoding on SCATTER/BUBBLE (S, 2 days).** Extended `ChartRenderPlan` /
+  `ChartRenderPlanBuilder` ([ChartRenderPlan.cs](src/ETL-SQL.Reporting/ChartRenderPlan.cs)) to carry
+  `ChartRenderSizeScale` (`sizeScale`, domain/radius range, title, and representative `stops`) and
+  per-point resolved radii (`sz`/`sl`) for `SCATTER` and `BUBBLE` (`SIZE_RANGE`, `MIN_BUBBLE_SIZE`,
+  `MAX_BUBBLE_SIZE`, `Identity` scales, and uniform `SYMBOL_SIZE`), plus `FieldChannel.Text` (`LABEL`)
+  on point marks, while keeping server `nativeSvg` fallback for `SHAPE` and `OPACITY` channels (and
+  `ERROR_LOW`/`ERROR_HIGH` or log scales). Updated [rt-chart-painter.ts](src/ETL-SQL.ReportRuntime/Resources/TypeScript/rt-chart-painter.ts)
+  to paint proportional point radii and `.plot-size-legend` after marks/axes, synced browser assets,
+  re-blessed [report-payload-budget.json](docs/benchmarks/report-payload-budget.json) (heaviest
+  fixture moved from `scatter_correlation` to `bar_with_goal_rule`; `report-runtime.js` `558,455 -> 566,370` B
+  raw / `135,999 -> 137,515` B gzip, within 3%), and blessed `accessible_semantic_fallbacks/RegionalSalesBar.svg`
+  in `2eb1174a0` (unchanged `PlotPlan` hash). Verified: Chromium `ChartPainterPilotTests` 2/2 passed
+  (including `BubbleSalesPerson` at `1440x900` and `1280x800` <= 2% unused space, 10.5–11.5px tick font,
+  distinct radii, size legend stops, 0 resize `/layout` requests), `ChartRenderPlanBuilderTests` /
+  `ReportPayloadBudgetTests` / `ScatterBubbleControlsTests` / `ReportingGoldenTests` /
+  `BrowserDeliveryCompatBreakTests` 85/85 passed, browser type/lint gates clean, VS Code UI lint/build
+  passed, `dotnet format --verify-no-changes` and Slopwatch clean. Originally: `ChartRenderPlanBuilder`
+  sends SCATTER with SIZE to server `nativeSvg`, so bubble charts letterbox on resize. Carry the
+  resolved size scale in `ChartRenderPlan`, draw point radii and a size legend in `rt-chart-painter.ts`,
+  and keep the fallback for SHAPE and OPACITY. Fixture: `samples/10_Kitchen_Sinks/04_SCATTER.rptsql`
+  and the kitchen-sink Business Signals BUBBLE. Evidence: `ChartRenderPlanBuilderTests`, a Chromium
+  1:1-fit and font-size check in `ChartPainterPilotTests`, unchanged `PlotPlanSvgRenderer` goldens
+  and the browser payload budget. Environment: local Chromium. Depends on: —.
+  [Painter coverage backlog](ROADMAP.md#reporting--presentation--client-side-11-chart-painter-coverage)
+  **Review:** Claude, 2026-11-29, accepted. `ChartPainterPilotTests` (including `BubbleSalesPerson`)
+  and the reporting unit suite pass. Nit: `PointSizeScaleInfo.ComputeRadius` caps identity radii at
+  `max(30, MAX radius)`, but server SVG allows up to 50. That code cannot run yet, because identity
+  scales come only from `CHART` visuals and the painter does not admit those. Align it if the gate
+  widens. Changelog: the painter bullet in `changelog.d/v0.24.0-ledger.md`.
 
 ### 2.7 Product communication and technical documentation — v0.24.0
 
-- [x] **DOC11 · Pass 1 alignment.** [GOALS.md](GOALS.md) owns the eight pillars and engineering
-  priorities. [README.md](README.md) leads with familiar SQL and retains the cross-source example,
-  `MOCKDB()` quickstart, and lineage recipe. [AGENTS.md](AGENTS.md) describes shared human and AI
-  review, developer accountability, and execution boundaries. Candidate reruns are tracked above.
-- [x] **DOC12 · Onboarding and Marketplace copy.** Updated the five-minute guide, Getting Started,
-  samples, and editor walkthrough and description. Preserved `Octocolee.etl-sql-vscode` and
-  command routing. The local CLI confirmed regional aggregates, the deliberate quality failure,
-  lineage, profiling, and the parameter override. Walkthrough and spec tests passed. The owner
-  approved the copy. RC-DOC2 still covers installed verification.
-- [x] **DOC13 · Brand and GitHub About copy.** Added descriptive identities to `TRADEMARK.md` and
-  `NOTICE.md` with the existing legal protections intact. The owner approved the About text:
-  “A script-first, SQL-first language for data integration, quality, lineage and reporting.
-  Human-friendly by design. AI-friendly by design. Powered by Octocolee.” Updating GitHub
-  settings requires separate authorization.
-- [x] **DOC14 · Counts and scoped claims.** Removed unstable counts from the root and extension
-  introductions. Retained test categories and the connector evidence matrix. Scoped claims about
-  script deployment, connector operations, AI assistance, and the sandbox. Final copy is RC-CLAIMS.
-- [x] **DOC15 · Spill encryption.** Updated the security and setting references. Verified
-  `SpillEncryptionTests.SetSpillEncryptionOff_BlockedByDeploymentAndEnterprisePolicy`. Compression
-  has a separate setting.
 - [ ] **DOC16 · Reporting and PDF.** Corrected the reporting architecture and CLI reference.
   Local static export produced a PDF and mode-routing and option tests passed. Fixed
   `BrowserReportPdfExporter` failure handling and added `BrowserReportPdfExporterTests` (9/9 passed):
@@ -301,105 +277,50 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
   Remaining on candidate: exercise `STATIC`, `AUTO` (including fallback), `BROWSER`, and `HOSTED`
   with a known report and approved installed browser, verify expected content, and record the error
   and cancellation paths.
-- [x] **DOC17 · `WHAT_IF` boundaries.** Scoped the docs to guarded operations and live reads.
-  Ran the reference's guarded delete and confirmed the following read still returns two rows.
-  `WhatIfTests` passed. The independent engine follow-up below remains open.
-- [x] **DOC18 · PII identification and masking.** Separated schema suggestions, recorded tags, and
-  explicit value masking in the guides and reference. `PiiSchemaScannerTests` and
-  `TransformTr09Tests` passed with synthetic inputs.
-- [x] **DOC19 · Lineage and governance.** Documented supported capture, remote boundaries,
-  session and catalog persistence, and scoped enforcement. Local examples returned expected
-  source columns. `ReportPublishingPolicyTests` passed the signed-policy denial and acceptance.
-  RC-DOC3 remains open for the exact candidate cross-run recipe.
 - [ ] **DOC20 · Media strategy handoff.** Prepared the handoff for owner review. After approval,
   align the separate Media strategy with [GOALS.md](GOALS.md), the [README](README.md), and the
   verified onboarding examples. Media production has a separate approval gate.
-- [x] **Preview result loading (P1, v0.24.0).** Guarded destination loading under `WHAT_IF` in
-  `ExecStatementHandler` (local dynamic `EXEC ... INTO`) and `ExecuteRemoteBlockStatementHandler`
-  (remote-block `IntoTable`, including defense-in-depth inside `LoadIntoTable` / `LoadIntoTableAsync`).
-  Verified in `StmtWhatIfTests` (`TestWhatIfLocalExecIntoLeavesExistingTargetUnchanged_AndNormalLoadsRows`,
-  `TestWhatIfExecuteRemoteBlockIntoLeavesExistingTargetUnchanged_AndNormalLoadsRows`): existing targets
-  and uncreated `#temp` targets remain untouched under `SET WHAT_IF ON`, and normal execution loads
-  fresh result rows.
 
 ## Tier 3 — if time allows
 
 ### 3.1 Performance watch
 
-- [x] **Unexplained allocation noise — root causes identified.** Recorded in
-  [Scale Allocation Noise Investigation](docs/benchmarks/scale-allocation-noise-investigation-2026-11-27.md):
-  1. Standard `CubeGroupingSets` bimodal allocation (~1,150 vs. ~2,010 MB) is a .NET 10 Server GC
-     DATAS (`DOTNET_GCDynamicAdaptationMode=1`) under-count in `GC.GetTotalAllocatedBytes()` when
-     heap count scales mid-run (`977–2,058 MB` reported vs. `2,033–2,059 MB` actual via
-     `GCAllocationTick`; disappears completely at `DATAS=0`).
-  2. Smoke/Standard `ExternalJoin` bimodal jump (~2.9 MB / ~22.3 MB) is `PackedBuildTable`'s
-     `ArrayPool<KeyEntry>.Shared` warm-up carryover surviving or getting trimmed on Gen2 GC.
-  3. Residual `ExternalAggregate` (~1.4 MB) and `CubeGroupingSets` (~36 MB) spread comes from
-     per-process randomized `CompoundKey.GetHashCode()` partition routing (`ReadPartitionForSet`
-     re-reading partition 3).
-- [x] **Engine-side allocation-noise fixes shipped.** Deterministic FNV-1a/SplitMix64 partition hash +
-  schema-backed `__SET_IDX` in `ExternalAggregateEngine` (Smoke `ExternalAggregate` 51.9–52.7 MB,
-  -28%; Standard `CubeGroupingSets` 1,441.4–1,442.2 MB, -29%, 0.05% spread, byte-identical
-  `spillReadBytes`) and operator-scoped `PackedBuildTable.Pools` in `ExternalJoinEngine` (Smoke
-  `ExternalJoin` 76.9–77.6 MB, 0.7 MB spread).
 - [ ] **Hosted scale baseline recalibration (after push).** `DOTNET_GCDynamicAdaptationMode=0` is
   now set in `scripts/Test-ScaleCertification.ps1`; run `perf-calibration.yml` after push to capture
   matching hosted baselines for the DATAS fix and the -28%/-29% aggregate/cube allocation reductions.
 
-### 3.2 Conditioned LINE EM nudge
+### 3.2 Connected placement — LINE BAND nudge
 
-- [x] Extend the single-layer Cartesian LINE report fixture in `ConnectedDecorationTests` and run
-  its browser counterpart in `ConnectedMarkSvgTests` with Chromium. Added guarded ChartSpec v14 /
-  PlotPlan v17 support for `POSITION = NUDGE (..., UNIT = EM)` on one unstacked Cartesian
-  conditioned LINE with linear quantitative primary X/Y scales, `GAP` and `LINEAR` interpolation
-  (excluding AREA, BAND/DATA/JITTER, transposition, CONNECT/ZERO, non-linear interpolation,
-  categorical COLOR series, facets and multi-layer compositions). Verified path, symbol and caption
-  co-movement across resize and axis reversal with raw values, domains and source ownership intact,
-  plus missing-coordinate handling, invalid-target rejection, authoring/designer/lineage, PDF,
-  Markdown, terminal, conformance and Chromium checks.
+- [ ] **LINE BAND nudge (S–M, 2–3 days).** Accept `POSITION = NUDGE (..., UNIT = BAND)` on one
+  unstacked Cartesian conditioned LINE (linear quantitative primary X/Y, `GAP`, `LINEAR`), resolving
+  the offset from fitted plot dimensions so path, symbols and captions move together. Prove
+  resize and axis reversal with raw values, domains and source ownership unchanged; reject the
+  excluded forms (AREA, transposition, CONNECT/ZERO, non-linear interpolation, series, facets).
+  Fixture: the single-layer LINE report in `ConnectedDecorationTests`, plus Chromium
+  `ConnectedMarkSvgTests`. Needs a guarded ChartSpec/PlotPlan version bump. Evidence: the
+  [common completion evidence](ROADMAP.md#logarithmic-connected-scales--explicitly-decide-whether-to-extend-scope).
+  Environment: local Chromium. Depends on: the shipped LINE EM nudge.
   [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
-- [x] **Zero-baseline AREA EM nudge (S).** Added guarded ChartSpec v15 / PlotPlan v18 support (`ChartContractVersions.cs`, `ChartSpec.cs`, `PlotPlan.cs`, `AdvancedChartSemanticValidator.cs`, `ConnectedMarkResolver.cs`, `PlotPlanSvgRenderer.cs`, `PlotPlanTerminalRenderer.cs`) for `POSITION = NUDGE (..., UNIT = EM)` on single-layer unstacked Cartesian conditioned zero-baseline `AREA` (`AREA_BASELINE = ZERO`, linear quantitative primary X/Y, `GAP`, `LINEAR`). Translates upper boundary, baseline, and decorations together across resize and axis reversal while keeping raw values, domains, and source ownership intact; rejects excluded forms. Verified in `ConnectedDecorationTests` (287/287 passed) and Chromium `ConnectedMarkSvgTests`. Originally: Extend single-layer unstacked Cartesian conditioned
-  zero-baseline `AREA` (`AREA_BASELINE = ZERO`, linear quantitative primary X/Y, `GAP`, `LINEAR`)
-  with `POSITION = NUDGE (..., UNIT = EM)`. Translate upper boundary, baseline and decorations
-  together across resize and axis reversal while keeping raw values, domains and source ownership
-  intact; reject excluded forms.
-- [x] **Ribbon AREA EM nudge (S).** Added guarded ChartSpec v16 / PlotPlan v19 support (`ChartContractVersions.cs`, `ChartSpec.cs`, `PlotPlan.cs`, `AdvancedChartSemanticValidator.cs`, `ConnectedMarkResolver.cs`, `PlotPlanSvgRenderer.cs`, `PlotPlanTerminalRenderer.cs`) for `POSITION = NUDGE (..., UNIT = EM)` on single-layer unstacked Cartesian conditioned ribbon `AREA` (`Y_START`/`Y_END`, no baseline, linear quantitative primary X/Y, `GAP`, `LINEAR`). Translates both authored bounds and decorations together across resize and axis reversal while keeping raw values, domains, and source ownership intact; rejects excluded forms. Verified in `ConnectedDecorationTests` (287/287 passed) and Chromium `ConnectedMarkSvgTests`. Originally: Extend single-layer unstacked Cartesian conditioned ribbon
-  `AREA` (`Y_START`/`Y_END`, no baseline, linear quantitative primary X/Y, `GAP`, `LINEAR`) with
-  `POSITION = NUDGE (..., UNIT = EM)`. Translate both authored bounds and decorations together
-  across resize and axis reversal while keeping raw values, domains and source ownership intact;
-  reject excluded forms.
 
 ### 3.3 Sandbox metering semantics
 
-- [x] **SA01 — Pin the meaning of scheduled sandbox counters.** Traced one scheduled sandboxed
-  attempt end-to-end from the CLI `done` envelope (`EngineRunner.cs`) through
-  `DockerSandboxExecutionProvider` / `ProcessJobExecutor.ParseResult` / `SandboxExecutionCoordinator`
-  / `SandboxScheduledJobExecutor` to `SchedulerService` and `RelationalTenantMeteringLedger`,
-  verified locally against `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering`.
-  Recorded attempt identity, status mapping, CPU/peak-memory/spill counter semantics, unavailable-counter
-  behavior on timeout/OOM/cancel/missing-envelope paths, and bounded gap proposals with estimates for
-  SA02/SA03/SA30 in
-  [SA01 Scheduled Sandbox Metering Semantics](docs/architecture/decisions/sa01-scheduled-sandbox-metering-semantics.md).
-  [Sandbox metering backlog](ROADMAP.md#sandbox-metering-producer)
-- [x] **SA02 — Completed-attempt sandbox metering evidence (M).** Fixed SA01 gaps G1–G5 on the
-  existing single-event `TenantMeteringSource.Scheduler` path without adding a duplicate producer:
-  uncapped `totalSpillReadBytes`/`totalSpilledBytes` emitted in `EngineRunner.SerializeDoneEnvelope`
-  and parsed in `ProcessJobExecutor.ParseResult`; `DockerSandboxAttempt.RunAsync` inspects
-  `OOMKilled` on missing-envelope exit and marks `CountersAvailable = false` on OOM/timeout/cancel;
-  `SandboxScheduledJobExecutor` preserves `WasCancelled`/`IsAmbiguous`/`RetryAllowed`; and
-  `SchedulerService` maps provider cancellations to `Cancelled`, teardown/unavailable-counter runs to
-  `Ambiguous`, and pre-start failures to `ConcurrencyUnits = 0` with `usedSandbox = false`. Verified
-  on declared `runsc` runtime wiring into `RelationalTenantMeteringLedger` (`SchedulerServiceTests`,
-  `DockerSandboxExecutionProviderTests`, `SandboxScheduledJobExecutorTests`, `SandboxExecutionCoordinatorTests`
-  77/77 passed; `ProcessJobExecutor` tests 15/15 passed).
-- [x] **SA30 — Decide metering delivery failure/retry policy (D).** Recorded in
-  [SA30: Metering Delivery Failure and Retry Policy](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md):
-  pinned observable outage logging and `SchedulerObservability` counters, Orchestrator-owned
-  node-local SQLite outbox + exponential-backoff drain replaying through existing `ITenantMeteringLedger.AppendAsync`
-  (unchanged ledger schema/API), 7-day / 100k-row retention bounds, unified `historyId == 0`
-  deterministic attempt `SourceEventId` across `SandboxAssignmentIdentity` and ledger replay, and
-  a 3.0–3.5 day (M) estimate for SA04 with execution admission/authority/outcome invariance.
-- [ ] **SA05 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
+Implementation follows [SA01](docs/architecture/decisions/sa01-scheduled-sandbox-metering-semantics.md)
+and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md).
+
+- [ ] **SA03 — Meter interrupted attempts (M, 3–5 days).** Record worker loss or termination with
+  an explicit `Ambiguous` or incomplete outcome. Recovery must not invent counters or attribute a
+  stale attempt to a new run. Fixture: `SchedulerServiceTests.SandboxedTenantJob_AppendsTypedSharedFleetMetering`
+  extended with worker-process kill and lease expiry mid-attempt, plus
+  `DockerSandboxExecutionProviderTests`. Environment: local Docker. Depends on: SA02 (done).
+- [ ] **SA04 — Metering delivery failure/retry (M, 3.0–3.5 days).** Implement the SA30 policy: stable
+  attempt identity when `historyId == 0`, a node-local SQLite outbox with drain worker, outage
+  telemetry, and the fault-injection suite in SA30 §3. Execution admission, authority and the reported
+  outcome must not change (`SharedMeteringLedgerFailureCannotChangeSuccessfulOutcome`). Fixture: an
+  injected ledger outage and recovery. Environment: local, no containers. Depends on: SA02, SA30 (done).
+- [ ] **SA05 — Sandbox producer isolation/replay evidence (M, 3–4 days).** Interleave two tenant
+  attempts, duplicate deliveries and a restart; verify partitioned counts, no double accounting and
+  no secret or script data in events. Environment: local Docker. Depends on: SA03, SA04.
+- [ ] **SA31 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
   engine's own `done` envelope inside the container. `ParseResult` now discards an envelope that
   contradicts the exit code, but a consistent envelope is still self-reported. Sample the
   container's cgroup CPU and memory from the host (`docker stats` or the cgroup files) and meter
@@ -408,8 +329,8 @@ acceptance fixture. Start with Overview and use the rest of the report to check 
 ### 3.4 Slopwatch baseline burn-down
 
 Slopwatch 0.5.0 is pinned and gates CI (Build Verification, "Check for new Slopwatch findings"), so
-new findings fail the Merge Gate. `.slopwatch/baseline.json` holds the 807 findings that existed when
-it was adopted; burn them down here. For each finding, either fix it or keep it with
+new findings fail the Merge Gate. `.slopwatch/baseline.json` held 807 findings when it was adopted
+(789 after SB02 and SB05); burn them down here. For each finding, either fix it or keep it with
 `[SlopwatchSuppress("SWxxx", "reason")]`. Then refresh the baseline with
 `dotnet slopwatch analyze --update-baseline` and the exclusions from
 [AGENTS.md §9](AGENTS.md#9-build-test--run), and record the new count. The baseline tolerates line
@@ -418,18 +339,29 @@ shifts, but a copied finding fails as new.
 - [ ] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
   exception can hide a wrong answer (AGENTS.md §18). Handle, log, or narrow the exception type; keep
   genuine best-effort cleanup with a suppression that says why. Batch by project.
-- [x] **SB02 — `dynamic` in production (3 SW021) (S).** Replaced `(decimal)(dynamic)value` / `(TimeSpan)(dynamic)value` in `OracleDataSource.cs` with typed `OracleDecimal` / `OracleIntervalDS` pattern matching and replaced `List<object>` / `((dynamic)v).name` in `TextDocumentHandler.cs` with `ScriptVariableNotification` (updated reflection test in `SystemIntegrationTests.cs`). Refreshed `.slopwatch/baseline.json` (`807 -> 800`, 0 new findings). Verified: `ETL-SQL.LanguageServer.Tests` 476/476 passed, Oracle unit tests 30/30 passed, `dotnet slopwatch analyze --fail-on warning` clean. Originally: `OracleDataSource.cs:448`, `:452` and
-  `LanguageServer/TextDocumentHandler.cs:277`. Replace with typed access or document why the
-  provider API forces it.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
   often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
 - [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
   cleanup; suppress with a reason or assert the expected exception.
-- [x] **SB05 — Test project warning suppression (6 SW005) (S).** Enabled `<Nullable>enable</Nullable>`
-  across `ETL-SQL.Tests`, `ETL-SQL.LanguageServer.Tests`, `ETL-SQL.PerfTests`, and `ETL-SQL.Scale.Tests`,
-  removed `<NoWarn>CS8632;CS0105</NoWarn>` / `<NoWarn>CS8632</NoWarn>`, and fixed all surfaced
-  nullable errors (26 in `ETL-SQL.LanguageServer.Tests`, 206 in `ETL-SQL.Tests`). Refreshed
-  `.slopwatch/baseline.json` (`800 -> 789`, including prior `EngineRunner.cs` / `BrowserReportPdfExporter.cs`
-  SW003 removals, 0 new findings). Verified: `ETL-SQL.Scale.Tests` and `ETL-SQL.PerfTests` build 0
-  warnings/errors, `ETL-SQL.LanguageServer.Tests` 476/476 passed, `ETL-SQL.Tests` builds 0 warnings/errors
-  and 287/287 targeted tests passed, `dotnet slopwatch analyze --fail-on warning` clean.
+
+### 3.5 Shared lifecycle transitions
+
+- [ ] **SA06 — Select supported Shared transitions (D, 1–2 days).** Name one source/target/version
+  fixture for each supported upgrade, promotion/import, restore and exit journey, and record the
+  unsupported routes and the portable/host-owned boundary. Output: a decision record with
+  estimates for SA07–SA11. Environment: none. Depends on: —.
+  [Shared lifecycle backlog](ROADMAP.md#shared-lifecycle-transitions--one-journey-per-task)
+
+### 3.6 Agent readiness benchmark
+
+Split from roadmap AR02 so fixture engineering is separate from run time.
+[Agent Readiness backlog](ROADMAP.md#agent-readiness--make-etl-sql-the-tool-coding-agents-pick-for-data-work)
+
+- [ ] **AR02a — Benchmark fixtures and hidden checkers (M, 3–4 days).** Build and freeze the
+  AB01–AB08 fixtures from the [task list](docs/benchmarks/agent-benchmark-tasks.md) (SQLite, CSV and a
+  Postgres container) and a checker per task that scores the success criterion without being visible
+  to the agent. Prove each checker passes a reference solution and fails a known-wrong one.
+  Environment: Docker for Postgres; DuckDB and Python for arms A–B. Depends on: AR01 (done).
+- [ ] **AR02b — Run the benchmark privately (S engineering, plus run time).** Run arms A–D across three
+  agents at five runs each, triage every Arm D failure by cause, and write the go/no-go note.
+  Run time and agent account access are recorded separately from engineering effort. Depends on: AR02a.

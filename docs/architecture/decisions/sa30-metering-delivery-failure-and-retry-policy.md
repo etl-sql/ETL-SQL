@@ -1,7 +1,7 @@
 # SA30: Metering Delivery Failure and Retry Policy
 
 - **Status:** Decided (ready for SA04 implementation)
-- **Backlog item:** `SA30` in [ROADMAP.md](../../../ROADMAP.md#sandbox-metering-producer) and [TODO.md](../../../TODO.md#33-sandbox-metering-semantics)
+- **Backlog item:** `SA30` in [TODO.md](../../../TODO.md#33-sandbox-metering-semantics)
 - **Prerequisite:** [SA01: Scheduled Sandbox Metering Semantics](sa01-scheduled-sandbox-metering-semantics.md) (complete) and `SA02` (complete)
 - **Implements in:** `SA04` (metering delivery failure/retry) and `SA05` (producer isolation/replay evidence)
 - **Invariant:** Metering remains strictly observational. Ledger writes and outbox retries must never alter execution admission, lease/fence authority, job retry decisions, or reported workload outcome (`SharedMeteringLedgerFailureCannotChangeSuccessfulOutcome`).

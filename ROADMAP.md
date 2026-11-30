@@ -30,9 +30,12 @@ Before adding or revising an entry:
    defined fixture and verification method. Otherwise describe them as targets to measure.
 8. **Preserve sources of truth.** Detailed design belongs in an ADR or architecture document;
    active executable tasks belong in `TODO.md`; deferred requirements stay with their roadmap entry
-   until picked up; shipped outcomes belong in `CHANGELOG.md` and release notes.
-9. **Retire completed work.** When the promised outcome ships and is verified, remove the roadmap
-   entry or rewrite it to describe only the genuinely remaining increment.
+   until picked up; shipped outcomes belong in `CHANGELOG.md` and release notes. A task lives in one
+   place at a time: the [work item lifecycle](AGENTS.md#work-item-lifecycle--roadmap-todo-changelog)
+   moves it from here to `TODO.md` and then to `CHANGELOG.md`.
+9. **Move selected work out.** When a task is selected, delete it here as it is added to `TODO.md`.
+   If part of an entry remains, rewrite the entry to describe only that remaining increment. An entry
+   with no remaining tasks is removed.
 10. **Respect product boundaries.** Roadmap work must preserve script-first authoring, transparent
     transformation, portability, lineage, Zero-Trust execution, deployment profiles, and the
     third-party dependency policy.
@@ -63,7 +66,7 @@ Keep entries concise and link to detailed designs rather than copying them here.
 ### Sprint planning for backlog tables
 
 Select task IDs, not an entire family. Move only selected tasks into
-`TODO.md`, keeping their dependencies and finish lines. **S** targets 1–2 focused developer-days;
+`TODO.md`, keeping their dependencies and finish lines, and delete them from this file in the same change. **S** targets 1–2 focused developer-days;
 **M** targets 3–5; **D** is a 1–2 day decision or measurement task whose output is a bounded proposal
 and an implementation estimate. These are initial sizing targets, not measured delivery promises.
 Re-estimate against the fixture and current source before committing a sprint. Split anything that
@@ -93,6 +96,78 @@ Required-check enforcement and the remaining hosted proofs are in
 [release reliability](TODO.md#12-release-reliability-and-merge-gates) and the
 [PR regression lane](TODO.md#21-pr-regression-lane). Open VSX publishing and the installer
 isolation contingency remain deferred. [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
+
+### Release Reliability — Build Every Shipped Artifact and Single-Source Toolchain Pins
+
+**Status:** Accepted
+**Horizon:** Next
+**Authoritative design:** `scripts/ci-impact.json` (path-to-lane routing), `scripts/lib/node-toolchain.mjs`
+and the [release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md).
+
+**Problem:** Moving the toolchain to Node.js 26 (TODO NODE26) showed three gaps in tracking
+impact beyond the automated tests:
+- PR CI never builds the Portal, Orchestrator, sandbox-worker or lean-worker Dockerfiles. Only
+  the manual Docker certification template and local scripts do, so an image can go stale unseen.
+- The Node.js version is copied into about 80 places with nothing keeping them in step. They were
+  found by grep.
+- Dependabot does not watch Dockerfiles, so `node:` and `mcr.microsoft.com/dotnet/sdk` base images
+  are never updated.
+
+**Outcome:** Every shipped container image is built when its inputs change. The Node.js version
+is stated once, and a check fails when any copy disagrees. Base images receive update PRs like
+every other dependency.
+
+**Why Next:** Each future toolchain or base-image change will hit the same gaps, and the RG01
+merge gate is the natural place to enforce them.
+
+**Boundaries:** No new build system. Extend `ci-impact.json`, the existing workflows and
+Dependabot. Container publishing and registry signing are out of scope.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| RG05 | **Docker image lane.** Add a `docker-images` lane to `ci-impact.json` for changes to any Dockerfile, `scripts/typecheck`, `scripts/sync-assets.js`, `scripts/lib/` or `src/`. On PRs, build each image's `browser-assets` stage (`npm ci`, preparation, `sync-assets.js -Check`). The nightly workflow builds all four images in full. Finish line: a PR that breaks a Dockerfile's Node stage fails the lane, `test-ci-impact.mjs` covers the routing, and a nightly run builds all four images. | RG01 | S |
+| RG06 | **Single-source Node.js version.** Add `.node-version` as the only stated Node major. Workflows use `node-version-file:`, Dockerfiles take `ARG NODE_VERSION` from it, and `node-toolchain.mjs` reads it. Add a check that `engines`, the version guards, workflows and Dockerfiles agree with it. Finish line: changing `.node-version` alone, plus `engines` and lock files, moves the toolchain, and a deliberately mismatched pin fails the check. | NODE26 | S |
+| RG07 | **Base-image updates.** Add Dependabot `docker` entries for the four Dockerfile directories, grouped so the `node:` stages update together and match RG06's pin. Finish line: Dependabot opens a grouped base-image PR, and RG06's check rejects a `node:` bump that `.node-version` does not match. | RG06 | S |
+
+**Acceptance evidence:** CI runs for RG05's failing and passing PRs, a mismatched-pin test for
+RG06, and the first grouped Dependabot base-image PR for RG07.
+
+### Repository Hygiene — Inventory, Removal and a Ratchet Gate
+
+**Status:** Accepted
+**Horizon:** Next
+**Authoritative design:** [Repository hygiene strategy](docs/architecture/roadmaps/repository-hygiene-strategy.md)
+and its generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md)
+(`node scripts/repo-inventory.mjs`; HY02 in `TODO.md`).
+
+**Problem:** Tests prove that what runs still works, but nothing flags what no longer needs to
+exist. The first inventory found 212 MB of demo videos in `docs/assets/`, a committed 16 MB `.trx`
+and a 64 MB stress-result CSV, 22 certification-result folders nothing reads, finished agent plans
+in `docs/superpowers/`, 29 top-level scripts only docs or a check mention, and 18 `COMPAT_BREAK`
+markers from v0.19 and older.
+
+**Outcome:** The repository holds only what the product, CI or a contributor needs. A CI gate and
+a per-release ledger review keep clutter from returning in later releases.
+
+**Why Next:** With 9 Marketplace installs and no 1.0 promise, removal is cheapest now, and each
+release without cleanup adds dependents to the clutter.
+
+**Boundaries:** Rewriting git history to shrink existing clones is a separate owner decision
+(HY07). Product behavior changes only where HY01's policy allows a removal. Samples are kept;
+their reorganization into a tutorial sequence is marketing work in the `ETL-SQL-Media` workspace.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| HY01 | **Policy decisions.** Deprecation window decided 2026-11-29 (see the strategy). The owner still decides the breaking-change ceremony for removals, evidence retention and the large-binary policy proposed in the strategy. Finish line: decisions recorded in the strategy and AGENTS.md. | — | D |
+| HY03 | **Local disk cleanup.** Document a `git clean -ndX` preview and the untracked output folders in CONTRIBUTING.md. Finish line: a contributor can reclaim `release-validation/` and `scratch/` safely. | HY02 | S |
+| HY06 | **Certification results.** Keep the baselines CI reads, replace raw run folders with one summary page per evidence family, and send raw output to Actions artifacts and release assets. Finish line: CI baseline comparisons and the release-evidence workflow pass with the reduced tree. | HY01 | M |
+| HY07 | **Large media.** Done with the "README demo GIFs" item in `TODO.md`: the new captures replace `docs/assets/*.gif` and `*.mp4` at README size, the old files are removed, and the owner decides whether to rewrite history. Finish line: README and docs media render, and tracked `docs/` size falls below 10 MB. | HY01 | D |
+| HY08 | **Scripts.** Remove or justify the scripts the ledger marks `Review`, then those duplicating a GitHub workflow, updating `scripts/README.md`. Finish line: every remaining top-level script is CI-, hook- or code-referenced, or documented as a contributor tool. | HY02 | S |
+| HY09 | **Code analyzers.** Report IDE0051, IDE0052 and CA1812, run InspectCode and `knip`, record baselines, and remove findings in batches. Finish line: baselines recorded and the first removal batch merged with tests green. | HY01 | M |
+| HY10 | **Hygiene gate and release step.** Fail PRs that add unreferenced folders or scripts, commit run output, add tracked files over 5 MB without an allowlist entry, or raise analyzer or `knip` counts. Add a release-checklist step that regenerates the ledger for owner review. Finish line: a fixture PR for each rule fails, and the checklist step is used in one release. | HY02, HY09 | S |
+| HY11 | **Old compatibility paths.** Review `COMPAT_BREAK` markers from v0.19 and older and remove those no user needs, with their regression tests. Finish line: markers older than v0.20 removed or justified. | HY01 | S |
+
+**Acceptance evidence:** the ledger summary before and after each slice, and the HY10 fixture PRs.
 
 ## Later Reporting and Presentation Work
 
@@ -151,11 +226,9 @@ existing ribbon form. Retain the corresponding current decoration semantics.
 **Dependencies:** Existing connected geometry and ordinary placement arithmetic; BAND and JITTER
 also need fitted plot dimensions, and DATA needs a scale-mapped anchor contract.
 
-The [LINE EM nudge](TODO.md#32-conditioned-line-em-nudge) is an optional v0.24.0 pickup.
+The LINE, zero-baseline AREA and ribbon AREA EM nudges shipped in v0.24.0. The remaining
+increments use BAND, DATA or JITTER placement.
 
-- [ ] **Zero-baseline AREA EM nudge.** Translate upper boundary, baseline and decorations together.
-- [ ] **Ribbon AREA EM nudge.** Translate both authored bounds and decorations together.
-- [ ] **LINE BAND nudge.** Use fitted plot dimensions; prove resize behavior.
 - [ ] **Zero-baseline AREA BAND nudge.** Translate the complete strip using fitted dimensions.
 - [ ] **Ribbon AREA BAND nudge.** Keep the displayed interval span intact through resize.
 - [ ] **LINE DATA nudge.** Map each vertex's target through its original primary scales.
@@ -316,58 +389,33 @@ and resize lifecycle. A CSS transform is one option to evaluate.
 letterboxing at different viewport sizes. Confirm that tooltips, popups, and dragging use the
 correct coordinates when the canvas is scaled.
 
-### Reporting & Presentation — Client-Side 1:1 GoG Chart Painter (Fluid Resize without Letterboxing)
+### Reporting & Presentation — Client-Side 1:1 Chart Painter Coverage
 
-**Status:** Exploring
+**Status:** Incremental
 **Horizon:** Later
-**Authoritative design:** none yet; builds on the existing `ChartSpec` → `PlotPlanResolver` → `PlotPlan` boundary in [Reporting Architecture](docs/architecture/reporting.md) and [Reporting Semantic Contracts](docs/architecture/reporting-semantic-contracts.md).
+**Authoritative design:** `ChartRenderPlan` / `ChartRenderPlanBuilder` (`src/ETL-SQL.Reporting/ChartRenderPlan.cs`)
+and `rt-chart-painter.ts`, on the `ChartSpec` → `PlotPlan` boundary in [Reporting Architecture](docs/architecture/reporting.md).
 
-**Problem and intended outcome:** Native charts currently render server-side through `PlotPlanSvgRenderer` onto a bounded set of fixed canvases (`Compact`, `Standard`, `Wide`, plus aspect-aware variants such as `StandardShort`, `WideShort`, and `UltraWideShort`). When a chart tile is resized to an arbitrary aspect ratio or container size, scaling a static `<svg viewBox="0 0 W H">` scales fonts, stroke widths, margins, and aspect ratio together, producing either letterboxing or undersized text between discrete tiers. The intended outcome is fluid, zero-letterboxing chart rendering at any container `width × height` — readable CSS-pixel typography (`11–12px`), crisp `1px` gridlines, native wrapping HTML/CSS legends (including click-to-toggle series), smooth animated transitions on slicer/cross-filter updates, and zero `/layout` server round-trips on resize — pairing GoG's script-first composability with modern presentation polish that stands clearly apart from rigid legacy BI visuals.
+**Implemented baseline (v0.24.0):** The browser paints BAR, HBAR, LINE, AREA, SCATTER, COMBO, PIE,
+DONUT, WATERFALL, BOXPLOT, HEATMAP, FUNNEL and GAUGE 1:1 in CSS pixels in Portal, ReportPlayer,
+Studio Preview and VS Code, with no `/layout` requests on resize. `nativeSvg` is no longer sent
+when a `renderPlan` is present. The semantic card shell (`HEADER_POSITION`), CSS token cascade,
+bookshelf horizontal collapse and `@container` KPI density shipped with it.
+`PlotPlanSvgRenderer` remains authoritative for PDF, Markdown, offline export and golden tests.
 
-**Why later:** Aspect-aware server canvases, grid-aware initial layout selection (`ApplyFitPageInitialLayouts`), and single-visual `/layout` patches cover the immediate `FIT = 'SCREEN'` pain without duplicating renderer code. This entry captures the next architectural step for review before committing to a second (TypeScript) painter while GoG semantics are still maturing.
+**Remaining scope:** Forms that still fall back to server `nativeSvg`: SHAPE and OPACITY
+encodings, offsets and range channels, JITTER/NUDGE positions, confidence areas, transposed charts
+with reference rules or several bar layers, reversed axes, horizontal WATERFALL/BOXPLOT, notched and
+violin boxplots, and stacked, faceted and geographic charts. Port one form at a time when a report
+needs it. Evaluate an optional `<canvas>` mark layer only if a 50k+ point scatter/line fixture
+requires it.
 
-**Boundaries:**
-- **Avoid parity tax:** Keep all GoG semantics (`ChartSpec`, `PlotPlanResolver`, stacking, scale domains, ticks, formatting, palettes, aggregations, interaction contracts, and Zero-Trust data shaping) in C#. The client painter must stay a stateless, dumb coordinate mapper with zero data or aggregation logic.
-- **Keep Phase 1 narrow:** Scope the initial client painter strictly to the 5 core composable Cartesian primitives (`Rect`, `Line`, `Area`, `Point`, `Rule`) plus `Arc`, which cover ~80–85% of real dashboards (BAR, HBAR, LINE, AREA, COMBO, SCATTER, BUBBLE, PIE, DONUT, overlays, and reference bands).
-- Keep `PlotPlanSvgRenderer.cs` as the authoritative renderer for PDF, Markdown, offline static exports, and deterministic golden tests.
-- Do not use `preserveAspectRatio="none"` stretching on server SVGs (distorts circles, text, and corners).
-- Any visual type not yet supported by the client painter (`MAP`, `SANKEY`, `SUNBURST`, `NETWORK`, `GANTT`, etc.) falls back to `visual.nativeSvg` until demand justifies porting it.
+**Boundaries:** All GoG semantics stay in C#; the painter remains a stateless coordinate mapper.
+MAP, SANKEY, SUNBURST, NETWORK and GANTT keep server SVG until demand justifies porting them.
 
-**Dependencies:** Compact, versioned browser-safe `PlotPlan` render DTO (scales, ticks, legend entries, and normalized mark data without baked pixel coordinates), `ReportRuntime` `ResizeObserver` lifecycle, and existing `rt-detail.ts` / cross-filter `[data-row-index]` interaction hooks.
-
-**Delivery slices:**
-1. **Decision & DTO design (D):** Define the minimal browser-safe `PlotPlan` render payload and measure payload size vs. pre-rendered SVG on the kitchen-sink fixture.
-2. **Cartesian + Arc 1:1 painter (M):** Paint `Rect`, `Line`, `Area`, `Point`, `Rule`, and `Arc` marks into an `<svg width="W" height="H" viewBox="0 0 W H">` sized to the tile's exact `ResizeObserver` box, with HTML/CSS legends, theme tokens, dynamic margin/tick thinning, and existing `[data-row-index]` hover/click/detail wiring.
-3. **Host parity & high-density follow-up (S/M):** Verify parity across Portal, ReportPlayer, Studio Preview, and VS Code; evaluate optional `<canvas>` mark layer only if high-cardinality scatter/line fixtures (50k+ points) require it.
-
-**Acceptance evidence:** Browser geometry tests asserting `1:1` SVG-to-container fit (zero letterboxing) and readable computed font sizes across narrow, square, and ultra-wide tiles; zero `/layout` network requests during window resize; preserved cross-filtering, hover detail popovers, and dark/light theme parity; unchanged golden/PDF/Markdown outputs for `PlotPlanSvgRenderer.cs`.
-
-### Reporting & Presentation — Composable Visual Card Shell, CSS Token Cascade & Bookshelf Collapse
-
-**Status:** Exploring
-**Horizon:** Later
-**Authoritative design:** none yet; extends [Reporting Architecture](docs/architecture/reporting.md) and the card shell in `src/ETL-SQL.ReportRuntime/Resources/TypeScript/rt-visual.ts`.
-
-**Problem and intended outcome:** Today `.visual-card` places `<h3>`, `.visual-subtitle`, `.visual-toolbar`, and `.chart-wrapper` as flat siblings with an absolutely positioned toolbar and hardcoded `padding-right` offsets, writes RptSQL `STYLE (...)` properties as inline styles that override `SET REPORT CSS`, and emits literal hex colors inside card SVGs. Authors who want custom card layouts (such as a vertical left-side header bar with custom background/border, or a "bookshelf" side rail that folds horizontally into a vertical spine to give adjacent charts more width) have to fight the DOM and CSS cascade. The intended outcome is a clean semantic card shell (`.visual-header` + `.visual-body`) backed by scoped CSS custom properties that flow into both HTML chrome and GoG SVG marks, plus horizontal bookshelf collapse and container-query density steps so small KPI cards stay legible at any size.
-
-**Why later:** Current `FIT = 'SCREEN'` vertical collapse and inline table headers handle immediate layout density. Refactoring `.visual-card` DOM and CSS tokens should be designed once alongside the 1:1 client painter so existing Playwright/CSS selectors migrate cleanly.
-
-**Boundaries:**
-- Keep existing `.visual-card[data-name]` and `[data-tag]` hooks working for `SET REPORT CSS` and tests.
-- Keep `var(--etl-chart-*, #hex)` fallbacks in SVG attributes so static PDF/Markdown/offline exports render identically without a stylesheet.
-- Do not break `CARD`/`KPI` maximize or existing `COLLAPSIBLE` container behavior.
-
-**Dependencies:** `rt-visual.ts`, `rt-layout.ts`, `report-runtime.css`, and `PlotPlanSvgRenderer.cs` (for `var(--etl-chart-*, #fallback)` token emission).
-
-**Delivery slices:**
-1. **Semantic card shell & token cascade (S):** Group title, subtitle, and in-flow toolbar inside `.visual-header` and content inside `.visual-body`; expose `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'` and scoped `--visual-*` / `--etl-chart-*` CSS variables instead of hard inline style overrides.
-2. **Bookshelf horizontal collapse (S):** Allow left-header or side-column cards to collapse horizontally into a slim vertical spine (`writing-mode: vertical-rl` title + expand toggle), switching that grid column to `auto` so neighboring visuals expand across the freed width.
-3. **Container-query responsive KPI cards (S):** Add `@container` size breakpoints on `.visual-card` with fluid `clamp()` typography so small KPI cards step down cleanly instead of clipping:
-   - **Full (`>= 180px × 120px`):** label, subtitle, large number, target/goal, delta, and progress ring/bar.
-   - **Compact (`< 180px` wide or `< 110px` tall):** scaled-down tabular value, label, and compact delta; hide subtitle and progress ring.
-   - **Micro (`< 120px` wide or `< 70px` tall):** single-line label and tabular value only, with full goal/delta details available in the hover tooltip.
-
-**Acceptance evidence:** Browser geometry tests verifying `HEADER_POSITION = 'LEFT'` vertical headers with custom CSS colors/borders, bookshelf column collapse/expand reflowing sibling widths, CSS variable theming propagating into GoG SVG axes/gridlines, and zero text/ring clipping on small KPI cards (down to ~120×70px).
+**Acceptance evidence:** Per ported form: `ChartRenderPlanBuilderTests`, a Chromium geometry test
+showing 1:1 fit and readable computed font sizes, preserved interaction and theme parity, and
+unchanged `PlotPlanSvgRenderer` golden output.
 
 ### Presentation & Workspaces — Studio Authoring for Mobile Page Layouts
 
@@ -401,9 +449,9 @@ browser journey that authors a mobile layout and checks the rendered page at a n
 
 **Status:** Incremental
 **Horizon:** Next
-**Scheduling:** The [v0.24.0 ledger](TODO.md#tier-2--next) records the verified Portal catalog and
-hosted client work. Guided parameter binding (R15) is verified. The next paginated-authoring pickup
-is [R16, detail rows and totals after reopening](TODO.md#24-paginated-report-authoring).
+**Scheduling:** v0.24.0 verified the Portal catalog paging and refresh work (ST45–ST46), hosted
+client sign-in and execution (ST55–ST59), guided paginated parameter binding (R15) and paginated
+detail rows and totals after reopening (R16). See the [changelog](CHANGELOG.md).
 **Authoritative design:** [ETL-SQL Studio](docs/architecture/decisions/etl-sql-studio.md) and
 [Portal ETL documents](docs/architecture/decisions/portal-etl-documents.md).
 
@@ -421,7 +469,7 @@ an author gets stuck. Support both production hosts without requiring VS Code or
 including ordinary capability-scoped authors and readers. Learning must not require publishing or
 administration rights.
 
-**Why next:** Verify that paginated reports keep their detail rows and totals after reopening in both hosts.
+**Why next:** ST03 beginner acceptance is the gate for the `/designer` cutover (OR09).
 Completeness is measured by successful report and ETL journeys across both hosts, with visual helpers and code
 editing working together. Once Studio is feature complete, it replaces the Portal's older designer
 (`designer.html`); the owner confirmed this direction on 2026-11-04, and the timing is a separate
@@ -479,18 +527,9 @@ learner-validated experience.
 #### Studio work already verified
 
 The v0.21.0 audit closed the bounded execution, preview, recovery, delivery-budget, catalog,
-large-document and guide tasks ST30–ST54. The v0.24.0 catalog work in TODO extends the shipped
-paging and refresh evidence with new cases. The remaining beginner acceptance gaps are tracked
+large-document and guide tasks ST30–ST54. v0.24.0 extended the shipped paging and refresh
+evidence (ST45–ST46). The remaining beginner acceptance gaps are tracked
 above. [Closed TODO audit](docs/releases/v0.21.0-closed-todo-audit.md#2026-10-14-follow-up)
-
-#### Client sign-in and hosted execution — verified on `release/v0.24.0`
-
-The native-client browser sign-in and hosted execution contract (`ST55`) and its VS Code (`ST56`,
-`ST59`), TUI (`ST57`), and desktop Studio (`ST58`) implementations are verified on `release/v0.24.0`
-and tracked in [TODO.md](TODO.md#23-hosted-client-execution--verified-on-releasev0240).
-[Sign-in and execution contract](docs/architecture/decisions/hosted-client-sign-in-and-execution.md) ·
-[Portal sign-in](docs/administration/portal/users.md#openid-connect-oidc) ·
-[Portal connector](docs/reference/connectors/services/portal.md)
 
 **Separate Later backlog:** [Mobile page-layout authoring](#presentation--workspaces--studio-authoring-for-mobile-page-layouts)
 retains its own horizon. Its preview, grid editor and breakpoint/omitted-visual checks are three
@@ -567,11 +606,12 @@ Any adoption gain is a bonus. The usability fixes pay off for human users either
 
 **Current baseline:** `--json` on `run`, `test`, `scan`, `doctor` and `etl-sql-report build`;
 documented exit codes; `MOCKDB()`; the full reference corpus (also embedded in the language
-server). Not present: an MCP server, a published skill, `llms.txt`, a CLI `lint` command, or a
+server). AR01 shipped the [`etl-sql` agent skill](tools/agent-skills/etl-sql/SKILL.md) (`etl-sql skill`
+and `etl-sql skill --install <dir>`, with examples run in CI) and a generated root `llms.txt`.
+Not present: an MCP server, a public skill listing, `llms-full.txt`, a CLI `lint` command, or a
 CLI syntax lookup.
 
-**Why later:** Doesn't block v0.24.0 or any launch gate. AR01–AR02 are cheap and can be picked up
-anytime. AR04 onward should wait for AR02's results.
+**Why later:** Doesn't block v0.24.0 or any launch gate. AR02 can be picked up anytime. AR04 onward should wait for AR02's results.
 
 **Boundaries:** No hosted LLM, chatbot, or token billing. No second execution engine: npm, MCP and
 other wrappers call the existing binary. The MCP server must not bypass the Zero-Trust sandbox,
@@ -583,9 +623,7 @@ benchmark's Postgres fixture.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| AR01 | **Finish and package the skill.** Done in the working tree: the skill's examples run in `RunnableDocSampleTests` (the MOCKDB block, plus the CSV → SQLite load and `WHAT_IF` block against a fixture); doc pointers fall back to raw GitHub URLs on `main`; the root `llms.txt` is generated from the cookbook indexes and checked by `LlmsTxtTests` (in sync, every link resolves, every recipe listed). The binary ships the skill: `etl-sql skill` prints it and `etl-sql skill --install <dir>` writes `<dir>/etl-sql/SKILL.md`, embedded from the repo file so the two cannot drift (`AgentSkillInstallerTests`). Decided: no `llms-full.txt` until AR02 shows agents need one; `llms.txt` plus raw GitHub links covers the cold-start case. Public skill directories wait for AR07. | — | S |
-| AR02 | **Run the agent benchmark privately.** Build the fixtures and hidden checkers for AB01–AB08, then run arms A–D across three agents at five runs each. Record every Arm D failure as a triage item with its cause (docs, skill, error message, CLI affordance). Finish with a go/no-go note: does D beat the DuckDB arm on pass rate, silent wrong answers, or safety? | AR01 | M |
-| AR03 | **Fix CLI friction found in AR02.** Likely candidates: a structured JSON event for errors (today `run --json` prints execution errors as plain text between JSON lines), creating the `QUARANTINE TO` target even when no row fails (today a later read errors with `Unknown source`), an `etl-sql lint <file> --json` command (today `LINT` is only a statement), `etl-sql ref <keyword>` backed by the embedded reference, and error messages that name the fix. Scope each fix as its own task once AR02 names it. | AR02 | M |
+| AR03 | **Fix CLI friction found in AR02 (`TODO.md` AR02a/AR02b).** Likely candidates: a structured JSON event for errors (today `run --json` prints execution errors as plain text between JSON lines), creating the `QUARANTINE TO` target even when no row fails (today a later read errors with `Unknown source`), an `etl-sql lint <file> --json` command (today `LINT` is only a statement), `etl-sql ref <keyword>` backed by the embedded reference, and error messages that name the fix. Scope each fix as its own task once AR02 names it. | AR02 | M |
 | AR04 | **Decide on MCP.** Bounded proposal for a thin stdio MCP server exposing `ref`, `lint`, `what_if`, `scan`, and `run` over the existing binary: tool contracts, read-only default, an approval step before mutating runs, and how sandbox and redaction carry over. Output: an ADR or a recorded decision not to build it. | AR02 | D |
 | AR05 | **Build the MCP server** per AR04, with tests proving secrets never appear in tool output and mutating tools refuse to run without approval. | AR04 | M |
 | AR06 | **Distribution for agents.** An `npx` launcher that downloads a verified per-platform binary (checksum-pinned to the release) and forwards to `etl-sql mcp` or the CLI. Evaluate `dotnet tool` and winget in the same task; ship only the channels that are worth maintaining. | AR05 | M |
@@ -630,8 +668,9 @@ claiming universal SSIS parity. Schedule any resulting feature separately.
 
 **Status:** Incremental
 **Horizon:** Launch Gate
-**Scheduling:** The metering semantics review is optional for v0.24.0. Implementation and certification
-remain launch-gate backlog for the corresponding hosted-production claims.
+**Scheduling:** Sandbox metering (SA03–SA05, SA31) and the Shared transition selection (SA06) are
+in `TODO.md`. Implementation and certification remain launch-gate backlog for the corresponding
+hosted-production claims.
 **Authoritative design:** [SaaS Tenant Isolation Architecture](docs/architecture/saas-tenant-isolation.md), [Deployment Profile Certification](docs/administration/platform/deployment-profile-certification.md), and [Provider-Neutral Fault Certification](docs/architecture/decisions/provider-neutral-fault-certification.md)
 
 Managed Dedicated and Shared SaaS profile lanes have passed their topology-specific isolation gates,
@@ -667,24 +706,10 @@ work is estimated. Missing prerequisites mean pending work. Soak and certificati
 calendar time in addition to the engineering size below. Repeat the relevant tasks as separate
 instances when another topology is selected.
 
-#### Sandbox metering producer
-
-[SA01, the metering semantics review](TODO.md#33-sandbox-metering-semantics), is the prerequisite
-for SA02 and SA30.
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| SA02 | **Completed-attempt sandbox metering evidence.** Exercise the existing wiring on one declared runtime for success, failure and cancellation. Verify tenant/history identity, approved counters and the agreed unavailable-counter behavior; correct only identified gaps. Do not add a duplicate producer/event. | SA01 | M |
-| SA03 | **Meter interrupted attempts.** Record worker loss or termination with an explicit incomplete/ambiguous outcome; recovery never invents counters or attributes a stale attempt to a new run. | SA02 | M |
-| SA30 | **Decide metering delivery failure/retry policy.** Specify observable ledger-outage behavior, retry ownership, retention and delivery identity; estimate implementation using the existing ledger. Preserve execution admission, authority and reported workload outcome. No retry implementation. | SA01 | D |
-| SA04 | **Metering delivery failure/retry.** Implement the accepted policy for one ledger-outage/recovery fixture; verify observable failures and idempotent retries without altering execution admission, authority or reported workload outcome. | SA02, SA30 | M |
-| SA05 | **Sandbox producer isolation/replay evidence.** Interleave two tenant attempts, duplicate deliveries and restart; verify correct partitioned counts and no double accounting or secret/script data. | SA02, SA03, SA04 | M |
-
 #### Shared lifecycle transitions — one journey per task
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA06 | **Select supported Shared transitions.** Name one source/target/version fixture for each supported upgrade, promotion/import, restore and exit journey; record unsupported routes and the portable/host-owned boundary. | — | D |
 | SA07 | **Shared in-place upgrade.** One accepted N-to-N+1 fixture preserves tenant state, rejects stale scheduler authority and proves its rollback point while another tenant remains isolated. | SA06 | M |
 | SA08 | **Promotion into Shared.** One accepted source topology imports into a disabled Shared tenant, verifies ownership/bindings and rejects collisions or cross-tenant activation without partial changes. No additional source topologies. | SA06 | M |
 | SA09 | **Shared portable import.** One approved bundle-to-tenant import round-trips declared state and rejects tampering, replay and another tenant's bindings; no new package format. | SA06 | M |
@@ -737,8 +762,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Account for one sandbox attempt | SA01, SA02 | 4–7 days | SA03 interruption, then SA30/SA04 delivery recovery and SA05 isolation/replay proof. |
-| Establish one Shared transition | SA06, one of SA07–SA11 | 4–7 days | Register that supported route through SA13; other routes remain separate. |
+| Establish one Shared transition | One of SA07–SA11, after SA06 | 3–5 days | Register that supported route through SA13; other routes remain separate. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

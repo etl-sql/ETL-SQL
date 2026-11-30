@@ -1,6 +1,6 @@
 # ETL-SQL Testing Guide
 
-The testing guide lives at [docs/guides/testing.md](Testing.md).
+The testing guide lives at [docs/guides/testing/README.md](docs/guides/testing/README.md).
 
 Start there for:
 

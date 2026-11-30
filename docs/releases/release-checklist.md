@@ -336,7 +336,9 @@ API details: [workflow runs](https://docs.github.com/en/rest/actions/workflow-ru
 - [ ] Working tree is clean or only contains intended release changes (`git status`).
 - [ ] You are on the release branch (e.g., `release/vx.y.z`), with all version features merged in.
 - [ ] `ROADMAP.md` items for this release are either done or explicitly deferred.
-- [ ] `TODO.md` active-release items are closed or moved to `ROADMAP.md`.
+- [ ] `TODO.md` active-release items have passed second-agent review and have `changelog.d/` fragments, or
+      have been moved back to `ROADMAP.md` (see the
+      [work item lifecycle](../../AGENTS.md#work-item-lifecycle--roadmap-todo-changelog)).
 - [ ] Deployment-profile portability review is complete using
       [`Deployment_Profile_Standards.md`](../architecture/standards/deployment-profile-standards.md):
       canonical scripts/reports/rules/tags/assertions remain portable, smallest-safe profiles were
