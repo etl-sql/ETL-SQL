@@ -114,6 +114,17 @@ public sealed class TenantImportSharedStoreGuardTests : IDisposable
         Assert.Null(await OrchestratorPackageTarget.SharedStoreRefusalAsync(package, store, store));
     }
 
+    [Fact]
+    public async Task APortalHostJobIsARealTenantOutsideLineage()
+    {
+        // "portal-host" means untenanted only for lineage rows. A job under it is a tenant like any
+        // other, so it cannot slip into a store that holds a different tenant.
+        var store = await StoreHoldingAsync(Job("a-load", "tenant-a"));
+
+        Assert.NotNull(await OrchestratorPackageTarget.SharedStoreRefusalAsync(
+            PackageWith(Job("host-load", "portal-host")), store, store));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

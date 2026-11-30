@@ -112,7 +112,10 @@ public static class TenantBundleValidator
         var manifestJson = await File.ReadAllTextAsync(manifestPath, ct).ConfigureAwait(false);
         foreach (var marker in ForbiddenManifestMarkers)
         {
-            if (manifestJson.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            // PEM headers are always uppercase, so "PRIVATE KEY" matches case-sensitively. Prose
+            // such as "private keys are not exported" in an exclusion reason is not key material.
+            var comparison = marker == "PRIVATE KEY" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            if (manifestJson.Contains(marker, comparison))
             {
                 findings.Add(new TenantBundleFinding(
                     "bundle.manifest.secret-material", "Error", TenantBundle.ManifestFileName,

@@ -403,7 +403,7 @@ shifts, but a copied finding fails as new.
   unsupported routes and the portable/host-owned boundary. Output: a decision record with
   estimates for SA07–SA11. Environment: none. Depends on: —.
   [Shared lifecycle backlog](ROADMAP.md#shared-lifecycle-transitions--one-journey-per-task)
-  **Progress (Claude, 2026-11-29, uncommitted):**
+  **Progress (Claude, 2026-11-29, `9db35b7d0`, guard widened in `461c55ffb`):**
   [SA06 decision record](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md).
   - One fixture per route. Each holds two tenants (subject A, bystander B) in SQLite stores, with
     release N = v0.23.1 (`TenantQualifyReportAlertNames`) and N+1 = the v0.24.0 candidate.
@@ -415,12 +415,43 @@ shifts, but a copied finding fails as new.
     **SA32** (S, 2 days) in front of SA08 and SA09. The owner approved an interim guard:
     `admin tenant import` now refuses, before any mutation and on dry runs too, a package spanning
     tenants or a target store holding another tenant (`OrchestratorPackageTarget.CheckTargetAsync`,
-    `TenantImportSharedStoreGuardTests`, 9 tests). SA32's finish line says to remove it.
+    `TenantImportSharedStoreGuardTests`, 10 tests). SA32's finish line says to remove it.
   - **Found:** Shared backup is an inventory only (107 surfaces, 62 to rebind on restore), so SA10
     is split into SA10a (capture, M 4–5 days) and SA10b (restore, M 5 days, provisional).
   - Estimates: SA07 M (4), SA08 M (4), SA09 M (3–4), SA11 S (2). Recommended order: SA11, SA32,
     SA09, SA08, SA07, SA10a, SA10b. ROADMAP rows and the sprint pickup row are updated.
   Changelog: `changelog.d/sa06-shared-transitions.md`.
+  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+- [x] **SA11 — Shared customer exit (S, 2 days).** Tenant A exported from a two-tenant Shared store
+  verifies and decrypts with `ETL-SQL.TenantValidator` and the customer key without source contact,
+  and preflight lists every Enterprise binding before mutation. No B marker in the bundle; `DP001`
+  still refuses Shared → Team/Solo. Depends on: SA06.
+  **Progress (Claude, 2026-11-29, uncommitted):**
+  - `SharedTenantExitJourneyTests` seeds tenants A and B with unique markers in one Shared Portal
+    store and one Shared Orchestrator store (SQLite). It composes A's bundle from the real
+    tenant-scoped `ConfigurationExportService` and `OrchestratorPromotionPackageService.ExportAsync`,
+    encrypted to the customer key and signed by the operator.
+  - The bundle moves to cold storage and the shipped `etl-sql-tenant-validator` runs as a separate
+    process with only the operator public key and the customer private key: valid. Every component
+    decrypts and matches its plaintext hash. A's folder, report, job and artifact are present; no B
+    marker or tenant ID appears in any plaintext or the manifest.
+  - Enterprise preflight returns `BindingsRequired` with A's bindings (including the notification
+    SMTP secret) and none of B's, then `Ok` once they are supplied; the bundle is byte-identical
+    afterwards. Export leaves the source row count unchanged. `DP001` refuses SaaS → Team and
+    SaaS → Solo.
+  - **Found and fixed:** the validator's `PRIVATE KEY` marker matched case-insensitively, and every
+    real Portal export lists "...thumbprints and private keys..." as runtime-only in `skipped`, so
+    any bundle composed from a real Portal failed validation (`bundle.manifest.secret-material`).
+    The fake Portal in `TenantExitJourneyTests` never hit it. The marker is now case-sensitive (PEM
+    headers are uppercase) and the Portal note says "key material", so bundles also pass
+    validators already shipped. Pinned by `PrivateKeyMarkerMatchesPemHeadersButNotProse`.
+  - **Also:** the security review of `461c55ffb` noted that `"portal-host"` is a real tenant ID
+    outside lineage. The SA32 guard now treats it as untenanted only for lineage rows
+    (`APortalHostJobIsARealTenantOutsideLineage`).
+  - The test writes `SharedSaaSToEnterpriseExit` scenario evidence; registering it in the runner
+    is SA13.
+  - Verified: portability, promotion and transition suites 107/107; Portal export suites 7/7.
+  Changelog: `changelog.d/sa11-shared-exit.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark

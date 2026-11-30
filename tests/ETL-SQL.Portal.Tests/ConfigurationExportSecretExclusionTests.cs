@@ -108,7 +108,7 @@ public sealed class ConfigurationExportSecretExclusionTests
         Assert.Contains($"CREATE USER 'secret_user_{suffix}'", script);
         Assert.Contains($"PORTAL_USER_SECRET_USER_{suffix.ToUpperInvariant()}_PASSWORD", script);
         Assert.DoesNotContain("SigningCertThumbprint", script, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("policy-signing certificate thumbprints and private keys", script,
+        Assert.Contains("policy-signing certificate thumbprints and key material", script,
             StringComparison.OrdinalIgnoreCase);
     }
 }

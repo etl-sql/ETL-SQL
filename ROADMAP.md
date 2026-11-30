@@ -720,7 +720,7 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. Recommended order: SA11, SA32, SA09, SA08,
+SQLite stores; PostgreSQL is a separate later instance. SA11 is done (see TODO.md). Recommended order: SA32, SA09, SA08,
 SA07, SA10a, SA10b.
 
 | ID | Chunk and finish line | Depends on | Size |
@@ -731,7 +731,6 @@ SA07, SA10a, SA10b.
 | SA09 | **Shared portable import.** A tenant bundle v2 from tenant A on store 1 round-trips into disabled tenant A′ on store 2. Tampered chunks, replayed or post-final deltas, and B's bindings refuse before activation; no new package format. | SA32 | M (3–4 days) |
 | SA10a | **Shared tenant backup capture.** Capture tenant A's 54 required and 8 optional `SharedBackupSurfaceInventory` surfaces into the split-custody archive; no B row or marker is captured. | SA06 | M (4–5 days) |
 | SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
-| SA11 | **Shared customer exit.** Tenant A exported from a two-tenant Shared store verifies and decrypts with `ETL-SQL.TenantValidator` and the customer key without source contact, and preflight lists every Enterprise binding before mutation. No B marker in the bundle; `DP001` still refuses Shared → Team/Solo. | SA06 | S (2 days) |
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
 | SA13 | **Publish Shared transition evidence through the runner.** Register only supported completed transition fixtures; emit topology-specific claim rows and fail missing/skipped/dirty evidence. Uncovered transitions remain NotCertified. | SA07–SA11 (SA10a/SA10b) for selected supported routes | M |
 
@@ -779,7 +778,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | SA11 (smallest; SA06 is done) | 2 days | Register that route through SA13; SA32 then unblocks SA08 and SA09. |
+| Establish one Shared transition | SA32 (SA06 and SA11 are done) | 2 days | Register SA11 through SA13; SA32 unblocks SA08 and SA09. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

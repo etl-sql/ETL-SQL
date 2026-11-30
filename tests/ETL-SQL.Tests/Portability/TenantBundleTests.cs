@@ -173,6 +173,26 @@ public sealed class TenantBundleTests : IDisposable
         Assert.Contains(result.Findings, f => f.Code == "bundle.manifest.secret-material");
     }
 
+    [Theory]
+    [InlineData("-----BEGIN RSA PRIVATE KEY-----", false)]
+    [InlineData("MIIEvg PRIVATE KEY MIIEvg", false)]
+    // The Portal's exclusion notes say what is never exported. Prose naming private keys is not key
+    // material, and must not make every bundle composed from a real Portal export invalid.
+    [InlineData("Signing certificates and private keys stay in the OS key store.", true)]
+    public async Task PrivateKeyMarkerMatchesPemHeadersButNotProse(string text, bool expectValid)
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+        var manifestPath = Path.Combine(_root, TenantBundle.ManifestFileName);
+        File.WriteAllText(manifestPath,
+            File.ReadAllText(manifestPath)
+                .Replace("Provision the secret at the target and rebind the reference.", text, StringComparison.Ordinal));
+
+        var result = await TenantBundleValidator.ValidateAsync(_root);
+
+        Assert.Equal(expectValid, result.IsValid);
+        Assert.Equal(!expectValid, result.Findings.Any(f => f.Code == "bundle.manifest.secret-material"));
+    }
+
     [Fact]
     public async Task UnimplementedExportModeIsRefusedAtWriteTime()
     {

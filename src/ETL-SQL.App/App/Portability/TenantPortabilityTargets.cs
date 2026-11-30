@@ -184,13 +184,17 @@ public sealed class OrchestratorPackageTarget(
         IJobHistoryStore history,
         IJobCatalogStore catalog)
     {
-        // Null, empty and the "portal-host" lineage partition all mean "no tenant" (the unbound
-        // Solo/Enterprise scope), so they are one key; anything else is a real tenant.
-        static string Key(string? tenantId) =>
-            string.IsNullOrWhiteSpace(tenantId)
-            || string.Equals(tenantId.Trim(), "portal-host", StringComparison.OrdinalIgnoreCase)
+        // Null and empty mean "no tenant" (the unbound Solo/Enterprise scope). Every other value is
+        // a real tenant, including "portal-host", which the Portal uses as a tenant ID.
+        static string Key(string? tenantId) => tenantId?.Trim() ?? string.Empty;
+
+        // Lineage alone stores untenanted rows in the "portal-host" partition
+        // (OrchestratorPromotionPackageService.UntenantedLineagePartition), so only there does that
+        // value mean "no tenant".
+        static string LineageKey(string? tenantId) =>
+            string.Equals(tenantId?.Trim(), "portal-host", StringComparison.OrdinalIgnoreCase)
                 ? string.Empty
-                : tenantId.Trim();
+                : Key(tenantId);
 
         // Every collection import writes that carries its own tenant. Quality failures, object
         // grants and the job/schedule/notification links carry none: they attach only through a
@@ -199,7 +203,7 @@ public sealed class OrchestratorPackageTarget(
             .Concat(package.Schedules.Select(s => Key(s.TenantId)))
             .Concat(package.Notifications.Select(n => Key(n.TenantId)))
             .Concat(package.QualityHistory.Select(r => Key(r.TenantId)))
-            .Concat(package.LineageAndTags.Select(l => Key(l.TenantId)))
+            .Concat(package.LineageAndTags.Select(l => LineageKey(l.TenantId)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (packageTenants.Count == 0)
             return null; // The package carries no tenant-owned rows, so nothing would be written.
