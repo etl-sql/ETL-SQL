@@ -174,7 +174,7 @@ public sealed class TenantBundleTests : IDisposable
     }
 
     [Theory]
-    [InlineData("-----BEGIN RSA PRIVATE KEY-----", false)]
+    [InlineData("-----BEGIN RSA PRIVATE KEY-----", false)] // bare PEM header fixture, no key material; pragma: allowlist secret
     [InlineData("MIIEvg PRIVATE KEY MIIEvg", false)]
     // The Portal's exclusion notes say what is never exported. Prose naming private keys is not key
     // material, and must not make every bundle composed from a real Portal export invalid.

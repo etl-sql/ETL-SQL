@@ -1499,11 +1499,13 @@ Commands run outside a script via `etl-sql <command>`. These are shell-level ent
 | `etl-sql admin session list` | List active Portal sessions | [admin session list](reference/cli/admin-session-list.md) |
 | `etl-sql admin session` | Inspect and disconnect Portal sign-in sessions | [admin session](reference/cli/admin-session.md) |
 | `etl-sql admin support-bundle` | Collect a redacted support archive (config, health, logs, database metrics) | [admin support bundle](reference/cli/admin-support-bundle.md) |
+| `etl-sql admin tenant backup` | Back up one Shared tenant into split-custody data and keys archives | [admin tenant backup](reference/cli/admin-tenant-backup.md) |
 | `etl-sql admin tenant export` | Compose a signed, optionally tenant-encrypted portability bundle | [admin tenant export](reference/cli/admin-tenant-export.md) |
 | `etl-sql admin tenant import` | Preflight and apply a bundle with workloads disabled | [admin tenant import](reference/cli/admin-tenant-import.md) |
 | `etl-sql admin tenant preflight` | Report what a target must supply before a bundle can be imported | [admin tenant preflight](reference/cli/admin-tenant-preflight.md) |
+| `etl-sql admin tenant restore` | Restore a Shared tenant backup into that tenant's empty partition, with work disabled | [admin tenant restore](reference/cli/admin-tenant-restore.md) |
 | `etl-sql admin tenant validate` | Verify a bundle's integrity and, with --operator-key, its authenticity | [admin tenant validate](reference/cli/admin-tenant-validate.md) |
-| `etl-sql admin tenant` | Export, inspect, and import tenant portability bundles | [admin tenant](reference/cli/admin-tenant.md) |
+| `etl-sql admin tenant` | Export, inspect, and import tenant portability bundles; back up and restore a Shared tenant | [admin tenant](reference/cli/admin-tenant.md) |
 | `etl-sql admin user create` | Create a Portal user | [admin user create](reference/cli/admin-user-create.md) |
 | `etl-sql admin user delete` | Delete a Portal user | [admin user delete](reference/cli/admin-user-delete.md) |
 | `etl-sql admin user disable` | Deactivate a Portal user | [admin user disable](reference/cli/admin-user-disable.md) |
