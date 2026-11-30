@@ -93,7 +93,7 @@ server-derived `TenantContext`, and refuse a package that contains more than one
 | SA11 | Customer exit, as in §2. Extend `TenantExitJourneyTests` with a Shared two-tenant source. Import is out of scope, so SA32 is not needed. | SA06 | S (2 days) |
 | SA33 | **Durable applied-delta record** (found by SA09). The target records each tenant's applied consistency points and the final cutover delta, and import refuses replayed, out-of-order and post-final deltas against that record. Schema migration. | SA09 | M (3 days) |
 | SA34 | **Chunked content in tenant import** (found by SA09). Import and verify `ChunkedContent` before the Portal half; a tampered chunk refuses with nothing written. | SA09 | M (3–4 days) |
-| SA35 | **Tenant-scoped Portal sign-in for import** (found by SA09). A Shared Portal refuses password sign-in, so the importer cannot apply the Portal half there. Add a tenant-bound credential and rerun SA09 against an in-process Shared Portal. | SA09 | M (3–4 days) |
+| SA35 | **Tenant-scoped Portal sign-in for import** (found by SA09). A Shared Portal refuses password sign-in, so the importer cannot apply the Portal half there. Add a tenant-bound credential and rerun SA09 against an in-process Shared Portal. **Done 2026-11-30:** a tenant administrator's access token (`ETLSQL_PORTAL_IMPORT_TOKEN`), not a service account, since service tokens stay off mutating Admin routes. | SA09 | S (done) |
 
 All tasks run locally: SQLite stores and in-process Portal and Orchestrator test hosts. They need no
 Docker and no external access until a PostgreSQL instance is selected. SA13 registers each
@@ -121,6 +121,7 @@ the cheapest route and puts the shared import prerequisite in front of the two r
   alias, and replayed and out-of-order deltas. Three gaps became tasks: the importer reads no
   chunked content (SA34), the target keeps no record of applied deltas so a post-final delta is
   not refused (SA33), and a Shared Portal refuses the importer's password sign-in, so the Portal
-  half is proved only up to the target adapter (SA35).
+  half is proved only up to the target adapter (SA35, since done: `SharedPortalTenantImportTests`
+  applies it to a live Shared Portal with A′'s token).
 - Does SA10's archive reuse the Managed Dedicated split-custody format unchanged, or add a
   partitioned-surface manifest? SA10a decides this and records it here.

@@ -24,11 +24,12 @@ namespace ETL_SQL.Tests.Portability;
 /// anything is written, and B is unchanged throughout.
 /// </summary>
 /// <remarks>
-/// Scope, as split by the owner on 2026-11-30: the Portal half is proved up to the target adapter
-/// (the decrypted script matches its inventory hash and carries only A's state), because a Shared
-/// Portal refuses the importer's password sign-in (SA35). Post-final deltas need a durable record of
-/// applied deltas (SA33), and chunked content is not imported yet (SA34). "Tampered chunk" is
-/// therefore proved on the bundle's component payloads, which is what this importer reads.
+/// Scope, as split by the owner on 2026-11-30: here the Portal half is proved up to the target
+/// adapter (the decrypted script matches its inventory hash and carries only A's state). Applying it
+/// to a live Shared Portal with A′'s token is <c>SharedPortalTenantImportTests</c> (SA35). Post-final
+/// deltas need a durable record of applied deltas (SA33), and chunked content is not imported yet
+/// (SA34). "Tampered chunk" is therefore proved on the bundle's component payloads, which is what
+/// this importer reads.
 /// </remarks>
 [Trait("Category", "DeploymentProfile")]
 public sealed class SharedPortableImportTests : IDisposable
@@ -162,7 +163,7 @@ public sealed class SharedPortableImportTests : IDisposable
                 },
                 limits = new[]
                 {
-                    "Portal half proved to the target adapter only; live Shared Portal apply is SA35.",
+                    "Portal half proved here to the target adapter; the live Shared Portal apply is SharedPortalTenantImportTests (SA35).",
                     "Post-final delta refusal needs a durable applied-delta record (SA33).",
                     "Chunked large content is not imported (SA34)."
                 },

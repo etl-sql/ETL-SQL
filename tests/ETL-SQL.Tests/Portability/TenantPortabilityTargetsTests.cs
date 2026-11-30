@@ -1,5 +1,6 @@
 using ETL_SQL.App.Portability;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -45,6 +46,28 @@ public sealed class TenantPortabilityTargetsTests
     }
 
     [Fact]
+    public void SecretPlaceholderBindingIgnoresTheExportHeadersProseAboutPlaceholders()
+    {
+        // The real export's header: prose mentioning "${...}", then the placeholder list itself.
+        const string exported = """
+            -- exported; every credential below is a ${...} placeholder you must replace with one of:
+            -- An unsubstituted ${...} placeholder is rejected at import before it reaches the portal.
+            -- Placeholders:
+            --   ${PORTAL_USER_ETL_PASSWORD}
+            """ + "\n" + Bootstrap;
+        var bindings = new Dictionary<string, string>
+        {
+            ["SECRET:PORTAL_USER_ETL_PASSWORD"] = "SECRET:target-etl-password"
+        };
+
+        var bound = EnginePortalConfigurationTarget.BindSecretPlaceholders(exported, bindings);
+
+        Assert.Contains("PASSWORD = 'SECRET:target-etl-password'", bound, StringComparison.Ordinal);
+        Assert.Throws<TenantBundleCompositionException>(() =>
+            EnginePortalConfigurationTarget.BindSecretPlaceholders(exported, new Dictionary<string, string>()));
+    }
+
+    [Fact]
     public async Task PortalTargetPlansBeforeExecutingThroughTheEngine()
     {
         var services = DependencyInjectionSetup.BuildServiceProvider();
@@ -55,7 +78,7 @@ public sealed class TenantPortabilityTargetsTests
         connection.Setup(value => value.ExecuteAdminStatementAsync(
                 It.IsAny<Statement>(), It.IsAny<IExecutionContext>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        var target = new EnginePortalConfigurationTarget(services, () => connection.Object);
+        var target = new EnginePortalConfigurationTarget(services, () => connection.Object, Secrets());
         var bindings = new Dictionary<string, string>
         {
             ["SECRET:PORTAL_USER_ETL_PASSWORD"] = "SECRET:target-etl-password"
@@ -97,7 +120,7 @@ public sealed class TenantPortabilityTargetsTests
                 It.IsAny<Statement>(), It.IsAny<IExecutionContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(description);
         var target = new EnginePortalConfigurationTarget(
-            DependencyInjectionSetup.BuildServiceProvider(), () => connection.Object);
+            DependencyInjectionSetup.BuildServiceProvider(), () => connection.Object, Secrets());
 
         var plan = await target.PlanAsync(
             Bootstrap,
@@ -107,5 +130,41 @@ public sealed class TenantPortabilityTargetsTests
             }, CancellationToken.None);
 
         Assert.Equal(action, Assert.Single(plan).Action);
+    }
+
+    [Fact]
+    public async Task QuotedPasswordPlaceholdersResolveToTheSecretValueAndTheHeaderKeepsTheReference()
+    {
+        const string script = """
+            -- Placeholders:
+            --   ${PORTAL_USER_ETL_PASSWORD}
+            EXECUTE portal BEGIN
+              CREATE USER 'etl' WITH (EMAIL = 'etl@example.test', PASSWORD = '${PORTAL_USER_ETL_PASSWORD}', ROLE = Viewer);
+            END;
+            """;
+        var bindings = new Dictionary<string, string>
+        {
+            ["SECRET:PORTAL_USER_ETL_PASSWORD"] = "SECRET:target-etl-password"
+        };
+
+        var resolved = await EnginePortalConfigurationTarget.ResolveQuotedSecretsAsync(
+            script, bindings, Secrets(), CancellationToken.None);
+        var bound = EnginePortalConfigurationTarget.BindSecretPlaceholders(resolved, bindings);
+
+        Assert.Contains("PASSWORD = 'It''s-target-etl-password-9'", bound, StringComparison.Ordinal);
+        Assert.Contains("--   SECRET:target-etl-password", bound, StringComparison.Ordinal);
+        Assert.DoesNotContain("PASSWORD = 'SECRET:", bound, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<TenantBundleCompositionException>(() =>
+            EnginePortalConfigurationTarget.ResolveQuotedSecretsAsync(script, bindings, null, CancellationToken.None));
+    }
+
+    /// <summary>Resolves every reference to a value containing a quote, to prove it is escaped.</summary>
+    private static ISecretProvider Secrets()
+    {
+        var provider = new Mock<ISecretProvider>();
+        provider.Setup(value => value.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string name, CancellationToken _) =>
+                new SecretResolutionResult(name, $"It's-{name}-9", "test"));
+        return provider.Object;
     }
 }

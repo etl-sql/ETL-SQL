@@ -1,6 +1,7 @@
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
@@ -13,13 +14,20 @@ namespace ETL_SQL.App.Portability;
 /// Replays a Portal configuration payload through the real parser and evaluator while binding the
 /// exported <c>portal</c> alias to an authenticated service-account connection kept only in memory.
 /// </summary>
-public sealed class EnginePortalConfigurationTarget(
-    IServiceProvider services, Func<IPortalAdminConnection> connectionFactory) : IPortalConfigurationTarget
+/// <remarks>
+/// User passwords are bound to <c>SECRET:name</c> references and resolved here, through
+/// <paramref name="secrets"/> (or the host's <see cref="ISecretProvider"/>), before the script runs.
+/// The Portal stores a user password exactly as sent, so a reference passed through unresolved would
+/// become the account's literal, guessable password.
+/// </remarks>
+public sealed partial class EnginePortalConfigurationTarget(
+    IServiceProvider services, Func<IPortalAdminConnection> connectionFactory, ISecretProvider? secrets = null)
+    : IPortalConfigurationTarget
 {
     public async Task<IReadOnlyList<PortalPlanEntry>> PlanAsync(
         string script, IReadOnlyDictionary<string, string> bindings, CancellationToken ct)
     {
-        var (evaluator, parsed, connection) = Prepare(script, bindings);
+        var (evaluator, parsed, connection) = await PrepareAsync(script, bindings, ct).ConfigureAwait(false);
         await using (evaluator.ConfigureAwait(false))
         {
             var plan = new List<PortalPlanEntry>();
@@ -45,15 +53,20 @@ public sealed class EnginePortalConfigurationTarget(
     public async Task ApplyAsync(
         string script, IReadOnlyDictionary<string, string> bindings, CancellationToken ct)
     {
-        var (evaluator, parsed, _) = Prepare(script, bindings);
+        var (evaluator, parsed, _) = await PrepareAsync(script, bindings, ct).ConfigureAwait(false);
         await using (evaluator.ConfigureAwait(false))
             await evaluator.Evaluate(parsed, ct).ConfigureAwait(false);
     }
 
-    private (Evaluator Evaluator, Script Script, IPortalAdminConnection Connection) Prepare(
-        string script, IReadOnlyDictionary<string, string> bindings)
+    private async Task<(Evaluator Evaluator, Script Script, IPortalAdminConnection Connection)> PrepareAsync(
+        string script, IReadOnlyDictionary<string, string> bindings, CancellationToken ct)
     {
-        var bound = BindSecretPlaceholders(script, bindings);
+        // Validates every binding first: a raw value or an unbound placeholder refuses before any
+        // secret is read.
+        _ = BindSecretPlaceholders(script, bindings);
+        var resolved = await ResolveQuotedSecretsAsync(script, bindings,
+            secrets ?? services.GetService<ISecretProvider>(), ct).ConfigureAwait(false);
+        var bound = BindSecretPlaceholders(resolved, bindings);
         var parsed = new Parser(new Lexer(bound).Tokenize(), bound).Parse();
         ValidatePortalOnlyScript(parsed);
         var evaluator = services.GetRequiredService<Evaluator>();
@@ -100,6 +113,33 @@ public sealed class EnginePortalConfigurationTarget(
         }
     }
 
+    /// <summary>
+    /// Replaces each quoted placeholder (<c>'${NAME}'</c>, a password value) with the resolved value of
+    /// its <c>SECRET:</c> binding. Placeholders outside quotes, such as the export header's list, are
+    /// left for <see cref="BindSecretPlaceholders"/> to show as the reference, never the value.
+    /// </summary>
+    internal static async Task<string> ResolveQuotedSecretsAsync(
+        string script, IReadOnlyDictionary<string, string> bindings, ISecretProvider? provider, CancellationToken ct)
+    {
+        var result = script;
+        foreach (var (source, target) in bindings)
+        {
+            var placeholder = source.StartsWith("SECRET:", StringComparison.OrdinalIgnoreCase)
+                ? source["SECRET:".Length..]
+                : source;
+            var quoted = "'${" + placeholder + "}'";
+            if (!result.Contains(quoted, StringComparison.Ordinal) || !IsSecretReference(target)) continue;
+            if (provider is null)
+                throw new TenantBundleCompositionException(
+                    $"Binding '{source}' needs '{target}' resolved, but no secret provider is configured.");
+            var value = (await provider.ResolveAsync(target["SECRET:".Length..], ct).ConfigureAwait(false)).Value;
+            ETL_SQL.Core.Common.SecretRedactor.RegisterRuntimeSecret(value);
+            result = result.Replace(quoted, "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'",
+                StringComparison.Ordinal);
+        }
+        return result;
+    }
+
     internal static string BindSecretPlaceholders(
         string script, IReadOnlyDictionary<string, string> bindings)
     {
@@ -116,12 +156,18 @@ public sealed class EnginePortalConfigurationTarget(
             result = result.Replace("${" + placeholder + "}", target, StringComparison.Ordinal);
         }
 
-        var unresolved = result.IndexOf("${", StringComparison.Ordinal);
-        if (unresolved >= 0)
+        // Match placeholder names, not the characters "${": the export's own header explains the
+        // placeholders in prose ("every credential below is a ${...} placeholder"), and a bare "${"
+        // check refused every real export that carried a user password.
+        if (UnresolvedPlaceholder().IsMatch(result))
             throw new TenantBundleCompositionException(
                 "The Portal configuration payload still contains an unresolved ${...} secret placeholder.");
         return result;
     }
+
+    /// <summary>The export writes placeholder names from letters, digits and underscores.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"\$\{[\p{L}\p{Nd}_]+\}", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UnresolvedPlaceholder();
 
     private static bool IsSecretReference(string value)
     {

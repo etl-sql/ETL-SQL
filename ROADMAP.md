@@ -720,8 +720,8 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. SA09, SA11 and SA32 are done (see TODO.md). Recommended order: SA08,
-SA35, SA07, SA10a, SA10b, then SA33 and SA34.
+SQLite stores; PostgreSQL is a separate later instance. SA09, SA11, SA32 and SA35 are done (see TODO.md). Recommended order:
+SA08, SA07, SA10a, SA10b, then SA33 and SA34.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
@@ -731,7 +731,6 @@ SA35, SA07, SA10a, SA10b, then SA33 and SA34.
 | SA10b | **Shared tenant restore.** Restore SA10a's archive into an empty fenced partition with the 62 rebind dispositions; refuse non-empty targets, B's partition, tampered halves and mismatched key halves. No whole-platform disaster recovery claim. Re-estimate after SA10a. | SA10a | M (5 days, provisional) |
 | SA33 | **Durable applied-delta record for tenant import.** The target records, per tenant, each applied bundle's consistency point and whether it was the final cutover delta. `admin tenant import` checks a delta against that record instead of an operator-supplied `--base-consistency-point`, and refuses replayed, out-of-order and post-final deltas before mutation. Needs an Orchestrator schema migration. Found by SA09. | SA09 | M (3 days) |
 | SA34 | **Chunked content in tenant import.** Import a bundle's `ChunkedContent` through `TenantChunkTransfer.ImportAsync` into the target's artifact storage, verifying every stored and plaintext chunk hash before the Portal half is applied. A tampered, missing or reordered chunk refuses with nothing written. Found by SA09. | SA09 | M (3–4 days) |
-| SA35 | **Tenant-scoped Portal sign-in for tenant import.** A Shared Portal refuses password sign-in, so `admin tenant import` cannot apply the Portal half there. Add a tenant-bound credential the importer can use (for example a service-account token issued by the target tenant), then run SA09's round trip against an in-process Shared Portal beside B. Found by SA09; SA08 likely needs it too. | SA09 | M (3–4 days) |
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
 | SA13 | **Publish Shared transition evidence through the runner.** Register only supported completed transition fixtures; emit topology-specific claim rows and fail missing/skipped/dirty evidence. Uncovered transitions remain NotCertified. | SA07–SA11 (SA10a/SA10b) for selected supported routes | M |
 
@@ -779,7 +778,7 @@ run durations; tasks may span calendar sprints even when implementation is small
 
 | Outcome | Select first | Initial engineering range | Follow-on work |
 | :--- | :--- | :--- | :--- |
-| Establish one Shared transition | SA08 (SA06, SA09, SA11 and SA32 are done) | 4 days | Register SA09 and SA11 through SA13; SA35 completes the live Portal half for SA08 and SA09. |
+| Establish one Shared transition | SA08 (SA06, SA09, SA11, SA32 and SA35 are done) | 4 days | Register SA09 and SA11 through SA13. |
 | Establish one physical hardened target | SA12, SA14, SA15 | 7–12 days | Select individual fault scenarios SA16–SA24 after checking provider prerequisites. |
 
 **Shared completion evidence:** Verified tenant partitioning and idempotent measurements;

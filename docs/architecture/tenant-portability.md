@@ -468,9 +468,14 @@ The shipped CLI surface is `etl-sql admin tenant export|validate|preflight|impor
 - `validate` and `preflight` are offline. They can verify the published operator signature and list
   exclusions and required logical bindings without an account on either deployment.
 - `import` requires explicit `SOURCE=TARGET` bindings, refuses collisions by default, and supports
-  `--dry-run`. Its Portal bootstrap uses an interactive administrator credential supplied only by
-  `ETLSQL_PORTAL_IMPORT_USERNAME` and `ETLSQL_PORTAL_IMPORT_PASSWORD` (the password may be a
-  `SECRET:name` reference); no mutating service-account scope exists. Imported Orchestrator objects
+  `--dry-run`. Its Portal bootstrap uses an interactive administrator credential, never a service
+  account (no mutating service-account scope exists): either a tenant administrator's access token
+  in `ETLSQL_PORTAL_IMPORT_TOKEN`, which a Shared Portal requires because it refuses password
+  sign-in, or `ETLSQL_PORTAL_IMPORT_USERNAME` and `ETLSQL_PORTAL_IMPORT_PASSWORD` on a
+  single-tenant Portal (the password may be a `SECRET:name` reference). A token's tenant must equal
+  `--tenant`, so both halves land in one tenant. User-password bindings are `SECRET:name`
+  references resolved through the machine secret provider before the bootstrap runs; an
+  unresolved reference is refused rather than sent as a password. Imported Orchestrator objects
   always remain disabled.
 
 Private key passphrases likewise stay out of argv: export reads

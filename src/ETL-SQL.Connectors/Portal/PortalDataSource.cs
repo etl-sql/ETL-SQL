@@ -38,6 +38,17 @@ namespace ETL_SQL.Connectors.Portal
         private readonly string? _tableName;
         private string? _token;
         private DateTime _tokenExpiry = DateTime.MinValue;
+        // Set only by WithAccessToken: a caller-supplied bearer token used as is, never a password login.
+        private string? _accessToken;
+
+        // What earlier statements of the plan being built on this connection would create. A read-only
+        // plan cannot see them in the Portal, so without this every reference a script makes to its own
+        // new group, user, folder, report or alert fails planning against an empty target.
+        private readonly HashSet<string> _plannedGroups = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _plannedUsers = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _plannedFolders = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _plannedReports = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _plannedAlerts = new(StringComparer.OrdinalIgnoreCase);
 
         private static readonly JsonSerializerOptions _json = new()
         {
@@ -75,6 +86,7 @@ namespace ETL_SQL.Connectors.Portal
             _ownsHttp = false;
             _token = other._token;
             _tokenExpiry = other._tokenExpiry;
+            _accessToken = other._accessToken;
             _tableName = tableName;
             Options = other.Options;
         }
@@ -98,6 +110,30 @@ namespace ETL_SQL.Connectors.Portal
                 ["USER"] = username,
                 ["PASSWORD"] = "********"
             };
+        }
+
+        /// <summary>
+        /// Connects with a bearer token the caller already holds, for example one a tenant
+        /// administrator obtained through single sign-on. A Shared Portal refuses password sign-in
+        /// because a password cannot name a tenant; the token carries the tenant it was issued for, and
+        /// the Portal enforces that tenant and the token's roles. The token is never refreshed: when it
+        /// expires the Portal answers 401 and the caller signs in again.
+        /// </summary>
+        public static PortalDataSource WithAccessToken(string baseUrl, string accessToken, ILogger logger) =>
+            WithAccessToken(new PortalDataSource(baseUrl, string.Empty, string.Empty, logger), accessToken);
+
+        /// <inheritdoc cref="WithAccessToken(string, string, ILogger)"/>
+        public static PortalDataSource WithAccessToken(HttpClient http, string accessToken, ILogger logger) =>
+            WithAccessToken(new PortalDataSource(http, string.Empty, string.Empty, logger), accessToken);
+
+        private static PortalDataSource WithAccessToken(PortalDataSource source, string accessToken)
+        {
+            if (string.IsNullOrWhiteSpace(accessToken))
+                throw new ArgumentException("An access token is required.", nameof(accessToken));
+            source._accessToken = accessToken.Trim();
+            source.Options!["USER"] = "(access token)";
+            source.Options.Remove("PASSWORD");
+            return source;
         }
 
         // ── IDataSource (stub — portal connections don't support read/write) ───────
@@ -320,6 +356,17 @@ namespace ETL_SQL.Connectors.Portal
 
         private async Task EnsureAuthenticatedAsync()
         {
+            if (_accessToken is not null)
+            {
+                if (_token is null)
+                {
+                    _token = _accessToken;
+                    _http.DefaultRequestHeaders.Authorization =
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _token);
+                }
+                return;
+            }
+
             // Re-authenticate if no token or within 5 minutes of expiry
             if (_token is not null && DateTime.UtcNow < _tokenExpiry.AddMinutes(-5)) return;
 
@@ -1507,40 +1554,45 @@ namespace ETL_SQL.Connectors.Portal
             switch (statement)
             {
                 case CreatePortalGroupStatement s:
-                    return await TryLookupGroupIdAsync(s.Name) is not null
-                        ? $"WHAT IF: group '{s.Name}' already exists — would skip."
-                        : $"WHAT IF: would create group '{s.Name}'.";
+                    if (await TryLookupGroupIdAsync(s.Name) is not null || _plannedGroups.Contains(s.Name))
+                        return $"WHAT IF: group '{s.Name}' already exists — would skip.";
+                    _plannedGroups.Add(s.Name);
+                    return $"WHAT IF: would create group '{s.Name}'.";
 
                 case CreatePortalUserStatement s:
                     if (s.Password is not null)
                         await ResolveRequiredSecretAsync(s.Password, context, $"user '{s.Username}'");
-                    return await TryLookupUserIdAsync(s.Username) is not null
-                        ? $"WHAT IF: user '{s.Username}' already exists — would skip."
-                        : $"WHAT IF: would create user '{s.Username}' (role {s.Role ?? "Viewer"}).";
+                    if (await TryLookupUserIdAsync(s.Username) is not null || _plannedUsers.Contains(s.Username))
+                        return $"WHAT IF: user '{s.Username}' already exists — would skip.";
+                    _plannedUsers.Add(s.Username);
+                    return $"WHAT IF: would create user '{s.Username}' (role {s.Role ?? "Viewer"}).";
 
                 case AddUserToPortalGroupStatement s:
                     {
-                        if (await TryLookupGroupIdAsync(s.GroupName) is not { } gid)
+                        var gid = await TryLookupGroupIdAsync(s.GroupName);
+                        if (gid is null && !_plannedGroups.Contains(s.GroupName))
                             throw new ExecutionException(
                                 $"Cannot add '{s.Username}' to group '{s.GroupName}': group does not exist.");
-                        if (await TryLookupUserIdAsync(s.Username) is null)
+                        var uid = await TryLookupUserIdAsync(s.Username);
+                        if (uid is null && !_plannedUsers.Contains(s.Username))
                             throw new ExecutionException(
                                 $"Cannot add '{s.Username}' to group '{s.GroupName}': user does not exist.");
-                        return await IsGroupMemberAsync(gid, s.Username)
+                        return gid is not null && uid is not null && await IsGroupMemberAsync(gid.Value, s.Username)
                             ? $"WHAT IF: '{s.Username}' already in group '{s.GroupName}' — would skip."
                             : $"WHAT IF: would add '{s.Username}' to group '{s.GroupName}'.";
                     }
 
                 case CreatePortalFolderStatement s:
-                    return await TryLookupFolderIdAsync(s.Path) is not null
-                        ? $"WHAT IF: folder '{s.Path}' already exists — would skip."
-                        : $"WHAT IF: would create folder '{s.Path}'.";
+                    if (await TryLookupFolderIdAsync(s.Path) is not null || _plannedFolders.Contains(s.Path))
+                        return $"WHAT IF: folder '{s.Path}' already exists — would skip.";
+                    _plannedFolders.Add(s.Path);
+                    return $"WHAT IF: would create folder '{s.Path}'.";
 
                 case GrantPortalPermissionStatement s:
-                    if (await TryLookupFolderIdAsync(s.FolderPath) is null)
+                    if (!_plannedFolders.Contains(s.FolderPath) && await TryLookupFolderIdAsync(s.FolderPath) is null)
                         throw new ExecutionException(
                             $"Cannot grant on folder '{s.FolderPath}': folder does not exist.");
-                    if (await TryLookupGroupIdAsync(s.GroupName) is null)
+                    if (!_plannedGroups.Contains(s.GroupName) && await TryLookupGroupIdAsync(s.GroupName) is null)
                         throw new ExecutionException(
                             $"Cannot grant on folder '{s.FolderPath}': group '{s.GroupName}' does not exist.");
                     return $"WHAT IF: would grant {s.Permission} on folder '{s.FolderPath}' to group '{s.GroupName}'.";
@@ -1570,18 +1622,28 @@ namespace ETL_SQL.Connectors.Portal
 
                 case PublishPortalReportStatement s:
                     {
-                        if (await TryLookupFolderIdAsync(s.FolderPath) is null)
+                        var folderPlanned = _plannedFolders.Contains(s.FolderPath);
+                        if (!folderPlanned && await TryLookupFolderIdAsync(s.FolderPath) is null)
                             throw new ExecutionException(
                                 $"Cannot publish '{s.ReportName}': folder '{s.FolderPath}' does not exist.");
-                        var exists = await TryLookupReportIdAsync($"{s.FolderPath.TrimEnd('/')}/{s.ReportName}") is not null
-                            || await TryLookupReportIdAsync(s.ReportName) is not null;
-                        return exists
-                            ? $"WHAT IF: report '{s.ReportName}' already published in '{s.FolderPath}' — would skip."
-                            : $"WHAT IF: would publish report '{s.ReportName}' to '{s.FolderPath}'.";
+                        var fullPath = $"{s.FolderPath.TrimEnd('/')}/{s.ReportName}";
+                        var exists = _plannedReports.Contains(fullPath)
+                            || (!folderPlanned && (await TryLookupReportIdAsync(fullPath) is not null
+                                || await TryLookupReportIdAsync(s.ReportName) is not null));
+                        if (exists)
+                            return $"WHAT IF: report '{s.ReportName}' already published in '{s.FolderPath}' — would skip.";
+                        _plannedReports.Add(fullPath);
+                        _plannedReports.Add(s.ReportName);
+                        return $"WHAT IF: would publish report '{s.ReportName}' to '{s.FolderPath}'.";
                     }
 
                 case CreatePortalAlertStatement s:
                     {
+                        if (_plannedReports.Contains(s.ReportName))
+                        {
+                            _plannedAlerts.Add(s.Name);
+                            return $"WHAT IF: would create alert '{s.Name}' for report '{s.ReportName}'.";
+                        }
                         var reportId = await LookupReportIdAsync(s.ReportName);
                         var existing = await TryLookupAlertAsync(reportId, s.Name);
                         return existing is null
@@ -1592,17 +1654,17 @@ namespace ETL_SQL.Connectors.Portal
                     }
 
                 case AlterPortalAlertStatement s:
-                    _ = await LookupAlertByNameAsync(s.Name);
+                    if (!_plannedAlerts.Contains(s.Name)) _ = await LookupAlertByNameAsync(s.Name);
                     return $"WHAT IF: would update alert '{s.Name}'.";
 
                 case AlterPortalAlertNotificationStatement s:
-                    _ = await LookupAlertByNameAsync(s.AlertName);
+                    if (!_plannedAlerts.Contains(s.AlertName)) _ = await LookupAlertByNameAsync(s.AlertName);
                     return s.Action == PortalAlertAttachmentAction.Add
                         ? $"WHAT IF: would attach notification '{s.Notification}' to alert '{s.AlertName}'."
                         : $"WHAT IF: would remove notification '{s.Notification}' from alert '{s.AlertName}'.";
 
                 case SetPortalAlertEnabledStatement s:
-                    _ = await LookupAlertByNameAsync(s.Name);
+                    if (!_plannedAlerts.Contains(s.Name)) _ = await LookupAlertByNameAsync(s.Name);
                     return $"WHAT IF: would {(s.IsEnabled ? "enable" : "disable")} alert '{s.Name}'.";
 
                 case CreatePortalSubscriptionStatement s:
@@ -1613,6 +1675,8 @@ namespace ETL_SQL.Connectors.Portal
                         if (s.IsGroup)
                             throw new ExecutionException(
                                 "Remote CREATE SUBSCRIPTION DELIVER TO GROUP is not supported by the portal API yet.");
+                        if (_plannedReports.Contains(s.ReportPath))
+                            return $"WHAT IF: would create subscription '{s.Name ?? s.ReportPath}' for '{s.Recipient}'.";
                         var reportId = await LookupReportIdAsync(s.ReportPath);
                         var existing = await TryLookupSubscriptionAsync(reportId, s.Name, s.Recipient);
                         var schedule = s.OnRefresh ? "Daily" : s.Schedule;
@@ -1625,7 +1689,7 @@ namespace ETL_SQL.Connectors.Portal
                     }
 
                 case AlterPortalUserStatement s:
-                    return await TryLookupUserIdAsync(s.Username) is not null
+                    return _plannedUsers.Contains(s.Username) || await TryLookupUserIdAsync(s.Username) is not null
                         ? $"WHAT IF: would update user '{s.Username}'."
                         : throw new ExecutionException($"Cannot alter user '{s.Username}': user does not exist.");
 
@@ -1651,6 +1715,13 @@ namespace ETL_SQL.Connectors.Portal
                 throw new ExecutionException(
                     $"Required secret for {label} was not provided — replace the {value} placeholder " +
                     "with the real secret (or an environment/secret reference) before importing.");
+            // A user password is sent to the Portal as is. An unresolved SECRET: reference would become
+            // the account's literal password: a guessable string, since references are not secret.
+            if (value is not null && value.StartsWith("SECRET:", StringComparison.OrdinalIgnoreCase))
+                throw new ExecutionException(
+                    $"The password for {label} is a SECRET: reference that was not resolved. The Portal " +
+                    "would store the reference text as the password; supply the value through ENV('NAME') " +
+                    "or ENC:, or import with a secret provider that resolves the reference.");
             return value;
         }
 

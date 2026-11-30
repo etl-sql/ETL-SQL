@@ -12,7 +12,7 @@ namespace ETL_SQL.Tests.Portability;
 /// The two-tenant Shared source the SA06 transition fixtures share (SA09, SA11): one Portal and one
 /// Orchestrator store, each tenant seeded with rows carrying its own marker string.
 /// </summary>
-internal static class SharedTenantSeed
+public static class SharedTenantSeed
 {
     public static async Task SeedPortalTenantAsync(PortalDbContext db, string tenant, int userId, int groupId,
         int folderId, string marker)

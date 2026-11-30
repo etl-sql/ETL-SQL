@@ -6,6 +6,7 @@ using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Portability;
+using ETL_SQL.Data;
 using ETL_SQL.Orchestrator.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -192,14 +193,9 @@ internal static class TenantPortabilityAdminService
         };
 
         var portalUrl = PortalAdminCredentials.ResolveUrl(ctx.PortalUrl);
-        var portalUser = Environment.GetEnvironmentVariable("ETLSQL_PORTAL_IMPORT_USERNAME");
-        if (string.IsNullOrWhiteSpace(portalUser))
-            throw new AdminCliException(AdminExitCode.AuthFailure,
-                "No import administrator username. Set ETLSQL_PORTAL_IMPORT_USERNAME.");
-        var portalPassword = await ResolveRequiredEnvironmentSecretAsync(
-            "ETLSQL_PORTAL_IMPORT_PASSWORD", ct).ConfigureAwait(false);
-        var portal = new EnginePortalConfigurationTarget(Program.ServiceProvider,
-            () => new PortalDataSource(portalUrl, portalUser, portalPassword, logger));
+        var (connect, tokenTenant) = await ResolvePortalImportConnectionAsync(portalUrl, logger, ct).ConfigureAwait(false);
+        RequireOneTargetTenant(tokenTenant, ctx.TenantImportTarget);
+        var portal = new EnginePortalConfigurationTarget(Program.ServiceProvider, connect);
         var orchestrator = new OrchestratorPackageTarget(
             Program.ServiceProvider.GetRequiredService<IJobHistoryStore>(),
             Program.ServiceProvider.GetRequiredService<IJobCatalogStore>(),
@@ -286,6 +282,78 @@ internal static class TenantPortabilityAdminService
             var separator = value.IndexOf('=');
             return (separator > 0 ? value[..separator] : value).Trim();
         }).Where(value => value.Length > 0)];
+
+    /// <summary>
+    /// How the importer signs in to the target Portal. A Shared Portal refuses password sign-in, so
+    /// there the operator supplies a tenant administrator's access token
+    /// (<c>ETLSQL_PORTAL_IMPORT_TOKEN</c>); the token names its tenant and the Portal enforces it. A
+    /// single-tenant Portal also accepts the username and password pair. Supplying both is refused,
+    /// so which identity performed the import is never ambiguous.
+    /// </summary>
+    internal static async Task<(Func<IPortalAdminConnection> Connect, string? TokenTenant)> ResolvePortalImportConnectionAsync(
+        string portalUrl, ILogger logger, CancellationToken ct)
+    {
+        var token = await ResolveOptionalPassphraseAsync("ETLSQL_PORTAL_IMPORT_TOKEN", ct).ConfigureAwait(false);
+        var portalUser = Environment.GetEnvironmentVariable("ETLSQL_PORTAL_IMPORT_USERNAME");
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            if (!string.IsNullOrWhiteSpace(portalUser))
+                throw new AdminCliException(AdminExitCode.AuthFailure,
+                    "Set either ETLSQL_PORTAL_IMPORT_TOKEN or ETLSQL_PORTAL_IMPORT_USERNAME, not both.");
+            return (() => PortalDataSource.WithAccessToken(portalUrl, token, logger), ReadTokenTenant(token));
+        }
+        if (string.IsNullOrWhiteSpace(portalUser))
+            throw new AdminCliException(AdminExitCode.AuthFailure,
+                "No import administrator credential. Set ETLSQL_PORTAL_IMPORT_TOKEN to a tenant " +
+                "administrator's access token (required on a Shared Portal), or ETLSQL_PORTAL_IMPORT_USERNAME " +
+                "and ETLSQL_PORTAL_IMPORT_PASSWORD.");
+        var portalPassword = await ResolveRequiredEnvironmentSecretAsync(
+            "ETLSQL_PORTAL_IMPORT_PASSWORD", ct).ConfigureAwait(false);
+        return (() => new PortalDataSource(portalUrl, portalUser, portalPassword, logger), null);
+    }
+
+    /// <summary>
+    /// The Portal half lands in the token's tenant and the Orchestrator half in <c>--tenant</c>. They
+    /// must be the same tenant, or one import would split a tenant across two. Checked before
+    /// anything is read from the bundle or written to either store.
+    /// </summary>
+    internal static void RequireOneTargetTenant(string? tokenTenant, string? importTarget)
+    {
+        var target = string.IsNullOrWhiteSpace(importTarget) ? null : importTarget.Trim();
+        if (tokenTenant is null) return;
+        if (!string.Equals(tokenTenant, target, StringComparison.Ordinal))
+            throw new AdminCliException(AdminExitCode.AuthFailure,
+                target is null
+                    ? "The Portal access token signs in to a tenant. Pass --tenant with that tenant's ID " +
+                      "so the Orchestrator objects land in the same tenant."
+                    : "The Portal access token signs in to a different tenant than --tenant names. " +
+                      "Use a token issued by the target tenant.");
+    }
+
+    /// <summary>
+    /// The <c>tenant_id</c> claim of a JWT, read without verifying it. Only a consistency check
+    /// against <c>--tenant</c>: the Portal verifies the token and enforces its tenant itself.
+    /// </summary>
+    internal static string? ReadTokenTenant(string token)
+    {
+        var parts = token.Split('.');
+        if (parts.Length != 3) return null;
+        try
+        {
+            var payload = parts[1].Replace('-', '+').Replace('_', '/');
+            payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+            using var json = System.Text.Json.JsonDocument.Parse(Convert.FromBase64String(payload));
+            return json.RootElement.TryGetProperty("tenant_id", out var tenant)
+                   && tenant.ValueKind == System.Text.Json.JsonValueKind.String
+                   && !string.IsNullOrWhiteSpace(tenant.GetString())
+                ? tenant.GetString()
+                : null;
+        }
+        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     private static async Task<string?> ResolveOptionalPassphraseAsync(string variable, CancellationToken ct)
     {

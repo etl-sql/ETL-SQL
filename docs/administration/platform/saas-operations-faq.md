@@ -194,6 +194,15 @@ objects span more than one source tenant, or one that collides with an object of
 already in the target tenant. Same-named objects in other tenants are not collisions and are
 never changed. Access grants carried in the bundle attach only to objects the import creates.
 
+Signing in to the target Portal: a Shared Portal refuses password sign-in, so set
+`ETLSQL_PORTAL_IMPORT_TOKEN` to an access token issued to an administrator of the target tenant
+(for example, one obtained by signing in through that tenant's single sign-on). The token's tenant
+must be the one `--tenant` names; import refuses a mismatch before it reads the bundle. A
+single-tenant Portal also accepts `ETLSQL_PORTAL_IMPORT_USERNAME` and
+`ETLSQL_PORTAL_IMPORT_PASSWORD`. Bind each user password to a `SECRET:name` reference that the
+importing machine's secret provider can resolve; report script files are copied to the target
+separately from the configuration.
+
 ---
 
 ## 7. Disaster Recovery & Split-Custody Key Management

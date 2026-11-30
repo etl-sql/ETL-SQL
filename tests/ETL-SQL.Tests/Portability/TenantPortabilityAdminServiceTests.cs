@@ -1,3 +1,4 @@
+using ETL_SQL.App.Admin;
 using ETL_SQL.App.Portability;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
@@ -161,4 +162,37 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
 
         Assert.Equal((int)TenantPortabilityExitCode.NotFound, code);
     }
+
+    [Fact]
+    public void TheTokensTenantIsReadFromItsTenantClaim()
+    {
+        Assert.Equal("tenant-alpha", TenantPortabilityAdminService.ReadTokenTenant(Jwt("""{"tenant_id":"tenant-alpha"}""")));
+        Assert.Null(TenantPortabilityAdminService.ReadTokenTenant(Jwt("""{"sub":"1"}""")));
+        Assert.Null(TenantPortabilityAdminService.ReadTokenTenant("not-a-jwt"));
+        Assert.Null(TenantPortabilityAdminService.ReadTokenTenant("a.%%%.c"));
+    }
+
+    [Theory]
+    [InlineData("tenant-alpha", "tenant-alpha", true)]
+    [InlineData("tenant-alpha", " tenant-alpha ", true)]
+    [InlineData(null, null, true)]
+    [InlineData(null, "tenant-alpha", true)]
+    [InlineData("tenant-alpha", "tenant-beta", false)]
+    [InlineData("tenant-alpha", null, false)]
+    public void TheTokensTenantMustBeTheImportTarget(string? tokenTenant, string? importTarget, bool accepted)
+    {
+        var refusal = Record.Exception(() =>
+            TenantPortabilityAdminService.RequireOneTargetTenant(tokenTenant, importTarget));
+
+        if (accepted) Assert.Null(refusal);
+        else
+        {
+            var error = Assert.IsType<AdminCliException>(refusal);
+            Assert.DoesNotContain("tenant-beta", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    private static string Jwt(string payload) =>
+        "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(payload))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
 }

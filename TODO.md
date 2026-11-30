@@ -510,6 +510,40 @@ shifts, but a copied finding fails as new.
   - Verified: portability, promotion and onboarding suites 170/170; format, slopwatch, docs audit
     and changelog coverage clean.
   Changelog: `changelog.d/sa09-shared-portable-import.md`.
+  **Review:** pending — finished by Claude (`08b6a065a`); needs an agent other than Claude to review.
+- [x] **SA35 — Tenant-scoped Portal sign-in for tenant import (M, 3–4 days; done in about 1).** A
+  Shared Portal refuses password sign-in, so `admin tenant import` could not apply the Portal half
+  there. Add a tenant-bound credential and rerun SA09's round trip against an in-process Shared
+  Portal beside B. Depends on: SA09. Taken before SA08 by the owner (2026-11-30).
+  **Progress (Claude, 2026-11-30, uncommitted):**
+  - Credential: a tenant administrator's access token (`ETLSQL_PORTAL_IMPORT_TOKEN`,
+    `PortalDataSource.WithAccessToken`), not a service account. Service tokens are barred from
+    mutating `/api/admin` routes by design (`AdminIdentityRoutes`), and tenant-portability.md
+    already says no mutating service-account scope exists. The token's `tenant_id` must equal
+    `--tenant`, checked before the bundle is read; token plus username is refused.
+  - `SharedPortalTenantImportTests` (Portal.Tests): A's real export and Orchestrator package,
+    composed, encrypted and signed, import through the real engine target into A′ on an in-process
+    Shared Portal and Shared Orchestrator store that already serve B. A's group, user and folder
+    land in A′ only; the Orchestrator job lands in A′ disabled; B's Portal rows are unchanged.
+  - **Found and fixed (security, shipped since v0.22.0):** import required user-password bindings
+    to be `SECRET:name` references but sent the reference text as the password, so a
+    policy-compliant reference became the user's real, guessable password. Import now resolves
+    quoted password placeholders through the secret provider (`ResolveQuotedSecretsAsync`;
+    header comments keep the reference), and the connector refuses an unresolved `SECRET:`
+    password in any script. The live test checks the stored password is the resolved value, not
+    the reference.
+  - **Found and fixed:** the unresolved-placeholder check matched the export header's `${...}`
+    prose, so every real export with a user password was refused; it now matches placeholder
+    names only. Planning (`WHAT_IF`) checked each statement against live state only, so a
+    bootstrap into an empty Portal failed at its first group membership; the connector now
+    remembers what earlier statements of the plan would create.
+  - Tests: `SharedPortalTenantImportTests` (1), `ScriptedPortalImportTests` (+2: unresolved
+    `SECRET:` password refused and not stored; whole-script dry run), `TenantPortabilityTargetsTests`
+    (+2: header prose; quoted resolution, escaping, no provider), `TenantPortabilityAdminServiceTests`
+    (+7: token tenant claim; token/`--tenant` agreement).
+  - Not changed: report script content is still copied to the target separately, as the export
+    header says; the test places it the way an operator would.
+  Changelog: `changelog.d/sa35-shared-portal-import-sign-in.md`.
   **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
 
 ### 3.6 Agent readiness benchmark
