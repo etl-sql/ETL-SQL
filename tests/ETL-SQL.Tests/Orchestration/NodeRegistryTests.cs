@@ -235,9 +235,7 @@ namespace ETL_SQL.Tests.Orchestration
             await service.StartAsync(CancellationToken.None);
             try
             {
-                var completed = await Task.WhenAny(handler.Lost.Task, Task.Delay(TimeSpan.FromSeconds(5)));
-                Assert.Same(handler.Lost.Task, completed);
-                var loss = await handler.Lost.Task;
+                var loss = await handler.Lost.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal(service.NodeId, loss.NodeId);
                 Assert.Equal("Portal", loss.Role);
                 Assert.Contains("expired", loss.Reason, StringComparison.OrdinalIgnoreCase);

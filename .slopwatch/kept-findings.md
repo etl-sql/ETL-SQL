@@ -375,3 +375,62 @@ Kept:
 - `WorkstationEditor/WorkstationGitService.cs:240` — killing a timed-out git process that may already
   have exited; the timeout is reported.
 - `WorkstationEditor/WorkstationHostedService.cs:190` — best-effort token revocation at sign-out.
+
+## SW004 — test delays (SB03, reviewed 2026-12-01)
+
+All 148 reviewed. Fixed (baseline 717 → 705): each of these slept for a fixed time and then
+asserted that something had happened, or that nothing had, without proving the code had run.
+
+- `SchedulerServiceTests` — two "nothing runs" tests stopped after 300 ms whether or not the
+  scheduler had looked at the job, so on a slow runner they passed without testing anything. They
+  now wait for the second poll of the job store (one complete tick).
+- `GatewayBrokerAndHostTests` — waits for `Connected` instead of asserting it after 100 ms.
+- `StudioPipelineScheduleTests`, `StudioPipelineRunJourneyTests` — dropped the 250 ms sleep after a
+  run ended. The run API reports `isTerminal` only after the job's start guard is released
+  (`JobApiEndpoints.RevisionRuns`), and the operator's provisioning run is now followed by its run
+  id instead of through history rows.
+- `ActiveDirectoryFixture`, `PortalLdapIntegrationTests` — retry an admin bind until slapd accepts
+  it, instead of sleeping 2 s after the port opens.
+- `WorkstationHostedTests` — the wait for op2 to start running gave up silently, so "a stale Stop
+  does not cancel op2" could hold trivially; it now fails if op2 never runs.
+- `CatalogMetadataImportTests`, `NodeRegistryTests`, `ZombieReservationTests` — `WhenAny(work,
+  Delay)` hang guards became `WaitAsync(timeout)`.
+
+Kept, by kind (136):
+
+- **Never-completing fakes** — `Task.Delay(Timeout.Infinite…, token)` in test doubles for an
+  operation that only ends when cancelled (`ExecutionJobServiceTests`, `ExecutionNodeDrainTests`,
+  `OrchestratorJobApiAuthTests`, `ExternalToolSecurityTests`, `ToolLifecycleTests`,
+  `LedgerBackedSandboxAdmissionControllerTests`, `SandboxExecutionCoordinatorTests`).
+- **Simulated work or latency** — fakes, browser routes and background writers that must take time
+  for the scenario to exist (`AnalysisLinterTests`, `HostedClientTests` refresh, `JobExecutionLeaseTests`
+  executor, `ClusterLockTests` section, `BufferStressTests`, `PortalDesignerSchemaServiceTests`,
+  `StudioPipelineRunIdempotencyTests`, `GatewayBrokerAndHostTests` first send,
+  `DetailSurfaceBehaviourTests`, `StudioDesktopDatasetWizardTests`, `DesktopStudioJourneyTests.Hosted`
+  run submit, `JobThrottleBackoffTests` holder, `BatchPipelineBufferTests` source,
+  `SnapshotSafetyTests` jitter, `StmtPollingTests` setters, perf-test pacing, benchmark cleanup).
+- **Poll interval inside a bounded wait** — the loop has an attempt cap or deadline and fails or
+  asserts when it runs out (most Portal job/run followers, the Orchestration `WaitUntil` helpers,
+  `CancellationTests`, `LiveDiagnosticsTests`, `ReplProtocolTests`, `DockerSandboxLifecycleTestsBase`,
+  and `LoadAwareWait` itself).
+- **Real-time expiry** — leases, locks, node TTLs, staleness horizons and cache windows the code
+  measures on the wall clock, and timestamp gaps between rows (`ClusterLockTests`,
+  `FencingTokenTests`, `OrchestratorPostgresStoreTests`, `NodeRegistryTests`, `JobExecutionLeaseTests`,
+  `ExecutionJobServiceTests` lease, `RelationalSandboxAdmissionLedgerTests`,
+  `SandboxAdmissionReconciliationServiceTests`, `NodeCapacityMonitorTests`, `WorkstationEditorTests`
+  heartbeat, `ReportOptimTests`, `JobMetricsProviderTests`).
+- **Negative checks** — a fixed window proving something stays blocked or does not happen; load can
+  only hide a failure, never cause one (`TenantExecutionQuotaTests`, `SandboxWorkloadPolicyResolverTests`,
+  `UnifiedMemoryCoordinatorTests`, `HostWideAdmissionWorkloadTests`, `SpillWriterTests`,
+  `SqlitePragmaOptionsTests`, `BatchPipelineBufferTests` backpressure, `ProviderRobustnessTests`,
+  `MigrationConvergenceTests`, `PortalPostgresProviderTests`, `JobRevisionRunTests`,
+  `StudioPipelineScheduleTests` ticks, `SubscriptionIntegrationTests`, `ExecutionJobServiceTests`
+  stability window, `DesktopStudioJourneyTests.Hosted` stale response, `SchedulerServiceTests`
+  quarantine write, `HostedServiceLaneTests` soak).
+- **Retries against real infrastructure** — Docker/Oracle start-up retries, connector retry backoff,
+  file deletes held by the OS, port release (`DockerTests`, `PlatformConnectorDockerIntegrationTests`,
+  `SpillEncryptionTests`, `InstalledConfigurationBootstrapTests`, `SessionPersistenceTests`).
+- **Other** — `StmtPollingTests` cancel (either order is a valid cancellation);
+  `RestBoundaryRegressionTests` (asserts the read ends within 2 s against a 1 s timeout);
+  `OrchestratorPostgresStoreTests` reclaim (a gap before seeding the abandoned slot; the acquire it
+  guards has its own timeout).

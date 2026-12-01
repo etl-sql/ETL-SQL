@@ -5,6 +5,7 @@ using System.Text.Json;
 using ETL_SQL.Core.Hosted;
 using ETL_SQL.WorkstationEditor;
 using Microsoft.Extensions.DependencyInjection;
+using ETL_SQL.TestSupport;
 using Xunit;
 
 namespace ETL_SQL.Tests.WorkstationEditor;
@@ -343,13 +344,15 @@ public sealed class WorkstationHostedTests
             Assert.Equal(HttpStatusCode.Accepted, startOp2Resp.StatusCode);
             var op2 = (await startOp2Resp.Content.ReadFromJsonAsync<HostedRunOperationDto>(Json))!;
 
-            // Wait until op2 is actively running.
-            for (var i = 0; i < 40; i++)
-            {
-                var snap = await client.GetFromJsonAsync<HostedRunOperationDto>($"/api/hosted/runs/{op2.OperationId}", Json);
-                if (snap?.State == "running") break;
-                await Task.Delay(50);
-            }
+            // Wait until op2 is actively running; otherwise "the stale Stop did not cancel op2"
+            // below would hold trivially.
+            await LoadAwareWait.UntilAsync(
+                "op2 reaches the running state",
+                async ct => await client.GetFromJsonAsync<HostedRunOperationDto>($"/api/hosted/runs/{op2.OperationId}", Json, ct),
+                snap => snap?.State == "running",
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(50),
+                snap => $"state={snap?.State ?? "<none>"}");
 
             using var delayedStopResp = await client.PostAsJsonAsync("/api/hosted/runs/stop", new HostedStopRunRequest(op1.OperationId));
             Assert.Equal(HttpStatusCode.Conflict, delayedStopResp.StatusCode);

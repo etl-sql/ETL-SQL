@@ -169,6 +169,12 @@ namespace ETL_SQL.Tests.Orchestration
         private static bool Invoked<T>(Mock<T> mock, string method) where T : class
             => mock.Invocations.Any(i => i.Method.Name == method);
 
+        // A negative check ("nothing ran") is only meaningful once the scheduler has looked. The
+        // loop queues every due job before it sleeps, so a second poll proves one whole tick ran,
+        // and Stop then waits for anything that tick queued.
+        private static Task WaitForSecondPollAsync(Mock<IJobHistoryStore> store) =>
+            WaitUntilAsync(() => store.Invocations.Count(i => i.Method.Name == nameof(IJobHistoryStore.GetActiveJobsAsync)) >= 2);
+
         private static string? Tag(Activity activity, string key)
         {
             var value = activity.TagObjects.FirstOrDefault(t => t.Key == key).Value;
@@ -511,10 +517,11 @@ namespace ETL_SQL.Tests.Orchestration
         {
             var futureDate = DateTime.Now.AddHours(1);
             var jobs = new[] { new JobDefinition("FutureJob", "SELECT 2;", 1, "HOUR", null, null, futureDate) };
-            var (service, _, executor) = Build(jobs, new ScriptExecutionResult(true, 0));
+            var (service, store, executor) = Build(jobs, new ScriptExecutionResult(true, 0),
+                config: new Dictionary<string, string?> { ["Scheduler:SleepIntervalSeconds"] = "1" });
 
             service.Start();
-            await Task.Delay(300);
+            await WaitForSecondPollAsync(store);
             service.Stop();
 
             executor.Verify(e => e.ExecuteTextAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<long>()), Times.Never());
@@ -989,7 +996,7 @@ namespace ETL_SQL.Tests.Orchestration
                 new Dictionary<string, string?> { ["Scheduler:SleepIntervalSeconds"] = "1" });
 
             service.Start();
-            await Task.Delay(350);
+            await WaitForSecondPollAsync(store);
             service.Stop();
 
             store.Verify(s => s.AcquireJobLeaseAsync(

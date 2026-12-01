@@ -242,12 +242,9 @@ public sealed class StudioPipelineScheduleTests(StudioPipelineScheduleFixture fi
         for (var attempt = 0; attempt < 400; attempt++)
         {
             var run = await Body(await Send(HttpMethod.Get, $"/api/studio/pipelines/{id}/runs/{runId}", fixture.AdminToken));
-            if (run["isTerminal"]!.GetValue<bool>())
-            {
-                // The job's start guard clears just after the run is recorded.
-                await Task.Delay(250);
-                return run;
-            }
+            // isTerminal is reported only after the job's start guard is released, so the next
+            // submission cannot collide with this run.
+            if (run["isTerminal"]!.GetValue<bool>()) return run;
             await Task.Delay(25);
         }
         throw new TimeoutException($"Run {runId} did not reach a terminal status.");

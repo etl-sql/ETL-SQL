@@ -599,8 +599,17 @@ shifts, but a copied finding fails as new.
     model) to review.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
-- [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
+- [x] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
   often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
+  - **Done (Claude, 2026-12-01):** all 148 reviewed; 12 fixed (baseline 717 → 705), 136 kept by kind
+    in `.slopwatch/kept-findings.md`. Two scheduler "nothing runs" tests could pass without the
+    scheduler having looked at the job; they now wait for one full tick. A Workstation test's wait
+    for a running operation gave up silently, which let a later "not cancelled" check hold
+    trivially. Sleeps were replaced with real signals for the Gateway connection, LDAP readiness
+    and the job start guard (the run API's `isTerminal` already covers it). Ran: the affected
+    ETL-SQL.Tests classes (103 passed, including the Docker LDAP fixture), Portal schedule and LDAP
+    tests (3), and the Studio pipeline run browser journey (3).
+  - **Review:** pending — needs a second agent (a different model).
 - [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
   cleanup; suppress with a reason or assert the expected exception.
 

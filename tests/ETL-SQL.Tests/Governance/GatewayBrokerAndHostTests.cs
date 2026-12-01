@@ -206,12 +206,17 @@ public sealed class GatewayBrokerAndHostTests
 
         var host = new GatewayHost(hostOptions, dispatcher);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        // The test cancels explicitly; the timeout only bounds a hang.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var runTask = host.RunAsync(cts.Token);
 
-        // Allow connection to establish
-        await Task.Delay(100); // flaky-delay-ok: broker connection establishment
-        Assert.Equal(GatewayHostStatus.Connected, host.Status);
+        await LoadAwareWait.UntilAsync(
+            "gateway host connects to the broker",
+            _ => Task.FromResult(host.Status),
+            status => status == GatewayHostStatus.Connected,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(20),
+            status => $"status={status}");
 
         cts.Cancel();
         await runTask;

@@ -31,6 +31,20 @@ namespace ETL_SQL.Tests.Integration.Connectors
             return connection;
         }
 
+        private bool CanBind()
+        {
+            try
+            {
+                using var probe = CreateConnection();
+                probe.Bind();
+                return true;
+            }
+            catch (LdapException)
+            {
+                return false;
+            }
+        }
+
         public async Task InitializeAsync()
         {
             _container = new ContainerBuilder("osixia/openldap:1.5.0")
@@ -47,8 +61,13 @@ namespace ETL_SQL.Tests.Integration.Connectors
             await _container.StartAsync();
             Port = _container.GetMappedPublicPort(389);
 
-            // Wait a moment to ensure LDAP is fully ready to accept binds
-            await Task.Delay(2000);
+            // The port opens before slapd accepts binds: retry an admin bind until it succeeds.
+            await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+                "LDAP container accepts an admin bind",
+                _ => Task.FromResult(CanBind()),
+                ready => ready,
+                TimeSpan.FromSeconds(30),
+                TimeSpan.FromMilliseconds(250));
 
             // Seed organizational units, groups, and users
             using var conn = CreateConnection();

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T10:56:03.4779516+00:00",
+  "updatedAt": "2026-12-01T11:36:33.5016878+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -2111,24 +2111,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4784518+00:00"
     },
     {
-      "hash": "c461f79f85e6f845",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Portal.BrowserTests/StudioPipelineRunJourneyTests.cs",
-      "lineNumber": 357,
-      "codeSnippet": "Task.Delay(25)",
-      "message": "Test uses Task.Delay(25) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4784532+00:00"
-    },
-    {
-      "hash": "065ba6ea67f7b9b9",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Portal.BrowserTests/StudioPipelineRunJourneyTests.cs",
-      "lineNumber": 359,
-      "codeSnippet": "Task.Delay(250)",
-      "message": "Test uses Task.Delay(250) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4784547+00:00"
-    },
-    {
       "hash": "7aecd997a2748579",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Portal.BrowserTests/StudioPrivateDraftJourneyTests.cs",
@@ -2624,15 +2606,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4785282+00:00"
     },
     {
-      "hash": "2d23c6ea499ff862",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Portal.Tests/PortalLdapIntegrationTests.cs",
-      "lineNumber": 92,
-      "codeSnippet": "Task.Delay(2000)",
-      "message": "Test uses Task.Delay(2000) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4785294+00:00"
-    },
-    {
       "hash": "dbcf1dbe114b9756",
       "ruleId": "SW003",
       "filePath": "tests/ETL-SQL.Portal.Tests/PortalMultiProcessPostgresTests.cs",
@@ -3110,15 +3083,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4786002+00:00"
     },
     {
-      "hash": "a82fc8a9a24c2662",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Portal.Tests/StudioPipelineScheduleTests.cs",
-      "lineNumber": 248,
-      "codeSnippet": "Task.Delay(250)",
-      "message": "Test uses Task.Delay(250) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4786017+00:00"
-    },
-    {
       "hash": "b5ebf43de51b67c5",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Portal.Tests/StudioPipelineScheduleTests.cs",
@@ -3234,15 +3198,6 @@
       "codeSnippet": "Task.Delay(_delayMs)",
       "message": "Test uses Task.Delay(_delayMs) which may indicate a timing-dependent test",
       "baselinedAt": "2026-11-28T17:24:15.4786229+00:00"
-    },
-    {
-      "hash": "657396697e481cf1",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Analysis/CatalogMetadataImportTests.cs",
-      "lineNumber": 183,
-      "codeSnippet": "Task.Delay(TimeSpan.FromSeconds(5))",
-      "message": "Test uses Task.Delay(TimeSpan.FromSeconds(5)) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4786249+00:00"
     },
     {
       "hash": "d9350d4b9aae8a78",
@@ -4271,15 +4226,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4787713+00:00"
     },
     {
-      "hash": "21cbbe0e9ec75080",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Governance/GatewayBrokerAndHostTests.cs",
-      "lineNumber": 213,
-      "codeSnippet": "Task.Delay(100)",
-      "message": "Test uses Task.Delay(100) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4787727+00:00"
-    },
-    {
       "hash": "6897439ca963fd79",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Tests/Governance/GatewayBrokerAndHostTests.cs",
@@ -4512,15 +4458,6 @@
       "codeSnippet": "Task.Delay(1000)",
       "message": "Test uses Task.Delay(1000) which may indicate a timing-dependent test",
       "baselinedAt": "2026-11-28T17:24:15.4788052+00:00"
-    },
-    {
-      "hash": "d7b7748aceb311b3",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Integration/Connectors/ActiveDirectoryFixture.cs",
-      "lineNumber": 51,
-      "codeSnippet": "Task.Delay(2000)",
-      "message": "Test uses Task.Delay(2000) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4788065+00:00"
     },
     {
       "hash": "f32ecb69f3466ce1",
@@ -5288,15 +5225,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4789182+00:00"
     },
     {
-      "hash": "1df12a1a889080e3",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Orchestration/NodeRegistryTests.cs",
-      "lineNumber": 238,
-      "codeSnippet": "Task.Delay(TimeSpan.FromSeconds(5))",
-      "message": "Test uses Task.Delay(TimeSpan.FromSeconds(5)) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4789193+00:00"
-    },
-    {
       "hash": "68a56bdad73d9239",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Tests/Orchestration/OrchestratorPostgresStoreTests.cs",
@@ -5621,24 +5549,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4789664+00:00"
     },
     {
-      "hash": "5bd747b923e68bd4",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Orchestration/SchedulerServiceTests.cs",
-      "lineNumber": 511,
-      "codeSnippet": "Task.Delay(300)",
-      "message": "Test uses Task.Delay(300) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4789679+00:00"
-    },
-    {
-      "hash": "2cb32614c9a0b609",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Orchestration/SchedulerServiceTests.cs",
-      "lineNumber": 777,
-      "codeSnippet": "Task.Delay(350)",
-      "message": "Test uses Task.Delay(350) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4789689+00:00"
-    },
-    {
       "hash": "c6486c608046f8c2",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Tests/Orchestration/SchedulerServiceTests.cs",
@@ -5781,24 +5691,6 @@
       "codeSnippet": "catch { /* best-effort */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4789895+00:00"
-    },
-    {
-      "hash": "03de377f04cf8576",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Orchestration/ZombieReservationTests.cs",
-      "lineNumber": 89,
-      "codeSnippet": "Task.Delay(2000)",
-      "message": "Test uses Task.Delay(2000) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4789912+00:00"
-    },
-    {
-      "hash": "819f56ddb07d8d3c",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/Orchestration/ZombieReservationTests.cs",
-      "lineNumber": 122,
-      "codeSnippet": "Task.Delay(2000)",
-      "message": "Test uses Task.Delay(2000) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4789923+00:00"
     },
     {
       "hash": "e3b73ecbb47a108e",
@@ -6395,24 +6287,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4790796+00:00"
     },
     {
-      "hash": "5065da94072abf89",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/WorkstationEditor/WorkstationHostedTests.cs",
-      "lineNumber": 316,
-      "codeSnippet": "Task.Delay(50)",
-      "message": "Test uses Task.Delay(50) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4790807+00:00"
-    },
-    {
-      "hash": "1f2330552f0d76eb",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Tests/WorkstationEditor/WorkstationHostedTests.cs",
-      "lineNumber": 351,
-      "codeSnippet": "Task.Delay(50)",
-      "message": "Test uses Task.Delay(50) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4790823+00:00"
-    },
-    {
       "hash": "4d477c1a39b84dec",
       "ruleId": "SW004",
       "filePath": "tests/TestSupport/LoadAwareWait.cs",
@@ -6456,6 +6330,24 @@
       "codeSnippet": "catch (OperationCanceledException) { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-12-01T03:17:48.2644504+00:00"
+    },
+    {
+      "hash": "1a77443b4576cf36",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Portal.BrowserTests/StudioPipelineRunJourneyTests.cs",
+      "lineNumber": 363,
+      "codeSnippet": "Task.Delay(25)",
+      "message": "Test uses Task.Delay(25) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-12-01T11:36:33.5008521+00:00"
+    },
+    {
+      "hash": "92f3e20e80b854ae",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Tests/WorkstationEditor/WorkstationHostedTests.cs",
+      "lineNumber": 317,
+      "codeSnippet": "Task.Delay(50)",
+      "message": "Test uses Task.Delay(50) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-12-01T11:36:33.5016795+00:00"
     }
   ]
 }

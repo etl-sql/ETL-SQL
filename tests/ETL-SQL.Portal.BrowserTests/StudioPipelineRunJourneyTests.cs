@@ -348,15 +348,21 @@ public sealed class StudioPipelineRunJourneyTests(PortalJourneyFixture fixture)
         using var client = fixture.Orchestrator.CreateClient();
         using var request = OperatorRequest(HttpMethod.Post, $"/api/scheduled-jobs/{Uri.EscapeDataString(job)}/runs",
             new { scriptText = "SELECT 1 AS Provisioned;", provisionIfMissing = true });
-        Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(request)).StatusCode);
-        // The job's start guard clears just after its run is recorded.
-        for (var attempt = 0; attempt < 200; attempt++)
+        using var accepted = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var runId = (await accepted.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>())!["runId"]!.GetValue<long>();
+        // isTerminal is reported only after the job's start guard is released, so the author's
+        // run that follows cannot be refused as already running.
+        for (var attempt = 0; attempt < 400; attempt++)
         {
-            var history = await HistoryAsync(job);
-            if (history.Count > 0 && history.All(entry => entry.EndTime is not null)) break;
+            using var poll = OperatorRequest(HttpMethod.Get, $"/api/job-runs/{runId}", new { });
+            using var response = await client.SendAsync(poll);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var run = await response.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonObject>();
+            if (run!["isTerminal"]!.GetValue<bool>()) return;
             await Task.Delay(25);
         }
-        await Task.Delay(250);
+        throw new TimeoutException($"The operator's provisioning run {runId} did not finish.");
     }
 
     private async Task OperatorGrantsAsync(string job, string principalKey, string permission)
