@@ -25,6 +25,9 @@ const samples = {
   'windows-payload-dependency': { log: '[stderr] Shared Windows payload selection failed; no rebuild fallback is permitted.' },
 };
 for (const [id, input] of Object.entries(samples)) assert.equal(classifyFailure(input)?.id, id);
+// A refused Ubuntu mirror (CI 46660748153) is the same outage as a DNS failure; other hosts stay defects.
+assert.equal(classifyFailure({ log: '#14 104.2   Unable to connect to archive.ubuntu.com:80: [IP: 91.189.92.22 80]' })?.id, 'apt-mirror-dns');
+assert.equal(classifyFailure({ log: 'Unable to connect to example.com:80' }), null);
 // Removed 2026-11-16 (#74, #75): no recurrence, so these browser failures are defects again.
 for (const log of ['Microsoft.Playwright.PlaywrightException : net::ERR_NO_BUFFER_SPACE at http://127.0.0.1:5123/',
   '  - waiting for Locator("#changeForm") to be visible',
