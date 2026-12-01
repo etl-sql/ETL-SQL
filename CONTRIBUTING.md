@@ -67,6 +67,36 @@ pre-push hook skips heavy preflight for docs-only changes and runs source prefli
 otherwise. GitHub Actions is the merge gate for impacted lanes; run `.\scripts\Test-PrePush.ps1`
 yourself when you need a local sweep before a broad change.
 
+### Reclaiming local disk space
+
+Test runs, preflight and agent work write untracked output that git ignores. It grows to several
+gigabytes. These folders are safe to delete; nothing tracked or needed for the next build lives
+there:
+
+| Folder | What it holds |
+| :--- | :--- |
+| `release-validation/` | Pre-push preflight reports, certification and test evidence |
+| `scratch/` | Agent, benchmark and investigation work |
+| `logs/` | Local service and test logs |
+| `release/` | Local packaging output from `Master-Release.ps1` |
+
+Preview first, then remove only those folders:
+
+```powershell
+git clean -ndX -- release-validation scratch logs release   # lists what would go
+git clean -fdX -- release-validation scratch logs release   # removes it
+```
+
+Do not run a bare `git clean -fdX`. It also deletes ignored files you want to keep: your local
+`CLAUDE.md` and `GEMINI.md`, `.claude/`, `.vscode/`, `.worktrees/` and
+`docker-compose.override.yml`. It also deletes every `bin/`, `obj/` and `node_modules/` folder and
+the prepared browser-asset manifests in `artifacts/`, which forces a full restore and asset
+preparation before the next build.
+
+`git clean` skips nested repositories (`Would skip repository …`). Delete those by hand once you
+have checked they hold nothing unpushed. On Windows, stop running tests, Portal or the UI sandbox
+first, or locked files will fail to delete.
+
 ### Running the Application
 
 ```bash
