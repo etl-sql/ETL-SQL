@@ -2,6 +2,10 @@ namespace ETL_SQL.Reporting.Semantics;
 
 public static class ChartContractVersions
 {
+    public const int ConnectedLineBandNudgeChartSpecVersion = 17;
+    public const string ConnectedLineBandNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v17";
+    public const int ConnectedLineBandNudgePlotPlanVersion = 20;
+    public const string ConnectedLineBandNudgePlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v20";
     public const int ConnectedAreaRibbonEmNudgeChartSpecVersion = 16;
     public const string ConnectedAreaRibbonEmNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v16";
     public const int ConnectedAreaRibbonEmNudgePlotPlanVersion = 19;

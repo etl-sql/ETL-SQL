@@ -1899,6 +1899,8 @@ internal sealed class PlotPlanSvgRenderer
         }
         if (layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em } nudge)
             owner += $"; nudged {N(nudge.X)}em X, {N(nudge.Y)}em Y";
+        else if (layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Band } band)
+            owner += $"; nudged {N(band.X)} plot width X, {N(band.Y)} plot height Y";
         builder.AppendLine($"<g class='plot-connected-layer' role='group' aria-label='{Esc(owner)}'{line}>");
     }
 

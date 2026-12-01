@@ -226,8 +226,8 @@ existing ribbon form. Retain the corresponding current decoration semantics.
 **Dependencies:** Existing connected geometry and ordinary placement arithmetic; BAND and JITTER
 also need fitted plot dimensions, and DATA needs a scale-mapped anchor contract.
 
-The LINE, zero-baseline AREA and ribbon AREA EM nudges shipped in v0.24.0. The remaining
-increments use BAND, DATA or JITTER placement.
+The LINE, zero-baseline AREA and ribbon AREA EM nudges and the LINE BAND nudge shipped in v0.24.0.
+The remaining increments use BAND, DATA or JITTER placement.
 
 - [ ] **Zero-baseline AREA BAND nudge.** Translate the complete strip using fitted dimensions.
 - [ ] **Ribbon AREA BAND nudge.** Keep the displayed interval span intact through resize.

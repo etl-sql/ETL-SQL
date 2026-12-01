@@ -343,7 +343,7 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 
 ### 3.2 Connected placement — LINE BAND nudge
 
-- [ ] **LINE BAND nudge (S–M, 2–3 days).** Accept `POSITION = NUDGE (..., UNIT = BAND)` on one
+- [x] **LINE BAND nudge (S–M, 2–3 days).** Accept `POSITION = NUDGE (..., UNIT = BAND)` on one
   unstacked Cartesian conditioned LINE (linear quantitative primary X/Y, `GAP`, `LINEAR`), resolving
   the offset from fitted plot dimensions so path, symbols and captions move together. Prove
   resize and axis reversal with raw values, domains and source ownership unchanged; reject the
@@ -353,6 +353,36 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   [common completion evidence](ROADMAP.md#logarithmic-connected-scales--explicitly-decide-whether-to-extend-scope).
   Environment: local Chromium. Depends on: the shipped LINE EM nudge.
   [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
+  **Done (Claude, uncommitted):**
+  - **Contract.** Guarded ChartSpec v17 and PlotPlan v20 (`ConnectedLineBandNudge*` in
+    `ChartContractVersions.cs`). The BAND gate shares the EM target (one unstacked Cartesian
+    GAP/LINEAR layer, linear quantitative X/Y, no COLOR series or facets) but admits LINE only, in
+    the authoring validator, `ChartSpec`, `PlotPlan` and `ConnectedMarkResolver`.
+  - **Offset.** No new resolver arithmetic: `ResolveDisplayOffsets` already sizes BAND from the
+    fitted `CartesianPlotLayout` area (`X * width`, `-Y * height` on linear scales), and `Relayout`
+    recomputes it. Connected SVG paths, symbols and captions already add the row display offset.
+  - **Validation.** `PlotPlan` requires one shared translation on every row whose implied width and
+    height are positive and fit inside the plan bounds. It cannot recompute the exact fitted area,
+    because `CartesianPlotLayout` lives in Reporting, not Contracts.
+  - **Backends.** The SVG group description reads "nudged 0.05 plot width X, -0.1 plot height Y";
+    the terminal Braille path shifts by the authored fractions and says "display placement
+    retained"; the conformance projection carries BAND position and offsets. The browser painter
+    already sends any NUDGE to server SVG.
+  - **Evidence.** `ConnectedDecorationTests`: `ConditionedLineBandNudgeMovesPathSymbolsAndCaptionsWithTheFittedPlot`
+    (reversal × decorations; exact fitted offsets, resize to 700×800 matching a fresh Resolve,
+    unchanged domains/ticks/channels/gaps/connections, serialization, terminal, conformance, and
+    rejected downgrades and uneven, oversized or sign-flipped offsets),
+    `ConditionedLineBandNudgeAuthoringLineageDesignerAndExports` (also checks the new chart.md
+    example) and `ConditionedLineBandNudgeRejectsExcludedForms` (CONNECT, ZERO, SMOOTH, STEP_AFTER,
+    transposed, COLOR series, facets, extra layer, AREA, ribbon). The LINE BAND case left the EM
+    rejection theory. `ConnectedDecorationTests` 301 passed. Chromium
+    `ChromiumMovesConditionedLinePathSymbolsAndCaptionsWithBandNudge` (reversal × resize);
+    `ConnectedMarkSvgTests` 329 passed.
+  - **Docs.** `chart.md` gains "Nudge a conditioned path" (EM and BAND; the EM forms were missing
+    from the reference). Also updated: `connected-mark-conditions.md`, ROADMAP and
+    `changelog.d/line-band-nudge.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5, uncommitted; needs a second agent (a
+    different model) to review.
 
 ### 3.3 Sandbox metering semantics
 

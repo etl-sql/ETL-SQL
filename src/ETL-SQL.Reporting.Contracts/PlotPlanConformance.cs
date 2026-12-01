@@ -84,8 +84,8 @@ public sealed record PlotSemanticProjection(
                 PathInterpolation = layer.PathInterpolation,
                 AreaConfidence = layer.AreaConfidence,
                 Decorations = layer.ConnectionDecorations ? layer.Data.Select(datum => datum.ConnectionDecoration).ToImmutableArray() : default,
-                ConnectedPosition = !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em } ? layer.Position : null,
-                ConnectedDisplayOffsets = !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em }
+                ConnectedPosition = !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em or PositionAdjustmentUnit.Band } ? layer.Position : null,
+                ConnectedDisplayOffsets = !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em or PositionAdjustmentUnit.Band }
                     ? layer.Data.Select(datum => new ResolvedConnectionPoint(datum.DisplayOffsetX, datum.DisplayOffsetY)).ToImmutableArray() : default,
                 ConnectionCoordinates = !layer.Connections.IsDefault && ResolvedMarkConnection.FillsNullsWithZero(layer) ? layer.Data.Select(datum => datum.ConnectionCoordinates).ToImmutableArray() : default
             }).ToImmutableArray(),

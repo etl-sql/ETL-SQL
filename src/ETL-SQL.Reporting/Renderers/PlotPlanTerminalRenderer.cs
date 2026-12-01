@@ -760,14 +760,19 @@ internal static class PlotPlanTerminalRenderer
         var maximumX = area && transposed ? Math.Max(0m, xValues.Max()) : xValues.Max();
         if (minimumX == maximumX) maximumX = minimumX + 1m;
         var hasEmNudge = layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em };
+        var hasBandNudge = layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Band };
         var plotWidth = Math.Max(1m, bounds?.Width ?? 600m);
         var plotHeight = Math.Max(1m, bounds?.Height ?? 350m);
+        // Canvas fractions: EM offsets are pixels of the plan bounds; BAND offsets are authored
+        // fractions of the fitted plot, which the canvas stands in for.
+        decimal FractionX(ResolvedDatum datum) => hasEmNudge ? datum.DisplayOffsetX / plotWidth : hasBandNudge ? layer.Position!.X : 0m;
+        decimal FractionY(ResolvedDatum datum) => hasEmNudge ? datum.DisplayOffsetY / plotHeight : hasBandNudge ? -layer.Position!.Y : 0m;
         var positions = selected.Select((item, index) => (item.Index,
-            X: Math.Clamp((int)(((xValues[index] - minimumX) / (maximumX - minimumX) + (hasEmNudge ? item.Datum.DisplayOffsetX / plotWidth : 0m)) * (canvas.DotWidth - 1)), 0, canvas.DotWidth - 1),
-            Y: Math.Clamp(canvas.DotHeight - 1 - (int)(((values[index] - minimum) / (maximum - minimum) - (hasEmNudge ? item.Datum.DisplayOffsetY / plotHeight : 0m)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1)))
+            X: Math.Clamp((int)(((xValues[index] - minimumX) / (maximumX - minimumX) + FractionX(item.Datum)) * (canvas.DotWidth - 1)), 0, canvas.DotWidth - 1),
+            Y: Math.Clamp(canvas.DotHeight - 1 - (int)(((values[index] - minimum) / (maximum - minimum) - FractionY(item.Datum)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1)))
             .ToDictionary(item => item.Index);
         var baseline = transposed ? (int)((0m - minimumX) / (maximumX - minimumX) * (canvas.DotWidth - 1))
-            : Math.Clamp(canvas.DotHeight - 1 - (int)(((0m - minimum) / (maximum - minimum) - (hasEmNudge ? selected[0].Datum.DisplayOffsetY / plotHeight : 0m)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1);
+            : Math.Clamp(canvas.DotHeight - 1 - (int)(((0m - minimum) / (maximum - minimum) - FractionY(selected[0].Datum)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1);
         foreach (var item in selected)
         {
             var opacity = item.Datum.Encodings.FirstOrDefault(value => value.Channel == ConditionalEncodingChannel.Opacity)?.Value;
@@ -822,7 +827,7 @@ internal static class PlotPlanTerminalRenderer
                 }
             else canvas.Line(source.X, source.Y, destination.X, destination.Y, paint);
         }
-        var content = new List<IRenderable> { new Text($"{series} ({(area ? "Braille area" : "Braille line")}; source-owned connections{(transposed ? "; X vertical, Y horizontal" : "")}{(hasEmNudge ? "; display placement retained" : "")})"), canvas.ToRenderableWithAxis(minimum, maximum) };
+        var content = new List<IRenderable> { new Text($"{series} ({(area ? "Braille area" : "Braille line")}; source-owned connections{(transposed ? "; X vertical, Y horizontal" : "")}{(hasEmNudge || hasBandNudge ? "; display placement retained" : "")})"), canvas.ToRenderableWithAxis(minimum, maximum) };
         foreach (var item in selected)
             if (ConnectedMarkResolver.ZeroDetail(item.Datum) is { } detail)
                 content.Add(new Text($"{series}, row {item.Datum.RowIndex + 1}: {detail}"));

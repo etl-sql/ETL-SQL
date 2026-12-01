@@ -214,6 +214,25 @@ verifies the exact 12px/em offsets on every row and rejects downgraded envelopes
 `ConnectedPosition` and `ConnectedDisplayOffsets`. `ConnectedDecorationTests` and Chromium
 `ConnectedMarkSvgTests` cover geometry, resize, axis reversal, missing coordinates, authoring,
 designer patching, lineage, PDF/Markdown, terminal output and rejected targets.
+
+## Connected LINE BAND nudge
+
+The same single-layer conditioned LINE also accepts `POSITION = NUDGE (X = ..., Y = ..., UNIT = BAND)`
+under guarded ChartSpec v17 and PlotPlan v20. X and Y are fractions of the fitted Cartesian plot
+(`X * width`, `-Y * height`), the area the resolver already sizes ordinary BAND placement from.
+Relayout recomputes the offset from the new fitted dimensions, so path segments, row symbols and
+captions move together after a resize. Axis reversal does not flip the offset, and raw values,
+domains, ticks, gaps and source-owned connection presentation are unchanged.
+
+Validation requires one translation shared by every row whose implied width and height are positive
+and fit inside the plan bounds, and rejects downgraded envelopes. The conformance projection carries
+the BAND position and offsets as it does for EM. The SVG group description names the fractions; the
+terminal path applies them to its canvas and marks the retained display placement. AREA and ribbon
+BAND nudges, DATA and JITTER placement, transposition, CONNECT/ZERO, non-linear interpolation,
+categorical COLOR series, facets and multi-layer compositions remain rejected. `ConnectedDecorationTests`
+and Chromium `ConnectedMarkSvgTests` cover geometry, resize, reversal, gaps, authoring, designer
+patching, lineage, PDF/Markdown, terminal output, tampered offsets and rejected targets.
+
 Ordinary transposed aspect LINE interpolation uses separate display-space intent in ChartSpec v11
 and PlotPlan v14; mixed conditioned/ordinary charts select that newer envelope. Ordinary transposed
 aspect AREA interpolation uses separately interpolated display-space boundaries in ChartSpec v12 and PlotPlan v15.

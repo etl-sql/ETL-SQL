@@ -317,6 +317,7 @@ public sealed record PlotPlan(
         var connectedEmNudge = Layers.Any(layer => !layer.Connections.IsDefault && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em });
         var connectedAreaZeroEmNudge = Layers.Any(layer => !layer.Connections.IsDefault && layer.Mark == MarkKind.Area && !layer.AreaRibbon && !layer.AreaConfidence && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em });
         var connectedAreaRibbonEmNudge = Layers.Any(layer => !layer.Connections.IsDefault && layer.Mark == MarkKind.Area && layer.AreaRibbon && !layer.AreaConfidence && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em });
+        var connectedLineBandNudge = Layers.Any(layer => !layer.Connections.IsDefault && layer.Mark == MarkKind.Line && layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Band });
         var decorated = Layers.Any(layer => layer.ConnectionDecorations);
         var interpolated = Layers.Any(layer => layer.ConnectionInterpolation is not null);
         var ordinaryInterpolation = Layers.Any(layer => layer.PathInterpolation is not null);
@@ -338,6 +339,8 @@ public sealed record PlotPlan(
             throw new InvalidDataException("Interpolated connections require resolved shared primary axes and typed connections.");
         if (connectedEmNudge && !composition)
             throw new InvalidDataException("Connected EM nudge requires resolved shared primary axes and typed connections.");
+        if (connectedLineBandNudge && !composition)
+            throw new InvalidDataException("Connected BAND nudge requires resolved shared primary axes and typed connections.");
         foreach (var layer in Layers)
         {
             if (layer.AreaConfidence && (layer.Mark != MarkKind.Area || !layer.AreaRibbon || !layer.Connections.IsDefault ||
@@ -425,8 +428,8 @@ public sealed record PlotPlan(
             layer.Style.Any(token => token.Name.Equals("areaBaseline", StringComparison.OrdinalIgnoreCase)))))
             throw new InvalidDataException("Connected ribbons require AREA connections and no baseline.");
         var radial = Layers.Any(layer => layer.Mark == MarkKind.Arc && layer.Stack != StackMode.None);
-        ChartContractValidation.RequireVersion(Schema, Version, connectedAreaRibbonEmNudge ? ChartContractVersions.ConnectedAreaRibbonEmNudgePlotPlanSchema : connectedAreaZeroEmNudge ? ChartContractVersions.ConnectedAreaZeroEmNudgePlotPlanSchema : connectedEmNudge ? ChartContractVersions.ConnectedLineEmNudgePlotPlanSchema : confidence ? ChartContractVersions.TransposedConfidencePlotPlanSchema : ordinaryAreaInterpolation ? ChartContractVersions.OrdinaryAreaInterpolationPlotPlanSchema : ordinaryInterpolation ? ChartContractVersions.OrdinaryInterpolationPlotPlanSchema : interpolated ? ChartContractVersions.InterpolatedConnectedPlotPlanSchema : decorated ? ChartContractVersions.DecoratedConnectedPlotPlanSchema : transposedConnected ? ChartContractVersions.TransposedConnectedPlotPlanSchema : zero ? ChartContractVersions.ZeroConnectedPlotPlanSchema : composition ? ChartContractVersions.ConnectedCompositionPlotPlanSchema : transposedArea ? ChartContractVersions.TransposedAreaPlotPlanSchema : connect ? ChartContractVersions.ConnectPlotPlanSchema : scaledRibbon ? ChartContractVersions.ScaledRibbonPlotPlanSchema : connected ? ChartContractVersions.ConnectedPlotPlanSchema : radial ? ChartContractVersions.RadialPlotPlanSchema : ChartContractVersions.PlotPlanSchema,
-            connectedAreaRibbonEmNudge ? ChartContractVersions.ConnectedAreaRibbonEmNudgePlotPlanVersion : connectedAreaZeroEmNudge ? ChartContractVersions.ConnectedAreaZeroEmNudgePlotPlanVersion : connectedEmNudge ? ChartContractVersions.ConnectedLineEmNudgePlotPlanVersion : confidence ? ChartContractVersions.TransposedConfidencePlotPlanVersion : ordinaryAreaInterpolation ? ChartContractVersions.OrdinaryAreaInterpolationPlotPlanVersion : ordinaryInterpolation ? ChartContractVersions.OrdinaryInterpolationPlotPlanVersion : interpolated ? ChartContractVersions.InterpolatedConnectedPlotPlanVersion : decorated ? ChartContractVersions.DecoratedConnectedPlotPlanVersion : transposedConnected ? ChartContractVersions.TransposedConnectedPlotPlanVersion : zero ? ChartContractVersions.ZeroConnectedPlotPlanVersion : composition ? ChartContractVersions.ConnectedCompositionPlotPlanVersion : transposedArea ? ChartContractVersions.TransposedAreaPlotPlanVersion : connect ? ChartContractVersions.ConnectPlotPlanVersion : scaledRibbon ? ChartContractVersions.ScaledRibbonPlotPlanVersion : connected ? ChartContractVersions.ConnectedPlotPlanVersion : radial ? ChartContractVersions.RadialPlotPlanVersion : ChartContractVersions.PlotPlanCurrent, nameof(PlotPlan));
+        ChartContractValidation.RequireVersion(Schema, Version, connectedLineBandNudge ? ChartContractVersions.ConnectedLineBandNudgePlotPlanSchema : connectedAreaRibbonEmNudge ? ChartContractVersions.ConnectedAreaRibbonEmNudgePlotPlanSchema : connectedAreaZeroEmNudge ? ChartContractVersions.ConnectedAreaZeroEmNudgePlotPlanSchema : connectedEmNudge ? ChartContractVersions.ConnectedLineEmNudgePlotPlanSchema : confidence ? ChartContractVersions.TransposedConfidencePlotPlanSchema : ordinaryAreaInterpolation ? ChartContractVersions.OrdinaryAreaInterpolationPlotPlanSchema : ordinaryInterpolation ? ChartContractVersions.OrdinaryInterpolationPlotPlanSchema : interpolated ? ChartContractVersions.InterpolatedConnectedPlotPlanSchema : decorated ? ChartContractVersions.DecoratedConnectedPlotPlanSchema : transposedConnected ? ChartContractVersions.TransposedConnectedPlotPlanSchema : zero ? ChartContractVersions.ZeroConnectedPlotPlanSchema : composition ? ChartContractVersions.ConnectedCompositionPlotPlanSchema : transposedArea ? ChartContractVersions.TransposedAreaPlotPlanSchema : connect ? ChartContractVersions.ConnectPlotPlanSchema : scaledRibbon ? ChartContractVersions.ScaledRibbonPlotPlanSchema : connected ? ChartContractVersions.ConnectedPlotPlanSchema : radial ? ChartContractVersions.RadialPlotPlanSchema : ChartContractVersions.PlotPlanSchema,
+            connectedLineBandNudge ? ChartContractVersions.ConnectedLineBandNudgePlotPlanVersion : connectedAreaRibbonEmNudge ? ChartContractVersions.ConnectedAreaRibbonEmNudgePlotPlanVersion : connectedAreaZeroEmNudge ? ChartContractVersions.ConnectedAreaZeroEmNudgePlotPlanVersion : connectedEmNudge ? ChartContractVersions.ConnectedLineEmNudgePlotPlanVersion : confidence ? ChartContractVersions.TransposedConfidencePlotPlanVersion : ordinaryAreaInterpolation ? ChartContractVersions.OrdinaryAreaInterpolationPlotPlanVersion : ordinaryInterpolation ? ChartContractVersions.OrdinaryInterpolationPlotPlanVersion : interpolated ? ChartContractVersions.InterpolatedConnectedPlotPlanVersion : decorated ? ChartContractVersions.DecoratedConnectedPlotPlanVersion : transposedConnected ? ChartContractVersions.TransposedConnectedPlotPlanVersion : zero ? ChartContractVersions.ZeroConnectedPlotPlanVersion : composition ? ChartContractVersions.ConnectedCompositionPlotPlanVersion : transposedArea ? ChartContractVersions.TransposedAreaPlotPlanVersion : connect ? ChartContractVersions.ConnectPlotPlanVersion : scaledRibbon ? ChartContractVersions.ScaledRibbonPlotPlanVersion : connected ? ChartContractVersions.ConnectedPlotPlanVersion : radial ? ChartContractVersions.RadialPlotPlanVersion : ChartContractVersions.PlotPlanCurrent, nameof(PlotPlan));
         if (Layers.Any(layer => (layer.Connections.IsDefault || !ResolvedMarkConnection.FillsNullsWithZero(layer)) && layer.Data.Any(datum => datum.ConnectionCoordinates is not null)))
             throw new InvalidDataException("Explicit ZERO geometry belongs only to a ZERO connected layer.");
         if (composition) ValidateConnectedComposition();
@@ -536,6 +539,9 @@ public sealed record PlotPlan(
         }
     }
 
+    private static bool FitsBandExtent(decimal fraction, decimal offset, decimal extent) =>
+        fraction == 0m ? offset == 0m : offset / fraction is var length && length > 0m && length <= extent;
+
     private void ValidateConnectedComposition()
     {
         var facetRows = (Facets.IsDefault ? [] : Facets).ToDictionary(facet => facet.Id, facet => (IReadOnlySet<int>)facet.RowIndices.ToHashSet(), StringComparer.Ordinal);
@@ -551,21 +557,35 @@ public sealed record PlotPlan(
             }
             var connect = ResolvedMarkConnection.ConnectsAcrossNulls(layer);
             var zero = ResolvedMarkConnection.FillsNullsWithZero(layer);
-            var emNudge = Coordinate?.Kind == CoordinateKind.Cartesian && Layers.Length == 1 && Facets.IsDefaultOrEmpty &&
-                (layer.Mark == MarkKind.Line || layer.Mark == MarkKind.Area && !layer.AreaConfidence) && !connect && !zero && layer.ConnectionInterpolation is null &&
-                Series.Length <= 1 && !layer.Data.Any(datum => datum.Channels.Any(channel => channel.Channel == FieldChannel.Color)) &&
+            var nudgeTarget = Coordinate?.Kind == CoordinateKind.Cartesian && Layers.Length == 1 && Facets.IsDefaultOrEmpty &&
+                !connect && !zero && layer.ConnectionInterpolation is null &&
+                Series.Length <= 1 && !layer.Data.Any(datum => datum.Channels.Any(channel => channel.Channel == FieldChannel.Color));
+            var emNudge = nudgeTarget && (layer.Mark == MarkKind.Line || layer.Mark == MarkKind.Area && !layer.AreaConfidence) &&
                 layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Em };
-            if (layer.Mark is not (MarkKind.Line or MarkKind.Area) || !(layer.Position is null or { Kind: PositionAdjustmentKind.Identity } || emNudge) ||
+            var bandNudge = nudgeTarget && layer.Mark == MarkKind.Line &&
+                layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Band };
+            if (layer.Mark is not (MarkKind.Line or MarkKind.Area) || !(layer.Position is null or { Kind: PositionAdjustmentKind.Identity } || emNudge || bandNudge) ||
                 !layer.Style.Any(token => token.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) && ResolvedConnectionGeometry.Supports(token.Value)) ||
                 !layer.Style.Any(token => token.Name.Equals("nullHandling", StringComparison.OrdinalIgnoreCase) && token.Value.Equals(zero ? "ZERO" : connect ? "CONNECT" : "GAP", StringComparison.OrdinalIgnoreCase)) ||
                 layer.Mark == MarkKind.Area && !layer.AreaRibbon && !layer.Style.Any(token => token.Name.Equals("areaBaseline", StringComparison.OrdinalIgnoreCase) && token.Value.Equals("ZERO", StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("Connected compositions require LINE or zero-baseline AREA/ribbons with supported interpolation, IDENTITY (or EM NUDGE on one unstacked Cartesian GAP/LINEAR LINE or zero-baseline/ribbon AREA without series or facets) and GAP, CONNECT or ZERO.");
+                throw new InvalidDataException("Connected compositions require LINE or zero-baseline AREA/ribbons with supported interpolation, IDENTITY (or EM NUDGE on one unstacked Cartesian GAP/LINEAR LINE or zero-baseline/ribbon AREA, or BAND NUDGE on such a LINE, without series or facets) and GAP, CONNECT or ZERO.");
             if (emNudge)
             {
                 var expectedDx = layer.Position!.X * 12m;
                 var expectedDy = -layer.Position.Y * 12m;
                 if (layer.Data.Any(datum => datum.DisplayOffsetX != expectedDx || datum.DisplayOffsetY != expectedDy))
                     throw new InvalidDataException("Connected EM nudge must preserve exact 12px/em physical display offsets on every row.");
+            }
+            if (bandNudge && !layer.Data.IsDefaultOrEmpty)
+            {
+                // A BAND nudge is one translation of the whole path by fractions of the fitted plot.
+                // The fitted plot lies inside the plan bounds, so each implied extent must too.
+                var dx = layer.Data[0].DisplayOffsetX;
+                var dy = layer.Data[0].DisplayOffsetY;
+                if (layer.Data.Any(datum => datum.DisplayOffsetX != dx || datum.DisplayOffsetY != dy))
+                    throw new InvalidDataException("Connected LINE BAND nudge must translate every row by the same physical display offset.");
+                if (!FitsBandExtent(layer.Position!.X, dx, Bounds.Width) || !FitsBandExtent(-layer.Position.Y, dy, Bounds.Height))
+                    throw new InvalidDataException("Connected LINE BAND nudge offsets must be the authored fractions of a fitted plot inside the plan bounds.");
             }
             if (zero)
                 foreach (var datum in layer.Data)
