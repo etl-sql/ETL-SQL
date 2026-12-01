@@ -28,7 +28,19 @@ public sealed class PortalTenantMeteringService(
         var interval = TimeSpan.FromSeconds(outboxOptions.PollIntervalSeconds);
         while (!stoppingToken.IsCancellationRequested)
         {
-            await RunOnceAsync(stoppingToken);
+            try
+            {
+                await RunOnceAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                // A failed pass (the Portal database unreachable while listing Shared tenants, say)
+                // must not leave this loop: the host's default StopHost behaviour would take the
+                // whole Portal down over metering (SA30 health isolation). Nothing is lost by
+                // waiting: the outbox and today's totals are retried on the next pass.
+                log.LogError(ex, "Tenant metering pass failed; it is retried in {Interval}.", interval);
+            }
+
             try
             {
                 await Task.Delay(interval, clock, stoppingToken);

@@ -48,7 +48,7 @@ To guarantee a prolonged ledger outage cannot exhaust local disk and destabilize
 | Control | Default | Config Key | Behavior on Limit |
 | :--- | :--- | :--- | :--- |
 | Retention TTL | `7` days (`168h`) | `Orchestrator:MeteringOutbox:RetentionDays` | Rows older than TTL are pruned during drain/enqueue; increment `outbox_dropped{reason=expired}` and log one `LogWarning` summary per prune cycle. |
-| Max pending events | `100,000` rows | `Orchestrator:MeteringOutbox:MaxPendingEvents` | Before inserting, evict the oldest pending rows of the tenant holding the most (SA36, amended 2026-12-01), so one busy tenant during an outage cannot push out a quiet tenant's evidence and recent evidence survives; increment `outbox_dropped{reason=capacity, tenant}` and log `LogWarning` naming the tenant. |
+| Max pending events | `100,000` rows | `Orchestrator:MeteringOutbox:MaxPendingEvents` | After inserting, and only if the insert added a row, evict the oldest pending rows of the tenant holding the most, never the event just added (SA36, amended 2026-12-01), so one busy tenant during an outage cannot push out a quiet tenant's evidence and recent evidence survives; increment `outbox_dropped{reason=capacity, tenant}` and log `LogWarning` naming the tenant. |
 | Delivered cleanup | Immediate delete | — | Delete outbox row immediately after `AppendAsync` succeeds (no dual retention in the outbox). |
 | Per-attempt retry cap | None inside TTL | — | Keep retrying at the 5-minute ceiling until `AppendAsync` succeeds or TTL expires. |
 
