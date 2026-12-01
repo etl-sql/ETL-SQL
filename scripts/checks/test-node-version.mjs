@@ -58,9 +58,11 @@ try {
   failsOn({ 'scripts/typecheck/package-lock.json': JSON.stringify({ packages: { '': { engines: { node: '24.x' } } } }) }, /package-lock\.json/);
   failsOn({ '.github/workflows/ci.yml': 'with:\n  node-version: 26\n' }, /ci\.yml:2 sets node-version/);
   failsOn({ '.github/workflows/ci.yml': 'with:\n  node-version-file: .nvmrc\n' }, /reads \.nvmrc/);
+  failsOn({ '.github/workflows/ci.yml': '- uses: actions/setup-node@v7\n  with: { node-version: 26 }\n' }, /ci\.yml:2 sets node-version/);
+  failsOn({ '.github/workflows/ci.yml': '  with: { "node-version-file": .nvmrc }\n' }, /reads \.nvmrc/);
   assert.match(fixture({ '.node-version': 'lts/*\n' })[0], /one Node\.js major/);
   assert.match(fixture({ '.node-version': null })[0], /missing/);
-  console.log('Node.js version pins: repository agrees with .node-version; 9 mismatch cases fail.');
+  console.log('Node.js version pins: repository agrees with .node-version; 11 mismatch cases fail.');
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

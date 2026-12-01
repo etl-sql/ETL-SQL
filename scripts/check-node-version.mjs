@@ -50,9 +50,11 @@ export function checkNodeVersion(root) {
   if (existsSync(path.join(root, '.github'))) {
     for (const file of walk(root, '.github', name => /\.ya?ml$/.test(name))) {
       read(file).split(/\r?\n/).forEach((line, index) => {
-        if (/^\s*node-version:/.test(line))
+        // Block and flow (`with: { node-version: 26 }`) mappings alike. Only the basename is held to
+        // .node-version, because a job may check the repository out under a path (perf-ab: candidate/).
+        if (/(^|[\s{,])['"]?node-version['"]?\s*:/.test(line))
           problems.push(`${file}:${index + 1} sets node-version; use node-version-file: .node-version.`);
-        const pinFile = /^\s*node-version-file:\s*['"]?([^'"\s#]+)/.exec(line)?.[1];
+        const pinFile = /(?:^|[\s{,])['"]?node-version-file['"]?\s*:\s*['"]?([^'"\s#,}]+)/.exec(line)?.[1];
         if (pinFile && path.posix.basename(pinFile) !== '.node-version')
           problems.push(`${file}:${index + 1} reads ${pinFile}; use .node-version.`);
       });
