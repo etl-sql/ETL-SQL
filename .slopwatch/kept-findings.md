@@ -334,3 +334,44 @@ Kept:
   after the output was published.
 - `Connectors.Files/Parquet/ParquetDataSource.cs:295` — a metadata probe the Parquet reader does not
   support falls back to reading the schema.
+
+## SW003 — remaining `src/` projects (reviewed 2026-12-01)
+
+Analysis, Connectors, Connectors.Cloud, Connectors.Remote, Infrastructure.Docker,
+Infrastructure.Logging, ReportBuilder.CLI, ReportHosting and WorkstationEditor.
+
+Fixed in this batch (3 baseline entries removed):
+
+- **Log retention:** one old log file that could not be deleted (still open, or locked) ended the
+  whole purge, so older logs piled up. Each file is now handled on its own; a directory that cannot
+  be listed is skipped (`LoggerService.cs`, `LogRetentionTests`).
+- **Docker re-attach:** a failed probe for an existing container still falls through to starting a
+  new one, but logs why at debug level, and cancellation now propagates
+  (`DockerContainerManager.cs`).
+- **Grammar regex scan:** narrowed to `RegexMatchTimeoutException`; a broken built-in pattern now
+  surfaces instead of reading as "no match" (`DefaultGrammar.cs`).
+
+Kept:
+
+- `Analysis/Linting/Grammar/TokenWalker.cs:127` — non-strict grammar mode tolerates a rule failure;
+  strict mode (tests) rethrows.
+- `Analysis/Linting/Linter.cs:260` — falls back to the regex scan when the token walk fails.
+- `Analysis/Linting/ScriptMetadataOverlay.cs:74`, `:100` — linting works offline; script-defined
+  tables still overlay.
+- `Connectors.Cloud/ObjectStorage/S3ObjectStore.cs:82` — temporary upload file cleanup in
+  `finally`.
+- `Connectors.Remote/SftpConnector.cs:490`, `:527`, `:530` — remote temp cleanup; the file may belong
+  to an active writer, and write-only accounts cannot list or delete.
+- `Connectors/Portal/PortalDataSource.cs:2043`, `Connectors/Rest/RestDataSource.cs:1299` — non-JSON
+  response bodies are handled as text.
+- `Infrastructure.Docker/DockerContainerManager.cs:223` — probing Docker named pipes; the next pipe
+  is tried.
+- `ReportBuilder.CLI/Program.cs:568`, `:579` — opening the browser (the URL is printed) and deleting
+  the temporary manifest.
+- `ReportHosting/DashboardService.cs:116`, `:157` — cancelling a refresh whose token source was
+  already disposed.
+- `WorkstationEditor/StudioSessionRegistry.cs:254`, `WorkstationDataSampleService.cs:49` — narrowed
+  catches with fallbacks (session file and sample reads).
+- `WorkstationEditor/WorkstationGitService.cs:240` — killing a timed-out git process that may already
+  have exited; the timeout is reported.
+- `WorkstationEditor/WorkstationHostedService.cs:190` — best-effort token revocation at sign-out.

@@ -278,7 +278,11 @@ public class DockerContainerManager : IDockerManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The caller starts a fresh container; keep a trace of why re-attaching did not work.
+            _logger.Debug("Could not re-attach to Docker container {ContainerName}: {ErrorType}", name, ex.GetType().Name);
+        }
         return null;
     }
 

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T10:47:05.7499893+00:00",
+  "updatedAt": "2026-12-01T10:56:03.4779516+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -30,15 +30,6 @@
       "codeSnippet": "catch { /* Ignore connectivity errors */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4779558+00:00"
-    },
-    {
-      "hash": "3cbec114ff1d4a14",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Analysis/Linting/Grammar/DefaultGrammar.cs",
-      "lineNumber": 438,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4779572+00:00"
     },
     {
       "hash": "c8aae47404782c91",
@@ -966,24 +957,6 @@
       "codeSnippet": "catch { /* Continue to next pipe */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.478217+00:00"
-    },
-    {
-      "hash": "18baabfec08a3da1",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Infrastructure.Docker/DockerContainerManager.cs",
-      "lineNumber": 281,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478218+00:00"
-    },
-    {
-      "hash": "68fd7cd54968c68e",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Infrastructure.Logging/LoggerService.cs",
-      "lineNumber": 316,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782198+00:00"
     },
     {
       "hash": "c8318c7e5d78161a",

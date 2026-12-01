@@ -305,15 +305,26 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
     {
         if (days <= 0) return;
         var cutoff = DateTime.Now.AddDays(-days);
-        try
+        IEnumerable<string> files;
+        try { files = Directory.EnumerateFiles(directory, pattern).ToList(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            foreach (var file in Directory.EnumerateFiles(directory, pattern))
+            return; // no log directory yet, or not listable: nothing to purge
+        }
+
+        // Per file: one log still held open (often today's) must not stop the purge of older ones.
+        foreach (var file in files)
+        {
+            try
             {
                 if (File.GetLastWriteTime(file) < cutoff)
                     File.Delete(file);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue; // retried at the next purge
+            }
         }
-        catch { }
     }
 
     public void Dispose()

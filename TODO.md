@@ -525,7 +525,7 @@ refresh the baseline with `dotnet slopwatch analyze --update-baseline` and the e
 [AGENTS.md §9](AGENTS.md#9-build-test--run), and record the new count. The baseline tolerates line
 shifts, but a copied finding fails as new.
 
-- [ ] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
+- [x] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
   exception can hide a wrong answer (AGENTS.md §18). Handle, log, or narrow the exception type; keep
   genuine best-effort cleanup with a reason in the ledger. Batch by project.
   - **`ETL-SQL.Core` (Claude, `bd53cc073`, `8a3b4915a` and the Review follow-up):** 58 reviewed;
@@ -582,8 +582,21 @@ shifts, but a copied finding fails as new.
     (baseline 723 → 720), 21 kept. The report manifest warns when a dataset's row count is
     unavailable instead of silently recording 0; LSP formatting narrows the URI parse. The Gateway
     metering catch is the same gap as storage (no ledger wired), so ROADMAP SA37 now covers both.
-    Manifest and Gateway tests 225 passed, LanguageServer 476. Remaining (about 23): a tail of 1–5
-    per project (Analysis, WorkstationEditor, Connectors.Remote, and others).
+    Manifest and Gateway tests 225 passed, LanguageServer 476.
+  - **Remaining `src/` projects (Claude):** 22 reviewed; 3 fixed (baseline 720 → 717), 19 kept. Log
+    retention no longer stops at the first undeletable file (`LogRetentionTests`, which fails
+    without the fix); Docker re-attach failures are logged; the grammar regex scan narrows to
+    timeouts.
+  - **Done (Claude, 2026-12-01):** every `src/` project reviewed. Baseline 783 → 717 over SB01;
+    `src/` now holds 209 entries, each kept with a reason in `.slopwatch/kept-findings.md`. Real
+    bugs found and fixed along the way: silent SKIP_ERROR row drops, the TUI Publish permission
+    message and false logout, the connection catalog export losing unreadable entries, ODBC
+    procedure discovery hiding a broken connection, and the log purge stalling. Open follow-up:
+    ROADMAP SA37 (storage and Gateway metering are not wired, and their append failures would be
+    dropped).
+  - **Review:** pending — SB01 batches after Core (TUI, Orchestrator, Engine, Portal, App,
+    connectors, Reporting/LSP/Gateway, and the remaining projects) need a second agent (a different
+    model) to review.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

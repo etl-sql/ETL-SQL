@@ -435,7 +435,10 @@ public static class DefaultGrammar
                 return match.Groups[1].Value;
             }
         }
-        catch { }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return null; // pathological input: no match rather than a stalled linter
+        }
         return null;
     }
 
