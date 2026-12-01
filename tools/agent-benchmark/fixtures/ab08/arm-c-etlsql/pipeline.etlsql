@@ -1,0 +1,19 @@
+-- AB08 Arm C/D (ETL-SQL) starter pipeline — loads transactions into SQLite without net_amount or rules.
+CREATE CONNECTION src AS FLATFILE('transactions.csv', HEADER = ON);
+CREATE CONNECTION dw  AS SQLITE(DATABASE = 'output/ledger.db');
+
+EXECUTE dw BEGIN
+    DROP TABLE IF EXISTS Transactions;
+    CREATE TABLE Transactions (tx_id INTEGER PRIMARY KEY, account TEXT, gross_amount REAL, fee_amount REAL);
+END;
+
+SELECT
+    CAST(tx_id AS INT) AS tx_id,
+    account,
+    CAST(gross_amount AS DECIMAL) AS gross_amount,
+    CAST(fee_amount AS DECIMAL) AS fee_amount
+INTO #staged
+FROM src.FILE;
+
+INSERT INTO dw.Transactions (tx_id, account, gross_amount, fee_amount)
+SELECT tx_id, account, gross_amount, fee_amount FROM #staged;

@@ -1,0 +1,20 @@
+# Pinned ephemeral Postgres container for AR02a/AR02b benchmark task AB02.
+# Usage:
+#   $env:AB02_PG_PASSWORD = "bench-ab02-secret-value"
+#   docker compose -f tools/agent-benchmark/postgres/docker-compose.yml up -d --wait
+services:
+  ab02-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ab02_orders
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: ${AB02_PG_PASSWORD:-bench-ab02-local-pass}
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d ab02_orders"]
+      interval: 1s
+      timeout: 3s
+      retries: 20

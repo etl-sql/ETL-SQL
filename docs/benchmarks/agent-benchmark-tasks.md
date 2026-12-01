@@ -47,9 +47,10 @@ output data.
 | AB07 | **Failure recovery.** A provided pipeline fails on a schema change in the source file (a column was renamed). Diagnose and fix it. | Reading diagnostics, minimal fixes | Pipeline passes; the diff is limited to the rename |
 | AB08 | **Maintenance edit.** Add a new derived column and a rule rejecting negative amounts to an existing pipeline, written in the arm's tooling. | Reviewability, targeted change | Output is correct; size of the change is recorded |
 
-Fixtures use SQLite, CSV and a Postgres container so every arm can run them on one machine. AB01's
-fixture can be generated with `etl-sql generate`, then frozen and checked in. Arms A and B never
-see ETL-SQL tooling.
+Fixtures use SQLite, CSV and a Postgres container so every arm can run them on one machine. The
+frozen fixtures, exact prompts, hidden checkers, and self-test harness live in
+[`tools/agent-benchmark/`](../../tools/agent-benchmark/README.md). Arms A and B never see ETL-SQL
+tooling.
 
 ## Measurements
 

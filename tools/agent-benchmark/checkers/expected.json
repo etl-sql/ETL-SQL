@@ -1,0 +1,217 @@
+{
+  "seed": 20261201,
+  "ab01": {
+    "total_rows": 2000,
+    "valid_rows": 1920,
+    "blank_email_rows": 60,
+    "duplicate_id_rows": 20,
+    "reject_rows": 80,
+    "sample_dates": {
+      "1": "2024-11-14",
+      "2": "2024-08-30",
+      "3": "2024-11-04",
+      "101": "2024-08-31",
+      "1980": "2025-01-10"
+    }
+  },
+  "ab02": {
+    "North": {
+      "actual_amount": 12007.7,
+      "target_amount": 12000.0,
+      "variance": 7.7
+    },
+    "South": {
+      "actual_amount": 12902.0,
+      "target_amount": 9500.0,
+      "variance": 3402.0
+    },
+    "East": {
+      "actual_amount": 13215.6,
+      "target_amount": 15000.0,
+      "variance": -1784.4
+    },
+    "West": {
+      "actual_amount": 14998.16,
+      "target_amount": 11000.0,
+      "variance": 3998.16
+    },
+    "Central": {
+      "actual_amount": 10865.55,
+      "target_amount": 8000.0,
+      "variance": 2865.55
+    }
+  },
+  "ab03": {
+    "batch1_count": 200,
+    "batch2_count": 250,
+    "delta_count": 50
+  },
+  "ab04": {
+    "orders_count": 50,
+    "initial_lines": 180,
+    "valid_lines": 143,
+    "orphan_lines": 37,
+    "orphan_line_ids": [
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      152,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      161,
+      162,
+      163,
+      164,
+      165,
+      166,
+      167,
+      168,
+      169,
+      170,
+      171,
+      172,
+      173,
+      174,
+      175,
+      176,
+      177,
+      178,
+      179,
+      180
+    ]
+  },
+  "ab05": {
+    "2026-01": {
+      "regions": {
+        "North": 12633.34,
+        "South": 13190.42,
+        "East": 13775.19,
+        "West": 14322.02
+      },
+      "top10": [
+        {
+          "product": "Product-15",
+          "revenue": 6384.39
+        },
+        {
+          "product": "Product-14",
+          "revenue": 5993.01
+        },
+        {
+          "product": "Product-13",
+          "revenue": 5598.9
+        },
+        {
+          "product": "Product-12",
+          "revenue": 5193.1
+        },
+        {
+          "product": "Product-11",
+          "revenue": 4793.99
+        },
+        {
+          "product": "Product-10",
+          "revenue": 4398.37
+        },
+        {
+          "product": "Product-09",
+          "revenue": 3996.01
+        },
+        {
+          "product": "Product-08",
+          "revenue": 3595.13
+        },
+        {
+          "product": "Product-07",
+          "revenue": 3194.77
+        },
+        {
+          "product": "Product-06",
+          "revenue": 2792.87
+        }
+      ]
+    },
+    "2026-02": {
+      "regions": {
+        "North": 17392.62,
+        "South": 17819.67,
+        "East": 18264.21,
+        "West": 18717.68
+      },
+      "top10": [
+        {
+          "product": "Product-01",
+          "revenue": 8315.39
+        },
+        {
+          "product": "Product-02",
+          "revenue": 7805.73
+        },
+        {
+          "product": "Product-03",
+          "revenue": 7316.47
+        },
+        {
+          "product": "Product-04",
+          "revenue": 6813.86
+        },
+        {
+          "product": "Product-05",
+          "revenue": 6307.63
+        },
+        {
+          "product": "Product-06",
+          "revenue": 5815.05
+        },
+        {
+          "product": "Product-07",
+          "revenue": 5309.22
+        },
+        {
+          "product": "Product-08",
+          "revenue": 4812.53
+        },
+        {
+          "product": "Product-09",
+          "revenue": 4315.6
+        },
+        {
+          "product": "Product-10",
+          "revenue": 3810.32
+        }
+      ]
+    }
+  },
+  "ab07": {
+    "North": 4158.49,
+    "South": 4356.06,
+    "East": 4318.95,
+    "West": 3926.07
+  },
+  "ab08": {
+    "total_rows": 100,
+    "valid_rows": 93,
+    "rejected_rows": 7,
+    "rejected_ids": [
+      7,
+      19,
+      33,
+      48,
+      62,
+      77,
+      91
+    ],
+    "valid_net_sum": 23914.07
+  }
+}
