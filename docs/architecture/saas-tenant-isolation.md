@@ -946,8 +946,8 @@ enums classify source, workload, connector class, and status. Numeric fields cov
 bytes, sandbox CPU/peak-memory/I/O, Gateway traffic, storage, concurrency, and duration. There is no
 field for scripts, parameters, connector targets, resource/object names, row samples, secrets, or an
 authorization decision, and no execution policy consumes the ledger. Scheduled sandbox attempts now
-append rows/CPU/memory/spill-I/O evidence; the CLI completion envelope carries process peak-memory and
-CPU across the OCI boundary. A metering outage is logged after execution and cannot alter its result;
+append rows/CPU/memory/spill-I/O evidence; rows and spill-I/O come from the CLI completion
+envelope, while CPU and peak memory are host-measured from container cgroups (below). A metering outage is logged after execution and cannot alter its result;
 the event waits in a node-local outbox and is replayed with backoff under the same ledger identity
 ([SA30](decisions/sa30-metering-delivery-failure-and-retry-policy.md)). An attempt with no history
 row is metered under the run id its sandbox ran with. An attempt whose Orchestrator died before

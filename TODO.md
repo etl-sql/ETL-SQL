@@ -434,7 +434,9 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
     `SQLiteJobHistoryStoreTests.ReconcileStaleRunning_ReportsEachLostRunOnceWithItsTenantAndJobType`.
     `DockerSandboxExecutionProviderTests.RunAsync_WhenTheWorkerIsKilledWithoutEnvelope_ReportsAFailureWithNoCounters`.
     The provider tests use scripted Docker commands, so they did not need a local Docker daemon.
-  - **Review:** pending — needs an agent other than Claude to review.
+  - **Review:** Fable, 2026-12-01, accepted. Verified `UPDATE ... RETURNING` single-claim
+    reconciliation, `Ambiguous` zero-counter metering under `history-{id}`, preservation of
+    already-landed events, and changelog fragment (`sa03-interrupted-attempt-metering.md`).
 - [x] **SA04 — Metering delivery failure/retry (M, 3.0–3.5 days).** Implement the SA30 policy: stable
   attempt identity when `historyId == 0`, a node-local SQLite outbox with drain worker, outage
   telemetry, and the fault-injection suite in SA30 §3. Execution admission, authority and the reported
@@ -455,7 +457,11 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
     scheduler, sandbox executor and delivery suites: 62/62. ETL-SQL.Tests orchestration,
     metering, sandbox, scheduler, multitenancy and portability: 1071 passed, 27 skipped.
     Portal.Tests revision-run, inventory and Orchestrator suites: 261 passed, 3 skipped.
-  - **Review:** pending — needs an agent other than Claude to review.
+  - **Review:** Fable, 2026-12-01, accepted. Verified non-throwing delivery, idempotent replay by
+    `(tenant_id, source, source_event_id)`, stop-on-first-refusal drain, TTL/cap eviction, and
+    changelog fragment (`sa04-metering-outbox.md`). Minor non-blocking nits: expired-row pruning
+    runs on drain rather than also on enqueue (SA30 §2.3), and `DeliverAsync` logs `SourceEventId`
+    unredacted if `Validate()` fails.
 - [x] **SA05 — Sandbox producer isolation/replay evidence (M, 3–4 days).** Interleave two tenant
   attempts, duplicate deliveries and a restart; verify partitioned counts, no double accounting and
   no secret or script data in events. Environment: local Docker. Depends on: SA03, SA04.
@@ -478,13 +484,14 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
   - **Result.** Passed 3 of 3 locally on Docker 29.6.2 (about 5 s); no sandbox containers left
     behind. No product change was needed.
   - **Not covered.** Hardened (gVisor/Kata) runtime evidence, and host-measured counters (SA31).
-  - **Review:** pending — needs an agent other than Claude to review.
+  - **Review:** Fable, 2026-12-01, accepted (after adding `changelog.d/sa05-sandbox-metering-evidence.md`).
+    Test implementation and real-Docker run (1/1 passed on Docker 29.6.2, cgroup v2) verified.
 - [x] **SA31 — Host-measured sandbox counters (M).** Sandbox CPU and peak memory are still the
   engine's own `done` envelope inside the container. `ParseResult` now discards an envelope that
   contradicts the exit code, but a consistent envelope is still self-reported. Sample the
   container's cgroup CPU and memory from the host (`docker stats` or the cgroup files) and meter
   the host value, keeping the envelope only for engine-internal counters such as spill bytes.
-  **Done (Claude, uncommitted).** Owner chose `docker exec` sampling. After a security review
+  **Done (Claude, `5a946471a`, `fd4742ede`).** Owner chose `docker exec` sampling. After a security review
   finding, the owner chose fail-closed charging over metering 0 when reads are missing.
   - **Change.** `DockerSandboxAttempt.RunAsync` samples while `docker start --attach` runs, every
     `HostCounterSampleInterval` (default 1 s): `docker exec <container> cat cpu.stat memory.current
@@ -510,8 +517,12 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
     only a missed read and can no longer replace the job's outcome; a read counts as covering the
     run only when it returned both CPU and memory. The per-tenant outbox eviction finding against
     SA04 went to ROADMAP.md as SA36.
-  - **Review:** pending — implemented by Claude Opus 5.5 in `5a946471a` and its follow-up; needs a
-    second agent (a different model, such as Fable) to review.
+  - **Review:** Fable, 2026-12-01, accepted. Verified envelope CPU/memory overwrite, fail-closed
+    unread-tail charging, cancelled/timed-out measurement, strict parsing, `fd4742ede` follow-up
+    (any sampler exception is a missed read; both CPU and memory required), documented trade-offs,
+    and changelog fragment (`sa31-host-measured-sandbox-counters.md`). Minor non-blocking doc nits:
+    `TODO.md` Done line still says `uncommitted`, and `saas-tenant-isolation.md` line 949 retains
+    the pre-SA31 sentence about envelope CPU/memory just above the SA31 paragraph.
 
 ### 3.4 Slopwatch baseline burn-down
 
