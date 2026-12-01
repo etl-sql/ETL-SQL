@@ -506,7 +506,10 @@ export function createStudioDocumentSession(hostContext: StudioDocumentSessionCo
                 name: opened.name || `${report.name}${catalogExtension(report)}`,
                 content: opened.content || '',
                 isDirty: false,
-                projection: effectiveProj
+                projection: effectiveProj,
+                // A report just created from Home already carries the workflow its author picked;
+                // without it Studio re-asks the surface question the Home card already answered.
+                reportWorkflow: opened.reportWorkflow ?? report.reportWorkflow ?? null
             };
             hostContext.state.documents.push(newDoc);
             await switchDoc(newDoc.id);
