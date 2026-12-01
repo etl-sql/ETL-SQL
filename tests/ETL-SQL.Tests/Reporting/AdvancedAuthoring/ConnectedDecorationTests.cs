@@ -876,6 +876,43 @@ public sealed class ConnectedDecorationTests
         Assert.Throws<InvalidDataException>(mutated.Validate);
     }
 
+    [Theory]
+    [InlineData("1.5", "0")]
+    [InlineData("0", "-1.01")]
+    public void ConditionedLineBandNudgeRejectsFractionsBeyondOnePlot(string x, string y)
+    {
+        var sql = EmNudgeSql(includeNudge: true, decorated: true, position: $"NUDGE (X = {x}, Y = {y}, UNIT = BAND)");
+        Assert.NotEmpty(AdvancedChartSemanticValidator.Validate(Parse(sql)));
+
+        var (validSpec, _) = Lower(EmNudgeSql(includeNudge: false, decorated: true));
+        var mutated = ChartSpec.Create(validSpec.Id, validSpec.DataReference, validSpec.Bindings,
+            validSpec.Layers.SetItem(0, validSpec.Layers[0] with
+            {
+                Position = new PositionAdjustmentSpec(PositionAdjustmentKind.Nudge,
+                decimal.Parse(x, CultureInfo.InvariantCulture), decimal.Parse(y, CultureInfo.InvariantCulture), Unit: PositionAdjustmentUnit.Band)
+            }),
+            validSpec.Coordinate, validSpec.Scales, validSpec.Formatting, validSpec.NullHandling, validSpec.Theme, validSpec.Accessibility,
+            validSpec.Title, validSpec.ScaleResolution, validSpec.Facet, validSpec.Interactions);
+        Assert.Throws<InvalidDataException>(mutated.Validate);
+    }
+
+    [Theory]
+    [InlineData("0.05", "79228162514264337593543950335")]
+    [InlineData("0.0000000000000000000000000001", "1")]
+    [InlineData("1.5", "1")]
+    public void ConditionedLineBandNudgePlanRejectsExtremeOffsetsAsInvalidData(string fraction, string offset)
+    {
+        var (spec, data) = Lower(EmNudgeSql(includeNudge: true, decorated: true, position: BandNudge));
+        var plan = new PlotPlanResolver().Resolve(spec, data);
+        var layer = plan.Layers[0] with
+        {
+            Position = plan.Layers[0].Position! with { X = decimal.Parse(fraction, CultureInfo.InvariantCulture) },
+            Data = plan.Layers[0].Data.Select(datum => datum with { DisplayOffsetX = decimal.Parse(offset, CultureInfo.InvariantCulture) }).ToImmutableArray()
+        };
+        // Overflow-prone inputs fail as invalid contract data, never as an arithmetic exception.
+        Assert.Throws<InvalidDataException>((plan with { Layers = plan.Layers.SetItem(0, layer) }).Validate);
+    }
+
     private sealed class LostEmNudgeBackend : IPlotPlanSemanticBackend
     {
         public string Name => "lost-em-nudge";

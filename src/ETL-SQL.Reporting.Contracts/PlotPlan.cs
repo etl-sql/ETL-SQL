@@ -539,8 +539,10 @@ public sealed record PlotPlan(
         }
     }
 
+    // Compared by multiplication, never division, so no untrusted value can overflow the check.
     private static bool FitsBandExtent(decimal fraction, decimal offset, decimal extent) =>
-        fraction == 0m ? offset == 0m : offset / fraction is var length && length > 0m && length <= extent;
+        Math.Abs(fraction) <= 1m && extent > 0m && Math.Abs(offset) <= extent &&
+        (fraction == 0m ? offset == 0m : Math.Sign(offset) == Math.Sign(fraction) && Math.Abs(offset) <= Math.Abs(fraction) * extent);
 
     private void ValidateConnectedComposition()
     {

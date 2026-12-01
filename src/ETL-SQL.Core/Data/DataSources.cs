@@ -526,7 +526,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         {
                             if (ExecutionContext?.SkipError == true)
                             {
-                                throw new RowSkipException($"Column '{col.ColumnName}' (value '{val}') violates positive-only constraint INT({declaredDigits},+).");
+                                throw new RowSkipException($"Column '{col.ColumnName}' (value '{val}') violates positive-only constraint INT({declaredDigits},+).", $"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
                             }
                             else
                             {
@@ -537,7 +537,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         {
                             if (ExecutionContext?.SkipError == true)
                             {
-                                throw new RowSkipException($"Column '{col.ColumnName}' (value '{val}') violates negative-only constraint INT({declaredDigits},-).");
+                                throw new RowSkipException($"Column '{col.ColumnName}' (value '{val}') violates negative-only constraint INT({declaredDigits},-).", $"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
                             }
                             else
                             {
@@ -551,7 +551,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             {
                                 if (ExecutionContext?.SkipError == true)
                                 {
-                                    throw new RowSkipException($"Column '{col.ColumnName}' value '{val}' exceeds declared digit limit of {declaredDigits}.");
+                                    throw new RowSkipException($"Column '{col.ColumnName}' value '{val}' exceeds declared digit limit of {declaredDigits}.", $"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits}.");
                                 }
                                 else
                                 {
@@ -600,7 +600,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 {
                     if (ExecutionContext?.SkipError == true)
                     {
-                        throw new RowSkipException($"Foreign key violation on column {col.ColumnName} (value: {val})");
+                        throw new RowSkipException($"Foreign key violation on column {col.ColumnName} (value: {val})", $"Foreign key violation on column {col.ColumnName}");
                     }
                     else
                     {
@@ -616,7 +616,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 {
                     if (ExecutionContext?.SkipError == true)
                     {
-                        throw new RowSkipException($"Unique constraint violation on column {col.ColumnName} (value: {val})");
+                        throw new RowSkipException($"Unique constraint violation on column {col.ColumnName} (value: {val})", $"Unique constraint violation on column {col.ColumnName}");
                     }
                     else
                     {
@@ -650,7 +650,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     var vals = string.Join(", ", fk.Columns.Select(col => row[col]?.ToString() ?? "NULL"));
                     if (ExecutionContext?.SkipError == true)
                     {
-                        throw new RowSkipException($"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})");
+                        throw new RowSkipException($"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})", $"Foreign key violation: {tc.ConstraintName ?? "unnamed"}");
                     }
                     else
                     {
@@ -1232,9 +1232,10 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         catch (RowSkipException ex)
                         {
                             // SKIP_ERROR drops a row that violates a table constraint. Count it so the
-                            // load reports the rows it lost instead of shrinking silently.
+                            // load reports the rows it lost instead of shrinking silently. The logged
+                            // reason names the rule and column, never the row's values.
                             skippedRows++;
-                            firstSkipReason ??= ex.Message;
+                            firstSkipReason ??= ex.Reason;
                         }
                     }
                     if (skippedRows > 0)

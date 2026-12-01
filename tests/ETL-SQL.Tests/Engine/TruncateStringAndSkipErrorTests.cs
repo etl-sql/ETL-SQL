@@ -120,6 +120,8 @@ namespace ETL_SQL.Tests.Engine
             var warning = Assert.Single(messages, message => message.Contains("SKIP_ERROR dropped", StringComparison.Ordinal));
             Assert.Contains("2 row(s)", warning, StringComparison.Ordinal);
             Assert.Contains("Unique constraint violation on column Id", warning, StringComparison.Ordinal);
+            // The warning names the rule and column, never the dropped row's values.
+            Assert.DoesNotContain("value", warning, StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]

@@ -87,5 +87,12 @@ public class ConnectionException : ExecutionException
 
 public class RowSkipException : ETLException
 {
-    public RowSkipException(string message) : base(message) { }
+    public RowSkipException(string message) : this(message, message) { }
+
+    /// <param name="message">The full message, which may quote the offending row's values.</param>
+    /// <param name="reason">The same rule without row values, safe to write to logs.</param>
+    public RowSkipException(string message, string reason) : base(message) => Reason = reason;
+
+    /// <summary>The violated rule and column, without row values.</summary>
+    public string Reason { get; }
 }

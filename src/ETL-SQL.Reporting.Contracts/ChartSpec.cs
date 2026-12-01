@@ -945,9 +945,11 @@ public sealed record ChartSpec(
         !layer.Style.Any(style => style.Name.Equals("areaBaseline", StringComparison.OrdinalIgnoreCase)) &&
         layer.Bindings.Select(binding => binding.Channel).ToHashSet().SetEquals([FieldChannel.X, FieldChannel.YStart, FieldChannel.YEnd]);
 
+    // A BAND fraction moves the path by at most one fitted plot width or height.
     private static bool IsSupportedConnectedLineBandNudge(CoordinateSpec coordinate, ImmutableArray<MarkLayerSpec> layers, FacetSpec? facet, MarkLayerSpec layer) =>
         layer.Mark == MarkKind.Line &&
-        layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Band } &&
+        layer.Position is { Kind: PositionAdjustmentKind.Nudge, Unit: PositionAdjustmentUnit.Band } band &&
+        Math.Abs(band.X) <= 1m && Math.Abs(band.Y) <= 1m &&
         IsSupportedConnectedNudgeTarget(coordinate, layers, facet, layer);
 
     private static bool UsesConnectedLineBandNudge(CoordinateSpec coordinate, ImmutableArray<MarkLayerSpec> layers, FacetSpec? facet) =>

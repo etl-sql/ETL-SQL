@@ -900,6 +900,9 @@ public static class AdvancedChartSemanticValidator
             bindings.Any(binding => binding.Channel == AdvancedChartChannel.Color))
             return false;
 
+        // A BAND fraction moves the path by at most one fitted plot width or height.
+        if (layer.Position.Unit == AdvancedChartPositionUnit.Band && (Math.Abs(layer.Position.X) > 1m || Math.Abs(layer.Position.Y) > 1m))
+            return false;
         if (layer.Mark == AdvancedChartMarkKind.Line) return true;
         if (layer.Mark != AdvancedChartMarkKind.Area || layer.Position.Unit != AdvancedChartPositionUnit.Em) return false;
 

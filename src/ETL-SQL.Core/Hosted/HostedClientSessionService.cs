@@ -476,8 +476,10 @@ public sealed class HostedClientSessionService : IAsyncDisposable
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!string.IsNullOrWhiteSpace(body))
             {
-                return JsonErrorField(body, secrets)
-                    ?? HostedSecretRedactor.Redact(body.Length > 200 ? body[..200] : body, secrets);
+                if (JsonErrorField(body, secrets) is { } field) return field;
+                // Redact before truncating, so a secret cut at the boundary is still removed.
+                var redacted = HostedSecretRedactor.Redact(body, secrets);
+                return redacted.Length > 200 ? redacted[..200] : redacted;
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)

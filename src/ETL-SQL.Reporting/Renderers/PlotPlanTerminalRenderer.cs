@@ -764,15 +764,16 @@ internal static class PlotPlanTerminalRenderer
         var plotWidth = Math.Max(1m, bounds?.Width ?? 600m);
         var plotHeight = Math.Max(1m, bounds?.Height ?? 350m);
         // Canvas fractions: EM offsets are pixels of the plan bounds; BAND offsets are authored
-        // fractions of the fitted plot, which the canvas stands in for.
+        // fractions of the fitted plot, which the canvas stands in for. Each position is clamped
+        // before the integer cast so an extreme offset cannot overflow it.
         decimal FractionX(ResolvedDatum datum) => hasEmNudge ? datum.DisplayOffsetX / plotWidth : hasBandNudge ? layer.Position!.X : 0m;
         decimal FractionY(ResolvedDatum datum) => hasEmNudge ? datum.DisplayOffsetY / plotHeight : hasBandNudge ? -layer.Position!.Y : 0m;
         var positions = selected.Select((item, index) => (item.Index,
-            X: Math.Clamp((int)(((xValues[index] - minimumX) / (maximumX - minimumX) + FractionX(item.Datum)) * (canvas.DotWidth - 1)), 0, canvas.DotWidth - 1),
-            Y: Math.Clamp(canvas.DotHeight - 1 - (int)(((values[index] - minimum) / (maximum - minimum) - FractionY(item.Datum)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1)))
+            X: Math.Clamp((int)(Math.Clamp((xValues[index] - minimumX) / (maximumX - minimumX) + FractionX(item.Datum), -1m, 2m) * (canvas.DotWidth - 1)), 0, canvas.DotWidth - 1),
+            Y: Math.Clamp(canvas.DotHeight - 1 - (int)(Math.Clamp((values[index] - minimum) / (maximum - minimum) - FractionY(item.Datum), -1m, 2m) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1)))
             .ToDictionary(item => item.Index);
         var baseline = transposed ? (int)((0m - minimumX) / (maximumX - minimumX) * (canvas.DotWidth - 1))
-            : Math.Clamp(canvas.DotHeight - 1 - (int)(((0m - minimum) / (maximum - minimum) - FractionY(selected[0].Datum)) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1);
+            : Math.Clamp(canvas.DotHeight - 1 - (int)(Math.Clamp((0m - minimum) / (maximum - minimum) - FractionY(selected[0].Datum), -1m, 2m) * (canvas.DotHeight - 1)), 0, canvas.DotHeight - 1);
         foreach (var item in selected)
         {
             var opacity = item.Datum.Encodings.FirstOrDefault(value => value.Channel == ConditionalEncodingChannel.Opacity)?.Value;

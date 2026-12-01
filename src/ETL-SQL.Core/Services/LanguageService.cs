@@ -60,9 +60,10 @@ public class LanguageService : ILanguageService
     }
 
     // A completion source that fails contributes nothing; the others still answer. The failure is
-    // kept at debug level so a missing suggestion can be traced without flooding editor logs.
+    // kept at debug level so a missing suggestion can be traced without flooding editor logs. Only
+    // the exception type is logged: a connector's message can quote its connection details.
     private static void LogCompletionFailure(SuggestionContext context, string source, Exception ex) =>
-        context.Logger?.Debug("Completion source {Source} failed: {Error}", source, ex.Message);
+        context.Logger?.Debug("Completion source {Source} failed with {ErrorType}", source, ex.GetType().Name);
 
     public virtual async Task<List<Suggestion>> GetSuggestionsAsync(SuggestionContext context)
     {
