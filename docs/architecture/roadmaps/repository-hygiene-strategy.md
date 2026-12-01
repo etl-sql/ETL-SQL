@@ -124,7 +124,7 @@ Three mechanisms stop the clutter from returning:
 
 The [work item lifecycle](../../../AGENTS.md#work-item-lifecycle--roadmap-todo-changelog) applies:
 each slice moves from the roadmap to `TODO.md`, is checked with a changelog fragment, reviewed by a
-second agent, and removed by the owner.
+second agent, and removed once that review is accepted.
 
 ## Measures
 

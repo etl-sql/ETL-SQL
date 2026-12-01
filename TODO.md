@@ -62,7 +62,7 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 
 | ID | Remaining work | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. | — | S |
+| RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. **Progress (Claude, 2026-12-01):** ruleset `28483990` requires `Merge Gate` (up to date with the base) on `main` and `release/**`; repository admins can bypass, as `main` allowed before. `main`'s classic protection no longer lists `Build & Test` or `Build VS Code Extension`; it keeps both CodeQL analyses, `MSI In-Place Upgrade`, the PR requirement and conversation resolution. Locally, `evaluateMergeGate` fails a selected lane that is skipped or failed. **Remaining:** a live do-not-merge PR showing the blocked state, shared with RG02; it needs the owner's go-ahead to push a deliberately failing test. | — | S |
 | RG04 | Verify the first dependency and Action update PRs pass RG01. | RG01 | S |
 | RG06 | **Single-source Node.js version.** Add `.node-version` as the only stated Node major. Workflows use `node-version-file:`, Dockerfiles take `ARG NODE_VERSION` from it, and `node-toolchain.mjs` reads it. Add a check that `engines`, the version guards, workflows and Dockerfiles agree with it. Finish line: changing `.node-version` alone, plus `engines` and lock files, moves the toolchain, and a deliberately mismatched pin fails the check. | NODE26 (done) | S |
 | RG07 | **Base-image updates.** Add Dependabot `docker` entries for the four Dockerfile directories, grouped so the `node:` stages update together and match RG06's pin. Finish line: Dependabot opens a grouped base-image PR, and RG06's check rejects a `node:` bump that `.node-version` does not match. | RG06 | S |
@@ -115,9 +115,6 @@ need no external access. Fixtures extend the journeys named in the
   Remaining on candidate: exercise `STATIC`, `AUTO` (including fallback), `BROWSER`, and `HOSTED`
   with a known report and approved installed browser, verify expected content, and record the error
   and cancellation paths.
-- [ ] **DOC20 · Media strategy handoff.** Prepared the handoff for owner review. After approval,
-  align the separate Media strategy with [GOALS.md](GOALS.md), the [README](README.md), and the
-  verified onboarding examples. Media production has a separate approval gate.
 
 ### 2.8 SaaS metering and tenant import
 
