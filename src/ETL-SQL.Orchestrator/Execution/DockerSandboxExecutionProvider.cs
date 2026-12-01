@@ -800,8 +800,10 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 {
                     return;
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+                catch (Exception ex)
                 {
+                    // Any failed read, of any kind, is only a missed read: the run's outcome must
+                    // never depend on the sampler, and the unread tail is charged fail-closed.
                     SandboxCounterObservability.RecordSample(measured: false);
                     System.Diagnostics.Trace.TraceWarning("Sandbox counter sample failed: {0}", ex.GetType().Name);
                 }
@@ -883,7 +885,11 @@ internal sealed class HostCounters
         return unread > TimeSpan.Zero ? unread : TimeSpan.Zero;
     }
 
-    /// <summary>Observes one read sent at <paramref name="sentAt"/>; true when it carried CPU usage.</summary>
+    /// <summary>
+    /// Observes one read sent at <paramref name="sentAt"/>. It covers the run up to that moment only
+    /// when it carried both CPU usage and a memory value; a read missing either does not, so the
+    /// fail-closed charge still applies to the dimension it lacked.
+    /// </summary>
     public bool Observe(string output, TimeSpan sentAt)
     {
         var measured = Observe(output);
@@ -898,7 +904,8 @@ internal sealed class HostCounters
     /// </summary>
     public bool Observe(string output)
     {
-        var measured = false;
+        var cpuRead = false;
+        var memoryRead = false;
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (line.StartsWith("usage_usec ", StringComparison.Ordinal))
@@ -907,17 +914,18 @@ internal sealed class HostCounters
                         System.Globalization.CultureInfo.InvariantCulture, out var usec))
                 {
                     Raise(ref _cpuMicroseconds, usec);
-                    measured = true;
+                    cpuRead = true;
                 }
             }
             else if (long.TryParse(line, System.Globalization.NumberStyles.None,
                          System.Globalization.CultureInfo.InvariantCulture, out var bytes))
             {
                 Raise(ref _peakMemoryBytes, bytes);
+                memoryRead = true;
             }
         }
 
-        return measured;
+        return cpuRead && memoryRead;
     }
 
     private static void Raise(ref long field, long value)

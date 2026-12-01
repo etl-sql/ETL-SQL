@@ -776,6 +776,12 @@ Recommended order: SA33, then SA34.
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
 | SA13 | **Publish Shared transition evidence through the runner.** Register only supported completed transition fixtures; emit topology-specific claim rows and fail missing/skipped/dirty evidence. Uncovered transitions remain NotCertified. | SA07–SA11 (SA10a/SA10b) for selected supported routes | M |
 
+#### Metering delivery hardening
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| SA36 | **Per-tenant metering outbox eviction.** When the node-local metering outbox reaches `Orchestrator:MeteringOutbox:MaxPendingEvents`, it now deletes the oldest events regardless of tenant, so one busy tenant during a ledger outage can push out other tenants' pending evidence, and `outbox_dropped{reason=capacity}` does not say whose. Evict from the tenant holding the most pending events instead, so a quiet tenant keeps its evidence, and tag capacity drops with the tenant. Update the SA30 decision doc, which currently specifies global oldest-first eviction. Fixture: `TenantMeteringDeliveryTests` with two tenants filling the outbox unevenly; the quiet tenant's events must all replay. Found by the security review of SA04. | SA04 (done) | S (1–2 days) |
+
 #### Physical hardened runtime
 
 | ID | Chunk and finish line | Depends on | Size |

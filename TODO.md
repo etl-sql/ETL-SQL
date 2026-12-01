@@ -461,7 +461,12 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
     shorter than that is charged only what was read. A cgroup v1 host, or a runtime with no cgroup
     v2 files inside the sandbox (not verified on gVisor or Kata here), charges every longer run at
     its limits. A same-uid tenant process able to ptrace the reader could falsify a read.
-  - **Review:** pending — implemented by Claude Opus 5.5; needs a second agent (a different model, such as Fable) to review.
+  - **Follow-up after the security review of `5a946471a`.** A counter read that fails in any way is
+    only a missed read and can no longer replace the job's outcome; a read counts as covering the
+    run only when it returned both CPU and memory. The per-tenant outbox eviction finding against
+    SA04 went to ROADMAP.md as SA36.
+  - **Review:** pending — implemented by Claude Opus 5.5 in `5a946471a` and its follow-up; needs a
+    second agent (a different model, such as Fable) to review.
 
 ### 3.4 Slopwatch baseline burn-down
 

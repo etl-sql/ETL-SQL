@@ -290,6 +290,39 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         await workspace.DestroyAsync();
     }
 
+    [Fact]
+    public async Task RunAsync_AReadThatThrowsAnythingIsOnlyAMissedRead()
+    {
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            Ok("{\"success\":true,\"rowsProcessed\":7}"),
+            Ok("container-id"), Fail("No such object: container"))
+        {
+            SamplesBeforeExit = 2,
+            SampleFault = new ArgumentException("an exception type the sampler does not expect")
+        };
+        commands.Samples.Enqueue(Ok("usage_usec 300000\n4000\n"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'fault';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(
+            Options() with { HostCounterSampleInterval = TimeSpan.FromMilliseconds(5) }, commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-fault" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        // The job's outcome survives the sampler's failure, with what was read before it.
+        Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.Equal(7, outcome.Result!.RowsProcessed);
+        Assert.Equal(0.3, outcome.Result.CpuTimeSeconds);
+        Assert.Equal(4000, outcome.Result.PeakMemoryBytes);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
     [Theory]
     // Nothing could be read at all (a cgroup v1 host, or the workload holds every pid slot).
     [InlineData(false)]
@@ -350,8 +383,11 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
     {
         var counters = new HostCounters();
         foreach (var at in readsAt)
-            Assert.True(counters.Observe("usage_usec 10\n", TimeSpan.FromSeconds(at)));
+            Assert.True(counters.Observe("usage_usec 10\n4096\n", TimeSpan.FromSeconds(at)));
         Assert.False(counters.Observe("cat: /sys/fs/cgroup/cpu.stat: No such file", TimeSpan.FromSeconds(endAt)));
+        // A read missing either dimension does not cover the run.
+        Assert.False(counters.Observe("usage_usec 20\n", TimeSpan.FromSeconds(endAt)));
+        Assert.False(counters.Observe("4096\n", TimeSpan.FromSeconds(endAt)));
         counters.End(TimeSpan.FromSeconds(endAt));
 
         Assert.Equal(TimeSpan.FromSeconds(unread), counters.UnreadTail(TimeSpan.FromSeconds(5)));
@@ -846,6 +882,9 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         /// <summary>When set, <c>start</c> does not return until this many counter reads were answered.</summary>
         public int SamplesBeforeExit { get; init; }
 
+        /// <summary>When set, every counter read after the queued ones throws this.</summary>
+        public Exception? SampleFault { get; init; }
+
 
         public async Task<SandboxCommandResult> RunAsync(
             string executable,
@@ -858,8 +897,10 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
                 SandboxCommandResult sample;
                 lock (_calls)
                 {
-                    sample = Samples.Count > 0 ? Samples.Dequeue() : Fail("No such container");
+                    var queued = Samples.Count > 0;
+                    sample = queued ? Samples.Dequeue() : Fail("No such container");
                     if (++_samplesTaken >= SamplesBeforeExit) _sampled.TrySetResult();
+                    if (!queued && SampleFault is not null) throw SampleFault;
                 }
                 return sample;
             }
