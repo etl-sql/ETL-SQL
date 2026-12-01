@@ -434,3 +434,40 @@ Kept, by kind (136):
   `RestBoundaryRegressionTests` (asserts the read ends within 2 s against a 1 s timeout);
   `OrchestratorPostgresStoreTests` reclaim (a gap before seeding the abandoned slot; the acquire it
   guards has its own timeout).
+
+## SW003 — test empty catches (SB04, reviewed 2026-12-01)
+
+All 360 reviewed (the 4 `review/` entries no longer exist; that folder is gone). Fixed (baseline
+705 → 701):
+
+- `StmtConnectionTests.TestCanonicalSendCommandsParsing` executed `SEND EMAIL`, `SEND FILE` and
+  `RECEIVE FILE` against `localhost` and swallowed every error not worded "Unexpected token". The
+  `SEND EMAIL` line had been a syntax error ever since `FROM` became required, so the test was
+  passing without testing anything. It now parses only, asserts no diagnostics and checks the
+  statement types.
+- `SecurityTests` decryption helper no longer hides a failed decrypt behind a later "does not
+  contain" assertion.
+
+Kept, by kind (356):
+
+- **Teardown deletes** (about 270) — temp files, directories and databases removed in `finally`,
+  `Dispose` or fixture cleanup; a leftover in a uniquely named temp path never affects another test,
+  and a teardown failure must not replace the assertion that failed.
+- **Teardown dispose, kill, stop and abort** (about 35) — closing listeners, processes, containers
+  and HTTP responses that may already be gone.
+- **Expected cancellation** (about 10) — awaiting a background task after the test cancelled it.
+- **Loopback test servers** — `HttpListener` handlers that abort a response the client already
+  dropped (`St56LiveEndToEndTests`, `St57TuiHostedLiveTests`, `DesktopStudioJourneyTests.Hosted`,
+  `RestApiTests`, `GatewayBrokerAndHostTests` loopback server).
+- **Superseded browser requests** — Playwright `route.ContinueAsync` on a request the page already
+  aborted (`StudioCatalogScaleJourneyTests`, `StudioDocumentLimitJourneyTests`).
+- **Diagnostics and progress output** — writing debug or progress logs must never change a test's
+  result (`BrowserNavigationDiagnostics`, `ScaleCertificationTests`, `SltRunner`, `SltTests`,
+  `FtpIntegrationTests` output after the test ended).
+- **Probes with a fallback** — trying the next Docker pipe, detecting whether symlinks can be created,
+  reading an optional version property (`DockerTests`, `StmtFileSystemTests`, `IfMatchVersioning`,
+  `InstalledConfigurationBootstrapTests` retry, `WorkstationEditorTests` attribute reset).
+- **Assertion made elsewhere** — `RestBoundaryRegressionTests` (the outcome is asserted above the
+  `finally`), `DocSanityTests` (parse failures belong to the syntax documentation tests),
+  `SftpConnectorTests` (the client factory returns null on purpose; the assertion is on what it was
+  called with).

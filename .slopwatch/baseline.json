@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T11:36:33.5016878+00:00",
+  "updatedAt": "2026-12-01T11:55:42.3494879+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -5972,15 +5972,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4790317+00:00"
     },
     {
-      "hash": "839d3705040fc06d",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.Tests/Security/SecurityTests.cs",
-      "lineNumber": 138,
-      "codeSnippet": "catch { /* ignore */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.479033+00:00"
-    },
-    {
       "hash": "42172d0b27d3c453",
       "ruleId": "SW004",
       "filePath": "tests/ETL-SQL.Tests/Security/SnapshotSafetyTests.cs",
@@ -6078,33 +6069,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.479047+00:00"
-    },
-    {
-      "hash": "262c3386c4ec2780",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.Tests/Statements/StmtConnectionTests.cs",
-      "lineNumber": 124,
-      "codeSnippet": "catch { /* Ignore connection/execution errors */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4790483+00:00"
-    },
-    {
-      "hash": "b34f13a60bdd7b90",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.Tests/Statements/StmtConnectionTests.cs",
-      "lineNumber": 129,
-      "codeSnippet": "catch { /* Ignore connection/execution errors */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4790498+00:00"
-    },
-    {
-      "hash": "a2e8432ca7036692",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.Tests/Statements/StmtConnectionTests.cs",
-      "lineNumber": 133,
-      "codeSnippet": "catch { /* Ignore connection/execution errors */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4790508+00:00"
     },
     {
       "hash": "546e31b53b933ee2",

@@ -610,8 +610,16 @@ shifts, but a copied finding fails as new.
     ETL-SQL.Tests classes (103 passed, including the Docker LDAP fixture), Portal schedule and LDAP
     tests (3), and the Studio pipeline run browser journey (3).
   - **Review:** pending — needs a second agent (a different model).
-- [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
+- [x] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
   cleanup; suppress with a reason or assert the expected exception.
+  - **Done (Claude, 2026-12-01):** all 360 reviewed (`review/` no longer exists); 4 baseline entries
+    fixed (705 → 701), 356 kept by kind in `.slopwatch/kept-findings.md`. One test was passing without
+    testing anything: `TestCanonicalSendCommandsParsing` swallowed the syntax error its own
+    `SEND EMAIL` line had produced since `FROM` became required. It now parses only and asserts no
+    diagnostics. While checking, confirmed that `Evaluator.Evaluate` refuses any script with parse
+    errors, so `RUN SCRIPT`, `EXECUTE` and the other callers that skip their own check do not drop
+    statements silently. Ran: `ConnectionTests` and `SecurityTests` (145 passed).
+  - **Review:** pending — needs a second agent (a different model).
 
 ### 3.5 Shared lifecycle transitions
 

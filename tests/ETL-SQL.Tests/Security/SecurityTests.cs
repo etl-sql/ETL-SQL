@@ -129,13 +129,10 @@ namespace ETL_SQL.Tests.Security
                 var matches = System.Text.RegularExpressions.Regex.Matches(content, @"'ENC:[^']+'", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 foreach (System.Text.RegularExpressions.Match match in matches)
                 {
-                    try
-                    {
-                        var encrypted = match.Value.Trim('\'');
-                        var decrypted = CryptoUtils.Decrypt(encrypted, password);
-                        content = content.Replace(match.Value, $"'{decrypted}'");
-                    }
-                    catch { /* ignore */ }
+                    // A value that fails to decrypt fails the test with the real error.
+                    var encrypted = match.Value.Trim('\'');
+                    var decrypted = CryptoUtils.Decrypt(encrypted, password);
+                    content = content.Replace(match.Value, $"'{decrypted}'");
                 }
             }
             return content;
