@@ -373,7 +373,8 @@ dotnet slopwatch analyze --exclude "scratch/**,release-validation/**,artifacts/*
 ```
 
 Fix a finding instead of baselining it. Update the baseline (`--update-baseline`, same `--exclude`) only
-for a justified exception, and say why in the commit message.
+for a justified exception, and say why in the commit message. Slopwatch 0.5.0 cannot suppress a single
+finding, so record each kept one with its reason in [`.slopwatch/kept-findings.md`](.slopwatch/kept-findings.md).
 
 ### Running the application
 

@@ -1219,6 +1219,8 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     // deferred sequence still observes rows added to processedBatch when a constraint
                     // check actually enumerates it.
                     var activeBatches = _batches.Concat(new[] { processedBatch });
+                    var skippedRows = 0;
+                    string? firstSkipReason = null;
                     foreach (var row in b.Rows)
                     {
                         try
@@ -1227,11 +1229,18 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             await ValidateRow(rowClone, activeBatches);
                             await processedBatch.AddRowAsync(rowClone);
                         }
-                        catch (RowSkipException)
+                        catch (RowSkipException ex)
                         {
-                            // Skip this row
+                            // SKIP_ERROR drops a row that violates a table constraint. Count it so the
+                            // load reports the rows it lost instead of shrinking silently.
+                            skippedRows++;
+                            firstSkipReason ??= ex.Message;
                         }
                     }
+                    if (skippedRows > 0)
+                        ExecutionContext?.LoggingContext.Logger.Warning(
+                            "SKIP_ERROR dropped {Count} row(s) that violate table constraints. First: {Reason}",
+                            skippedRows, firstSkipReason);
 
                     if (processedBatch.Rows.Count == 0) continue;
 

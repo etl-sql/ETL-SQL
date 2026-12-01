@@ -256,9 +256,15 @@ public sealed class HostedPipelineClient(HostedClientSessionService sessions)
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException)
+        {
+            // An unreadable or non-JSON refusal body still refuses; report the HTTP status instead.
+            return StatusRefusal();
+        }
 
-        return new PipelineRunRefusalDto(
+        return StatusRefusal();
+
+        PipelineRunRefusalDto StatusRefusal() => new(
             $"http_{(int)resp.StatusCode}",
             HostedSecretRedactor.Redact(resp.ReasonPhrase ?? $"Request failed ({(int)resp.StatusCode})", secrets));
     }

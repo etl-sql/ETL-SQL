@@ -353,7 +353,7 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   [common completion evidence](ROADMAP.md#logarithmic-connected-scales--explicitly-decide-whether-to-extend-scope).
   Environment: local Chromium. Depends on: the shipped LINE EM nudge.
   [Connected placement backlog](ROADMAP.md#connected-placement--one-mark-and-one-unit-per-increment)
-  **Done (Claude, uncommitted):**
+  **Done (Claude, `8f3772109`):**
   - **Contract.** Guarded ChartSpec v17 and PlotPlan v20 (`ConnectedLineBandNudge*` in
     `ChartContractVersions.cs`). The BAND gate shares the EM target (one unstacked Cartesian
     GAP/LINEAR layer, linear quantitative X/Y, no COLOR series or facets) but admits LINE only, in
@@ -381,7 +381,7 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   - **Docs.** `chart.md` gains "Nudge a conditioned path" (EM and BAND; the EM forms were missing
     from the reference). Also updated: `connected-mark-conditions.md`, ROADMAP and
     `changelog.d/line-band-nudge.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5, uncommitted; needs a second agent (a
+  - **Review:** pending — implemented by Claude Opus 5.5 in `8f3772109`; needs a second agent (a
     different model) to review.
 
 ### 3.3 Sandbox metering semantics
@@ -502,15 +502,27 @@ and [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-
 
 Slopwatch 0.5.0 is pinned and gates CI (Build Verification, "Check for new Slopwatch findings"), so
 new findings fail the Merge Gate. `.slopwatch/baseline.json` held 807 findings when it was adopted
-(789 after SB02 and SB05); burn them down here. For each finding, either fix it or keep it with
-`[SlopwatchSuppress("SWxxx", "reason")]`. Then refresh the baseline with
-`dotnet slopwatch analyze --update-baseline` and the exclusions from
+(789 after SB02 and SB05); burn them down here. For each finding, either fix it or keep it. Slopwatch
+0.5.0 has no per-finding suppression (its config only suppresses whole files, and a comment-only
+`catch` still counts as empty), so a kept finding stays in the baseline with a one-line reason in
+[`.slopwatch/kept-findings.md`](.slopwatch/kept-findings.md) (owner decision, 2026-11-30). Then
+refresh the baseline with `dotnet slopwatch analyze --update-baseline` and the exclusions from
 [AGENTS.md §9](AGENTS.md#9-build-test--run), and record the new count. The baseline tolerates line
 shifts, but a copied finding fails as new.
 
 - [ ] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
   exception can hide a wrong answer (AGENTS.md §18). Handle, log, or narrow the exception type; keep
-  genuine best-effort cleanup with a suppression that says why. Batch by project.
+  genuine best-effort cleanup with a reason in the ledger. Batch by project.
+  - **`ETL-SQL.Core` (Claude, uncommitted):** 58 reviewed; 17 baseline entries fixed (baseline
+    783 → 766), 41 kept with reasons. Fixes: `LanguageService` completion sources log the failed
+    source at debug level; hosted error and refusal readers return explicit fallbacks and narrow to
+    read and JSON errors (a cancelled read now propagates instead of reading as an error string);
+    `TypeConverter` and `SqlFormatter` return explicit fallbacks; SKIP_ERROR row drops in
+    `DataSources` are counted and reported in one warning per batch instead of disappearing. Four
+    kept sites are marked **Review** in the ledger because they hide something from the user:
+    undecryptable `ENC:` config values, unreadable snippet files, a throwing property in the
+    variable scan, and dropped storage-metering appends in `TenantScopedArtifactStorage` (usage that
+    is never billed). Remaining: the other `src/` projects.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
   often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
 - [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown

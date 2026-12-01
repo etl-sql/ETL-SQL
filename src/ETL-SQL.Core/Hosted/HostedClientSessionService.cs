@@ -476,23 +476,36 @@ public sealed class HostedClientSessionService : IAsyncDisposable
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!string.IsNullOrWhiteSpace(body))
             {
-                try
-                {
-                    using var doc = JsonDocument.Parse(body);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
-                            return HostedSecretRedactor.Redact(err.GetString(), secrets);
-                        if (doc.RootElement.TryGetProperty("detail", out var det) && det.ValueKind == JsonValueKind.String)
-                            return HostedSecretRedactor.Redact(det.GetString(), secrets);
-                    }
-                }
-                catch { }
-                return HostedSecretRedactor.Redact(body.Length > 200 ? body[..200] : body, secrets);
+                return JsonErrorField(body, secrets)
+                    ?? HostedSecretRedactor.Redact(body.Length > 200 ? body[..200] : body, secrets);
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            // The body could not be read; the status line is the only detail left.
+            return resp.ReasonPhrase ?? $"HTTP {(int)resp.StatusCode}";
+        }
         return resp.ReasonPhrase ?? $"HTTP {(int)resp.StatusCode}";
+    }
+
+    // The redacted "error" or "detail" string of a JSON error body, or null when the body is not
+    // such an object, so the caller shows the raw (truncated, redacted) body instead.
+    private static string? JsonErrorField(string body, IEnumerable<string?> secrets)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
+                return HostedSecretRedactor.Redact(err.GetString(), secrets);
+            if (doc.RootElement.TryGetProperty("detail", out var det) && det.ValueKind == JsonValueKind.String)
+                return HostedSecretRedactor.Redact(det.GetString(), secrets);
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private void NotifyStateChanged()

@@ -235,21 +235,27 @@ public static class TypeConverter
         text = text.Trim();
         if (text.Length == 0) return [];
 
-        if (text.StartsWith('['))
-        {
-            try
-            {
-                using var document = System.Text.Json.JsonDocument.Parse(text);
-                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
-                    return document.RootElement.EnumerateArray().Select(JsonItem).ToList();
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                // Not JSON after all: read it as comma-separated text.
-            }
-        }
+        if (text.StartsWith('[') && JsonArrayItems(text) is { } jsonItems)
+            return jsonItems;
 
         return text.Split(',').Select(item => (object?)item.Trim()).ToList();
+    }
+
+    // The items of a JSON array literal, or null when the text is not one, so the caller reads it as
+    // comma-separated text instead.
+    private static List<object?>? JsonArrayItems(string text)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? document.RootElement.EnumerateArray().Select(JsonItem).ToList()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     private static object? JsonItem(System.Text.Json.JsonElement item) => item.ValueKind switch

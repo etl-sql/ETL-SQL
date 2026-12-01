@@ -102,6 +102,27 @@ namespace ETL_SQL.Tests.Engine
         }
 
         [Fact]
+        public async Task SkipError_On_ReportsHowManyRowsItDropped()
+        {
+            var sql = @"
+                CREATE TABLE #T (Id INT PRIMARY KEY, Val VARCHAR(10) NOT NULL);
+                INSERT INTO #T VALUES (1, 'First');
+                SET SKIP_ERROR = ON;
+                INSERT INTO #T VALUES (1, 'Second'), (2, NULL), (3, 'Third');
+                SELECT COUNT(*) AS N FROM #T;
+            ";
+            var eval = Eval();
+            var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            eval.Logger.OnMessage += (message, _, _) => messages.Enqueue(message);
+            await eval.Evaluate(Parse(sql));
+
+            Assert.Equal(2m, eval.LastResult!.Rows[0]["N"]);
+            var warning = Assert.Single(messages, message => message.Contains("SKIP_ERROR dropped", StringComparison.Ordinal));
+            Assert.Contains("2 row(s)", warning, StringComparison.Ordinal);
+            Assert.Contains("Unique constraint violation on column Id", warning, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public async Task AggregatedDiagnostics_CollectsMultipleErrors()
         {
             var sql = @"
