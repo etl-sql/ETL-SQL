@@ -61,6 +61,12 @@ public sealed record TenantImportOptions(
     bool DryRun = false,
     string? ExpectedBaseConsistencyPointDigest = null);
 
+/// <summary>
+/// The target's applied-bundle record (SA33) and the tenant key it is kept under: the target tenant,
+/// or the empty string for an unbound single-tenant target.
+/// </summary>
+public sealed record TenantImportLineageTarget(ITenantImportLineageStore Store, string TargetTenant);
+
 public sealed record TenantImportResult(
     TenantPortabilityExitCode ExitCode,
     bool Applied,
@@ -86,7 +92,8 @@ public static class TenantBundleImporter
         TenantImportOptions options,
         IPortalConfigurationTarget portal,
         IOrchestratorPackageTarget? orchestrator = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        TenantImportLineageTarget? lineage = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(portal);
@@ -105,14 +112,53 @@ public static class TenantBundleImporter
         }
 
         var manifest = preflight.Manifest!;
-        if (manifest.ExportMode is TenantBundleExportMode.IncrementalDelta or TenantBundleExportMode.FinalCutoverDelta
-            && !string.Equals(manifest.BaseConsistencyPointDigest,
-                options.ExpectedBaseConsistencyPointDigest, StringComparison.OrdinalIgnoreCase))
+        var isDelta = manifest.ExportMode is TenantBundleExportMode.IncrementalDelta
+            or TenantBundleExportMode.FinalCutoverDelta;
+        TenantAppliedPoint? claim = null;
+        var resumes = false;
+        if (lineage is null)
         {
-            return new TenantImportResult(TenantPortabilityExitCode.BundleInvalid, Applied: false, [],
-                preflight.Findings, 0,
-                "The delta does not continue from the target's certified consistency point. " +
-                "Refusing an out-of-order, replayed, or mixed-source delta before mutation.");
+            // No durable record: the operator-supplied base is the only check available.
+            if (isDelta && !string.Equals(manifest.BaseConsistencyPointDigest,
+                    options.ExpectedBaseConsistencyPointDigest, StringComparison.OrdinalIgnoreCase))
+                return Refused(preflight,
+                    "The delta does not continue from the target's certified consistency point. " +
+                    "Refusing an out-of-order, replayed, or mixed-source delta before mutation.");
+        }
+        else
+        {
+            var head = await lineage.Store.ReadHeadAsync(lineage.TargetTenant, ct).ConfigureAwait(false);
+            var digest = manifest.DeclaredConsistencyPoint?.Digest;
+            var recorded = !string.IsNullOrWhiteSpace(digest)
+                && await lineage.Store.ContainsAsync(lineage.TargetTenant, digest, ct).ConfigureAwait(false);
+            var decision = TenantImportLineageRules.Check(manifest, head, recorded);
+            if (decision.Refusal is not null)
+                return Refused(preflight, decision.Refusal);
+
+            // An operator-supplied base is still honoured, as an extra assertion over the record.
+            if (isDelta && !string.IsNullOrWhiteSpace(options.ExpectedBaseConsistencyPointDigest)
+                && !decision.Resumes
+                && !string.Equals(head?.ConsistencyDigest, options.ExpectedBaseConsistencyPointDigest,
+                    StringComparison.OrdinalIgnoreCase))
+                return Refused(preflight,
+                    $"--base-consistency-point does not match the target's last applied consistency point " +
+                    $"'{head?.ConsistencyDigest}'. Nothing was applied.");
+
+            resumes = decision.Resumes;
+            if (decision.Resumes)
+                claim = head;
+            else if (decision.Record)
+                claim = new TenantAppliedPoint(
+                    lineage.TargetTenant,
+                    (head?.Sequence ?? 0) + 1,
+                    manifest.BundleId,
+                    manifest.TenantExportIdentity,
+                    manifest.ExportMode,
+                    isDelta ? manifest.BaseConsistencyPointDigest?.ToLowerInvariant() : null,
+                    digest!.ToLowerInvariant(),
+                    manifest.ExportMode == TenantBundleExportMode.FinalCutoverDelta,
+                    TenantAppliedPointState.Applying,
+                    DateTimeOffset.UtcNow);
         }
         var script = Encoding.UTF8.GetString(await ReadComponentAsync(
             bundleRoot, manifest, "catalog:portal-configuration", options, ct).ConfigureAwait(false));
@@ -156,20 +202,44 @@ public static class TenantBundleImporter
                 preflight.Findings, 0, "Dry run: the plan above was computed and nothing was applied.");
         }
 
-        await portal.ApplyAsync(script, options.Bindings, ct).ConfigureAwait(false);
+        // Claimed before mutation: a concurrent import of the same tenant loses here, not halfway in.
+        if (claim is not null && !resumes
+            && !await lineage!.Store.TryReserveAsync(claim, ct).ConfigureAwait(false))
+            return new TenantImportResult(TenantPortabilityExitCode.BundleInvalid, Applied: false, plan,
+                preflight.Findings, 0,
+                "Another import recorded a bundle for this tenant first. Nothing was applied; re-check the " +
+                "tenant's applied bundles and import the next one in order.");
 
         var orchestratorObjects = 0;
-        if (package is not null)
+        try
         {
-            // leaveDisabled is not configurable. An import that starts executing the tenant's
-            // pipelines against a freshly bound environment is the failure mode this guards.
-            orchestratorObjects = await orchestrator!
-                .ImportAsync(package, leaveDisabled: true, ct).ConfigureAwait(false);
+            await portal.ApplyAsync(script, options.Bindings, ct).ConfigureAwait(false);
+            if (package is not null)
+            {
+                // leaveDisabled is not configurable. An import that starts executing the tenant's
+                // pipelines against a freshly bound environment is the failure mode this guards.
+                orchestratorObjects = await orchestrator!
+                    .ImportAsync(package, leaveDisabled: true, ct).ConfigureAwait(false);
+            }
         }
+        catch when (claim is not null && !resumes)
+        {
+            // The claim is released so the same bundle can be imported again; the bundles after it
+            // stay refused until it is, because the record's head has not moved.
+            await lineage!.Store.ReleaseAsync(claim.TargetTenant, claim.Sequence, CancellationToken.None)
+                .ConfigureAwait(false);
+            throw;
+        }
+
+        if (claim is not null)
+            await lineage!.Store.MarkAppliedAsync(claim.TargetTenant, claim.Sequence, ct).ConfigureAwait(false);
 
         return new TenantImportResult(TenantPortabilityExitCode.Ok, Applied: true, plan,
             preflight.Findings, orchestratorObjects);
     }
+
+    private static TenantImportResult Refused(TenantPortabilityPreflight preflight, string reason) =>
+        new(TenantPortabilityExitCode.BundleInvalid, Applied: false, [], preflight.Findings, 0, reason);
 
     /// <summary>
     /// Reads a component, decrypting when the bundle is encrypted and verifying the plaintext against

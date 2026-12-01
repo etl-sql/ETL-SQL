@@ -573,6 +573,15 @@ rollback/restore result, and isolation-negative results.
   intent only and are rebound from source object IDs after target objects are created disabled.
 - Each incremental/final delta names the immediately preceding consistency digest. Mixed-tenant,
   reordered, replayed, or post-final sequences are invalid.
+- The target keeps its own record of applied bundles per tenant in
+  `tenant_portability_applied_points` (SA33). Import checks a bundle against that record, not an
+  operator-supplied base: a delta must continue from the last applied point, from the same source
+  tenant, and nothing imports after a final cutover delta. Import claims the next slot before it
+  changes anything, so two imports of one tenant cannot both proceed; a failed apply releases its
+  claim, and a claim left by a crashed import blocks every other bundle until that same bundle is
+  re-run. A bundle without a declared consistency point (configuration-only or v1) imports as before
+  and is not recorded. The record is target evidence: it is excluded from backups and deleted when a
+  Shared tenant is purged.
 - `ETL-SQL.TenantValidator` publishes as a self-contained single-file executable for `win-x64`,
   `linux-x64`, and `osx-arm64`; it verifies signatures, stored hashes, and—with the customer-held
   recipient private key—decrypted plaintext hashes without network or source access.

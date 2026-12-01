@@ -12,7 +12,7 @@ etl-sql admin tenant import [options]
 
 | Option | Description |
 | :--- | :--- |
-| `--base-consistency-point` | Target's currently certified consistency digest, required when applying a delta. |
+| `--base-consistency-point` | Optional check: the consistency digest the target last applied. The target's own record of applied bundles decides whether a delta is in order; this only adds an assertion. |
 | `--binding` | Target binding as SOURCE=TARGET (repeatable); preflight also accepts a supplied logical id. |
 | `--bundle` | Path to the tenant portability bundle directory. |
 | `--collision` | Import collision policy: fail (default) or proceed. |

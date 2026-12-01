@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T16:03:40.5702022+00:00",
+  "updatedAt": "2026-12-01T19:41:54.8985472+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -1200,15 +1200,6 @@
       "codeSnippet": "catch\n        {\n            // Ignore malformed legacy script text; leave ambiguous bundles for operator reassignment.\n        }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782729+00:00"
-    },
-    {
-      "hash": "968992cea4904dd5",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator/Storage/SQLiteJobHistoryStore.cs",
-      "lineNumber": 605,
-      "codeSnippet": "catch (DbException ex) when (IsDuplicateObjectRace(ex))\r\n            {\r\n                // PostgreSQL's CREATE COLLATION IF NOT EXISTS can still race before the\r\n                // catalog row is visible to another concurrent startup process. Treat the\r\n                // duplicate as success; the winning process created the required collation.\r\n    // ...",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782749+00:00"
     },
     {
       "hash": "51fb69b1f1f4ecef",
@@ -6294,6 +6285,15 @@
       "codeSnippet": "catch (WebSocketException) { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-12-01T16:03:40.569133+00:00"
+    },
+    {
+      "hash": "86f35a23cafa8fc1",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.Orchestrator/Storage/SQLiteJobHistoryStore.cs",
+      "lineNumber": 619,
+      "codeSnippet": "catch (DbException ex) when (IsDuplicateObjectRace(ex))\r\n            {\r\n                // PostgreSQL's CREATE COLLATION IF NOT EXISTS can still race before the\r\n                // catalog row is visible to another concurrent startup process. Treat the\r\n                // duplicate as success; the winning process created the required collation.\r\n    // ...",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-01T19:41:54.8976138+00:00"
     }
   ]
 }

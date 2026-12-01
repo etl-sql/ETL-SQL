@@ -23,7 +23,7 @@ namespace ETL_SQL.Orchestrator.Storage
     /// the same logic runs on SQLite (default) and PostgreSQL (Practical HA). The SQLite entry point is
     /// <see cref="SQLiteJobHistoryStore"/>.
     /// </summary>
-    public partial class RelationalJobHistoryStore : IJobHistoryStore, ITenantJobEvidenceStore, IJobScheduleQueryStore, IJobCatalogStore, IOrchestratorAuthorizationStore, IBundleStore, ITenantBundleStore, ILineageCatalogStore, ITenantLineageCatalogStore, INodeRegistryStore, IWriteEpochStore, IClusterLockStore, IHostMetricsStore, ISharedTenantLifecycleStore, ETL_SQL.Core.Portability.ITenantCutoverStateStore
+    public partial class RelationalJobHistoryStore : IJobHistoryStore, ITenantJobEvidenceStore, IJobScheduleQueryStore, IJobCatalogStore, IOrchestratorAuthorizationStore, IBundleStore, ITenantBundleStore, ILineageCatalogStore, ITenantLineageCatalogStore, INodeRegistryStore, IWriteEpochStore, IClusterLockStore, IHostMetricsStore, ISharedTenantLifecycleStore, ETL_SQL.Core.Portability.ITenantCutoverStateStore, ETL_SQL.Core.Portability.ITenantImportLineageStore
     {
         private readonly IOrchestratorStoreDialect _dialect;
         private bool _initialized;
@@ -324,6 +324,20 @@ namespace ETL_SQL.Orchestrator.Storage
                     operation_id TEXT NOT NULL,
                     job_name TEXT COLLATE NOCASE NOT NULL,
                     PRIMARY KEY (tenant_id, operation_id, job_name)
+                );
+                CREATE TABLE IF NOT EXISTS tenant_portability_applied_points (
+                    tenant_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    bundle_id TEXT NOT NULL,
+                    source_tenant TEXT NOT NULL,
+                    export_mode TEXT NOT NULL,
+                    base_digest TEXT,
+                    consistency_digest TEXT NOT NULL,
+                    is_final INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    recorded_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, sequence),
+                    UNIQUE (tenant_id, consistency_digest)
                 );";
 
                     // Bundle identity is (TenantId, BundleName, Version). Without the tenant, one

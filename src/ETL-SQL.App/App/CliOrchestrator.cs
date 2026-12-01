@@ -651,7 +651,7 @@ namespace ETL_SQL.App
         };
         private static readonly Option<string?> TenantBaseConsistencyPointOption = new("--base-consistency-point")
         {
-            Description = "Target's currently certified consistency digest, required when applying a delta."
+            Description = "Optional check: the consistency digest the target last applied. The target's own record of applied bundles decides whether a delta is in order; this only adds an assertion."
         };
         private static readonly Option<string?> TenantBackupTenantOption = new("--tenant")
         {

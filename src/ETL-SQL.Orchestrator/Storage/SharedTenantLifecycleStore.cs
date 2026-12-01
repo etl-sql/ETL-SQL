@@ -465,6 +465,7 @@ public partial class RelationalJobHistoryStore
             "DELETE FROM bundle_files WHERE tenant_id = @tenant;",
             "DELETE FROM bundle_versions WHERE tenant_id = @tenant;",
             "DELETE FROM tenant_portability_fenced_jobs WHERE tenant_id = @tenant;",
+            "DELETE FROM tenant_portability_applied_points WHERE tenant_id = @tenant;",
             "DELETE FROM tenant_portability_cutovers WHERE tenant_id = @tenant;",
             "DELETE FROM shared_tenant_lifecycle_fenced_jobs WHERE tenant_id = @tenant;",
             "DELETE FROM schedules WHERE tenant_id = @tenant;",

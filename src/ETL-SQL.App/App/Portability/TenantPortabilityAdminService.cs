@@ -248,8 +248,14 @@ internal static class TenantPortabilityAdminService
         var (connect, tokenTenant) = await ResolvePortalImportConnectionAsync(portalUrl, logger, ct).ConfigureAwait(false);
         RequireOneTargetTenant(tokenTenant, ctx.TenantImportTarget);
         var portal = new EnginePortalConfigurationTarget(Program.ServiceProvider, connect);
+        var history = Program.ServiceProvider.GetRequiredService<IJobHistoryStore>();
+        // SA33: deltas are checked against the target's durable applied-bundle record, kept under the
+        // target tenant (or the unbound sentinel, the empty string, on a single-tenant target).
+        var lineage = history is ETL_SQL.Core.Portability.ITenantImportLineageStore lineageStore
+            ? new TenantImportLineageTarget(lineageStore, ctx.TenantImportTarget?.Trim() ?? "")
+            : null;
         var orchestrator = new OrchestratorPackageTarget(
-            Program.ServiceProvider.GetRequiredService<IJobHistoryStore>(),
+            history,
             Program.ServiceProvider.GetRequiredService<IJobCatalogStore>(),
             Program.ServiceProvider.GetRequiredService<ILineageCatalogStore>(),
             string.IsNullOrWhiteSpace(ctx.TenantImportTarget)
@@ -266,7 +272,7 @@ internal static class TenantPortabilityAdminService
                 collision,
                 ctx.TenantDryRun,
                 ctx.TenantBaseConsistencyPoint),
-            portal, orchestrator, ct).ConfigureAwait(false);
+            portal, orchestrator, ct, lineage).ConfigureAwait(false);
 
         foreach (var entry in result.Plan)
             logger.WriteLine($"{entry.Action} {entry.Kind}: {entry.Name}",
