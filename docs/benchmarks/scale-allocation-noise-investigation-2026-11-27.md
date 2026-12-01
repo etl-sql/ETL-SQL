@@ -1,6 +1,6 @@
 # Scale Harness Allocation Noise Investigation (2026-11-27)
 
-Investigation of the two open allocation-noise items in [TODO.md](../../TODO.md#31-performance-watch) (originally observed in v0.23.0 hosted calibration run `44941117546`, commit `acb6a33a6`):
+Investigation of the two allocation-noise items then open in the TODO.md performance watch (closed in v0.24.0 by the hosted scale baseline recalibration) (originally observed in v0.23.0 hosted calibration run `44941117546`, commit `acb6a33a6`):
 
 1. **Standard `CubeGroupingSets` bimodal allocation** (~1,150 MB vs. ~2,010 MB per sample).
 2. **Smoke `ExternalJoin` and `ExternalAggregate` allocation noise** (2–3 MB spread between runs, tripping the +2% warning band).

@@ -1,7 +1,7 @@
 # SA06: Supported Shared SaaS Lifecycle Transitions
 
 - **Status:** Decided (ready for SA07–SA11 selection)
-- **Backlog item:** `SA06` in [TODO.md](../../../TODO.md#35-shared-lifecycle-transitions)
+- **Backlog item:** `SA06` (done in v0.24.0; recorded in the changelog)
 - **Decided:** 2026-11-29 at `f76c2388a`, from the current source and tests. No code was changed.
 - **Implements in:** `SA07`–`SA11`, the new prerequisite `SA32`, the SA09 follow-ups `SA33`–`SA35`, and `SA13` (runner registration)
 - **Invariant:** A Shared transition is supported only for the one route and fixture named here.

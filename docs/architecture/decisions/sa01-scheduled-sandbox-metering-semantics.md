@@ -1,7 +1,7 @@
 # SA01: Scheduled Sandbox Metering Semantics
 
 - **Status:** Reviewed (local code & fixture trace complete)
-- **Backlog item:** `SA01` in [TODO.md](../../../TODO.md#33-sandbox-metering-semantics)
+- **Backlog item:** `SA01` (done in v0.24.0; recorded in the changelog)
 - **Prerequisite for:** `SA02` (direct sandbox metering producer), `SA03` (operator-side metering inspection), `SA30` (durable metering outbox/replay)
 - **Out of scope:** Billing, authorization, quota/admission policy, hosted certification. Metering stays observational only (`ITenantMeteringLedger` has no execution-policy dependents).
 
