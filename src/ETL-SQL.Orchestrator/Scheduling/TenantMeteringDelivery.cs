@@ -95,9 +95,10 @@ public sealed class SqliteMeteringOutbox
     public bool Exists => _initialized || File.Exists(FilePath);
 
     /// <summary>
-    /// Adds an event. To stay within <paramref name="maxPending"/> it first drops the oldest events of the
+    /// Adds an event. To stay within <paramref name="maxPending"/> it then drops the oldest events of the
     /// tenant holding the most, so one busy tenant during a ledger outage cannot push out a quiet tenant's
-    /// evidence (SA36). Returns whose events were dropped, and how many.
+    /// evidence (SA36). A duplicate of a pending event adds nothing and drops nothing. Returns whose events
+    /// were dropped, and how many.
     /// </summary>
     public async Task<IReadOnlyList<MeteringOutboxEviction>> EnqueueAsync(string tenantId, TenantMeteringEvent usage,
         DateTimeOffset nowUtc, int maxPending)
@@ -107,28 +108,9 @@ public sealed class SqliteMeteringOutbox
         {
             await using var connection = await OpenAsync();
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync();
-            var overflow = await CountAsync(connection, transaction) - maxPending + 1;
-            var evicted = new Dictionary<string, int>(StringComparer.Ordinal);
-            while (overflow > 0)
-            {
-                // Take from the largest tenant down to the runner-up's size (at least one event), so a
-                // lowered cap evicts in a few statements rather than one row at a time.
-                var (largest, runnerUp) = await LargestTenantsAsync(connection, transaction);
-                if (largest is null)
-                    break;
 
-                await using var evict = Command(connection, transaction, """
-                    DELETE FROM tenant_metering_outbox WHERE id IN
-                        (SELECT id FROM tenant_metering_outbox WHERE tenant_id = $tenant ORDER BY id LIMIT $n)
-                    """);
-                evict.Parameters.AddWithValue("$tenant", largest.Value.Tenant);
-                evict.Parameters.AddWithValue("$n", Math.Min(overflow, Math.Max(1, largest.Value.Pending - runnerUp)));
-                var removed = await evict.ExecuteNonQueryAsync();
-                evicted[largest.Value.Tenant] = evicted.GetValueOrDefault(largest.Value.Tenant) + removed;
-                overflow -= removed;
-            }
-
-            // The same attempt enqueued twice is one event; the first copy keeps its place in line.
+            // The same attempt enqueued twice is one event; the first copy keeps its place in line. Insert
+            // first, so a duplicate never evicts anyone's evidence to make room it does not use.
             await using var insert = Command(connection, transaction, """
                 INSERT INTO tenant_metering_outbox
                     (tenant_id, source, source_event_id, event_json, enqueued_utc_ms, attempts, next_attempt_utc_ms)
@@ -140,7 +122,41 @@ public sealed class SqliteMeteringOutbox
             insert.Parameters.AddWithValue("$event", usage.SourceEventId);
             insert.Parameters.AddWithValue("$json", JsonSerializer.Serialize(usage, Json));
             insert.Parameters.AddWithValue("$now", nowUtc.ToUnixTimeMilliseconds());
-            await insert.ExecuteNonQueryAsync();
+            var inserted = await insert.ExecuteNonQueryAsync();
+
+            var overflow = inserted == 0 ? 0 : await CountAsync(connection, transaction) - maxPending;
+            var evicted = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (overflow <= 0)
+            {
+                await transaction.CommitAsync();
+                return [];
+            }
+
+            // The event just added counts toward its tenant's size but is never itself evicted.
+            await using var lastId = Command(connection, transaction, "SELECT last_insert_rowid()");
+            var newId = (long)(await lastId.ExecuteScalarAsync())!;
+            while (overflow > 0)
+            {
+                // Take from the largest tenant down to the runner-up's size (at least one event), so a
+                // lowered cap evicts in a few statements rather than one row at a time.
+                var (largest, runnerUp) = await LargestTenantsAsync(connection, transaction, newId);
+                if (largest is null)
+                    break;
+
+                await using var evict = Command(connection, transaction, """
+                    DELETE FROM tenant_metering_outbox WHERE id IN
+                        (SELECT id FROM tenant_metering_outbox WHERE tenant_id = $tenant AND id <> $new ORDER BY id LIMIT $n)
+                    """);
+                evict.Parameters.AddWithValue("$tenant", largest.Value.Tenant);
+                evict.Parameters.AddWithValue("$new", newId);
+                evict.Parameters.AddWithValue("$n", Math.Min(overflow, Math.Max(1, largest.Value.Pending - runnerUp)));
+                var removed = await evict.ExecuteNonQueryAsync();
+                if (removed == 0)
+                    break;
+                evicted[largest.Value.Tenant] = evicted.GetValueOrDefault(largest.Value.Tenant) + removed;
+                overflow -= removed;
+            }
+
             await transaction.CommitAsync();
             return [.. evicted.Select(e => new MeteringOutboxEviction(e.Key, e.Value))];
         }
@@ -150,14 +166,20 @@ public sealed class SqliteMeteringOutbox
         }
     }
 
-    /// <summary>The tenant with the most pending events (oldest first on a tie) and the next-largest count.</summary>
+    /// <summary>
+    /// The tenant with the most pending events and the next-largest count, among tenants holding an event
+    /// other than <paramref name="newId"/>. On a tie it is the tenant that enqueued most recently: the one
+    /// still adding events, not the one that has waited longest.
+    /// </summary>
     private static async Task<((string Tenant, long Pending)? Largest, long RunnerUp)> LargestTenantsAsync(
-        SqliteConnection connection, SqliteTransaction transaction)
+        SqliteConnection connection, SqliteTransaction transaction, long newId)
     {
         await using var query = Command(connection, transaction, """
             SELECT tenant_id, COUNT(*) AS pending FROM tenant_metering_outbox
-            GROUP BY tenant_id ORDER BY pending DESC, MIN(id) LIMIT 2
+            GROUP BY tenant_id HAVING SUM(id <> $new) > 0
+            ORDER BY pending DESC, MAX(id) DESC LIMIT 2
             """);
+        query.Parameters.AddWithValue("$new", newId);
         await using var reader = await query.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
             return (null, 0);

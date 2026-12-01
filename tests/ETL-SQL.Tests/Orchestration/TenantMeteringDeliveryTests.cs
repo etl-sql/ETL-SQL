@@ -204,18 +204,45 @@ public sealed class TenantMeteringDeliveryTests : IDisposable
     public async Task CapacityEvictionReportsWhoseEventsWereDropped()
     {
         var outbox = Outbox();
-        await outbox.EnqueueAsync("tenant-a", Event("a-1"), _clock.GetUtcNow(), 3);
-        await outbox.EnqueueAsync("tenant-b", Event("b-1"), _clock.GetUtcNow(), 3);
-        await outbox.EnqueueAsync("tenant-b", Event("b-2"), _clock.GetUtcNow(), 3);
+        await outbox.EnqueueAsync("tenant-a", Event("a-1"), _clock.GetUtcNow(), 4);
+        await outbox.EnqueueAsync("tenant-b", Event("b-1"), _clock.GetUtcNow(), 4);
+        await outbox.EnqueueAsync("tenant-b", Event("b-2"), _clock.GetUtcNow(), 4);
+        await outbox.EnqueueAsync("tenant-b", Event("b-3"), _clock.GetUtcNow(), 4);
 
-        var evicted = await outbox.EnqueueAsync("tenant-a", Event("a-2"), _clock.GetUtcNow(), 3);
+        var evicted = await outbox.EnqueueAsync("tenant-a", Event("a-2"), _clock.GetUtcNow(), 4);
         Assert.Equal([new MeteringOutboxEviction("tenant-b", 1)], evicted);
 
-        // A lowered cap evicts across tenants, largest first, until the new event fits.
+        // A lowered cap evicts across tenants, largest first, and keeps the new event.
         evicted = await outbox.EnqueueAsync("tenant-c", Event("c-1"), _clock.GetUtcNow(), 2);
-        Assert.Equal(2, evicted.Sum(e => e.Count));
+        Assert.Equal(3, evicted.Sum(e => e.Count));
         Assert.Equal(2, await outbox.CountAsync());
         Assert.Contains("c-1", (await outbox.DueAsync(_clock.GetUtcNow(), 10)).Select(e => e.Event.SourceEventId));
+    }
+
+    [Fact]
+    public async Task ADuplicateOfAPendingEventEvictsNothingEvenWhenTheOutboxIsFull()
+    {
+        var outbox = Outbox();
+        await outbox.EnqueueAsync("tenant-quiet", Event("quiet-1"), _clock.GetUtcNow(), 2);
+        await outbox.EnqueueAsync("tenant-busy", Event("busy-1"), _clock.GetUtcNow(), 2);
+
+        Assert.Empty(await outbox.EnqueueAsync("tenant-busy", Event("busy-1"), _clock.GetUtcNow(), 2));
+        Assert.Equal(["quiet-1", "busy-1"], (await outbox.DueAsync(_clock.GetUtcNow(), 10)).Select(e => e.Event.SourceEventId));
+    }
+
+    [Fact]
+    public async Task OnATieTheTenantThatEnqueuedMostRecentlyLosesItsOldest()
+    {
+        var outbox = Outbox();
+        await outbox.EnqueueAsync("tenant-early", Event("early-1"), _clock.GetUtcNow(), 3);
+        await outbox.EnqueueAsync("tenant-early", Event("early-2"), _clock.GetUtcNow(), 3);
+        await outbox.EnqueueAsync("tenant-late", Event("late-1"), _clock.GetUtcNow(), 3);
+
+        // Two each after this insert: the late tenant is still adding, so it gives up its oldest.
+        Assert.Equal([new MeteringOutboxEviction("tenant-late", 1)],
+            await outbox.EnqueueAsync("tenant-late", Event("late-2"), _clock.GetUtcNow(), 3));
+        Assert.Equal(["early-1", "early-2", "late-2"],
+            (await outbox.DueAsync(_clock.GetUtcNow(), 10)).Select(e => e.Event.SourceEventId));
     }
 
     [Fact]

@@ -102,9 +102,11 @@ Target backlog item: `SA04` (**Metering delivery failure/retry**, Size **M**).
   write for its tenant (for example after `Orchestrator:TenantId` changed). It can never succeed,
   so it is dropped and logged instead of retried until expiry.
 - **Per-tenant capacity eviction (SA36, 2026-12-01).** The cap originally evicted the oldest rows
-  regardless of tenant. It now takes from the tenant with the most pending rows (oldest first, and
-  from the largest down to the runner-up's size when a lowered cap removes many), and tags each
-  capacity drop with that tenant.
+  regardless of tenant. It now inserts first and evicts only if a row was added, so a duplicate
+  never costs anyone evidence. It then takes from the tenant with the most pending rows, oldest
+  first, and never the event just added. On a tie it takes from the tenant that enqueued most
+  recently. When a lowered cap removes many, it takes from the largest down to the runner-up's size
+  per statement. Each capacity drop is tagged with that tenant.
 - **Settings and telemetry.** The `Orchestrator:MeteringOutbox` keys and metric names are listed in
   the [Orchestrator configuration reference](../../administration/platform/config/orchestrator-configuration.md#metering-outbox).
 - **Evidence.** `TenantMeteringDeliveryTests` (outage, recovery, restart, replay idempotency
