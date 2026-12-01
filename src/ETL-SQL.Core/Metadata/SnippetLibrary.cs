@@ -20,7 +20,7 @@ public class SnippetLibrary
     private static readonly Lazy<SnippetLibrary> _instance = new(() => new SnippetLibrary());
     public static SnippetLibrary Instance => _instance.Value;
 
-    private readonly Lazy<IReadOnlyList<SnippetDef>> _lazySnippets;
+    private readonly Lazy<(IReadOnlyList<SnippetDef> Snippets, IReadOnlyList<string> Skipped)> _lazySnippets;
 
     // Call once at startup (before Instance is first accessed) to enable user snippets.
     public static void Initialize(string? userSnippetsPath)
@@ -30,21 +30,28 @@ public class SnippetLibrary
 
     public SnippetLibrary()
     {
-        _lazySnippets = new Lazy<IReadOnlyList<SnippetDef>>(() => Load(_userSnippetsPath));
+        _lazySnippets = new(() => Load(_userSnippetsPath));
     }
 
     public SnippetLibrary(string? userSnippetsPath)
     {
-        _lazySnippets = new Lazy<IReadOnlyList<SnippetDef>>(() => Load(userSnippetsPath));
+        _lazySnippets = new(() => Load(userSnippetsPath));
     }
 
-    public IReadOnlyList<SnippetDef> GetAll() => _lazySnippets.Value;
+    public IReadOnlyList<SnippetDef> GetAll() => _lazySnippets.Value.Snippets;
+
+    /// <summary>
+    /// User snippet files that were not loaded, each as "file name: reason", so HELP SNIPPETS can
+    /// say why a snippet the user wrote is missing.
+    /// </summary>
+    public IReadOnlyList<string> SkippedUserFiles => _lazySnippets.Value.Skipped;
 
     public IEnumerable<SnippetDef> GetByPrefix(string prefix) =>
-        _lazySnippets.Value.Where(s => s.Trigger.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        _lazySnippets.Value.Snippets.Where(s => s.Trigger.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
-    private static IReadOnlyList<SnippetDef> Load(string? userSnippetsPath)
+    private static (IReadOnlyList<SnippetDef> Snippets, IReadOnlyList<string> Skipped) Load(string? userSnippetsPath)
     {
+        var skipped = new List<string>();
         var assembly = typeof(SnippetLibrary).Assembly;
         var names = assembly.GetManifestResourceNames()
             .Where(n => n.StartsWith("ETL_SQL.Core.Resources.Help.Snippets.") && n.EndsWith(".md"));
@@ -65,21 +72,30 @@ public class SnippetLibrary
         {
             foreach (var file in Directory.EnumerateFiles(userSnippetsPath, "*.md", SearchOption.TopDirectoryOnly))
             {
+                SnippetDef? def;
                 try
                 {
-                    var def = ParseSnippet(File.ReadAllText(file));
-                    if (def == null) continue;
-                    var existing = result.FindIndex(s => s.Trigger.Equals(def.Trigger, StringComparison.OrdinalIgnoreCase));
-                    if (existing >= 0)
-                        result[existing] = def;
-                    else
-                        result.Add(def);
+                    def = ParseSnippet(File.ReadAllText(file));
                 }
-                catch (IOException) { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    skipped.Add($"{Path.GetFileName(file)}: could not be read ({ex.GetType().Name})");
+                    continue;
+                }
+                if (def == null)
+                {
+                    skipped.Add($"{Path.GetFileName(file)}: no snippet front matter (--- trigger/description ---)");
+                    continue;
+                }
+                var existing = result.FindIndex(s => s.Trigger.Equals(def.Trigger, StringComparison.OrdinalIgnoreCase));
+                if (existing >= 0)
+                    result[existing] = def;
+                else
+                    result.Add(def);
             }
         }
 
-        return result.OrderBy(s => s.Trigger).ToList();
+        return (result.OrderBy(s => s.Trigger).ToList(), skipped);
     }
 
     public static SnippetDef? ParseSnippet(string content)

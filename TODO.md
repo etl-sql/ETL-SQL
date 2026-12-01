@@ -513,8 +513,8 @@ shifts, but a copied finding fails as new.
 - [ ] **SB01 — Production empty catches (286 SW003 in `src/`) (L).** Highest risk: a swallowed
   exception can hide a wrong answer (AGENTS.md §18). Handle, log, or narrow the exception type; keep
   genuine best-effort cleanup with a reason in the ledger. Batch by project.
-  - **`ETL-SQL.Core` (Claude, uncommitted):** 58 reviewed; 17 baseline entries fixed (baseline
-    783 → 766), 41 kept with reasons. Fixes: `LanguageService` completion sources log the failed
+  - **`ETL-SQL.Core` (Claude, `bd53cc073`, `8a3b4915a` and the Review follow-up):** 58 reviewed;
+    20 baseline entries fixed (baseline 783 → 763), 38 kept with reasons. Fixes: `LanguageService` completion sources log the failed
     source at debug level; hosted error and refusal readers return explicit fallbacks and narrow to
     read and JSON errors (a cancelled read now propagates instead of reading as an error string);
     `TypeConverter` and `SqlFormatter` return explicit fallbacks; SKIP_ERROR row drops in
@@ -522,7 +522,15 @@ shifts, but a copied finding fails as new.
     kept sites are marked **Review** in the ledger because they hide something from the user:
     undecryptable `ENC:` config values, unreadable snippet files, a throwing property in the
     variable scan, and dropped storage-metering appends in `TenantScopedArtifactStorage` (usage that
-    is never billed). Remaining: the other `src/` projects.
+    is never billed). Owner approved behavior changes for all four: an undecryptable `ENC:` value
+    now stops startup naming only the key (`SecureConfigurationTests`); `HELP SNIPPETS` lists
+    unreadable or malformed user snippet files; the variable scan no longer swallows errors. The
+    storage-metering catch stays: no production host wires a storage metering ledger, so storage
+    usage is not metered at all, and wiring it through the SA04 outbox is ROADMAP SA37. A
+    security review of the batch also moved row values and connector messages out of the new log
+    lines (`8a3b4915a`). Remaining: the other `src/` projects.
+  - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
+    different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
   often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
 - [ ] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown

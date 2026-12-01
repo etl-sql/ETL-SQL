@@ -119,6 +119,13 @@ public class HelpStatementHandler : IStatementHandler
                 _logger.WriteLine("Type $<trigger> at the start of a line to expand a scaffold template.\n");
                 foreach (var s in snippets)
                     _logger.WriteLine($"  {s.Trigger,-16} {s.Description}");
+                var skipped = ETL_SQL.Core.Metadata.SnippetLibrary.Instance.SkippedUserFiles;
+                if (skipped.Count > 0)
+                {
+                    _logger.WriteLine("\nUser snippet files not loaded:", ConsoleColor.Yellow);
+                    foreach (var file in skipped)
+                        _logger.WriteLine($"  {file}", ConsoleColor.Yellow);
+                }
                 _logger.WriteLine("\nUse HELP SNIPPETS <trigger> for the full template body. Example: HELP SNIPPETS bar");
             }
             else

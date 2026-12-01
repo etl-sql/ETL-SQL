@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T00:51:32.0817765+00:00",
+  "updatedAt": "2026-12-01T03:04:22.2897294+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -428,15 +428,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4780826+00:00"
     },
     {
-      "hash": "02d51ec725b80395",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Core/Common/ConfigurationExtensions.cs",
-      "lineNumber": 182,
-      "codeSnippet": "catch\r\n                    {\r\n                        // If decryption fails, we leave the original value (might be an invalid secret or different key)\r\n                        // The application will likely fail later when it tries to use the 'ENC:...' string as a real secret.\r\n                    }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780847+00:00"
-    },
-    {
       "hash": "dd54f88b3b2a6d4f",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Core/Common/CryptoUtils.cs",
@@ -660,24 +651,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.478129+00:00"
-    },
-    {
-      "hash": "3c5a9e7823a3d6c5",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Core/Metadata/SnippetLibrary.cs",
-      "lineNumber": 78,
-      "codeSnippet": "catch (IOException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4781306+00:00"
-    },
-    {
-      "hash": "c20ef653f7bf60ce",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Core/Parser/ParameterScanner.cs",
-      "lineNumber": 59,
-      "codeSnippet": "catch { /* skip inaccessible properties */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4781319+00:00"
     },
     {
       "hash": "e2d2241c5932f5b0",

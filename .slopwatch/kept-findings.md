@@ -20,11 +20,13 @@ narrow to read and JSON errors; `TypeConverter` and `SqlFormatter` return explic
 non-JSON text and unreadable formatter config; SKIP_ERROR row drops in `DataSources` are counted and
 reported in one warning per batch.
 
+Fixed after owner review (Review items, 3 more entries removed): an `ENC:` configuration value
+that cannot be decrypted stops startup, naming only the key; unreadable or malformed user snippet
+files are listed by `HELP SNIPPETS`; the variable scan no longer swallows errors, reading only
+properties with a public getter.
+
 Kept:
 
-- `Common/ConfigurationExtensions.cs:182` — **Review.** A secret that fails to decrypt keeps its
-  `ENC:` text, so the failure appears later as a wrong credential. Failing startup instead is a
-  product decision.
 - `Common/CryptoUtils.cs:378`, `Common/MachineBoundCrypto.cs:272` — temporary-file cleanup on a
   failed encrypt; the original exception must surface.
 - `Common/CryptoUtils.cs:877` — retry loop while another process finishes writing the machine key;
@@ -55,10 +57,6 @@ Kept:
   sign-in state transitions.
 - `Hosted/LoopbackPkceAuthenticator.cs:68`, `:69`, `:116` — stopping and closing the loopback
   listener after sign-in or cancellation.
-- `Metadata/SnippetLibrary.cs:78` — **Review.** An unreadable user snippet file is skipped without
-  a message.
-- `Parser/ParameterScanner.cs:59` — **Review.** A property getter that throws during the variable
-  scan is skipped, which could leave a referenced variable undetected.
 - `Portability/TenantChunkTransfer.cs:98` — drains pending chunk writes before rethrowing the
   original failure.
 - `SecurityService.cs:1431`, `:1463` — symlink resolution for a sandbox zone is best effort; an
@@ -75,5 +73,6 @@ Kept:
 - `Storage/ObjectNativeArtifactStorageAdapter.cs:86`, `:105` — temporary download cleanup on failure
   and on lease disposal.
 - `Storage/TenantScopedArtifactStorage.cs:40` — **Review.** A failed storage-metering append is
-  dropped, so that usage is never billed. SA04's outbox covers scheduled attempts, not storage
-  usage; routing this through it is a metering decision.
+  dropped. No production host passes a metering ledger to `TenantArtifactStorageFactory` today, so
+  storage usage is not metered at all and this catch never runs; wiring storage metering must route
+  it through the SA04 delivery outbox instead (ROADMAP SA37).

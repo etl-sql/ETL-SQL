@@ -134,7 +134,8 @@ public static class ConfigurationExtensions
 
     /// <summary>
     /// Adds a secure configuration layer that automatically decrypts any values starting with 'ENC:'.
-    /// Decryption is performed using the machine-bound key by default.
+    /// Decryption is performed using the machine-bound key by default. A value that cannot be
+    /// decrypted stops the host at startup, naming the key but never the value.
     /// </summary>
     public static IConfigurationBuilder AddSecureConfiguration(this IConfigurationBuilder builder)
     {
@@ -179,10 +180,13 @@ public static class ConfigurationExtensions
                     {
                         Data[pair.Key] = CryptoUtils.Decrypt(pair.Value, machineKey);
                     }
-                    catch
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
-                        // If decryption fails, we leave the original value (might be an invalid secret or different key)
-                        // The application will likely fail later when it tries to use the 'ENC:...' string as a real secret.
+                        // Keeping the ENC: text would only fail later, as a wrong password or
+                        // connection string far from its cause. Stop at startup instead.
+                        throw new InvalidOperationException(
+                            $"Configuration value '{pair.Key}' is encrypted (ENC:) but cannot be decrypted with this machine's key. " +
+                            "Encrypt it again on this machine or replace it with the plain value.", ex);
                     }
                 }
             }

@@ -247,6 +247,9 @@ public class SnippetLibraryTests
             var lib = new SnippetLibrary(dir);
             Assert.Contains(lib.GetAll(), s => s.Trigger == "$good");
             Assert.DoesNotContain(lib.GetAll(), s => s.Trigger == "$bad");
+            // HELP SNIPPETS reports why a user file is missing instead of dropping it silently.
+            var skipped = Assert.Single(lib.SkippedUserFiles);
+            Assert.StartsWith("bad.md: no snippet front matter", skipped, StringComparison.Ordinal);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
