@@ -337,9 +337,24 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 
 ### 3.1 Performance watch
 
-- [ ] **Hosted scale baseline recalibration (after push).** `DOTNET_GCDynamicAdaptationMode=0` is
+- [x] **Hosted scale baseline recalibration (after push).** `DOTNET_GCDynamicAdaptationMode=0` is
   now set in `scripts/Test-ScaleCertification.ps1`; run `perf-calibration.yml` after push to capture
   matching hosted baselines for the DATAS fix and the -28%/-29% aggregate/cube allocation reductions.
+  **Done (Claude):** Performance Calibration run 46550368974 at `fd4742ede`
+  (`perf-calibration/v0.24.0-datas-20261130`), five replicas, all green. Replica r4 (closest to the
+  per-scenario median allocation in both tiers) is committed as `certification-results/baseline-smoke.json`
+  and `baseline-standard.json`.
+  - **Agreement.** Every replica compares against r1, r2 and the new r4 baseline with exit 0. Work
+    counters (spill bytes, extents, partition passes, plan counts, rows, checksums) are identical
+    to the previous baseline in every scenario; only allocation moved.
+  - **DATAS fix.** The Standard CubeGroupingSets bimodality (~1,150 or ~2,010 MB per sample, noted
+    in `f51dc0647`) is gone: 1,443.1–1,444.1 MB across replicas (0.1% spread). Largest spread in
+    either tier is now 2.0% (Smoke ExternalSort).
+  - **Allocation moves vs the old baseline (replica median).** Cube −24.5% Smoke / −28.2% Standard;
+    ExternalAggregate −26.7% / −29.2%. Smoke ExternalJoin +3.0% (77.5–78.2 MB), the same
+    warning-band offset recorded last time; every other scenario within ±2%.
+  - **Spill profile.** 578.3–578.8 B/row on all replicas, inside the unchanged 594.7 budget.
+  - **Review:** pending — needs a second agent (a different model) to review.
 
 ### 3.2 Connected placement — LINE BAND nudge
 
