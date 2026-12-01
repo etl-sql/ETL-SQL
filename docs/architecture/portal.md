@@ -702,7 +702,7 @@ Entries hold `SECRET:name` references, never credential values; detail responses
 | POST | `/api/admin/connections/{alias}/disable` | Admin | Disable; `SHARED:alias` fails until re-enabled |
 | POST | `/api/admin/connections/{alias}/enable` | Admin | Re-enable; the stored definition is retained |
 | DELETE | `/api/admin/connections/{alias}` | Admin | Permanently remove the entry |
-| GET | `/api/admin/connections/export` | Admin | Metadata-only export (references, never values) |
+| GET | `/api/admin/connections/export` | Admin | Metadata-only export (references, never values); an entry whose definition cannot be read carries `readError` (Orchestrator) |
 | POST | `/api/admin/connections/import` | Admin | Import exported entries (same write-side validation) |
 
 The browser controller is `BrowserSources/connections-admin.ts`; `connections-view.ts` owns its

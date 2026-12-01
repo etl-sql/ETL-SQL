@@ -34,6 +34,38 @@ public class OrchestratorConnectionCatalogApiTests : IDisposable
     }
 
     [Fact]
+    public async Task ListAndExport_FlagAnEntryWhoseDefinitionCannotBeRead()
+    {
+        var client = _factory.CreateClient();
+        foreach (var alias in new[] { "good_smtp", "broken_smtp" })
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(client, HttpMethod.Put, $"/api/admin/connections/{alias}", new
+            {
+                connectorType = "SMTP",
+                options = new Dictionary<string, string> { ["HOST"] = "smtp.example.test" }
+            })).StatusCode);
+        }
+        // A corrupt entry, as after restoring a catalog protected under another node's key.
+        await File.WriteAllTextAsync(Path.Combine(_factory.TempDir, "connections", "broken_smtp.connection"), "not a protected payload");
+
+        foreach (var path in new[] { "/api/admin/connections", "/api/admin/connections/export" })
+        {
+            var response = await SendAsync(client, HttpMethod.Get, path, null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var entries = (await response.Content.ReadFromJsonAsync<JsonArray>(Json))!;
+
+            var good = Assert.Single(entries, e => e!["alias"]!.GetValue<string>() == "good_smtp")!;
+            Assert.Equal("SMTP", good["connectorType"]!.GetValue<string>());
+            Assert.Null(good["readError"]);
+
+            // Listed, but never as an empty healthy connection.
+            var broken = Assert.Single(entries, e => e!["alias"]!.GetValue<string>() == "broken_smtp")!;
+            Assert.False(string.IsNullOrEmpty(broken["readError"]?.GetValue<string>()));
+            Assert.DoesNotContain("not a protected payload", broken.ToJsonString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Lifecycle_SetVerifyDisableEnableDelete_UsesLocalCatalog()
     {
         var client = _factory.CreateClient();

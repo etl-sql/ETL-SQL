@@ -1446,53 +1446,27 @@ namespace ETL_SQL.Orchestrator.Service
             }).WithName("dispatchNotification");
 
             app.MapGet("/api/admin/connections", async (HttpContext ctx, IServiceProvider services,
-                IConfiguration cfg, CancellationToken ct) =>
+                IConfiguration cfg, ILogger<Program> logger, CancellationToken ct) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (ConnectionAdministrationDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 if (services.GetService<IConnectionCatalogProvider>() is not IWritableConnectionCatalogProvider writable)
                     return Results.NotFound(new { Error = "No writable connection catalog is configured." });
 
-                var aliases = await writable.ListAsync(ct);
-                var entries = new List<ConnectionCatalogEntryResponse>();
-                foreach (var alias in aliases)
-                {
-                    var status = await writable.GetStatusAsync(alias, ct);
-                    SharedConnectionDefinition? definition = null;
-                    if (status != SecretLifecycleStatus.NotFound)
-                    {
-                        try { definition = await writable.GetDefinitionAsync(alias, ct); }
-                        catch { }
-                    }
-
-                    entries.Add(ToConnectionCatalogEntry(alias, status, definition));
-                }
+                var entries = await ReadConnectionCatalogEntriesAsync(writable, logger, ct);
 
                 return Results.Ok(entries);
             }).WithName("listAdminConnections");
 
             app.MapGet("/api/admin/connections/export", async (HttpContext ctx, IServiceProvider services,
-                IConfiguration cfg, CancellationToken ct) =>
+                IConfiguration cfg, ILogger<Program> logger, CancellationToken ct) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (ConnectionAdministrationDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 if (services.GetService<IConnectionCatalogProvider>() is not IWritableConnectionCatalogProvider writable)
                     return Results.NotFound(new { Error = "No writable connection catalog is configured." });
 
-                var aliases = await writable.ListAsync(ct);
-                var entries = new List<ConnectionCatalogEntryResponse>();
-                foreach (var alias in aliases)
-                {
-                    var status = await writable.GetStatusAsync(alias, ct);
-                    SharedConnectionDefinition? definition = null;
-                    if (status != SecretLifecycleStatus.NotFound)
-                    {
-                        try { definition = await writable.GetDefinitionAsync(alias, ct); }
-                        catch { }
-                    }
-
-                    entries.Add(ToConnectionCatalogEntry(alias, status, definition));
-                }
+                var entries = await ReadConnectionCatalogEntriesAsync(writable, logger, ct);
 
                 EmitConnectionAudit(RequestActor(ctx), "SHARED_CONNECTION_EXPORT", null, $"Count={entries.Count}");
                 return Results.Ok(entries);
@@ -3689,7 +3663,8 @@ namespace ETL_SQL.Orchestrator.Service
             IReadOnlyCollection<string>? AllowedGroups = null,
             string? TenantId = null,
             bool RequireAcl = false,
-            GatewayResourceBinding? Gateway = null
+            GatewayResourceBinding? Gateway = null,
+            string? ReadError = null
         );
 
         private sealed record ImpactConsumerResponse(
@@ -3703,6 +3678,36 @@ namespace ETL_SQL.Orchestrator.Service
             string Reference,
             int ConsumerCount,
             IReadOnlyList<ImpactConsumerResponse> Consumers);
+
+        /// <summary>
+        /// Lists every catalog entry. An entry whose definition cannot be read (corrupt, or protected
+        /// under another node's key) is still listed, with <c>ReadError</c> naming the failure, so a
+        /// list or export never presents it as an empty, healthy connection.
+        /// </summary>
+        private static async Task<List<ConnectionCatalogEntryResponse>> ReadConnectionCatalogEntriesAsync(
+            IWritableConnectionCatalogProvider writable, ILogger logger, CancellationToken ct)
+        {
+            var entries = new List<ConnectionCatalogEntryResponse>();
+            foreach (var alias in await writable.ListAsync(ct))
+            {
+                var status = await writable.GetStatusAsync(alias, ct);
+                SharedConnectionDefinition? definition = null;
+                string? readError = null;
+                if (status != SecretLifecycleStatus.NotFound)
+                {
+                    try { definition = await writable.GetDefinitionAsync(alias, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // The type only: a decrypt or parse message can quote protected content.
+                        readError = ex.GetType().Name;
+                        logger.LogWarning("Shared connection {Alias} could not be read: {ErrorType}", alias, readError);
+                    }
+                }
+
+                entries.Add(ToConnectionCatalogEntry(alias, status, definition) with { ReadError = readError });
+            }
+            return entries;
+        }
 
         private static ConnectionCatalogEntryResponse ToConnectionCatalogEntry(
             string alias,

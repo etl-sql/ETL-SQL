@@ -980,7 +980,13 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     if (job.HashPolicy.Equals("Block", StringComparison.OrdinalIgnoreCase))
                     {
                         long blockedId = 0;
-                        try { blockedId = await _store.LogJobStartAsync(job.Id); } catch { }
+                        try { blockedId = await _store.LogJobStartAsync(job.Id); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // The block still stands; only its history row is missing, so say so.
+                            _logger.LogError("Could not record the BLOCKED run of job {JobName} (script hash mismatch): {ErrorType}",
+                                job.Name, ex.GetType().Name);
+                        }
                         var blockedSw = System.Diagnostics.Stopwatch.StartNew();
                         using var blockedActivity = SchedulerObservability.StartScheduledJobActivity(blockedId, currentHash, attempt: 0);
                         if (blockedId > 0)
@@ -992,7 +998,13 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         // A blocked run still consumed its occurrence: advance the schedule so the job
                         // does not re-fire immediately and block again on every tick.
                         var blockedNextRun = await AdvanceScheduleLinksAsync(job, _clock.GetUtcNow().UtcDateTime) ?? CalculateNextRun(job);
-                        try { await _store.TryUpdateJobLastRunFencedAsync(job.Id, DateTime.Now, blockedNextRun, fenceToken); } catch { }
+                        try { await _store.TryUpdateJobLastRunFencedAsync(job.Id, DateTime.Now, blockedNextRun, fenceToken); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // Without the advance the job fires again next tick and is blocked again.
+                            _logger.LogError("Could not advance the schedule of blocked job {JobName}: {ErrorType}",
+                                job.Name, ex.GetType().Name);
+                        }
                         return;
                     }
                 }

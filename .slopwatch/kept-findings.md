@@ -121,3 +121,57 @@ their hash, not new catches):
   the active theme file when cycling back to default; the in-memory theme is already applied.
 - `UI/WorkspaceStore.cs:69`, `:95`, `:101` — session and crash-sentinel persistence is best effort
   (a failed save loses only the restore point; a stale sentinel only offers recovery once).
+
+## SW003 — `src/ETL-SQL.Orchestrator` and `src/ETL-SQL.Orchestrator.Service` (reviewed 2026-11-30)
+
+Fixed in this batch (4 baseline entries removed):
+
+- **Connection catalog list and export:** the two `/api/admin/connections` endpoints (list and
+  export) no longer present an entry whose definition cannot be read (corrupt, or protected under
+  another node's key) as an empty, active connection. The entry carries `readError` with the
+  exception type and a warning is logged. Request cancellation now propagates instead of being
+  swallowed.
+- **Script-hash Block policy:** a failure to record the BLOCKED run or to advance the blocked job's
+  schedule is logged as an error. It used to vanish, leaving no history row for a blocked
+  tampered script, or a job that re-blocks every tick.
+
+Kept:
+
+- `Execution/ProcessJobExecutor.cs:233` — removing the per-run directory in `finally`; the run's
+  own result must surface.
+- `Execution/ProcessJobExecutor.cs:494`–`:497`, `:1107`, `:1175`, `:1180`,
+  `Execution/DockerSandboxExecutionProvider.cs:50` — stopping, killing and disposing a cancelled or
+  timed-out child process that may already have exited; the cancellation result or the rethrown
+  error is what reports.
+- `Execution/ProcessJobExecutor.cs:513` — peak memory and CPU of an exited process can be unavailable;
+  the run reports zero for them.
+- `Execution/ProcessJobExecutor.cs:657` — a stdout line that looked like the worker's JSON envelope
+  but was not is treated as ordinary output.
+- `Execution/ChildProcessTracker.cs:114`, `:147` — the child exited before it could be registered.
+- `Execution/JobThrottle.cs:338`, `:343` — rolling back a failed slot claim; the first returns null
+  for a retry on the next tick, the second rethrows.
+- `Execution/JobThrottle.cs:405` — contention on the slot table; retried on the next poll.
+- `Execution/JobThrottle.cs:559`, `Execution/LedgerBackedSandboxAdmissionController.cs:260`,
+  `Execution/BufferManager.cs:592`, `Scheduling/ClusterLock.cs:88` — awaiting a heartbeat, renewal
+  or wait loop that this code just cancelled.
+- `Scheduling/ClusterLock.cs:143` — cancelling the critical section after a lost lock, which is
+  already logged as a warning.
+- `Execution/BufferManager.cs:715` — disposing reservations whose owner was garbage-collected; the
+  reclamation is logged as a warning first.
+- `Execution/ImmutableSandboxArtifactStore.cs:67` — a concurrent writer created the same immutable
+  artifact first.
+- `Execution/SandboxWorkspaceProvider.cs:400` — cleanup that must preserve the original allocation
+  error.
+- `Scheduling/NodeCapacityMonitor.cs:443` — an unreadable `/proc` or P/Invoke probe; capacity falls
+  back to the managed estimate.
+- `Scheduling/SchedulerService.cs:1687`, `Orchestrator.Service/JobApiEndpoints.PortalBridge.cs:488` —
+  non-JSON run output or node metadata is shown without the parsed fields rather than failing the
+  run detail or the fleet view.
+- `Orchestrator.Service/JobApiEndpoints.cs:3881` — cancelling a run whose token source was already
+  disposed after it finished.
+- `Storage/RelationalJobHistoryStore.Bundles.cs:731` — malformed legacy script text while finding
+  bundle references; ambiguous bundles are left for operator reassignment.
+- `Storage/SQLiteJobHistoryStore.cs:605` — a concurrent node created the same schema object.
+- `Storage/SQLiteJobHistoryStore.cs:2651` — **Review.** Lineage extraction for a published bundle
+  is dropped without a log line when a script fails to analyze; the bundle itself is already
+  accepted. Recording the failure needs a logger in a static helper path.

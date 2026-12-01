@@ -548,8 +548,14 @@ shifts, but a copied finding fails as new.
     in the ledger. Real bug found: Publish reported "no folders, you need Manage permission" when
     the folder list simply could not be fetched; and Reset Portal Connection claimed success when
     the stored login could not be deleted. New tests in `PortalTests` and `WorkspaceStoreTests`;
-    `ETL_SQL.Tests.UI` 384 passed. Remaining: Orchestrator 32, Engine 31, Portal 31, App 15, and
-    the rest.
+    `ETL_SQL.Tests.UI` 384 passed.
+  - **`ETL-SQL.Orchestrator` and `.Orchestrator.Service` (Claude):** 35 reviewed; 4 fixed (baseline
+    747 → 743), 31 kept with reasons, one marked Review (bundle lineage extraction). Real bug
+    found: the connection catalog export listed an entry it could not read (corrupt, or protected
+    under another node's key) as an empty active connection, so a backup silently lost it; it now
+    carries `readError` (`ListAndExport_FlagAnEntryWhoseDefinitionCannotBeRead`). Hash-Block
+    bookkeeping failures are logged. Portal catalog tests 49 passed, scheduler and hash-policy 65
+    passed. Remaining: Engine 31, Portal 31, App 15, and the rest.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

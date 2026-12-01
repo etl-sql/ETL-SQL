@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T03:17:48.2652343+00:00",
+  "updatedAt": "2026-12-01T03:22:41.5250514+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -1400,24 +1400,6 @@
       "baselinedAt": "2026-11-28T17:24:15.478265+00:00"
     },
     {
-      "hash": "d407872f1df19dd0",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator/Scheduling/SchedulerService.cs",
-      "lineNumber": 970,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782683+00:00"
-    },
-    {
-      "hash": "7188239d85b98161",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator/Scheduling/SchedulerService.cs",
-      "lineNumber": 982,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.47827+00:00"
-    },
-    {
       "hash": "85f172f9211bd7f9",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Orchestrator/Scheduling/SchedulerService.cs",
@@ -1452,24 +1434,6 @@
       "codeSnippet": "catch\r\n                {\r\n                    // Bundle content has already been accepted by the publish path. Lineage is best-effort.\r\n                }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782767+00:00"
-    },
-    {
-      "hash": "b5ba326aba7c527f",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator.Service/JobApiEndpoints.cs",
-      "lineNumber": 1465,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782785+00:00"
-    },
-    {
-      "hash": "ccf54ca1ecbc6ce8",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator.Service/JobApiEndpoints.cs",
-      "lineNumber": 1491,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782796+00:00"
     },
     {
       "hash": "51fb69b1f1f4ecef",
