@@ -252,17 +252,7 @@ instructions for inspection and recovery; the workflow does not retry tests auto
 Hosted timing and retry behavior still need a rehearsal; case-count balancing is not a duration
 measurement.
 
-## Packaged browser runtime acceptance
-
-`test-packaged-browser-runtime.mjs` checks an extracted Windows release outside its checkout.
-It starts the published Player, WorkstationEditor, and report CLI with Node absent from their
-`PATH`, compares served and embedded assets with preparation, checks media types and missing-file
-responses, and renders an offline report with networking disabled. It uses the Playwright package
-already restored by the .NET browser test project; no new browser dependency is installed.
-
-```powershell
-node scripts\test-packaged-browser-runtime.mjs C:\acceptance\source C:\acceptance\installed\bin C:\acceptance\evidence tests\ETL-SQL.Portal.BrowserTests\bin\Debug\net10.0\.playwright\package
-```
+## VS Code extension acceptance
 
 For real VS Code acceptance, install the candidate VSIX into a dedicated `--extensions-dir` and
 `--user-data-dir`. Launch VS Code with `--extensionDevelopmentPath` pointing at that installed
@@ -305,7 +295,6 @@ than the operator front door.
 | **[`Parse-SltResults.ps1`](./Parse-SltResults.ps1)** | PowerShell | Windows / macOS / Linux | Parses TRX files from an SLT run to output a clean color-coded summary of passes, skips, and failed stack traces. |
 | **[`Test-AllSamples.ps1`](./Test-AllSamples.ps1)** / **[`test-all-samples.sh`](./test-all-samples.sh)** | PowerShell / Bash | Cross-platform | Discovers and executes all samples (`*.etlsql` and `*.rptsql`) in the `samples/` folder to validate engine runtime backward compatibility. |
 | **[`start-sample-services.sh`](./start-sample-services.sh)** | Bash | Cross-platform | Builds and starts the Portal (5000) and Orchestrator (5001) from source with throwaway state, for the samples tagged `@requires: portal` or `orchestrator`. The CI Linux sample job runs it; PIDs and logs go to the directory you pass. |
-| **[`Compare-Benchmarks.ps1`](./Compare-Benchmarks.ps1)** / **[`compare-benchmarks.sh`](./compare-benchmarks.sh)** | PowerShell / Bash | Cross-platform | Compares BenchmarkDotNet JSON results against a checked-in baseline file and returns an exit code of 1 if regression exceeds a given threshold. |
 | **[`Test-ScaleCertification.ps1`](./Test-ScaleCertification.ps1)** / **[`test-scale-certification.sh`](./test-scale-certification.sh)** | PowerShell / Bash | Cross-platform | Runs the dedicated scale fixture with repeated samples and a fixture-definition hash. Smoke and Standard isolate each scenario in its own test host; other complete tiers retain their entry points. Bash delegates to the canonical PowerShell runner. Huge (~50M+, 1000x) is opt-in and needs a capable host. |
 | **[`Test-DeploymentProfileCertification.ps1`](./Test-DeploymentProfileCertification.ps1)** | PowerShell | Cross-platform | Composes Solo, Team, Enterprise, SaaS, transition, and upgrade proof from focused suites; fails closed and writes commit-bound JSON/Markdown evidence with phase logs. |
 | **[`Test-ProviderNeutralFaultCertification.ps1`](./Test-ProviderNeutralFaultCertification.ps1)** | PowerShell | Cross-platform | Repeats the provider-neutral failure matrix through local, Docker, and cloud adapters and writes invariant/checkpoint evidence for each supported profile. |
@@ -390,9 +379,11 @@ Candidate artifacts are not product claims until the public certification matrix
 | **[`build-vsix.ps1`](./build-vsix.ps1)** / **[`build-vsix.sh`](./build-vsix.sh)** | PowerShell / Bash | Cross-platform | Restores pinned tools, rebuilds browser/UI/extension sources, publishes four self-contained tools, and atomically promotes a validated native VSIX. Optional `-Platform` / `--platform` selects win-x64, linux-x64, osx-x64, or osx-arm64; default uses the host architecture. |
 | **[`publish-vsix.ps1`](./publish-vsix.ps1)** / **[`publish-vsix.sh`](./publish-vsix.sh)** | PowerShell / Bash | Cross-platform | Uses the same coordinator with `-Platform` / `--platform` and `-BinSourceDir` / `--bin-dir`. Checks actual tool versions/architectures and published Player assets before packaging. Optional `-Version` / `--version` must match repository metadata; `-OutputDir` / `--out-dir` selects an owned workspace directory. Default is `release/vsix/<name>-<version>-<target>.vsix`. |
 | **[`generate-third-party-inventory.js`](./generate-third-party-inventory.js)** | JavaScript | Cross-platform | Scans npm and NuGet locks to build the third-party dependency licensing inventory report. |
-| **[`test-sdk-build.ps1`](./test-sdk-build.ps1)** / **[`test-sdk-build.sh`](./test-sdk-build.sh)** | PowerShell / Bash | Cross-platform | Verifies compilation of self-contained single-file SDK CLI tools and runs validation smoke tests on them. |
 | **[`Set-Version.ps1`](./Set-Version.ps1)** / **[`set-version.sh`](./set-version.sh)** | PowerShell / Bash | Cross-platform | Updates the version string across all canonical locations (build props, manifests, docs, scripts). Does not modify `CHANGELOG.md`. |
 | **[`Invoke-Release.ps1`](./Invoke-Release.ps1)** / **[`invoke-release.sh`](./invoke-release.sh)** | PowerShell / Bash | Cross-platform | Mechanical release driver: lands `main`, tags, sets curated release notes, and drives the tag-to-publish steps. Run with `-DryRun` first; `-Force` continues a partial release. |
+| **[`finalize-release-metadata.mjs`](./finalize-release-metadata.mjs)** | JavaScript | Cross-platform | Checks, then with `--write` sets, the release date and shipped state in the release notes and changelog together. Contributor release tool; see the [release checklist](../docs/releases/release-checklist.md). |
+| **[`collect-release-timeline.mjs`](./collect-release-timeline.mjs)** | JavaScript | Cross-platform | Records hosted CI and MSI timings for a candidate commit from the given run IDs. Contributor release tool; see the [release checklist](../docs/releases/release-checklist.md). |
+| **[`New-WindowsToolArtifactQualificationBundle.ps1`](./New-WindowsToolArtifactQualificationBundle.ps1)** | PowerShell 7 | Windows | Builds the XT08 external-tool qualification bundle and prints its archive path and SHA-256. See [external tool use and artifact approval](../docs/architecture/decisions/external-tool-use-and-artifact-approval.md). |
 | **[`generate-sbom.js`](./generate-sbom.js)** | JavaScript | Cross-platform | Emits the CycloneDX `sbom.json` published with each release. Called by the release pipeline. |
 | **[`scan-secrets.js`](./scan-secrets.js)** | JavaScript | Cross-platform | Dependency-free pre-release secret scan over the tree. Called by the release pipeline. |
 | **[`pre-commit`](./pre-commit)** | POSIX shell | Cross-platform via Git | Git hook enabled with `git config core.hooksPath scripts`; verifies staged C# whitespace in an isolated index snapshot, preserving partial staging and working-tree edits. |
@@ -469,8 +460,8 @@ ones below are also included in the `portal` and `full` test lanes.
 | Script Name | Language | Platform | Description |
 | :--- | :--- | :---: | :--- |
 | **[`build-codemirror-bundle.ps1`](./build-codemirror-bundle.ps1)** | PowerShell | Cross-platform | Rebuilds the vendored CodeMirror 6 bundle used by the designer. Run after changing `scripts/codemirror/package.json`. |
-| **[`Generate-ReportingCascadingSlicerBaselines.ps1`](./Generate-ReportingCascadingSlicerBaselines.ps1)** | PowerShell | Windows | Regenerates `docs/benchmarks/reporting-phase6-cascading-slicer-baselines.md` and `.json` from `CascadingSlicerBaselineModel`. Build `tests/ETL-SQL.Tests` (Debug) first. |
-| **[`Generate-ReportingSemanticReadiness.ps1`](./Generate-ReportingSemanticReadiness.ps1)** | PowerShell | Windows | Regenerates `docs/benchmarks/reporting-phase7-semantic-readiness.md` and `.json` from `AdvancedAuthoringSemanticReadinessHarness`. Build `tests/ETL-SQL.Tests` (Debug) first. |
+| **[`Measure-ReportingBaselines.ps1`](./Measure-ReportingBaselines.ps1)** | PowerShell | Cross-platform | Regenerates, or with `-CheckOnly` validates, the reporting baseline evidence in `docs/benchmarks/reporting-phase2-baselines.*`. |
+| **[`update-readme-gallery.mjs`](./update-readme-gallery.mjs)** | JavaScript | Cross-platform | Renders the README report gallery from the runnable report recipes. Rerun after a visual or theme change. |
 
 ---
 

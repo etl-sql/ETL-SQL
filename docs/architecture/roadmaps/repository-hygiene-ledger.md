@@ -15,7 +15,7 @@ the runner before acting. "Stale" means no commit in 60 days.
 ## Summary
 
 - 6653 tracked files. 19 top-level folders, 8 untracked local folders.
-- 206 top-level scripts: 177 Keep, 29 Review.
+- 199 top-level scripts: 177 Keep, 22 Review (kept as contributor tools, HY08). Seven removed in HY08.
 - 144 `COMPAT_BREAK` markers across 11 versions.
 
 ## Top-level folders
@@ -162,7 +162,6 @@ The 25 largest tracked files of 1 MB or more.
 | :--- | :--- | :--- | :--- | :--- |
 | `scripts/Build-WindowsNativePackages.ps1` | 2026-11-01 | CI, check | Keep |  |
 | `scripts/Compare-AllocBudget.ps1` | 2026-11-18 | code, check, docs | Keep |  |
-| `scripts/Compare-Benchmarks.ps1` | 2026-06-26 | docs | Review: docs only, stale | Delete (HY08) |
 | `scripts/Compare-CertBaseline.ps1` | 2026-11-18 | CI, code, check, docs | Keep |  |
 | `scripts/Compile-Changelog.ps1` | 2026-11-10 | code, check, docs | Keep |  |
 | `scripts/DeploymentCertification.Contracts.ps1` | 2026-10-24 | code, check | Keep |  |
@@ -172,8 +171,6 @@ The 25 largest tracked files of 1 MB or more.
 | `scripts/Export-HaSoakDiagnostics.ps1` | 2026-11-08 | code, docs | Keep |  |
 | `scripts/Export-PostgresHaMetricsSnapshot.ps1` | 2026-11-10 | code, docs | Keep |  |
 | `scripts/Find-CertifiedMsi.ps1` | 2026-11-10 | CI, code, check | Keep |  |
-| `scripts/Generate-ReportingCascadingSlicerBaselines.ps1` | 2026-08-21 | docs | Review: docs only, stale | Delete (HY08): one-time generator |
-| `scripts/Generate-ReportingSemanticReadiness.ps1` | 2026-08-21 | docs | Review: docs only, stale | Delete (HY08): one-time generator |
 | `scripts/Get-TestLaneInventory.ps1` | 2026-11-22 | CI, code, check, docs | Keep |  |
 | `scripts/Invoke-AcceptanceProfile.ps1` | 2026-11-10 | code, check, docs | Keep |  |
 | `scripts/Invoke-BundledWindowsToolArtifactQualification.ps1` | 2026-11-26 | code, docs | Keep |  |
@@ -299,7 +296,6 @@ The 25 largest tracked files of 1 MB or more.
 | `scripts/collect-release-evidence.mjs` | 2026-11-15 | CI, code, check, docs | Keep |  |
 | `scripts/collect-release-timeline.mjs` | 2026-10-30 | check, docs | Review: only a check refers to it | Keep: contributor or release tool |
 | `scripts/collect-windows-payload.mjs` | 2026-11-09 | code, check | Keep |  |
-| `scripts/compare-benchmarks.sh` | 2026-05-25 | docs | Review: docs only, stale | Delete (HY08) |
 | `scripts/compare-capacity-results.mjs` | 2026-06-04 | check, docs | Review: only a check refers to it | Keep: contributor or release tool |
 | `scripts/compile-browser.mjs` | 2026-11-10 | code, check, docs | Keep |  |
 | `scripts/dispatch-nightly-release.mjs` | 2026-11-22 | CI, check, docs | Keep |  |
@@ -347,11 +343,8 @@ The 25 largest tracked files of 1 MB or more.
 | `scripts/test-installed-portal-assets.mjs` | 2026-11-10 | code, check, docs | Keep |  |
 | `scripts/test-lane.ps1` | 2026-11-22 | CI, code, check, docs | Keep |  |
 | `scripts/test-lane.sh` | 2026-10-24 | code, check, docs | Keep |  |
-| `scripts/test-packaged-browser-runtime.mjs` | 2026-10-17 | docs | Review: docs only | Delete (HY08) unless a release step still runs it |
 | `scripts/test-pre-release.sh` | 2026-11-18 | docs | Review: docs only | Keep: contributor or release tool |
 | `scripts/test-scale-certification.sh` | 2026-10-03 | code, docs | Keep |  |
-| `scripts/test-sdk-build.ps1` | 2026-07-20 | docs | Review: docs only, stale | Delete (HY08) once native-packages CI is confirmed to cover it |
-| `scripts/test-sdk-build.sh` | 2026-07-20 | docs | Review: docs only, stale | Delete (HY08) once native-packages CI is confirmed to cover it |
 | `scripts/test-service-capacity.mjs` | 2026-11-14 | code, check, docs | Keep |  |
 | `scripts/test-smoke.ps1` | 2026-10-29 | CI, code, check, docs | Keep |  |
 | `scripts/test-smoke.sh` | 2026-10-24 | code, check, docs | Keep |  |

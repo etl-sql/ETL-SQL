@@ -76,7 +76,6 @@ bld/
 /Reports/
 publish_test/
 /data/
-sdk_test_output/
 coverage/
 coverage.*.xml
 /coverage-fresh
