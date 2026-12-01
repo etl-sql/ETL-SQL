@@ -1,4 +1,4 @@
-FROM node:26-bookworm-slim AS browser-assets
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS browser-assets
 WORKDIR /repo
 COPY scripts/typecheck/package.json scripts/typecheck/package-lock.json scripts/typecheck/.npmrc ./scripts/typecheck/
 RUN npm ci --prefix scripts/typecheck --no-audit --no-fund
@@ -9,7 +9,7 @@ COPY types/ ./types/
 COPY src/ ./src/
 RUN node scripts/sync-assets.js && node scripts/sync-assets.js -Check
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
 WORKDIR /src
 
 # Keep preparation inputs and generated outputs together for .NET freshness verification.
@@ -29,7 +29,7 @@ RUN dotnet build "ETL-SQL.Portal.csproj" -c Release -r linux-x64 --no-restore -o
 FROM build AS publish
 RUN dotnet publish "ETL-SQL.Portal.csproj" -c Release -r linux-x64 --self-contained false --no-restore -o /app/publish /p:UseAppHost=false /p:PublishSingleFile=false /p:PublishReadyToRun=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS final
 WORKDIR /app
 
 # SkiaSharp (PDF chart rendering via Svg.Skia) needs fontconfig + a font at runtime;

@@ -5,6 +5,26 @@ updates:
     schedule:
       interval: "weekly"
 
+  # Base images are pinned by digest (RG07), so this refreshes digests weekly in one grouped PR.
+  # Major tags are not bumped here: the Node.js major moves only through .node-version (RG06,
+  # enforced by scripts/check-node-version.mjs) and the .NET major through global.json.
+  - package-ecosystem: "docker"
+    directories:
+      - "/src/ETL-SQL.App"
+      - "/src/ETL-SQL.Orchestrator.Service"
+      - "/src/ETL-SQL.Portal"
+      - "/tools/lean-worker-experiment"
+    schedule:
+      interval: "weekly"
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "mcr.microsoft.com/dotnet/*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: "nuget"
     directory: "/"
     schedule:

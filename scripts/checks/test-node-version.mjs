@@ -50,13 +50,17 @@ try {
 
   failsOn({ 'src/App/Dockerfile': 'FROM node:27-bookworm-slim AS browser-assets\n' }, /src\/App\/Dockerfile:1 uses node:27/);
   failsOn({ 'src/App/Dockerfile': 'FROM --platform=linux/amd64 node:24.1.0 AS assets\n' }, /node:24\.1\.0/);
+  // RG07: a Dependabot bump of a digest-pinned stage to another major fails; a digest refresh does not.
+  const digest = `@sha256:${'a'.repeat(64)}`;
+  failsOn({ 'src/App/Dockerfile': `FROM node:27-bookworm-slim${digest} AS browser-assets\n` }, /node:27-bookworm-slim;/);
+  assert.deepEqual(fixture({ 'src/App/Dockerfile': `FROM node:26-bookworm-slim${digest} AS browser-assets\n` }), []);
   failsOn({ 'scripts/vsix/package.json': JSON.stringify({ engines: { node: '25.x' } }) }, /scripts\/vsix\/package\.json engines\.node is '25\.x'/);
   failsOn({ 'scripts/typecheck/package-lock.json': JSON.stringify({ packages: { '': { engines: { node: '24.x' } } } }) }, /package-lock\.json/);
   failsOn({ '.github/workflows/ci.yml': 'with:\n  node-version: 26\n' }, /ci\.yml:2 sets node-version/);
   failsOn({ '.github/workflows/ci.yml': 'with:\n  node-version-file: .nvmrc\n' }, /reads \.nvmrc/);
   assert.match(fixture({ '.node-version': 'lts/*\n' })[0], /one Node\.js major/);
   assert.match(fixture({ '.node-version': null })[0], /missing/);
-  console.log('Node.js version pins: repository agrees with .node-version; 8 mismatch cases fail.');
+  console.log('Node.js version pins: repository agrees with .node-version; 9 mismatch cases fail.');
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

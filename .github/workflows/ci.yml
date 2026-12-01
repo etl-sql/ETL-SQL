@@ -1178,12 +1178,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 33
         run: |
-          $images = @(
-            'mcr.microsoft.com/dotnet/sdk:10.0',
-            'mcr.microsoft.com/dotnet/aspnet:10.0',
-            'mcr.microsoft.com/dotnet/runtime:10.0',
-            'cgr.dev/chainguard/minio:latest'
-          )
+          # The Dockerfiles pin base images by digest (RG07); pull exactly those references.
+          $pinned = git ls-files '*Dockerfile*' | ForEach-Object { Get-Content -LiteralPath $_ } |
+            ForEach-Object { if ($_ -match '^FROM\s+(?:--platform=\S+\s+)?(\S+@sha256:[0-9a-f]{64})') { $Matches[1] } }
+          $images = @($pinned | Sort-Object -Unique) + 'cgr.dev/chainguard/minio:latest'
           foreach ($img in $images) {
             $pulled = $false
             for ($attempt = 1; $attempt -le 5; $attempt++) {

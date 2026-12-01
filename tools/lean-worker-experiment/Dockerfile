@@ -1,4 +1,4 @@
-FROM node:26-bookworm-slim AS browser-assets
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS browser-assets
 WORKDIR /repo
 COPY scripts/typecheck/package.json scripts/typecheck/package-lock.json scripts/typecheck/.npmrc ./scripts/typecheck/
 RUN npm ci --prefix scripts/typecheck --no-audit --no-fund
@@ -11,7 +11,7 @@ COPY types/ ./types/
 COPY src/ ./src/
 RUN node scripts/sync-assets.js && node scripts/sync-assets.js -Check
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS publish
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS publish
 WORKDIR /src
 
 # Keep preparation inputs and generated outputs together for .NET freshness verification.
@@ -26,7 +26,7 @@ RUN dotnet publish "tools/lean-worker-experiment/ETL-SQL.Worker.csproj" -c Relea
     /p:UseAppHost=true /p:PublishSingleFile=false /p:PublishReadyToRun=false \
     /p:NuGetAudit=false /p:TreatWarningsAsErrors=false
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0 AS final
+FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:0a0e20d12b84b081fb737fddb92d8d205edce9ac2dc62796d2aab30f03804498 AS final
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core libgssapi-krb5-2 \

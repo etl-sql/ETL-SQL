@@ -311,7 +311,8 @@ node scripts\sync-assets.js -Check
 Use the Node.js major in `.node-version` (26), the only place it is stated; workflows read it with
 `node-version-file`, and `node scripts/check-node-version.mjs` fails when an `engines` pin or a
 Dockerfile `node:` stage disagrees. To move the toolchain, change `.node-version`, the `engines` pins
-in `scripts/typecheck` and `scripts/vsix` with their lock files, and the Dockerfile `node:` tags.
+in `scripts/typecheck` and `scripts/vsix` with their lock files, and the Dockerfile `node:` tags with
+fresh digests. Base images are pinned by digest; Dependabot refreshes the digests in one grouped PR.
 Install dependencies again when the lock file changes. `Directory.Build.targets` verifies the prepared source/asset hashes without invoking
 Node; missing, changed, or newly added browser sources require preparation before the next build.
 
