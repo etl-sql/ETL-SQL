@@ -668,7 +668,8 @@ shifts, but a copied finding fails as new.
   - Estimates: SA07 M (4), SA08 M (4), SA09 M (3–4), SA11 S (2). Recommended order: SA11, SA32,
     SA09, SA08, SA07, SA10a, SA10b. ROADMAP rows and the sprint pickup row are updated.
   Changelog: `changelog.d/sa06-shared-transitions.md`.
-  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `sa06-shared-lifecycle-transitions.md`
+  decision record, fixture contracts, unsupported routes, and `changelog.d/sa06-shared-transitions.md`.
 - [x] **SA11 — Shared customer exit (S, 2 days).** Tenant A exported from a two-tenant Shared store
   verifies and decrypts with `ETL-SQL.TenantValidator` and the customer key without source contact,
   and preflight lists every Enterprise binding before mutation. No B marker in the bundle; `DP001`
@@ -699,7 +700,8 @@ shifts, but a copied finding fails as new.
     is SA13.
   - Verified: portability, promotion and transition suites 107/107; Portal export suites 7/7.
   Changelog: `changelog.d/sa11-shared-exit.md`.
-  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `10d08d98b`: `SharedTenantExitJourneyTests`
+  passed, case-sensitive PEM `PRIVATE KEY` fix, and `changelog.d/sa11-shared-exit.md`.
 - [x] **SA32 — Tenant-scoped Orchestrator import (S, 2 days).** `OrchestratorPromotionPackageService.ImportAsync`
   takes the target tenant, rewrites every imported row to it, refuses a package carrying more than
   one source tenant, and keeps collision checks inside the target tenant. Remove the temporary
@@ -727,7 +729,9 @@ shifts, but a copied finding fails as new.
   - Not changed: `admin promotion import` and SaaS onboarding still call import without a target.
     Onboarding writes into the tenant's own store; promotion is between deployments.
   Changelog: `changelog.d/sa32-tenant-scoped-import.md`.
-  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `3f00b7f8e` and `54fdc4b4a`: target-tenant
+  rewriting, OP007/OP008 fail-closed checks, created-only grant scoping,
+  `TenantScopedOrchestratorImportTests` passed, and `changelog.d/sa32-tenant-scoped-import.md`.
 - [x] **SA09 — Shared portable import (M, 3–4 days).** A tenant bundle v2 from tenant A on Shared
   store 1 round-trips into a new, disabled tenant A′ on Shared store 2 beside B. Hostile bundles
   refuse before activation with no partial authority; no new package format. Depends on: SA32.
@@ -757,7 +761,8 @@ shifts, but a copied finding fails as new.
   - Verified: portability, promotion and onboarding suites 170/170; format, slopwatch, docs audit
     and changelog coverage clean.
   Changelog: `changelog.d/sa09-shared-portable-import.md`.
-  **Review:** pending — finished by Claude (`08b6a065a`); needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `08b6a065a`: `SharedPortableImportTests`
+  passed, follow-up gaps cleanly split to SA33–SA35, and `changelog.d/sa09-shared-portable-import.md`.
 - [x] **SA35 — Tenant-scoped Portal sign-in for tenant import (M, 3–4 days; done in about 1).** A
   Shared Portal refuses password sign-in, so `admin tenant import` could not apply the Portal half
   there. Add a tenant-bound credential and rerun SA09's round trip against an in-process Shared
@@ -791,7 +796,10 @@ shifts, but a copied finding fails as new.
   - Not changed: report script content is still copied to the target separately, as the export
     header says; the test places it the way an operator would.
   Changelog: `changelog.d/sa35-shared-portal-import-sign-in.md`.
-  **Review:** pending — finished by Claude (`2442ea20c`); needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `2442ea20c`: token/`--tenant` check before
+  bundle read, `SECRET:` user-password resolution and connector refusal, `WHAT_IF` planned-object
+  tracking, `SharedPortalTenantImportTests` + `ScriptedPortalImportTests` +
+  `TenantPortability*Tests` passed, and `changelog.d/sa35-shared-portal-import-sign-in.md`.
 - [x] **SA08 — Promotion into Shared (M, 4 days; done in about 1).** An Enterprise promotion
   package and Portal bootstrap import into a saga-provisioned, disabled tenant A beside active B.
   Collisions, bindings that name B's `SHARED:` alias, and activation naming B refuse with no rows
@@ -824,7 +832,10 @@ shifts, but a copied finding fails as new.
     deployment-promotion.md. Aliases named inside job script text are not checked at import; they
     resolve in the job's own tenant at run time.
   Changelog: `changelog.d/sa08-promotion-into-shared.md`.
-  **Review:** pending — finished by Claude (`bbd2b55fe`); needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `bbd2b55fe`: `SharedPromotionImporter`
+  validates Orchestrator, Portal plan, and `SHARED:` alias ownership pre-write without naming
+  other tenants, `SharedPromotionIntoTenantTests` + `SharedPromotionImporterTests` passed,
+  `deployment-promotion.md` updated, and `changelog.d/sa08-promotion-into-shared.md`.
 - [x] **SA07 — Shared in-place upgrade (M, 4 days; done in about half a day).** Tenants A and B at
   v0.23.1 (`TenantQualifyReportAlertNames`) migrate to the v0.24.0 candidate with continuity by
   stable ID, count and hash. An N-epoch lease cannot commit after the fence, and a partial migration
@@ -852,7 +863,9 @@ shifts, but a copied finding fails as new.
     split-custody archive (SA10a/SA10b cover tenant backup); PostgreSQL is a later instance.
   - Docs: Shared paragraph in report-versioning-and-promotion.md §In-Place Upgrades.
   Changelog: `changelog.d/sa07-shared-in-place-upgrade.md`.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `43092db35`: `FenceJobsAsync` advances
+  `lease_fence_token`, `SharedInPlaceUpgradeTests` passed, and
+  `changelog.d/sa07-shared-in-place-upgrade.md`.
 - [x] **SA10a — Shared tenant backup capture (M, 4–5 days).** Capture tenant A's 54 required and 8
   optional `SharedBackupSurfaceInventory` surfaces into the split-custody archive, partitioned by
   the inventory's authoritative tenant column or root; no B row or marker is captured.
@@ -904,7 +917,10 @@ shifts, but a copied finding fails as new.
     inventory tests 9/9; portability, backup and promotion suites 200 passed and 2 skipped.
     Slopwatch is clean.
   Changelog: `changelog.d/sa10a-shared-tenant-backup-capture.md`.
-  **Review:** pending — implemented by Claude in `b66c12976`; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `b66c12976`: AES-256-GCM 1 MiB framing with
+  HKDF per-surface keys, pre-decrypt hash verification, master key zeroing, 13 inventory fixes,
+  `SharedTenantBackupCaptureTests` (5 passed, 1 `[SymlinkFact]` skipped) +
+  `SharedBackupSurfaceInventoryTests` passed, and `changelog.d/sa10a-shared-tenant-backup-capture.md`.
 - [x] **SA10b — Shared tenant restore (M, 5 days, provisional; done in about half a day).** Restore SA10a's archive
   (`SharedTenantBackupService.ReadAsync` output) into an empty, fenced partition for the same tenant
   on a Shared store, applying the 62 restore dispositions (61 after the follow-up below). Refuse, with nothing written: a non-empty
@@ -994,7 +1010,10 @@ shifts, but a copied finding fails as new.
     backup, promotion, CLI, metering, tenant and lifecycle suites: 740 passed, 28 skipped in
     ETL-SQL.Tests; Portal tenant, lifecycle, metering and backup suites: 160/160.
   Changelog: `changelog.d/sa10b-shared-tenant-restore.md`.
-  **Review:** pending — implemented by Claude in `d0aa359b2` and the ledger follow-up commit after it; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `d0aa359b2` and `389da6c7e`: schema check,
+  fence epoch advance, empty-partition check, inert job/execution resets, partition and generic FK
+  proofs without naming foreign tenants, zip path guard, host-owned `tenant_metering_ledger`,
+  `SharedTenantRestoreTests` passed, and `changelog.d/sa10b-shared-tenant-restore.md`.
 
 ### 3.6 Agent readiness benchmark
 
