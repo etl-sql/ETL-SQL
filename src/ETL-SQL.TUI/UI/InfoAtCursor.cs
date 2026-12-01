@@ -135,7 +135,13 @@ namespace ETL_SQL.TUI.UI
                     sb.Append("\n```");
                 }
             }
-            catch { /* graph is best-effort */ }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The lineage text above stands on its own; note the graph rather than drop it.
+                sb.AppendLine();
+                sb.AppendLine();
+                sb.Append($"_Graph unavailable ({ex.GetType().Name})._");
+            }
 
             return sb.ToString();
         }

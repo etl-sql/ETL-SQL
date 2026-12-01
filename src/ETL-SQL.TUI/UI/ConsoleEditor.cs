@@ -271,7 +271,12 @@ namespace ETL_SQL.TUI.UI
                 catch { }
 
                 // Silently restore the previous session (and offer crash recovery) before the loop.
-                try { await RestoreWorkspaceAsync(); } catch { }
+                try { await RestoreWorkspaceAsync(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // The editor still opens; say why the previous tabs did not come back.
+                    _renderer.ShowStatus($"Previous session not restored ({ex.GetType().Name}).");
+                }
 
                 _metadata.RefreshConnections(_buffer.GetText(), force: true);
 
@@ -532,6 +537,7 @@ namespace ETL_SQL.TUI.UI
             }
             string full = Path.GetFullPath(_filePath);
             var cfg = PortalConfig.Load();
+            bool settingsSaved = true; // a failed save only means Publish asks again next time
 
             // 1. Portal URL (first-time setup; stored thereafter).
             string? url = cfg.Url;
@@ -540,7 +546,8 @@ namespace ETL_SQL.TUI.UI
                 url = await ShowPrompt("Portal URL (e.g. http://localhost:5001)", "");
                 if (string.IsNullOrWhiteSpace(url)) { _renderer.ShowStatus("Publish cancelled."); return; }
                 url = url.Trim().TrimEnd('/');
-                cfg.Url = url; cfg.Save();
+                cfg.Url = url;
+                settingsSaved &= cfg.Save();
             }
 
             // 2. Token (cached until expiry, else username/password login).
@@ -553,7 +560,8 @@ namespace ETL_SQL.TUI.UI
                 if (pass == null) return;
                 token = await _portal.LoginAsync(url, user, pass);
                 if (string.IsNullOrEmpty(token)) { await PublishError("Login failed — check the URL and credentials."); return; }
-                cfg.Token = token; cfg.Expiry = DateTime.UtcNow.AddMinutes(55); cfg.Save();
+                cfg.Token = token; cfg.Expiry = DateTime.UtcNow.AddMinutes(55);
+                settingsSaved &= cfg.Save();
             }
 
             _renderer.ShowStatus("Uploading to portal…");
@@ -569,7 +577,8 @@ namespace ETL_SQL.TUI.UI
             if (string.IsNullOrWhiteSpace(name)) return;
 
             // 5. Destination folder.
-            var folders = await _portal.GetFoldersAsync(url, token);
+            var (folders, folderError) = await _portal.GetFoldersAsync(url, token);
+            if (folderError != null) { await PublishError($"Could not list portal folders: {folderError}."); return; }
             if (folders.Count == 0) { await PublishError("No folders available. You need Manage permission on at least one folder."); return; }
             int pick = await ShowChooser("Destination folder", folders.ConvertAll(f => f.path));
             if (pick < 0) return;
@@ -582,12 +591,16 @@ namespace ETL_SQL.TUI.UI
             if (status == 200 || status == 201)
             {
                 _renderer.AddOutput(OutputKind.Portal, url);
-                _renderer.ShowStatus($"Published '{name.Trim()}' to the portal — see Output (F4).");
+                _renderer.ShowStatus(settingsSaved
+                    ? $"Published '{name.Trim()}' to the portal — see Output (F4)."
+                    : $"Published '{name.Trim()}' — see Output (F4). Portal settings could not be saved to {PortalConfig.ConfigPath}.");
             }
             else if (status == 401)
             {
-                cfg.Token = null; cfg.Save();
-                await PublishError("Session expired. Run Publish again to sign in.");
+                cfg.Token = null;
+                await PublishError(cfg.Save()
+                    ? "Session expired. Run Publish again to sign in."
+                    : $"Session expired, and the expired token could not be removed from {PortalConfig.ConfigPath}. Use Reset Portal Connection, then Publish.");
             }
             else if (status == 403)
                 await PublishError("Insufficient permissions on the selected folder.");
@@ -598,8 +611,10 @@ namespace ETL_SQL.TUI.UI
         /// <summary>Forgets the stored portal URL and token so Publish re-runs first-time setup.</summary>
         public void ResetPortalConnection()
         {
-            PortalConfig.Clear();
-            _renderer.ShowStatus("Portal connection reset — Publish will ask for the URL and login again.");
+            // A login left on disk after "reset" would be reused by the next Publish, so say so.
+            _renderer.ShowStatus(PortalConfig.Clear()
+                ? "Portal connection reset — Publish will ask for the URL and login again."
+                : $"Could not delete {PortalConfig.ConfigPath}; the stored portal login is still there.");
         }
 
         /// <summary>Rolls back every open transaction after confirming with the user; reports to Messages.</summary>
@@ -776,7 +791,7 @@ namespace ETL_SQL.TUI.UI
             var e = SelectedOutput();
             if (e == null) return Task.CompletedTask;
             if (e.IsUrl) ReportLauncher.OpenBrowser(e.Location);
-            else RevealInFileManager(e.Location);
+            else if (!RevealInFileManager(e.Location)) _renderer.ShowStatus($"Could not open the file manager for {e.Location}.");
             return Task.CompletedTask;
         }
 
@@ -789,7 +804,7 @@ namespace ETL_SQL.TUI.UI
             catch { _renderer.ShowStatus("Copy failed."); }
         }
 
-        private static void RevealInFileManager(string path)
+        private static bool RevealInFileManager(string path)
         {
             try
             {
@@ -797,8 +812,12 @@ namespace ETL_SQL.TUI.UI
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
                 else
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = System.IO.Path.GetDirectoryName(path) ?? path, UseShellExecute = true });
+                return true;
             }
-            catch { }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+            {
+                return false;
+            }
         }
 
         public async Task HandleExit()
@@ -1849,7 +1868,12 @@ namespace ETL_SQL.TUI.UI
                     _activeDiagnosticIndex = -1;
                 }
                 catch (OperationCanceledException) { }
-                catch { /* never let a background analysis crash the app */ }
+                catch (Exception ex)
+                {
+                    // Never let a background analysis crash the app, but leave a trace: without
+                    // it, missing markers look like a script with no problems.
+                    _logger.Debug($"Live analysis error: {ex.GetType().Name}");
+                }
                 finally
                 {
                     // Only the latest scheduled pass clears the wake flag (a cancelled earlier pass
@@ -2196,8 +2220,9 @@ namespace ETL_SQL.TUI.UI
             var ct = _sessionSaveCts.Token;
             _ = Task.Run(async () =>
             {
-                try { await Task.Delay(1500, ct); _workspace.Save(session); }
-                catch { }
+                try { await Task.Delay(1500, ct); }
+                catch (OperationCanceledException) { return; } // a newer edit scheduled its own save
+                _workspace.Save(session);
             });
         }
 
@@ -2392,15 +2417,17 @@ namespace ETL_SQL.TUI.UI
             string fullPath = Path.GetFullPath(filePath);
             for (int i = 0; i < _tabs.Count; i++)
             {
-                try
+                string tabPath;
+                try { tabPath = Path.GetFullPath(_tabs[i].FilePath); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
                 {
-                    if (Path.GetFullPath(_tabs[i].FilePath) == fullPath)
-                    {
-                        LoadTabState(i);
-                        return;
-                    }
+                    continue; // an unsaved or malformed tab path cannot match a file on disk
                 }
-                catch { }
+                if (tabPath == fullPath)
+                {
+                    LoadTabState(i);
+                    return;
+                }
             }
 
             var tab = new TabState { FilePath = filePath };

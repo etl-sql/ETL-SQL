@@ -543,7 +543,13 @@ shifts, but a copied finding fails as new.
     storage-metering catch stays: no production host wires a storage metering ledger, so storage
     usage is not metered at all, and wiring it through the SA04 outbox is ROADMAP SA37. A
     security review of the batch also moved row values and connector messages out of the new log
-    lines (`8a3b4915a`). Remaining: the other `src/` projects.
+    lines (`8a3b4915a`).
+  - **`ETL-SQL.TUI` (Claude):** 45 reviewed; 16 fixed (baseline 763 → 747), 29 kept with reasons
+    in the ledger. Real bug found: Publish reported "no folders, you need Manage permission" when
+    the folder list simply could not be fetched; and Reset Portal Connection claimed success when
+    the stored login could not be deleted. New tests in `PortalTests` and `WorkspaceStoreTests`;
+    `ETL_SQL.Tests.UI` 384 passed. Remaining: Orchestrator 32, Engine 31, Portal 31, App 15, and
+    the rest.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

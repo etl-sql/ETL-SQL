@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T03:04:22.2897294+00:00",
+  "updatedAt": "2026-12-01T03:17:48.2652343+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -1895,24 +1895,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4783545+00:00"
     },
     {
-      "hash": "f212c35ea0e5b887",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 271,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783555+00:00"
-    },
-    {
-      "hash": "1877174536836062",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 274,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783563+00:00"
-    },
-    {
       "hash": "975c1c2ac53c152f",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
@@ -1985,15 +1967,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4783651+00:00"
     },
     {
-      "hash": "e8ad767a6df555cd",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 801,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783659+00:00"
-    },
-    {
       "hash": "2442c2684bf2a900",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
@@ -2021,42 +1994,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4783694+00:00"
     },
     {
-      "hash": "ea4aa1bd42ea967b",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 1851,
-      "codeSnippet": "catch (OperationCanceledException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783705+00:00"
-    },
-    {
-      "hash": "968086527215313e",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 1852,
-      "codeSnippet": "catch { /* never let a background analysis crash the app */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783722+00:00"
-    },
-    {
-      "hash": "62031f3cbc6da747",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 2200,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783731+00:00"
-    },
-    {
-      "hash": "e64b422dce032975",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
-      "lineNumber": 2403,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783739+00:00"
-    },
-    {
       "hash": "dedfce7622c544dd",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.TUI/UI/EditorRenderer.cs",
@@ -2075,15 +2012,6 @@
       "baselinedAt": "2026-11-28T17:24:15.478377+00:00"
     },
     {
-      "hash": "04924322f661572c",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/InfoAtCursor.cs",
-      "lineNumber": 138,
-      "codeSnippet": "catch { /* graph is best-effort */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783781+00:00"
-    },
-    {
       "hash": "a01cdab19f40b143",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.TUI/UI/MetadataManager.cs",
@@ -2093,51 +2021,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4783792+00:00"
     },
     {
-      "hash": "94ad1f19b868c114",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/PortalClient.cs",
-      "lineNumber": 48,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478381+00:00"
-    },
-    {
-      "hash": "f5e2a9dc4db2f123",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/PortalClient.cs",
-      "lineNumber": 92,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783819+00:00"
-    },
-    {
-      "hash": "2348efc5f2aebee0",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/PortalConfig.cs",
-      "lineNumber": 33,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478383+00:00"
-    },
-    {
-      "hash": "383733bfe93172e2",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/PortalConfig.cs",
-      "lineNumber": 56,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478384+00:00"
-    },
-    {
-      "hash": "67798f9b01e9c467",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/PortalConfig.cs",
-      "lineNumber": 62,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783853+00:00"
-    },
-    {
       "hash": "7b139dc35111ad92",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.TUI/UI/ReportLauncher.cs",
@@ -2145,42 +2028,6 @@
       "codeSnippet": "catch { /* best effort — the URL is also shown for the user to click */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4783866+00:00"
-    },
-    {
-      "hash": "a355928688335d5e",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/SidebarPanel.cs",
-      "lineNumber": 155,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783878+00:00"
-    },
-    {
-      "hash": "f534822e59444a9d",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/SidebarPanel.cs",
-      "lineNumber": 175,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783887+00:00"
-    },
-    {
-      "hash": "fea78c32846f1ccf",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/SidebarPanel.cs",
-      "lineNumber": 239,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783899+00:00"
-    },
-    {
-      "hash": "11669544c1bf2eb8",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/SidebarPanel.cs",
-      "lineNumber": 294,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783907+00:00"
     },
     {
       "hash": "7ed4225e77bcf716",
@@ -2235,15 +2082,6 @@
       "codeSnippet": "catch { /* persistence is best-effort */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4783981+00:00"
-    },
-    {
-      "hash": "8995e982f8f4cdb5",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.TUI/UI/WorkspaceStore.cs",
-      "lineNumber": 80,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783995+00:00"
     },
     {
       "hash": "786f16188a1208e7",
@@ -6870,6 +6708,24 @@
       "codeSnippet": "Task.Delay(300)",
       "message": "Test uses Task.Delay(300) which may indicate a timing-dependent test",
       "baselinedAt": "2026-11-29T14:55:26.3722788+00:00"
+    },
+    {
+      "hash": "b5900ace4fc31dd2",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
+      "lineNumber": 271,
+      "codeSnippet": "catch { }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-01T03:17:48.2644199+00:00"
+    },
+    {
+      "hash": "5ba0725f1f3ca129",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
+      "lineNumber": 1870,
+      "codeSnippet": "catch (OperationCanceledException) { }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-01T03:17:48.2644504+00:00"
     }
   ]
 }

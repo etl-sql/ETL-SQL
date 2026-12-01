@@ -76,3 +76,48 @@ Kept:
   dropped. No production host passes a metering ledger to `TenantArtifactStorageFactory` today, so
   storage usage is not metered at all and this catch never runs; wiring storage metering must route
   it through the SA04 delivery outbox instead (ROADMAP SA37).
+
+## SW003 — `src/ETL-SQL.TUI` (reviewed 2026-11-30)
+
+Fixed in this batch (16 baseline entries removed):
+
+- **Portal publish:** a folder list that could not be fetched (unreachable portal, HTTP error,
+  non-JSON body) now says so. It used to come back empty, and Publish blamed missing folder
+  permissions.
+- **Portal settings:**
+  - `PortalConfig.Save` and `Clear` report failure. Reset Portal Connection says when the stored
+    login could not be deleted, instead of claiming the reset worked.
+  - Publish notes settings it could not save. An unreadable or corrupt config narrows to
+    first-time setup.
+- **Editor:**
+  - Revealing an Output file says when the file manager could not open.
+  - A failed session restore shows its reason in the status bar.
+  - Live-analysis errors are logged at debug level.
+  - Sidebar catalog and folder listings say when they could not load.
+  - The lineage view notes an unavailable graph.
+- **Narrowed with explicit fallbacks:** the debounced session save, tab path matching, the
+  sidebar root and parent, the Portal response body, and the workspace session read.
+
+Kept (lines drift; `ConsoleEditor.cs:271` and `:1870` were re-baselined because nearby edits changed
+their hash, not new catches):
+
+- `App/TuiRunner.cs:26`, `:36`, `UI/ConsoleEditor.cs:212`, `:271`, `:1131`, `UI/EditorRenderer.cs:246`,
+  `UI/IConsoleInterface.cs:54` — terminal capability calls (Ctrl+C capture, buffer height, window
+  size, alternate screen, clear, out-of-bounds writes) that redirected or limited consoles refuse;
+  the editor runs without them.
+- `UI/ConsoleEditor.cs:283` — a render raced by a background run skips one frame; the next heartbeat
+  repaints.
+- `UI/ConsoleEditor.cs:307` — best-effort hosted session revocation at exit, as in Core's sign-out.
+- `UI/ConsoleEditor.cs:309`, `:315`–`:317`, `:1317`, `:1334` — exit and console-mode restore; the
+  process is leaving and must still reach the remaining restore steps.
+- `UI/ConsoleEditor.cs:394`, `:419` — report-server output readers; a failed read leaves no URL,
+  and the error overlay then shows whatever stdout and stderr were captured.
+- `UI/AutocompleteController.cs:62`, `UI/ConsoleEditor.cs:1870` — cancellation by a newer keystroke
+  is the expected outcome; other errors are logged.
+- `UI/MetadataManager.cs:158`, `UI/SuggestionProviders.cs:157` — catalog column lookup falls through
+  to the database and default column sources right after the catch.
+- `UI/ReportLauncher.cs:126` — the browser launch is best effort; the URL is also shown to click.
+- `UI/TuiTheme.cs:37`, `:67`, `:107`, `:312` — writing preset and default theme files, and deleting
+  the active theme file when cycling back to default; the in-memory theme is already applied.
+- `UI/WorkspaceStore.cs:69`, `:95`, `:101` — session and crash-sentinel persistence is best effort
+  (a failed save loses only the restore point; a stale sentinel only offers recovery once).

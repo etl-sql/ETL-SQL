@@ -33,21 +33,32 @@ namespace ETL_SQL.TUI.UI
             return path != null ? (true, path, null) : (false, null, "missing response path");
         }
 
-        public async Task<List<(int id, string path)>> GetFoldersAsync(string url, string token)
+        /// <summary>
+        /// Lists the folders the caller can publish to. <c>error</c> is set when the list could not
+        /// be read, so an unreachable portal is not mistaken for a user with no folders.
+        /// </summary>
+        public async Task<(List<(int id, string path)> folders, string? error)> GetFoldersAsync(string url, string token)
         {
-            var result = new List<(int, string)>();
+            var result = new List<(int id, string path)>();
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, $"{url}/api/folders");
                 req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
                 using var resp = await Http.SendAsync(req);
-                if (!resp.IsSuccessStatusCode) return result;
+                if (!resp.IsSuccessStatusCode) return (result, $"HTTP {(int)resp.StatusCode}");
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
                 FlattenFolders(doc.RootElement, "", result);
             }
-            catch { }
-            result.Sort((a, b) => string.Compare(a.Item2, b.Item2, StringComparison.OrdinalIgnoreCase));
-            return result;
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                return (result, $"could not reach the portal ({ex.GetType().Name})");
+            }
+            catch (JsonException)
+            {
+                return (result, "the portal returned a folder list that is not JSON");
+            }
+            result.Sort((a, b) => string.Compare(a.path, b.path, StringComparison.OrdinalIgnoreCase));
+            return (result, null);
         }
 
         public async Task<(int status, string? message)> CreateReportAsync(string url, string token, int folderId, string name, string scriptPath, string description)
@@ -89,7 +100,7 @@ namespace ETL_SQL.TUI.UI
             var text = await resp.Content.ReadAsStringAsync();
             JsonElement el = default;
             try { if (!string.IsNullOrWhiteSpace(text)) el = JsonDocument.Parse(text).RootElement.Clone(); }
-            catch { }
+            catch (JsonException) { el = default; } // a non-JSON body leaves only the status code
             return ((int)resp.StatusCode, el);
         }
     }
