@@ -65,7 +65,10 @@ namespace ETL_SQL.Connectors.SqlServer
                     if (!string.IsNullOrEmpty(builder.InitialCatalog)) return builder.InitialCatalog;
                     if (!string.IsNullOrEmpty(builder.DataSource)) return builder.DataSource;
                 }
-                catch { /* malformed or ENC: not yet decrypted — fall through */ }
+                catch (Exception ex) when (ex is ArgumentException or FormatException or KeyNotFoundException)
+                {
+                    return "MSSQL"; // malformed, or ENC: not yet decrypted: label only, never the string
+                }
                 return "MSSQL";
             }
         }

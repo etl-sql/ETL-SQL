@@ -569,9 +569,15 @@ shifts, but a copied finding fails as new.
   - **`ETL-SQL.App` (Claude):** 15 reviewed; 5 fixed (baseline 731 → 726), 10 kept with reasons.
     Support bundles list log files they could not copy in `logs/SKIPPED.txt`; `doctor` write
     probes name the error type. A security review of the Portal batch also moved user-supplied job
-    names in the new Data Quality and hash-Block log lines through `LogSanitizer.Clean`. Remaining
-    (about 60): Connectors.Databases 13, Gateway, LanguageServer, Reporting and Connectors.Files 6
-    each, and a tail of 1–5 per project.
+    names in the new Data Quality and hash-Block log lines through `LogSanitizer.Clean`, and
+    `LogSanitizer.Clean` now neutralises every control and bidi character, not only CR/LF
+    (`bb2f83838`, `LogSanitizerTests`).
+  - **`ETL-SQL.Connectors.Databases` (Claude):** 13 reviewed; 3 fixed (baseline 726 → 723), 10 kept.
+    ODBC procedure discovery raised no error on a broken connection (empty list); it now throws the
+    wrapped connector error like the other database connectors. Connector tests 164 passed;
+    `OdbcTransactionCloneTests` fails with or without this change because it needs a local ODBC
+    DSN. Remaining (about 47): Gateway, LanguageServer, Reporting and Connectors.Files 6 each, and a
+    tail of 1–5 per project.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

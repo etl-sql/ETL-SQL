@@ -84,7 +84,11 @@ namespace ETL_SQL.Connectors.Odbc
                     if (!string.IsNullOrEmpty(proc)) procs.Add(proc);
                 }
             }
-            catch { /* Suppress errors for schema discovery */ }
+            catch (Exception ex) when (ex is OdbcException or InvalidOperationException or ArgumentException)
+            {
+                // Like the other database connectors: a failed discovery is an error, not "no procedures".
+                throw ETL_SQL.Connectors.Shared.ConnectorExceptionWrapper.Wrap("ODBC", ex);
+            }
             return procs;
         }
 

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T03:58:47.0751582+00:00",
+  "updatedAt": "2026-12-01T10:43:34.97911+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -185,15 +185,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4780461+00:00"
     },
     {
-      "hash": "048a87b7e34725d9",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Connectors.Databases/Mongodb/MongodbConnector.cs",
-      "lineNumber": 100,
-      "codeSnippet": "catch\r\n                {\r\n                    // Ignore URL parse failure here, standard datasource constructor will handle it\r\n                }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780476+00:00"
-    },
-    {
       "hash": "c486317b33c923de",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/Mongodb/MongodbDataSource.cs",
@@ -210,15 +201,6 @@
       "codeSnippet": "catch (UriFormatException)\r\n                {\r\n                    // Not a URI-shaped connection string; the driver reports the real problem.\r\n                }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4780516+00:00"
-    },
-    {
-      "hash": "64a11e5bf585e432",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Connectors.Databases/Odbc/OdbcConnector.cs",
-      "lineNumber": 87,
-      "codeSnippet": "catch { /* Suppress errors for schema discovery */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478053+00:00"
     },
     {
       "hash": "5e3acabd6e56ad47",
@@ -264,15 +246,6 @@
       "codeSnippet": "catch when (suppressErrors) { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4780633+00:00"
-    },
-    {
-      "hash": "4bea5bc8218fc76f",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Connectors.Databases/SqlServer/SqlServerDataSource.cs",
-      "lineNumber": 68,
-      "codeSnippet": "catch { /* malformed or ENC: not yet decrypted — fall through */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780647+00:00"
     },
     {
       "hash": "b534661393c38b66",

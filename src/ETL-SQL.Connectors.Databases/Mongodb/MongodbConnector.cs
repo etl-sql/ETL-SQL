@@ -97,9 +97,9 @@ namespace ETL_SQL.Connectors.Mongodb
                     var mongoUrl = new MongoUrl(connectionString);
                     db = mongoUrl.DatabaseName;
                 }
-                catch
+                catch (Exception ex) when (ex is MongoConfigurationException or ArgumentException or FormatException)
                 {
-                    // Ignore URL parse failure here, standard datasource constructor will handle it
+                    db = null; // the data source constructor reports the malformed URL
                 }
             }
 

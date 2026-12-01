@@ -257,6 +257,14 @@ public sealed class DatabaseConnectorReviewFixTests
     }
 
     [Fact]
+    public async Task OdbcConnector_GetProceduresWithAMalformedString_IsAnExecutionException()
+    {
+        // Used to return an empty list, so a broken connection looked like a database with no procedures.
+        await Assert.ThrowsAsync<ExecutionException>(() =>
+            new OdbcConnector().GetProceduresAsync(Context().Object, "invalid"));
+    }
+
+    [Fact]
     public async Task PostgresConnector_GetProceduresWithAMalformedString_IsAnExecutionException()
     {
         await Assert.ThrowsAsync<ExecutionException>(() =>

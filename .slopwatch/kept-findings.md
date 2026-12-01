@@ -275,3 +275,29 @@ Kept:
 - `EngineRunner.cs:1681` — an invalid PATH entry is skipped while searching for an executable.
 - `ProcessCallerIdentityLoader.cs:72` — nonces are also tracked in memory, so a failed write does
   not reopen replay.
+
+## SW003 — `src/ETL-SQL.Connectors.Databases` (reviewed 2026-12-01)
+
+Fixed in this batch (3 baseline entries removed):
+
+- **ODBC procedure discovery:** a connection or driver failure now raises the wrapped ODBC connector
+  error, like Postgres, Oracle and SQL Server. It used to return an empty list, so a broken
+  connection looked like a database with no procedures
+  (`OdbcConnector_GetProceduresWithAMalformedString_IsAnExecutionException`).
+- **Narrowed with explicit fallbacks:** the MongoDB URL database-name probe (the data source
+  constructor reports a malformed URL), and the SQL Server lineage label (a malformed or still
+  `ENC:` string labels the source "MSSQL").
+
+Kept:
+
+- `ConnectorRetryPolicy.cs:50`, `DataWarehouseTimeouts.cs:23` — reading a provider option from a
+  disposed or non-supporting connection falls back to the default retry and timeout.
+- `Mongodb/MongodbDataSource.cs:646` — a string that looks like JSON but is neither a document nor
+  an array is stored as a plain string; the parse can throw several driver exception types, so it
+  is not narrowed.
+- `Neo4j/Neo4jConnector.cs:51` — a non-URI endpoint is treated as a host name.
+- `Postgres/PostgresDataSource.cs:247` — a cancel request on a connection already closing.
+- `SqlServer/SqlServerDataSource.cs:727` — rollback after a failed statement must not replace its
+  error.
+- `Sqlite/SqliteDataSource.cs:328`, `:682`, `:689`, `:700` — rollback and dispose on a failure path
+  that rethrows, or when the caller asked for suppression while closing a transaction.
