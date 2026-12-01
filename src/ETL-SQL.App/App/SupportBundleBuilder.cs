@@ -383,7 +383,8 @@ namespace ETL_SQL.App
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
-                            skipped.Add($"{label}/{file.Name}: {ex.GetType().Name}");
+                            // A file name can hold control characters (newlines on Unix); clean it so one entry stays one line.
+                            skipped.Add($"{label}/{RedactDiagnosticText(ETL_SQL.Core.Common.LogSanitizer.Clean(file.Name)!)}: {ex.GetType().Name}");
                         }
                     }
                 }

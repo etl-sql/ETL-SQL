@@ -79,12 +79,12 @@ public class SnippetLibrary
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    skipped.Add($"{Path.GetFileName(file)}: could not be read ({ex.GetType().Name})");
+                    skipped.Add($"{ETL_SQL.Core.Common.LogSanitizer.Clean(Path.GetFileName(file))}: could not be read ({ex.GetType().Name})");
                     continue;
                 }
                 if (def == null)
                 {
-                    skipped.Add($"{Path.GetFileName(file)}: no snippet front matter (--- trigger/description ---)");
+                    skipped.Add($"{ETL_SQL.Core.Common.LogSanitizer.Clean(Path.GetFileName(file))}: no snippet front matter (--- trigger/description ---)");
                     continue;
                 }
                 var existing = result.FindIndex(s => s.Trigger.Equals(def.Trigger, StringComparison.OrdinalIgnoreCase));
