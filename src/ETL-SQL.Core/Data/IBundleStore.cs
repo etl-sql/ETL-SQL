@@ -6,6 +6,10 @@ using ETL_SQL.Core.Multitenancy;
 
 namespace ETL_SQL.Core.Data;
 
+/// <param name="LineageSkipped">
+/// Set only by a publish: script files whose lineage could not be extracted, each as
+/// "path (ErrorType)". The bundle is published either way; this says why its lineage has a gap.
+/// </param>
 public record BundleVersionInfo(
     string BundleName,
     int Version,
@@ -13,7 +17,8 @@ public record BundleVersionInfo(
     string ContentHash,
     DateTime PublishedAt,
     string? Publisher,
-    string? Description);
+    string? Description,
+    IReadOnlyList<string>? LineageSkipped = null);
 
 public record BundleFileInfo(
     string BundleName,

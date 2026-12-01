@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T03:22:41.5250514+00:00",
+  "updatedAt": "2026-12-01T03:42:16.532334+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -1425,15 +1425,6 @@
       "codeSnippet": "catch (DbException ex) when (IsDuplicateObjectRace(ex))\r\n            {\r\n                // PostgreSQL's CREATE COLLATION IF NOT EXISTS can still race before the\r\n                // catalog row is visible to another concurrent startup process. Treat the\r\n                // duplicate as success; the winning process created the required collation.\r\n    // ...",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782749+00:00"
-    },
-    {
-      "hash": "5687f2690ea67ee2",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator/Storage/SQLiteJobHistoryStore.cs",
-      "lineNumber": 2651,
-      "codeSnippet": "catch\r\n                {\r\n                    // Bundle content has already been accepted by the publish path. Lineage is best-effort.\r\n                }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782767+00:00"
     },
     {
       "hash": "51fb69b1f1f4ecef",

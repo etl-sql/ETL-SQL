@@ -381,6 +381,8 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
         context.Log($"Published bundle '{stmt.BundleName}' version {version.Version} with {preflight.Files.Count} file(s).", ConsoleColor.Green);
         if (preflight.RemovedPasswordStatements > 0)
             context.Log($"Removed {preflight.RemovedPasswordStatements} USE PASSWORD statement(s) from the published copy. Source files were not modified.", ConsoleColor.Yellow);
+        if (version.LineageSkipped is { Count: > 0 } skipped)
+            context.Log($"Lineage was not recorded for {skipped.Count} file(s), which could not be analyzed: {string.Join(", ", skipped)}.", ConsoleColor.Yellow);
     }
 }
 

@@ -2651,9 +2651,10 @@ namespace ETL_SQL.Orchestrator.Storage
             return results;
         }
 
-        private static IReadOnlyList<LineageEntry> BuildBundleLineage(BundlePublishRequest request, BundleVersionInfo version)
+        private static (IReadOnlyList<LineageEntry> Entries, IReadOnlyList<string> Skipped) BuildBundleLineage(BundlePublishRequest request, BundleVersionInfo version)
         {
             var entries = new List<LineageEntry>();
+            var skipped = new List<string>();
             foreach (var file in request.Files.Where(IsScriptFile))
             {
                 var virtualPath = NormalizeVirtualPath(file.VirtualPath);
@@ -2676,13 +2677,14 @@ namespace ETL_SQL.Orchestrator.Storage
                         entries.Add(entry);
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    // Bundle content has already been accepted by the publish path. Lineage is best-effort.
+                    // The bundle is accepted either way; the publisher is told which file has no lineage.
+                    skipped.Add($"{virtualPath} ({ex.GetType().Name})");
                 }
             }
 
-            return entries;
+            return (entries, skipped);
         }
 
         private static bool IsScriptFile(BundlePublishFile file) =>

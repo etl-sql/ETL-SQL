@@ -235,6 +235,31 @@ namespace ETL_SQL.Tests.Orchestration
         }
 
         [Fact]
+        public async Task PublishBundle_ReportsScriptsWhoseLineageCouldNotBeExtracted()
+        {
+            await _store.InitializeAsync();
+            var published = await _store.PublishBundleAsync(new BundlePublishRequest(
+                "lineage-gap",
+                "main.etlsql",
+                new[]
+                {
+                    new BundlePublishFile("main.etlsql", "PRINT 'fine';", "sha256:file1", 13, "application/etlsql"),
+                    new BundlePublishFile("broken.etlsql", "PRINT 'unterminated;", "sha256:file2", 20, "application/etlsql") // lexer SyntaxException
+                },
+                Array.Empty<BundleDependencyInfo>(),
+                "sha256:gap1",
+                "MACHINE",
+                null,
+                "tester",
+                null));
+
+            // The bundle is published; the gap in its lineage is named instead of left silent.
+            Assert.Equal(1, published.Version);
+            var skipped = Assert.Single(published.LineageSkipped!);
+            Assert.StartsWith("broken.etlsql (", skipped, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public async Task PublishBundle_ChangedContent_IncrementsVersion()
         {
             await _store.InitializeAsync();

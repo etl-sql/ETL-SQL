@@ -460,7 +460,7 @@ public partial class RelationalJobHistoryStore
             publishedAt,
             request.Publisher,
             request.Description);
-        var lineage = BuildBundleLineage(request, versionInfo);
+        var (lineage, lineageSkipped) = BuildBundleLineage(request, versionInfo);
         if (lineage.Count > 0)
         {
             var jobName = $"bundle:{versionInfo.BundleName}@{versionInfo.Version}";
@@ -471,7 +471,7 @@ public partial class RelationalJobHistoryStore
                 await SaveLineageAsync(lineage, jobName, scriptPath, versionInfo.PublishedAt);
         }
 
-        return versionInfo;
+        return lineageSkipped.Count > 0 ? versionInfo with { LineageSkipped = lineageSkipped } : versionInfo;
     }
 
     private async Task<BundleVersionInfo?> GetLatestVersionCoreAsync(string tenantId, string bundleName)

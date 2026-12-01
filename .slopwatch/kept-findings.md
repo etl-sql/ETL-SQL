@@ -134,6 +134,9 @@ Fixed in this batch (4 baseline entries removed):
 - **Script-hash Block policy:** a failure to record the BLOCKED run or to advance the blocked job's
   schedule is logged as an error. It used to vanish, leaving no history row for a blocked
   tampered script, or a job that re-blocks every tick.
+- **Bundle lineage (owner-approved follow-up):** a bundle script whose lineage cannot be extracted
+  is returned in `BundleVersionInfo.LineageSkipped` and named in the PUBLISH BUNDLE output,
+  instead of leaving an unexplained gap in lineage.
 
 Kept:
 
@@ -172,6 +175,3 @@ Kept:
 - `Storage/RelationalJobHistoryStore.Bundles.cs:731` — malformed legacy script text while finding
   bundle references; ambiguous bundles are left for operator reassignment.
 - `Storage/SQLiteJobHistoryStore.cs:605` — a concurrent node created the same schema object.
-- `Storage/SQLiteJobHistoryStore.cs:2651` — **Review.** Lineage extraction for a published bundle
-  is dropped without a log line when a script fails to analyze; the bundle itself is already
-  accepted. Recording the failure needs a logger in a static helper path.

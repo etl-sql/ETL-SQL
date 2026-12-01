@@ -550,7 +550,9 @@ shifts, but a copied finding fails as new.
     the stored login could not be deleted. New tests in `PortalTests` and `WorkspaceStoreTests`;
     `ETL_SQL.Tests.UI` 384 passed.
   - **`ETL-SQL.Orchestrator` and `.Orchestrator.Service` (Claude):** 35 reviewed; 4 fixed (baseline
-    747 → 743), 31 kept with reasons, one marked Review (bundle lineage extraction). Real bug
+    747 → 742), 30 kept with reasons. The Review item (bundle lineage extraction) was fixed after owner
+    approval: skipped scripts come back in `BundleVersionInfo.LineageSkipped` and PUBLISH BUNDLE
+    names them (`PublishBundle_ReportsScriptsWhoseLineageCouldNotBeExtracted`). Real bug
     found: the connection catalog export listed an entry it could not read (corrupt, or protected
     under another node's key) as an empty active connection, so a backup silently lost it; it now
     carries `readError` (`ListAndExport_FlagAnEntryWhoseDefinitionCannotBeRead`). Hash-Block
