@@ -183,9 +183,13 @@ so nothing stays on the roadmap after its work has started.
    fragment and replaces the review line with `**Review:** <agent>, <date>, <outcome>` (`accepted` or
    `changes requested` with findings). Findings that are new work go to `ROADMAP.md`, unless the
    owner puts them straight into `TODO.md`.
-5. **Removed — on the owner's instruction.** Only the owner decides when an accepted item leaves
-   `TODO.md`. After that, the work exists only in its changelog entry (a fragment until pre-release
-   compiles it into `CHANGELOG.md`) and git history.
+5. **Removed — once the review is accepted.** An item whose latest review reads `accepted` leaves
+   `TODO.md` without waiting for the owner: the agent doing the TODO cleanup removes it, removes any
+   `ROADMAP.md` entry that lingered (step 2 should already have deleted it), confirms its changelog
+   fragment exists, and drops a section heading left with no items. Rewrite any pointer that sent
+   readers to the item in `TODO.md`. After that, the work exists only in its changelog entry (a
+   fragment until pre-release compiles it into `CHANGELOG.md`) and git history. An item with
+   `changes requested` stays until a later review accepts it.
 
 
 When you create or modify any documentation, follow these standards:

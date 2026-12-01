@@ -104,7 +104,7 @@ isolation contingency remain deferred. [Release reliability plan](docs/architect
 **Authoritative design:** `scripts/ci-impact.json` (path-to-lane routing), `scripts/lib/node-toolchain.mjs`
 and the [release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md).
 
-**Problem:** Moving the toolchain to Node.js 26 (TODO NODE26) showed three gaps in tracking
+**Problem:** Moving the toolchain to Node.js 26 (NODE26) showed three gaps in tracking
 impact beyond the automated tests:
 - PR CI never builds the Portal, Orchestrator, sandbox-worker or lean-worker Dockerfiles. Only
   the manual Docker certification template and local scripts do, so an image can go stale unseen.
@@ -138,7 +138,7 @@ RG06, and the first grouped Dependabot base-image PR for RG07.
 **Horizon:** Next
 **Authoritative design:** [Repository hygiene strategy](docs/architecture/roadmaps/repository-hygiene-strategy.md)
 and its generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md)
-(`node scripts/repo-inventory.mjs`; HY02 in `TODO.md`).
+(`node scripts/repo-inventory.mjs`, shipped as HY02).
 
 **Problem:** Tests prove that what runs still works, but nothing flags what no longer needs to
 exist. The first inventory found 212 MB of demo videos in `docs/assets/`, a committed 16 MB `.trx`
@@ -725,7 +725,7 @@ claiming universal SSIS parity. Schedule any resulting feature separately.
 **Status:** Incremental
 **Horizon:** Launch Gate
 **Scheduling:** Sandbox metering (SA03–SA05, SA31) and the Shared transition selection (SA06) are
-in `TODO.md`. Implementation and certification remain launch-gate backlog for the corresponding
+done (see the changelog). Implementation and certification remain launch-gate backlog for the corresponding
 hosted-production claims.
 **Authoritative design:** [SaaS Tenant Isolation Architecture](docs/architecture/saas-tenant-isolation.md), [Deployment Profile Certification](docs/administration/platform/deployment-profile-certification.md), and [Provider-Neutral Fault Certification](docs/architecture/decisions/provider-neutral-fault-certification.md)
 
@@ -766,7 +766,7 @@ instances when another topology is selected.
 
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
-SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA10a, SA10b, SA11, SA32 and SA35 are done (see TODO.md).
+SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA10a, SA10b, SA11, SA32 and SA35 are done (see the changelog).
 Recommended order: SA33, then SA34.
 
 | ID | Chunk and finish line | Depends on | Size |

@@ -10,7 +10,8 @@ swallowing is the intended outcome: cleanup that must not replace the original e
 race, a retry loop, or a best-effort hardening step. Lines marked **Review** are kept for now but
 hide something a user may need to see; each needs a behavior decision, not just a code change.
 
-Burn-down batches (TODO 3.4, SB01) add a section per project as they are reviewed.
+The 2026 burn-down (SB01, SB03, SB04) added one section per project or rule below. A newly kept
+finding adds a line to the matching section.
 
 ## SW003 — `src/ETL-SQL.Core` (reviewed 2026-11-30)
 
