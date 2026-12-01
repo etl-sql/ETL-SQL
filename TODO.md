@@ -64,6 +64,18 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | :--- | :--- | :--- | :--- |
 | RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. | — | S |
 | RG04 | Verify the first dependency and Action update PRs pass RG01. | RG01 | S |
+| RG06 | **Single-source Node.js version.** Add `.node-version` as the only stated Node major. Workflows use `node-version-file:`, Dockerfiles take `ARG NODE_VERSION` from it, and `node-toolchain.mjs` reads it. Add a check that `engines`, the version guards, workflows and Dockerfiles agree with it. Finish line: changing `.node-version` alone, plus `engines` and lock files, moves the toolchain, and a deliberately mismatched pin fails the check. | NODE26 (done) | S |
+| RG07 | **Base-image updates.** Add Dependabot `docker` entries for the four Dockerfile directories, grouped so the `node:` stages update together and match RG06's pin. Finish line: Dependabot opens a grouped base-image PR, and RG06's check rejects a `node:` bump that `.node-version` does not match. | RG06 | S |
+
+### 1.3 Repository hygiene
+
+[Repository hygiene strategy](docs/architecture/roadmaps/repository-hygiene-strategy.md) and its
+generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md).
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| HY03 | **Local disk cleanup.** Document a `git clean -ndX` preview and the untracked output folders in CONTRIBUTING.md. Finish line: a contributor can reclaim `release-validation/` and `scratch/` safely. | HY02 (done) | S |
+| HY08 | **Scripts.** Remove or justify the scripts the ledger marks `Review`, then those duplicating a GitHub workflow, updating `scripts/README.md`. Finish line: every remaining top-level script is CI-, hook- or code-referenced, or documented as a contributor tool. | HY02 (done) | S |
 
 ## Tier 2 — next
 
@@ -73,12 +85,24 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 | :--- | :--- | :--- | :--- |
 | RG02 | Retain a hosted failure receipt for a test-only PR with one failing test outside the smoke filters, then verify that the required Merge Gate blocks it. The lane routing and local contract tests already shipped. | RG01 | S |
 
-### 2.6 Reporting & presentation polish (from roadmap)
+### 2.4 Studio authoring journeys
 
-- [ ] **Remove the headless-browser PDF exporter (S).** v0.24.0 deprecates `PDF_MODE = AUTO |
-  HOSTED | BROWSER`, `HOST` and `BROWSER_PATH` and moved the ReportPlayer to `STATIC`: its AUTO
-  path printed a blank page. In the next release remove those options from the parser, grammar and
-  docs, and delete `BrowserReportPdfExporter` with its DevTools client and process handling.
+Selected from the [Studio backlog](ROADMAP.md#presentation--workspaces--etl-sql-studio-report-studio-script-editor-and-pipeline-studio).
+Each journey runs in the named production host with real parser, patcher and execution responses;
+when all five pass, re-score ST03 (still on the roadmap) for the `/designer` cutover (OR09).
+They run in local Playwright/Chromium against both production hosts: Portal through
+`PortalJourneyFixture` or `StudioAuthoringFixture`, desktop through `WorkstationEditorApp`. They
+need no external access. Fixtures extend the journeys named in the
+[re-assessment](docs/architecture/decisions/studio-beginner-acceptance-assessment.md#re-assessment-2026-11-29).
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| ST60 | **Report failure and repair, both hosts (R14).** As a Publisher in Portal and in desktop Studio, in one dashboard and one paginated report: type a code change, reopen a helper, cancel it, then make a visual edit. Assert the untouched text, selection and scroll position are kept. Then introduce a syntax error, check the diagnostic and that the last valid canvas is kept, repair it with the keyboard, and preview to the exact expected values. | — | M (3 days) |
+| ST61 | **Paginated print layout, both hosts (R17).** Through the page-setup controls, set the page size, orientation and margins, and add a header, a footer and a break. Assert PDF page dimensions from the MediaBox, the header and footer on every page, and one explicit row at a page boundary with no clipped or missing content. Fixture: the R16 SQLite products table extended to span pages. | R16 (done) | S (2 days) |
+| ST62 | **Paginated delivery remainder (R18).** For `All` and one category, assert page numbering in the exported PDF and the group totals inside the PDF itself. Today MATRIX renders as an image in static PDF export, and its totals are checked only in the preview manifest. If that needs a text rendering of MATRIX, split the product change into its own task first. | R16 (done) | S (1–2 days) |
+| ST63 | **Start every kind from Home as an ordinary author (R01 remainder).** As a Publisher, create a paginated report from Home in Portal and desktop, and a pipeline from Home in desktop. Save, reopen, and assert the workflow Studio infers for each. Open one mixed-mode report, choose a workflow, and assert the script is not dirtied. The dashboard from Home and the Portal pipeline from Home already pass. | — | S (1–2 days) |
+| ST64 | **Pipeline task lifecycle round trip, both hosts (E14).** Edit task fields, rename a connected task, reorder one task and remove another. Then hand-edit the script and reopen the task helper. Compare the untouched ranges, the references, the task order and the saved text exactly. | — | S (2 days) |
+
 ### 2.7 Product communication and technical documentation — v0.24.0
 
 - [ ] **DOC16 · Reporting and PDF.** Corrected the reporting architecture and CLI reference.
@@ -95,17 +119,15 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   align the separate Media strategy with [GOALS.md](GOALS.md), the [README](README.md), and the
   verified onboarding examples. Media production has a separate approval gate.
 
-## Tier 3 — if time allows
+### 2.8 SaaS metering and tenant import
 
-### 3.6 Agent readiness benchmark
+Selected from [SaaS Operations](ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence).
+Metering follows [SA30](docs/architecture/decisions/sa30-metering-delivery-failure-and-retry-policy.md).
+Do SA33 before SA34.
 
-Split from roadmap AR02 so fixture engineering is separate from run time.
-[Agent Readiness backlog](ROADMAP.md#agent-readiness--make-etl-sql-the-tool-coding-agents-pick-for-data-work)
-
-- [ ] **AR02b — Run the benchmark privately (S engineering, plus run time).** Run arms A–D across three
-  agents at five runs each, triage every Arm D failure by cause, and write the go/no-go note.
-  Run time and agent account access are recorded separately from engineering effort. Depends on: AR02a
-  (done; harness in [`tools/agent-benchmark/`](tools/agent-benchmark/README.md)). Before the first run:
-  install the DuckDB CLI and run the arm B starters for AB07 and AB08 once (AR02a could not), and build
-  every run's workspace with `prepare_run.py`. AB04's checker confirms a preview file and a visible
-  guard, not that the preview ran before the delete; confirm that order from each run's transcript.
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| SA36 | **Per-tenant metering outbox eviction.** When the node-local metering outbox reaches `Orchestrator:MeteringOutbox:MaxPendingEvents`, it now deletes the oldest events regardless of tenant, so one busy tenant during a ledger outage can push out other tenants' pending evidence, and `outbox_dropped{reason=capacity}` does not say whose. Evict from the tenant holding the most pending events instead, so a quiet tenant keeps its evidence, and tag capacity drops with the tenant. Update the SA30 decision doc, which currently specifies global oldest-first eviction. Fixture: `TenantMeteringDeliveryTests` with two tenants filling the outbox unevenly; the quiet tenant's events must all replay. Found by the security review of SA04. | SA04 (done) | S (1–2 days) |
+| SA37 | **Meter storage and Gateway usage through the delivery outbox.** `TenantScopedArtifactStorage` can append a storage metering event per read and write, and `GatewayBroker` one per Gateway operation, but no production host passes a metering ledger to `TenantArtifactStorageFactory` or registers `ITenantMeteringLedger` for the Portal's `GatewayBroker`, so neither is metered today. When it is wired, an append that fails is dropped by an empty catch in both, so that usage would never be billed. Wire Portal storage and the Gateway broker to the tenant ledger through the SA04 `TenantMeteringDelivery` path (inline append, node-local outbox on failure, outage telemetry) instead of calling the ledger directly, and decide whether per-operation events or a periodic storage total is the billing unit. Fixture: an injected ledger outage during artifact writes; every event must replay. Found by the SB01 Slopwatch review. | SA04 (done) | S–M (2–3 days) |
+| SA33 | **Durable applied-delta record for tenant import.** The target records, per tenant, each applied bundle's consistency point and whether it was the final cutover delta. `admin tenant import` checks a delta against that record instead of an operator-supplied `--base-consistency-point`, and refuses replayed, out-of-order and post-final deltas before mutation. Needs an Orchestrator schema migration. Found by SA09. | SA09 (done) | M (3 days) |
+| SA34 | **Chunked content in tenant import.** Import a bundle's `ChunkedContent` through `TenantChunkTransfer.ImportAsync` into the target's artifact storage, verifying every stored and plaintext chunk hash before the Portal half is applied. A tampered, missing or reordered chunk refuses with nothing written. Found by SA09. | SA09 (done) | M (3–4 days) |

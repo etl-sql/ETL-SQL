@@ -126,11 +126,8 @@ Dependabot. Container publishing and registry signing are out of scope.
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | RG05 | **Docker image lane.** Add a `docker-images` lane to `ci-impact.json` for changes to any Dockerfile, `scripts/typecheck`, `scripts/sync-assets.js`, `scripts/lib/` or `src/`. On PRs, build each image's `browser-assets` stage (`npm ci`, preparation, `sync-assets.js -Check`). The nightly workflow builds all four images in full. Finish line: a PR that breaks a Dockerfile's Node stage fails the lane, `test-ci-impact.mjs` covers the routing, and a nightly run builds all four images. | RG01 | S |
-| RG06 | **Single-source Node.js version.** Add `.node-version` as the only stated Node major. Workflows use `node-version-file:`, Dockerfiles take `ARG NODE_VERSION` from it, and `node-toolchain.mjs` reads it. Add a check that `engines`, the version guards, workflows and Dockerfiles agree with it. Finish line: changing `.node-version` alone, plus `engines` and lock files, moves the toolchain, and a deliberately mismatched pin fails the check. | NODE26 | S |
-| RG07 | **Base-image updates.** Add Dependabot `docker` entries for the four Dockerfile directories, grouped so the `node:` stages update together and match RG06's pin. Finish line: Dependabot opens a grouped base-image PR, and RG06's check rejects a `node:` bump that `.node-version` does not match. | RG06 | S |
 
-**Acceptance evidence:** CI runs for RG05's failing and passing PRs, a mismatched-pin test for
-RG06, and the first grouped Dependabot base-image PR for RG07.
+**Acceptance evidence:** CI runs for RG05's failing and passing PRs.
 
 ### Repository Hygiene — Inventory, Removal and a Ratchet Gate
 
@@ -159,10 +156,8 @@ their reorganization into a tutorial sequence is marketing work in the `ETL-SQL-
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | HY01 | **Policy decisions.** Deprecation window decided 2026-11-29 (see the strategy). The owner still decides the breaking-change ceremony for removals, evidence retention and the large-binary policy proposed in the strategy. Finish line: decisions recorded in the strategy and AGENTS.md. | — | D |
-| HY03 | **Local disk cleanup.** Document a `git clean -ndX` preview and the untracked output folders in CONTRIBUTING.md. Finish line: a contributor can reclaim `release-validation/` and `scratch/` safely. | HY02 | S |
 | HY06 | **Certification results.** Keep the baselines CI reads, replace raw run folders with one summary page per evidence family, and send raw output to Actions artifacts and release assets. Finish line: CI baseline comparisons and the release-evidence workflow pass with the reduced tree. | HY01 | M |
 | HY07 | **Large media.** Done with the "README demo GIFs" item in `TODO.md`: the new captures replace `docs/assets/*.gif` and `*.mp4` at README size, the old files are removed, and the owner decides whether to rewrite history. Finish line: README and docs media render, and tracked `docs/` size falls below 10 MB. | HY01 | D |
-| HY08 | **Scripts.** Remove or justify the scripts the ledger marks `Review`, then those duplicating a GitHub workflow, updating `scripts/README.md`. Finish line: every remaining top-level script is CI-, hook- or code-referenced, or documented as a contributor tool. | HY02 | S |
 | HY09 | **Code analyzers.** Report IDE0051, IDE0052 and CA1812, run InspectCode and `knip`, record baselines, and remove findings in batches. Finish line: baselines recorded and the first removal batch merged with tests green. | HY01 | M |
 | HY10 | **Hygiene gate and release step.** Fail PRs that add unreferenced folders or scripts, commit run output, add tracked files over 5 MB without an allowlist entry, or raise analyzer or `knip` counts. Add a release-checklist step that regenerates the ledger for owner review. Finish line: a fixture PR for each rule fails, and the checklist step is used in one release. | HY02, HY09 | S |
 | HY11 | **Old compatibility paths.** Review `COMPAT_BREAK` markers from v0.19 and older and remove those no user needs, with their regression tests. Finish line: markers older than v0.20 removed or justified. | HY01 | S |
@@ -389,6 +384,14 @@ and resize lifecycle. A CSS transform is one option to evaluate.
 letterboxing at different viewport sizes. Confirm that tooltips, popups, and dragging use the
 correct coordinates when the canvas is scaled.
 
+### Reporting & Presentation — Remove the Headless-Browser PDF Exporter
+
+**Status:** Accepted · **Horizon:** Next (the release after v0.24.0)
+
+v0.24.0 deprecates `PDF_MODE = AUTO | HOSTED | BROWSER`, `HOST` and `BROWSER_PATH` and moved the ReportPlayer to `STATIC`: its AUTO path printed a blank page. In the next release remove those options from the parser, grammar and docs, and delete `BrowserReportPdfExporter` with its DevTools client and process handling. Moved back from TODO.md on 2026-12-01: v0.24.0 ships the deprecation, so removal cannot land
+in this release. Size: S. Finish line: the deprecated options fail with a clear message naming
+`PDF_MODE = STATIC`, and no browser-launch code remains.
+
 ### Reporting & Presentation — Client-Side 1:1 Chart Painter Coverage
 
 **Status:** Incremental
@@ -502,16 +505,6 @@ entry points is a separate future decision, not the measure of success.
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | ST03 | **Unified beginner-experience acceptance pending.** Re-scored on 2026-11-29 after R15/R16: dashboards are Met for start and hand-off in both hosts, and the Portal ETL exercise is Met for start and run/repair. Still not accepted until ST60–ST64 close and ST16b observes a learner. [Assessment and host limits](docs/architecture/decisions/studio-beginner-acceptance-assessment.md) | ST16b, ST60–ST64 | S |
-| ST60 | **Report failure and repair, both hosts (R14).** As a Publisher in Portal and in desktop Studio, in one dashboard and one paginated report: type a code change, reopen a helper, cancel it, then make a visual edit. Assert the untouched text, selection and scroll position are kept. Then introduce a syntax error, check the diagnostic and that the last valid canvas is kept, repair it with the keyboard, and preview to the exact expected values. | — | M (3 days) |
-| ST61 | **Paginated print layout, both hosts (R17).** Through the page-setup controls, set the page size, orientation and margins, and add a header, a footer and a break. Assert PDF page dimensions from the MediaBox, the header and footer on every page, and one explicit row at a page boundary with no clipped or missing content. Fixture: the R16 SQLite products table extended to span pages. | R16 (done) | S (2 days) |
-| ST62 | **Paginated delivery remainder (R18).** For `All` and one category, assert page numbering in the exported PDF and the group totals inside the PDF itself. Today MATRIX renders as an image in static PDF export, and its totals are checked only in the preview manifest. If that needs a text rendering of MATRIX, split the product change into its own task first. | R16 (done) | S (1–2 days) |
-| ST63 | **Start every kind from Home as an ordinary author (R01 remainder).** As a Publisher, create a paginated report from Home in Portal and desktop, and a pipeline from Home in desktop. Save, reopen, and assert the workflow Studio infers for each. Open one mixed-mode report, choose a workflow, and assert the script is not dirtied. The dashboard from Home and the Portal pipeline from Home already pass. | — | S (1–2 days) |
-| ST64 | **Pipeline task lifecycle round trip, both hosts (E14).** Edit task fields, rename a connected task, reorder one task and remove another. Then hand-edit the script and reopen the task helper. Compare the untouched ranges, the references, the task order and the saved text exactly. | — | S (2 days) |
-
-ST60–ST64 run in local Playwright/Chromium against both production hosts: Portal through
-`PortalJourneyFixture` or `StudioAuthoringFixture`, desktop through `WorkstationEditorApp`. They
-need no external access. Fixtures extend the journeys named in the
-[re-assessment](docs/architecture/decisions/studio-beginner-acceptance-assessment.md#re-assessment-2026-11-29).
 | OR09 | **Complete the `/designer` to `/studio/` cutover in Portal.** Once the Studio beginner/authoring completeness gate (`ST03`) passes, redirect `/designer` and `/designer/new` in Portal to `/studio/` so Report and Pipeline authoring share one workbench, draft/approval pipeline, and capability boundary. | ST03 | S |
 
 #### Author, reader and beginner practice journeys
@@ -679,7 +672,8 @@ benchmark's Postgres fixture.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| AR03 | **Fix CLI friction found in AR02 (`TODO.md` AR02a/AR02b).** Likely candidates: a structured JSON event for errors (today `run --json` prints execution errors as plain text between JSON lines), creating the `QUARANTINE TO` target even when no row fails (today a later read errors with `Unknown source`), an `etl-sql lint <file> --json` command (today `LINT` is only a statement), `etl-sql ref <keyword>` backed by the embedded reference, and error messages that name the fix. Scope each fix as its own task once AR02 names it. | AR02 | M |
+| AR02b | **Run the benchmark privately.** Run arms A–D across three agents at five runs each, triage every Arm D failure by cause, and write the go/no-go note. Run time and agent account access are recorded separately from engineering effort. Harness: [`tools/agent-benchmark/`](tools/agent-benchmark/README.md). Before the first run: install the DuckDB CLI and run the arm B starters for AB07 and AB08 once (AR02a could not), and build every run's workspace with `prepare_run.py`. AB04's checker confirms a preview file and a visible guard, not that the preview ran before the delete; confirm that order from each run's transcript. Moved back from TODO.md on 2026-12-01: it needs about 480 agent runs (3 agents × 4 arms × 8 tasks × 5 runs) on the owner's agent accounts, which this sprint cannot fit. | AR02a (done) | S engineering, plus run time |
+| AR03 | **Fix CLI friction found in AR02 (the AR02b runs).** Likely candidates: a structured JSON event for errors (today `run --json` prints execution errors as plain text between JSON lines), creating the `QUARANTINE TO` target even when no row fails (today a later read errors with `Unknown source`), an `etl-sql lint <file> --json` command (today `LINT` is only a statement), `etl-sql ref <keyword>` backed by the embedded reference, and error messages that name the fix. Scope each fix as its own task once AR02 names it. | AR02 | M |
 | AR04 | **Decide on MCP.** Bounded proposal for a thin stdio MCP server exposing `ref`, `lint`, `what_if`, `scan`, and `run` over the existing binary: tool contracts, read-only default, an approval step before mutating runs, and how sandbox and redaction carry over. Output: an ADR or a recorded decision not to build it. | AR02 | D |
 | AR05 | **Build the MCP server** per AR04, with tests proving secrets never appear in tool output and mutating tools refuse to run without approval. | AR04 | M |
 | AR06 | **Distribution for agents.** An `npx` launcher that downloads a verified per-platform binary (checksum-pinned to the release) and forwards to `etl-sql mcp` or the CLI. Evaluate `dotnet tool` and winget in the same task; ship only the channels that are worth maintaining. | AR05 | M |
@@ -767,21 +761,11 @@ instances when another topology is selected.
 Routes, fixtures, the unsupported list and the portable/host-owned boundary are fixed by
 [SA06](docs/architecture/decisions/sa06-shared-lifecycle-transitions.md). Each fixture is two tenants (A, B) in
 SQLite stores; PostgreSQL is a separate later instance. SA07, SA08, SA09, SA10a, SA10b, SA11, SA32 and SA35 are done (see the changelog).
-Recommended order: SA33, then SA34.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| SA33 | **Durable applied-delta record for tenant import.** The target records, per tenant, each applied bundle's consistency point and whether it was the final cutover delta. `admin tenant import` checks a delta against that record instead of an operator-supplied `--base-consistency-point`, and refuses replayed, out-of-order and post-final deltas before mutation. Needs an Orchestrator schema migration. Found by SA09. | SA09 | M (3 days) |
-| SA34 | **Chunked content in tenant import.** Import a bundle's `ChunkedContent` through `TenantChunkTransfer.ImportAsync` into the target's artifact storage, verifying every stored and plaintext chunk hash before the Portal half is applied. A tampered, missing or reordered chunk refuses with nothing written. Found by SA09. | SA09 | M (3–4 days) |
 | SA12 | **Select one hosted evidence target.** Pin topology, provider/runtime versions, region, image digest, database/artifact providers and access prerequisites; declare fault fixtures, soak duration and measurable claim limits. Produce per-task estimates. | — | D |
 | SA13 | **Publish Shared transition evidence through the runner.** Register only supported completed transition fixtures; emit topology-specific claim rows and fail missing/skipped/dirty evidence. Uncovered transitions remain NotCertified. | SA07–SA11 (SA10a/SA10b) for selected supported routes | M |
-
-#### Metering delivery hardening
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| SA36 | **Per-tenant metering outbox eviction.** When the node-local metering outbox reaches `Orchestrator:MeteringOutbox:MaxPendingEvents`, it now deletes the oldest events regardless of tenant, so one busy tenant during a ledger outage can push out other tenants' pending evidence, and `outbox_dropped{reason=capacity}` does not say whose. Evict from the tenant holding the most pending events instead, so a quiet tenant keeps its evidence, and tag capacity drops with the tenant. Update the SA30 decision doc, which currently specifies global oldest-first eviction. Fixture: `TenantMeteringDeliveryTests` with two tenants filling the outbox unevenly; the quiet tenant's events must all replay. Found by the security review of SA04. | SA04 (done) | S (1–2 days) |
-| SA37 | **Meter storage and Gateway usage through the delivery outbox.** `TenantScopedArtifactStorage` can append a storage metering event per read and write, and `GatewayBroker` one per Gateway operation, but no production host passes a metering ledger to `TenantArtifactStorageFactory` or registers `ITenantMeteringLedger` for the Portal's `GatewayBroker`, so neither is metered today. When it is wired, an append that fails is dropped by an empty catch in both, so that usage would never be billed. Wire Portal storage and the Gateway broker to the tenant ledger through the SA04 `TenantMeteringDelivery` path (inline append, node-local outbox on failure, outage telemetry) instead of calling the ledger directly, and decide whether per-operation events or a periodic storage total is the billing unit. Fixture: an injected ledger outage during artifact writes; every event must replay. Found by the SB01 Slopwatch review. | SA04 (done) | S–M (2–3 days) |
 
 #### Physical hardened runtime
 
