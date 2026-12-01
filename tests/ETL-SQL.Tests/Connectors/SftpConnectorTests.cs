@@ -231,7 +231,6 @@ namespace ETL_SQL.Tests.Connectors
     ///
     /// See BREAKING_CHANGES.md "v0.17.0 — Connector: SFTP rejects unpinned host keys by default".
     /// </summary>
-    [Trait("CompatBreak", "0.17")]
     [Trait("Category", "Connectors")]
     public class SftpHostKeyPinningCompatTests
     {

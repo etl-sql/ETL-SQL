@@ -16,7 +16,7 @@ the runner before acting. "Stale" means no commit in 60 days.
 
 - 6653 tracked files. 19 top-level folders, 8 untracked local folders.
 - 199 top-level scripts: 177 Keep, 22 Review (kept as contributor tools, HY08). Seven removed in HY08.
-- 144 `COMPAT_BREAK` markers across 11 versions.
+- 136 `COMPAT_BREAK` markers across 6 versions (v0.10 to v0.17 retired in HY11).
 
 ## Top-level folders
 
@@ -364,11 +364,6 @@ The 25 largest tracked files of 1 MB or more.
 
 | Item | Count | Proposed | Decision |
 | :--- | :--- | :--- | :--- |
-| `COMPAT_BREAK: 0.10` | 3 | Review: older than v0.20, likely no remaining users | Remove (HY11) |
-| `COMPAT_BREAK: 0.11` | 2 | Review: older than v0.20, likely no remaining users | Remove (HY11) |
-| `COMPAT_BREAK: 0.12` | 1 | Review: older than v0.20, likely no remaining users | Remove (HY11) |
-| `COMPAT_BREAK: 0.14` | 1 | Review: older than v0.20, likely no remaining users | Remove (HY11) |
-| `COMPAT_BREAK: 0.17` | 1 | Review: older than v0.20, likely no remaining users | Remove (HY11) |
 | `COMPAT_BREAK: 0.19` | 10 | Review: older than v0.20, likely no remaining users | Remove after 2026-12-06 (HY11) |
 | `COMPAT_BREAK: 0.20` | 42 | Keep for now | Keep: inside the window |
 | `COMPAT_BREAK: 0.21` | 15 | Keep for now | Keep: inside the window |

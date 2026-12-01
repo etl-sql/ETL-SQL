@@ -495,7 +495,6 @@ public class OrchestratorJobApiAuthTests : IDisposable
     }
 
     [Fact]
-    [Trait("CompatBreak", "0.12")]
     public async Task ScheduledJobUpdate_RequiresVersion_AndReturnsCurrentStateOnConflict()
     {
         var client = _factory.CreateClient();

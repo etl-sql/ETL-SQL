@@ -177,7 +177,6 @@ namespace ETL_SQL.Connectors.Email
                             }
                             ms.Position = 0;
 
-                            // COMPAT_BREAK: 0.10
                             var attachment = new MimePart(MimeTypes.GetMimeType(resolvedPath))
                             {
                                 Content = new MimeContent(ms),

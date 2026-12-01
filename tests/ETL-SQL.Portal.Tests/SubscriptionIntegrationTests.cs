@@ -25,7 +25,6 @@ namespace ETL_SQL.Portal.Tests
 {
     [Collection("SMTP collection")]
     [Trait("Category", "Integration")]
-    [Trait("CompatBreak", "0.11")]
     public class SubscriptionIntegrationTests
     {
         private readonly SmtpFixture _smtp;

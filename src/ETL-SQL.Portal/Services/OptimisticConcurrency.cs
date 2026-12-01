@@ -41,7 +41,6 @@ public static class OptimisticConcurrency
         if (entity.Version != expectedVersion)
             return false;
 
-        // COMPAT_BREAK: 0.12
         db.Entry(entity).Property(x => x.Version).OriginalValue = expectedVersion;
         entity.Version = checked(expectedVersion + 1);
         return true;

@@ -1094,7 +1094,6 @@ public class ReportsController : ControllerBase
     [HttpGet("share/{token}")]
     public async Task<IActionResult> ResolveShareLink(string token)
     {
-        // COMPAT_BREAK: 0.11
         var hash = AnonymousReportTokens.Hash(token);
         var link = await db.ReportShareLinks
             .Include(l => l.Report).ThenInclude(r => r.Folder)

@@ -305,8 +305,8 @@ namespace ETL_SQL.Connectors
         /// </summary>
         internal static HostKeyDecision EvaluateHostKey(string? pin, bool allowUnpinned, string? actualSha256, byte[]? actualMd5)
         {
-            // COMPAT_BREAK: 0.17 — an unpinned host key used to be trusted with only a warning.
-            // It is now rejected unless ALLOW_UNPINNED_HOST_KEY opts out explicitly.
+            // An unpinned host key is rejected unless ALLOW_UNPINNED_HOST_KEY opts out explicitly
+            // (before v0.17 it was trusted with only a warning).
             if (string.IsNullOrWhiteSpace(pin))
                 return allowUnpinned ? HostKeyDecision.UnpinnedAllowed : HostKeyDecision.RejectedUnpinned;
 

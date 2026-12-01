@@ -357,8 +357,7 @@ builder.Services.AddAuthentication(opt =>
 {
     opt.TokenValidationParameters = new TokenValidationParameters
     {
-        // COMPAT_BREAK: 0.14 — tokens minted before iss/aud were stamped are rejected,
-        // forcing one re-login (user tokens) or re-mint (short-lived service tokens).
+        // Tokens without the issuer and audience (minted before v0.14) are rejected.
         ValidateIssuer = true,
         ValidIssuer = TokenService.TokenIssuer,
         ValidateAudience = true,

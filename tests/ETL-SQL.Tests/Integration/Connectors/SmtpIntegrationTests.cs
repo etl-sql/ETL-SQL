@@ -27,7 +27,6 @@ namespace ETL_SQL.Tests.Integration.Connectors
     [Trait("Category", "Integration")]
     [Trait("Connector", "SMTP")]
     [Trait("CertificationClass", "DockerRealIntegration")]
-    [Trait("CompatBreak", "0.10")]
     public class SmtpIntegrationTests
     {
         private readonly SmtpFixture _smtp;

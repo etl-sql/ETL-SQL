@@ -40,7 +40,6 @@ public class TokenService(PortalConfig config)
         IEnumerable<string>? studioCapabilities = null,
         TenantContext? tenantContext = null)
     {
-        // COMPAT_BREAK: 0.11
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),

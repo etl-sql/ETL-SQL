@@ -306,7 +306,6 @@ public class ExecutionJobServiceTests : IDisposable
     }
 
     [Fact]
-    [Trait("CompatBreak", "0.12")]
     public async Task StartAsync_AllowsMultiplePortalInstancesUsingSharedState()
     {
         var (config, provider) = CreatePersistentServices();

@@ -1880,7 +1880,6 @@ public class AdminController(
         [FromQuery] string? action = null,
         [FromQuery] int? userId = null)
     {
-        // COMPAT_BREAK: 0.10
         var cancellationToken = HttpContext.RequestAborted;
         audit.Stage(CurrentUserId, "EXPORT_AUDIT_LOG", "AuditLog", null,
             $"action={action ?? "*"};userId={userId?.ToString() ?? "*"}");
