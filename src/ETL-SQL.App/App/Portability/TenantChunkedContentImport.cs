@@ -64,8 +64,13 @@ internal sealed class StagedChunkedContent : IAsyncDisposable
         if (duplicate is not null)
             return (null, $"The bundle indexes content '{duplicate.Key}' more than once.");
 
-        var staged = new StagedChunkedContent(Directory.CreateDirectory(
-            Path.Combine(Path.GetTempPath(), $"etlsql-tenant-import-{Guid.NewGuid():N}")).FullName);
+        // Staged content is decrypted tenant data. On Unix the shared temp root is world-listable, so
+        // the directory and every file in it are owner-only; on Windows %TEMP% is already per-user.
+        var stagingPath = Path.Combine(Path.GetTempPath(), $"etlsql-tenant-import-{Guid.NewGuid():N}");
+        var staged = new StagedChunkedContent(OperatingSystem.IsWindows()
+            ? Directory.CreateDirectory(stagingPath).FullName
+            : Directory.CreateDirectory(stagingPath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute).FullName);
         try
         {
             foreach (var content in contents)
@@ -76,7 +81,15 @@ internal sealed class StagedChunkedContent : IAsyncDisposable
                 var file = Path.Combine(staged._directory, $"{staged._items.Count:D6}.content");
                 try
                 {
-                    await using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    var options = new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None
+                    };
+                    if (!OperatingSystem.IsWindows())
+                        options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    await using var output = new FileStream(file, options);
                     await TenantChunkTransfer.ImportAsync(import.Source, content, output, import.Protector, ct)
                         .ConfigureAwait(false);
                 }
