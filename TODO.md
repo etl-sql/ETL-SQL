@@ -561,8 +561,11 @@ shifts, but a copied finding fails as new.
   - **`ETL-SQL.Engine` (Claude):** 31 reviewed; 7 fixed (baseline 742 → 735), 24 kept with reasons.
     View lineage skips and local-source/cache disposal failures now log at debug level;
     `JsonFunctions` narrows to `JsonException`. No behavior change beyond log lines, so no new
-    tests; JSON, lineage, view, subquery and reset tests 794 passed. Remaining: Portal 31, App 15,
-    and the rest.
+    tests; JSON, lineage, view, subquery and reset tests 794 passed.
+  - **`ETL-SQL.Portal` (Claude):** 32 reviewed; 4 fixed (baseline 735 → 731), 28 kept with reasons.
+    The Data Quality "all rules" view logs a warning naming a job whose script could not be read
+    (its rules used to vanish silently); pipeline refusal parsing has an explicit fallback. Portal
+    Data Quality and pipeline-run tests 53 passed. Remaining: App 15 and the rest.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

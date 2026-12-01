@@ -440,7 +440,7 @@ public sealed class StudioPipelineRunsController(
 
         OrchestratorRefusal? refusal = null;
         try { refusal = await response.Content.ReadFromJsonAsync<OrchestratorRefusal>(Json, ct); }
-        catch (JsonException) { }
+        catch (JsonException) { refusal = null; } // a non-JSON body is handled by status code alone
         return (response.StatusCode, refusal?.Code) switch
         {
             (HttpStatusCode.Conflict, "run_already_finished") => Conflict(new PipelineRunRefusalDto(
@@ -555,7 +555,7 @@ public sealed class StudioPipelineRunsController(
     {
         OrchestratorRefusal? refusal = null;
         try { refusal = await response.Content.ReadFromJsonAsync<OrchestratorRefusal>(Json, ct); }
-        catch (JsonException) { }
+        catch (JsonException) { refusal = null; } // a non-JSON body is handled by status code alone
 
         return (response.StatusCode, refusal?.Code) switch
         {
@@ -614,7 +614,7 @@ public sealed class StudioPipelineRunsController(
     {
         OrchestratorRefusal? refusal = null;
         try { refusal = await response.Content.ReadFromJsonAsync<OrchestratorRefusal>(Json, ct); }
-        catch (JsonException) { }
+        catch (JsonException) { refusal = null; } // a non-JSON body is handled by status code alone
         var code = refusal?.Code;
 
         return (response.StatusCode, code) switch

@@ -213,3 +213,40 @@ Kept:
   error is decided by the real evaluation after the mutation.
 - `Handlers/WaitForFileStatementHandler.cs:73` — the file exists but is still locked by its writer;
   the wait loop polls again.
+
+## SW003 — `src/ETL-SQL.Portal` (reviewed 2026-11-30)
+
+Fixed in this batch (4 baseline entries removed):
+
+- **Data Quality rules:** `GET rules/all` still lists the other jobs when one job's script cannot
+  be read or analyzed. That job's rules were silently missing from the steward view; it now logs a
+  warning naming the job (`DataQualityController.cs`). Cancellation propagates.
+- **Pipeline refusals:** `StudioPipelineRunsController` makes the fallback explicit when an
+  Orchestrator refusal body is not JSON (three sites): the response is decided by status code.
+
+Kept:
+
+- `Controllers/FleetStatusController.cs:351`, `Services/OperationalMetricsService.cs:244`, `:443`,
+  `Services/OperationsPostureService.cs:229`, `Services/CredentialPostureService.cs:93`, `:157` —
+  status and posture views report a value as absent or unknown rather than failing the page or
+  leaking store and certificate errors.
+- `Controllers/StudioPipelineRunsController.cs:187`, `Services/JobDependencyGraphBuilder.cs:404`,
+  `Services/PolicyImpactService.cs:169` — non-JSON or malformed stored payloads are shown without
+  their parsed fields.
+- `Data/PortalDatabase.cs:67` — connection pool cleanup at shutdown.
+- `Services/AccessSimulationService.cs:149` — an unreadable script is reported as "not scanned".
+- `Services/DatasetAtRestKeyRotationService.cs:179` — a later rotation retry or startup
+  maintenance finishes the interrupted step.
+- `Services/DatasetViewerService.cs:327`, `:348`, `Services/SubscriptionDeliveryService.cs:385` —
+  temporary decrypt and export file cleanup; the original error or result surfaces.
+- `Services/SubscriptionDeliveryService.cs:449` — reading the error body of a failed dispatch; the
+  status code is reported without it.
+- `Services/DocumentationLibraryService.cs:117`, `:177` — built-in help lookups; a missing topic
+  falls back to the file library.
+- `Services/ExecutionJobService.cs:211`, `:785`, `:808`,
+  `Services/PortalTopologyReadinessService.cs:171` — cancelling token sources that are already
+  disposed or cancelled.
+- `Services/PortalDesignerSchemaService.cs:138` — falls back to datasource columns.
+- `Services/PortalStorageUsageSampler.cs:119` — files disappear while a shared root is sampled.
+- `Services/ReportStructureService.cs:233`, `:235`, `:299` — cross-script lineage enrichment is
+  optional for the structure render, which falls back to persisted lineage.

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T03:51:02.5953068+00:00",
+  "updatedAt": "2026-12-01T03:53:35.8133849+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -1382,15 +1382,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4782834+00:00"
     },
     {
-      "hash": "e7d4027b1cbfff24",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Portal/Controllers/DataQualityController.cs",
-      "lineNumber": 279,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782851+00:00"
-    },
-    {
       "hash": "d0f9173a7de443d3",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Portal/Controllers/FleetStatusController.cs",
@@ -1407,33 +1398,6 @@
       "codeSnippet": "catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or HttpRequestException) { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782887+00:00"
-    },
-    {
-      "hash": "181de01d862ee65f",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Portal/Controllers/StudioPipelineRunsController.cs",
-      "lineNumber": 443,
-      "codeSnippet": "catch (JsonException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782904+00:00"
-    },
-    {
-      "hash": "4d221526ba66b1d5",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Portal/Controllers/StudioPipelineRunsController.cs",
-      "lineNumber": 558,
-      "codeSnippet": "catch (JsonException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782915+00:00"
-    },
-    {
-      "hash": "8c1d9b94c17163a1",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Portal/Controllers/StudioPipelineRunsController.cs",
-      "lineNumber": 617,
-      "codeSnippet": "catch (JsonException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782932+00:00"
     },
     {
       "hash": "ceb627fd31accf28",
