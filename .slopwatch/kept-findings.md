@@ -250,3 +250,28 @@ Kept:
 - `Services/PortalStorageUsageSampler.cs:119` — files disappear while a shared root is sampled.
 - `Services/ReportStructureService.cs:233`, `:235`, `:299` — cross-script lineage enrichment is
   optional for the structure render, which falls back to persisted lineage.
+
+## SW003 — `src/ETL-SQL.App` (reviewed 2026-11-30)
+
+Fixed in this batch (5 baseline entries removed):
+
+- **Support bundle:** log files or log directories that could not be copied are listed in
+  `logs/SKIPPED.txt` with the error type, so support knows the bundle is incomplete
+  (`SupportBundle_NamesLogFilesItCouldNotCopy`).
+- **`doctor`:** the base, temp and log directory write probes report the error type (denied,
+  read-only, full or missing path) instead of a flat "Denied".
+
+Kept:
+
+- `Admin/OneTimeSecretFile.cs:107`, `:108`, `SupportBundleBuilder.cs:80` — removing an uncommitted
+  secret file or the bundle staging directory on a failure path that already reports.
+- `BackupRestoreService.cs:1485`, `:1491` — `chmod` hardening of a backup file must not fail the
+  backup.
+- `ConnectionAdminService.cs:42` — `admin-machine-connection-verify` still checks the definition and
+  reports secret resolution as unavailable.
+- `DataPurgeService.cs:230` — a file that cannot be measured is left out of the size estimate.
+- `EngineRunner.cs:1510` (lines drift; the Node.js `doctor` check) — reports "Node.js not found" when
+  PATH cannot be probed.
+- `EngineRunner.cs:1681` — an invalid PATH entry is skipped while searching for an executable.
+- `ProcessCallerIdentityLoader.cs:72` — nonces are also tracked in memory, so a failed write does
+  not reopen replay.

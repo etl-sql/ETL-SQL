@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T03:53:35.8133849+00:00",
+  "updatedAt": "2026-12-01T03:58:47.0751582+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -86,33 +86,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4780056+00:00"
     },
     {
-      "hash": "ebb3134cf9673d4d",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 1147,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780164+00:00"
-    },
-    {
-      "hash": "38931dfd3f365c64",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 1159,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780172+00:00"
-    },
-    {
-      "hash": "1867541e433f77fe",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
-      "lineNumber": 1253,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478018+00:00"
-    },
-    {
       "hash": "1a8f163b14f428bf",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.App/App/EngineRunner.cs",
@@ -147,24 +120,6 @@
       "codeSnippet": "catch { /* best-effort cleanup */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.478026+00:00"
-    },
-    {
-      "hash": "e09d4ca3f13a2970",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/SupportBundleBuilder.cs",
-      "lineNumber": 381,
-      "codeSnippet": "catch { /* skip locked/unreadable log files */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780272+00:00"
-    },
-    {
-      "hash": "1dd0cd11cb3ff67f",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/SupportBundleBuilder.cs",
-      "lineNumber": 384,
-      "codeSnippet": "catch { /* a missing or inaccessible log dir is non-fatal for the bundle */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780326+00:00"
     },
     {
       "hash": "ee71bd3ae5f82d06",

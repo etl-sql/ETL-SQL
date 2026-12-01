@@ -280,7 +280,7 @@ public sealed class DataQualityController(
             {
                 // The other jobs' rules still list; say which job's rules are missing and why.
                 logger.LogWarning("Quality rules for job {JobName} could not be read from its script: {ErrorType}",
-                    job.Name, ex.GetType().Name);
+                    ETL_SQL.Core.Common.LogSanitizer.Clean(job.Name), ex.GetType().Name);
             }
         }
 

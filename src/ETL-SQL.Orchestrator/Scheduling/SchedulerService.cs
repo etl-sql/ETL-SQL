@@ -985,7 +985,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         {
                             // The block still stands; only its history row is missing, so say so.
                             _logger.LogError("Could not record the BLOCKED run of job {JobName} (script hash mismatch): {ErrorType}",
-                                job.Name, ex.GetType().Name);
+                                ETL_SQL.Core.Common.LogSanitizer.Clean(job.Name), ex.GetType().Name);
                         }
                         var blockedSw = System.Diagnostics.Stopwatch.StartNew();
                         using var blockedActivity = SchedulerObservability.StartScheduledJobActivity(blockedId, currentHash, attempt: 0);
@@ -1003,7 +1003,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         {
                             // Without the advance the job fires again next tick and is blocked again.
                             _logger.LogError("Could not advance the schedule of blocked job {JobName}: {ErrorType}",
-                                job.Name, ex.GetType().Name);
+                                ETL_SQL.Core.Common.LogSanitizer.Clean(job.Name), ex.GetType().Name);
                         }
                         return;
                     }

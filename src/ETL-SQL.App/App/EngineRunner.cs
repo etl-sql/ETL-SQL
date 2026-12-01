@@ -1150,6 +1150,7 @@ namespace ETL_SQL.App
 
             // 2. Base directory write permissions
             bool canWrite = false;
+            string? writeError = null;
             try
             {
                 var testPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".doctor_test.tmp");
@@ -1157,11 +1158,15 @@ namespace ETL_SQL.App
                 File.Delete(testPath);
                 canWrite = true;
             }
-            catch { }
-            checks.Add(("Base Directory Write", canWrite ? AppDomain.CurrentDomain.BaseDirectory : "Denied", canWrite ? "OK" : "FAIL"));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                writeError = ex.GetType().Name; // denied, read-only, full or missing: say which
+            }
+            checks.Add(("Base Directory Write", canWrite ? AppDomain.CurrentDomain.BaseDirectory : $"Cannot write ({writeError})", canWrite ? "OK" : "FAIL"));
 
             // 3. Temp directory write permissions
             bool canWriteTemp = false;
+            string? tempError = null;
             try
             {
                 var tmpPath = Path.Combine(Path.GetTempPath(), $".etlsql_doctor_{Guid.NewGuid():N}.tmp");
@@ -1169,8 +1174,11 @@ namespace ETL_SQL.App
                 File.Delete(tmpPath);
                 canWriteTemp = true;
             }
-            catch { }
-            checks.Add(("Temp Directory Write", canWriteTemp ? Path.GetTempPath() : "Denied", canWriteTemp ? "OK" : "FAIL"));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                tempError = ex.GetType().Name;
+            }
+            checks.Add(("Temp Directory Write", canWriteTemp ? Path.GetTempPath() : $"Cannot write ({tempError})", canWriteTemp ? "OK" : "FAIL"));
 
             // 4. Available disk space (warn if under 500 MB on the base drive)
             string diskStatus = "OK";
@@ -1263,7 +1271,10 @@ namespace ETL_SQL.App
                     File.Delete(probe);
                     canWriteDir = true;
                 }
-                catch { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
+                {
+                    dirDetail = $"{dir} — cannot write ({ex.GetType().Name})";
+                }
                 checks.Add((label, dirDetail, canWriteDir ? "OK" : "WARN"));
             }
 

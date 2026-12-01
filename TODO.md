@@ -565,7 +565,13 @@ shifts, but a copied finding fails as new.
   - **`ETL-SQL.Portal` (Claude):** 32 reviewed; 4 fixed (baseline 735 → 731), 28 kept with reasons.
     The Data Quality "all rules" view logs a warning naming a job whose script could not be read
     (its rules used to vanish silently); pipeline refusal parsing has an explicit fallback. Portal
-    Data Quality and pipeline-run tests 53 passed. Remaining: App 15 and the rest.
+    Data Quality and pipeline-run tests 53 passed.
+  - **`ETL-SQL.App` (Claude):** 15 reviewed; 5 fixed (baseline 731 → 726), 10 kept with reasons.
+    Support bundles list log files they could not copy in `logs/SKIPPED.txt`; `doctor` write
+    probes name the error type. A security review of the Portal batch also moved user-supplied job
+    names in the new Data Quality and hash-Block log lines through `LogSanitizer.Clean`. Remaining
+    (about 60): Connectors.Databases 13, Gateway, LanguageServer, Reporting and Connectors.Files 6
+    each, and a tail of 1–5 per project.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
