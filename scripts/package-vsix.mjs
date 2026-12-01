@@ -6,6 +6,7 @@ import { browserInputSignature, readOwnership, safeAssetPath } from './lib/brows
 import { loadVsixToolchain } from './lib/vsix-toolchain.cjs';
 import { createUnsignedVsix, inspectVsix, resolveVsixPlatform } from './lib/vsix-package.mjs';
 import { runOwnedCommand as runPackagingCommand } from './lib/run-owned-command.mjs';
+import { isSupportedNodeVersion, supportedNodeMajor } from './lib/node-toolchain.mjs';
 export { runPackagingCommand };
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,7 +35,7 @@ export function packagingNpmCli(executable = process.execPath) {
     const candidates = [path.join(directory, 'node_modules/npm/bin/npm-cli.js'),
         path.resolve(directory, '../lib/node_modules/npm/bin/npm-cli.js')];
     const cli = candidates.find(candidate => fs.existsSync(candidate));
-    if (!cli) throw new Error('Use the Node.js 26 distribution with its pinned npm 11 installation.');
+    if (!cli) throw new Error(`Use the Node.js ${supportedNodeMajor} distribution with its pinned npm 11 installation.`);
     return cli;
 }
 
@@ -131,7 +132,7 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
     assertNoLinks(root);
     const { platform, target } = resolveVsixPlatform(options.platform);
     const identity = packagingIdentity(root, options.version ?? process.env.ETL_SQL_VERSION);
-    if (process.versions.node.split('.')[0] !== '26') throw new Error('VSIX packaging requires Node.js 26.');
+    if (!isSupportedNodeVersion(process.version)) throw new Error(`VSIX packaging requires Node.js ${supportedNodeMajor}.`);
     if (!['build', 'publish'].includes(options.mode)) throw new Error('Choose build or publish mode.');
     if (options.mode === 'publish' && !options.binDirectory) throw new Error('Publish mode requires --bin-dir.');
     if (options.mode === 'publish') {

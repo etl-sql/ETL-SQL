@@ -72,7 +72,8 @@ try {
     }
     $nodeVersion = & node --version
     Assert-CommandSucceeded 'Node version check'
-    if ($nodeVersion -notmatch '^v26\.') { throw 'Node.js 26 is required for release packaging.' }
+    $nodeMajor = (Get-Content -LiteralPath (Join-Path $RepoRoot '.node-version') -Raw).Trim()
+    if ($nodeVersion -notmatch "^v$([regex]::Escape($nodeMajor))\.") { throw "Node.js $nodeMajor (.node-version) is required for release packaging." }
     & (Join-Path $PSScriptRoot 'Test-InstallerSources.ps1')
     Assert-CommandSucceeded 'Installer source validation'
 

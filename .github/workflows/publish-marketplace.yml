@@ -69,10 +69,16 @@ jobs:
             echo "Provenance verified: $(basename "$vsix")"
           done
 
+      # Only .node-version, the single stated Node.js major (RG06); the job needs no other source.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          sparse-checkout: .node-version
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         timeout-minutes: 3
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       # vsce 4.1.1 is the first release whose OIDC token exchange the Marketplace accepts (it sends
       # api-version and the FederatedToken scheme); 4.0.0 failed v0.22.0 with 400 Bad Request.

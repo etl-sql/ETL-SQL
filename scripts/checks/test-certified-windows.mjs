@@ -132,6 +132,7 @@ try {
     for (const name of ['collect-certified-windows.mjs', 'collect-hosted-release-evidence.mjs', 'hosted-release-policy.json', 'select-ci-lanes.mjs', 'ci-impact.json', 'windows-release-packages.mjs', 'release-package-manifest.mjs', 'check-windows-package-origin.mjs', 'lib/node-toolchain.mjs']) {
       copyFileSync(new URL(`../${name}`, import.meta.url), path.join(executionRoot, 'scripts', name));
     }
+    copyFileSync(new URL('../../.node-version', import.meta.url), path.join(executionRoot, '.node-version'));
     const retained = path.join(executionRoot, 'retained'); cpSync(path.join(root, 'input-0/release'), retained, { recursive: true });
     writeFileSync(path.join(retained, 'certified-windows-selection.json'), JSON.stringify(mode === 'changed-selection' ? { ...selected, artifactId: 999 } : selected));
     writeFileSync(path.join(retained, 'msi-certification-inputs.json'), JSON.stringify({ sourceSha: sha,

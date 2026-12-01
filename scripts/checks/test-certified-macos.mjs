@@ -133,6 +133,7 @@ try {
     'hosted-release-policy.json', 'windows-release-packages.mjs', 'macos-release-packages.mjs', 'release-package-manifest.mjs', 'lib/node-toolchain.mjs']) {
     copyFileSync(new URL(`../${name}`, import.meta.url), path.join(root, 'scripts', name));
   }
+  copyFileSync(new URL('../../.node-version', import.meta.url), path.join(root, '.node-version'));
   const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
   const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
   const commands = `node() { ${quote(process.execPath.replaceAll('\\', '/'))} "$@"; }\n` +

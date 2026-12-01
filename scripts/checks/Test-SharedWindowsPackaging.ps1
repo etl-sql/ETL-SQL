@@ -96,6 +96,7 @@ try {
     foreach ($relative in @('Publish-WindowsPayload.ps1', 'Build-WindowsNativePackages.ps1', 'windows-payload.mjs', 'ReleaseOutput.Helpers.ps1', 'ReleasePublish.Helpers.ps1', 'ReleaseEvidence.Helpers.ps1', 'DeploymentCertification.Contracts.ps1', 'DeploymentTestEvidence.Helpers.ps1', 'publish-release.ps1', 'lib/package-runtime-state.patterns', 'lib/node-toolchain.mjs')) {
         Write-Fixture "scripts/$relative" (Get-Content -LiteralPath (Join-Path $repo "scripts/$relative") -Raw)
     }
+    Write-Fixture '.node-version' (Get-Content -LiteralPath (Join-Path $repo '.node-version') -Raw)
     # Only the three external WiX tools are simulated. The authored argument/validation flow runs.
     foreach ($helper in Get-ChildItem -LiteralPath (Join-Path $repo 'scripts') -Filter 'DeploymentCertification*.ps1') {
         Write-Fixture "scripts/$($helper.Name)" (Get-Content -LiteralPath $helper.FullName -Raw)

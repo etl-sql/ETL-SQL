@@ -81,9 +81,10 @@ function Get-CpuPercent {
 
 # --- Every tier -------------------------------------------------------------------------------
 $node = Get-ToolOutput 'node' @('--version')
-if ($node -notmatch '^v26\.') {
+$nodeMajor = (Get-Content -LiteralPath (Join-Path $RepoRoot '.node-version') -Raw).Trim()
+if ($node -notmatch "^v$([regex]::Escape($nodeMajor))\.") {
     $found = if ($node) { $node } else { 'none' }
-    $problems.Add("Node.js 26 is required on PATH (found: $found). The browser toolchain and several fixtures fail on other versions.")
+    $problems.Add("Node.js $nodeMajor (.node-version) is required on PATH (found: $found). The browser toolchain and several fixtures fail on other versions.")
 }
 
 if ($PSVersionTable.PSVersion.Major -lt 7) {

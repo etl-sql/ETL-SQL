@@ -33,7 +33,8 @@ setInterval(() => {}, 1000);
 `);
     for (const relative of ['scripts/package-vsix.mjs', 'scripts/build-vsix.ps1', 'scripts/build-vsix.sh',
         'scripts/lib/browser-asset-inputs.cjs', 'scripts/lib/vsix-toolchain.cjs', 'scripts/lib/vsix-package.mjs',
-        'scripts/lib/vsix-executable-modes.mjs', 'scripts/lib/node-command-environment.mjs', 'scripts/lib/run-owned-command.mjs'])
+        'scripts/lib/vsix-executable-modes.mjs', 'scripts/lib/node-command-environment.mjs', 'scripts/lib/run-owned-command.mjs',
+        'scripts/lib/node-toolchain.mjs', '.node-version'])
         write(relative, fs.readFileSync(path.join(repository, relative)));
     const outputDirectory = path.join(root, 'accepted');
     const accepted = write(`accepted/${identity.name}-${identity.version}-win32-x64.vsix`, 'previous accepted package');

@@ -6,16 +6,19 @@ const { isDeepStrictEqual } = require('node:util');
 // Packaging never downloads an executable. Restore this lock separately with npm ci.
 function loadVsixToolchain(root) {
     const directory = path.resolve(root, 'scripts/vsix');
-    const restore = 'Use Node.js 26 and npm 11, then run npm ci --prefix scripts/vsix.';
+    let restore = 'Use the Node.js major in .node-version and npm 11, then run npm ci --prefix scripts/vsix.';
     const fail = message => { throw new Error(`VSIX toolchain: ${message} ${restore}`); };
     const read = relative => {
         try { return JSON.parse(fs.readFileSync(path.join(directory, relative), 'utf8')); }
         catch { fail(`Missing or invalid ${relative}.`); }
     };
-    if (process.versions.node.split('.')[0] !== '26') fail(`Unsupported Node.js ${process.versions.node}.`);
     const manifest = read('package.json');
+    // engines.node follows .node-version (scripts/check-node-version.mjs), so it names the major here.
+    const nodeMajor = /^(\d+)\.x$/.exec(manifest.engines?.node ?? '')?.[1];
+    if (nodeMajor) restore = `Use Node.js ${nodeMajor} and npm 11, then run npm ci --prefix scripts/vsix.`;
+    if (process.versions.node.split('.')[0] !== nodeMajor) fail(`Unsupported Node.js ${process.versions.node}.`);
     const lock = read('package-lock.json');
-    if (manifest.engines?.node !== '26.x' || manifest.engines?.npm !== '11.x' ||
+    if (!nodeMajor || manifest.engines?.npm !== '11.x' ||
         lock.lockfileVersion !== 3 || !isDeepStrictEqual(lock.packages?.['']?.engines, manifest.engines) ||
         !isDeepStrictEqual(lock.packages?.['']?.devDependencies, manifest.devDependencies))
         fail('package.json and package-lock.json disagree.');

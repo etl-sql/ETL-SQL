@@ -39,7 +39,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Verify candidate is the release branch HEAD
         id: candidate
@@ -119,7 +119,7 @@ jobs:
           ref: ${{ inputs.candidate_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
       - name: Require a green Release Evidence run on the candidate
         timeout-minutes: 8
         env:

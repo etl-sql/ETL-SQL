@@ -5,17 +5,20 @@ const path = require('node:path');
 // invoke npm here: dependency restore is a separate, explicit step.
 function loadBrowserCompiler(toolchain) {
     const directory = path.resolve(toolchain, 'scripts/typecheck');
-    const restore = 'Use Node.js 26 and npm 11, then run npm ci --prefix scripts/typecheck.';
+    let restore = 'Use the Node.js major in .node-version and npm 11, then run npm ci --prefix scripts/typecheck.';
     const fail = message => { throw new Error(`Browser toolchain: ${message} ${restore}`); };
     const read = relative => {
         try { return JSON.parse(fs.readFileSync(path.join(directory, relative), 'utf8')); }
         catch { fail(`Missing or invalid ${relative}.`); }
     };
     const manifest = read('package.json');
-    if (manifest.engines?.node !== '26.x' || manifest.engines?.npm !== '11.x')
+    // engines.node follows .node-version (scripts/check-node-version.mjs), so it names the major here.
+    const nodeMajor = /^(\d+)\.x$/.exec(manifest.engines?.node ?? '')?.[1];
+    if (!nodeMajor || manifest.engines?.npm !== '11.x')
         fail('The supported Node.js/npm versions are missing or inconsistent.');
-    if (process.versions.node.split('.')[0] !== '26' && !process.env.ETLSQL_ALLOW_NODE_VERSION)
-        fail(`Unsupported Node.js ${process.versions.node}; preparation requires Node.js 26.x.`);
+    restore = `Use Node.js ${nodeMajor} and npm 11, then run npm ci --prefix scripts/typecheck.`;
+    if (process.versions.node.split('.')[0] !== nodeMajor && !process.env.ETLSQL_ALLOW_NODE_VERSION)
+        fail(`Unsupported Node.js ${process.versions.node}; preparation requires Node.js ${nodeMajor}.x.`);
     const version = manifest.devDependencies?.typescript;
     if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version))
         fail('TypeScript must have an exact version in package.json.');

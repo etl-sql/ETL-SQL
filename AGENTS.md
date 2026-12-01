@@ -308,8 +308,11 @@ node scripts\sync-assets.js
 node scripts\sync-assets.js -Check
 ```
 
-Use Node.js 26, as pinned in CI and container build stages. Install dependencies again when the lock
-file changes. `Directory.Build.targets` verifies the prepared source/asset hashes without invoking
+Use the Node.js major in `.node-version` (26), the only place it is stated; workflows read it with
+`node-version-file`, and `node scripts/check-node-version.mjs` fails when an `engines` pin or a
+Dockerfile `node:` stage disagrees. To move the toolchain, change `.node-version`, the `engines` pins
+in `scripts/typecheck` and `scripts/vsix` with their lock files, and the Dockerfile `node:` tags.
+Install dependencies again when the lock file changes. `Directory.Build.targets` verifies the prepared source/asset hashes without invoking
 Node; missing, changed, or newly added browser sources require preparation before the next build.
 
 Solution file: `ETL-SQL.slnx`. The canonical engine/CLI composition root is `DependencyInjectionSetup.BuildServiceProvider()` in `src/ETL-SQL.App/App/DependencyInjectionSetup.cs`. Host-specific roots, such as the TUI setup, may add presentation services; focused tests may construct isolated service collections. Configuration lives in `src/appsettings.json` (engine tuning, security boundaries, connector defaults, logging).

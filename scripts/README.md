@@ -631,7 +631,8 @@ The scripts update `Directory.Build.props`, the VS Code extension manifest and l
 
 ## 4. Web Asset Synchronization
 
-Use Node.js 26.x and npm 11.x, as pinned in the browser toolchain's package engines. TypeScript is
+Use the Node.js major in `.node-version` (26.x) and npm 11.x; the browser toolchain's package engines
+follow it, and `check-node-version.mjs` keeps them in step. TypeScript is
 locked to 6.0.3. From a fresh checkout, prepare assets
 before .NET build/test/publish, an IDE build, extension packaging, or the UI sandbox:
 

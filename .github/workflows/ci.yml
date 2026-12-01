@@ -50,7 +50,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
       # Event values are passed as data, never interpolated into shell source.
       - name: Select affected lanes or full certification
         timeout-minutes: 13
@@ -115,7 +115,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -426,7 +426,7 @@ jobs:
         timeout-minutes: 15
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -537,7 +537,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -655,7 +655,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -747,7 +747,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -830,7 +830,7 @@ jobs:
         timeout-minutes: 8
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
       - name: Require all browser jobs to pass
         timeout-minutes: 3
         env:
@@ -870,7 +870,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -942,7 +942,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -1042,7 +1042,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -1110,7 +1110,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -1254,7 +1254,7 @@ jobs:
         timeout-minutes: 3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 26
+          node-version-file: .node-version
       - name: Verify every selected lane passed
         timeout-minutes: 2
         env:
