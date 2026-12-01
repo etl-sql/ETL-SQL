@@ -593,6 +593,10 @@ A **breaking change** is any modification that could produce different results f
 2. Add an entry to `BREAKING_CHANGES.md` at repo root (format: `version | category | description | migration path`)
 3. Write a regression test proving old vs. new behavior — mark the test class with `[Trait("CompatBreak", "x.y")]`
 
+**Removing a deprecated form** (owner decision 2026-12-01) needs only its `BREAKING_CHANGES.md` line
+and a changelog fragment: its deprecation warning already told users. Changes in results or behavior
+always follow all three steps above.
+
 **Deprecation window** (owner decision 2026-11-29; details in the
 [repository hygiene strategy](docs/architecture/roadmaps/repository-hygiene-strategy.md#policy-hy01-owner-decisions)).
 It covers what users write or run: syntax, options, CLI commands and flags, configuration keys,
@@ -606,6 +610,17 @@ file formats, and extension and Portal behavior.
 - **Every deprecation** emits a lint or runtime warning, names its removal version in the warning and
   in `BREAKING_CHANGES.md`, and gets a `### Deprecated` changelog entry.
 - **Internal code, scripts, docs and evidence** have no window. Remove them once nothing needs them.
+
+**Repository contents** (owner decisions 2026-12-01; see the strategy above):
+
+- **Evidence:** commit only what CI reads plus one summary page per evidence family. Raw run output
+  goes to Actions artifacts; evidence for a shipped release is attached to its release assets,
+  because Actions artifacts expire.
+- **Large files:** no Git LFS. Keep README media under about 5 MB per file, put larger media in
+  release assets, and generate large test data at test time.
+- **History:** never rewrite it (`git filter-repo`, force-push); commit IDs are cited as evidence.
+- **Every top-level folder and script** is referenced by CI, a hook, code or a contributor guide, and
+  its README or the docs index says what it is for.
 
 ### High-risk sites — apply extra scrutiny here:
 - `ExpressionEvaluator.cs` — operator precedence, NULL propagation, implicit coercions

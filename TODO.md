@@ -76,6 +76,9 @@ generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md).
 | :--- | :--- | :--- | :--- |
 | HY03 | **Local disk cleanup.** Document a `git clean -ndX` preview and the untracked output folders in CONTRIBUTING.md. Finish line: a contributor can reclaim `release-validation/` and `scratch/` safely. | HY02 (done) | S |
 | HY08 | **Scripts.** Remove or justify the scripts the ledger marks `Review`, then those duplicating a GitHub workflow, updating `scripts/README.md`. Finish line: every remaining top-level script is CI-, hook- or code-referenced, or documented as a contributor tool. | HY02 (done) | S |
+| HY11 | **Old compatibility paths.** Review `COMPAT_BREAK` markers from v0.19 and older and remove those no user needs, with their regression tests. Finish line: markers older than v0.20 removed or justified. | HY01 (done) | S |
+| HY06 | **Certification results.** Keep the baselines CI reads, replace raw run folders with one summary page per evidence family, and send raw output to Actions artifacts and release assets. Finish line: CI baseline comparisons and the release-evidence workflow pass with the reduced tree. | HY01 (done) | M |
+| HY09 | **Code analyzers.** Report IDE0051, IDE0052 and CA1812, run InspectCode and `knip`, record baselines, and remove findings in batches. Finish line: baselines recorded and the first removal batch merged with tests green. | HY01 (done) | M |
 
 ## Tier 2 — next
 

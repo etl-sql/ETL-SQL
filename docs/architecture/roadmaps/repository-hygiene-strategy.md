@@ -1,6 +1,6 @@
 # Repository Hygiene Strategy
 
-**Status:** Accepted 2026-11-29. Policy decisions (HY01) await the owner. Roadmap entry:
+**Status:** Accepted 2026-11-29. Policy decisions (HY01) recorded 2026-12-01. Roadmap entry:
 [Repository Hygiene](../../../ROADMAP.md#repository-hygiene--inventory-removal-and-a-ratchet-gate).
 
 ## Problem
@@ -30,8 +30,7 @@ cleanup makes the next one harder, because more code and docs come to depend on 
 ## Policy (HY01, owner decisions)
 
 The owner decided item 1 on 2026-11-29 and accepted the proposed handling of every ledger row the
-same day. Items 2 to 5 remain proposals, and the removal slices follow them unless the owner
-changes them.
+same day. Items 2 to 5 were decided on 2026-12-01.
 
 1. **Deprecation window (decided 2026-11-29).** The window follows common semantic-versioning
    practice and applies to what users write or run: dialect syntax and options, CLI commands and
@@ -49,16 +48,22 @@ changes them.
      in `BREAKING_CHANGES.md`, and gets a `### Deprecated` changelog entry.
    - **Internal code, scripts, docs and evidence** have no window. They are removed as soon as
      nothing needs them.
-2. **Breaking-change ceremony for removals:** a removal needs one `BREAKING_CHANGES.md` line and a
-   changelog fragment. The full `COMPAT_BREAK` comment plus regression test stays for behavior
-   changes that users keep running into.
-3. **Evidence retention:** the tree keeps only evidence that CI reads (for example
-   `certification-results/baseline-*.json`) and one summary page per evidence family. Raw run
-   output goes to GitHub Actions artifacts and release assets, and stays in git history.
-4. **Large binary files:** demo media and large generated fixtures move to release assets or Git
-   LFS, or are generated at test time. Removing a file from the tree does not shrink existing
-   clones; rewriting history (`git filter-repo`) is a separate decision.
-5. **Every top-level folder and script has a reason to exist:** something references it (CI, a
+2. **Breaking-change ceremony for removals (decided 2026-12-01):** removing a form that already went
+   through its deprecation window needs one `BREAKING_CHANGES.md` line and a changelog fragment; the
+   deprecation warning already told users. The full `COMPAT_BREAK` comment plus regression test stays
+   for changes in results or behavior, which users cannot see coming.
+3. **Evidence retention (decided 2026-12-01):** the tree keeps only evidence that CI reads (for
+   example `certification-results/baseline-*.json`) and one summary page per evidence family. Raw run
+   output goes to GitHub Actions artifacts and stays in git history. Actions artifacts expire (90 days
+   by default), so evidence for a shipped release is attached to that release's assets.
+4. **Large binary files (decided 2026-12-01):** no Git LFS; it would make every contributor install
+   another tool and GitHub meters its storage and bandwidth. README media stays small (under about
+   5 MB per file), larger media goes to release assets, and large test data is generated at test
+   time. **History is not rewritten:** removing a file does not shrink existing clones, but release
+   evidence, the changelog and review records cite exact commit IDs, and a rewrite would change all
+   of them and break every clone and open PR. Contributors who need a smaller clone use
+   `git clone --filter=blob:none`.
+5. **Every top-level folder and script has a reason to exist (decided 2026-12-01):** something references it (CI, a
    hook, code or a contributor guide) and its README or the docs index says what it is for.
 
 ## The ledger

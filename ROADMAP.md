@@ -155,12 +155,8 @@ their reorganization into a tutorial sequence is marketing work in the `ETL-SQL-
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| HY01 | **Policy decisions.** Deprecation window decided 2026-11-29 (see the strategy). The owner still decides the breaking-change ceremony for removals, evidence retention and the large-binary policy proposed in the strategy. Finish line: decisions recorded in the strategy and AGENTS.md. | — | D |
-| HY06 | **Certification results.** Keep the baselines CI reads, replace raw run folders with one summary page per evidence family, and send raw output to Actions artifacts and release assets. Finish line: CI baseline comparisons and the release-evidence workflow pass with the reduced tree. | HY01 | M |
-| HY07 | **Large media.** Done with the "README demo GIFs" item in `TODO.md`: the new captures replace `docs/assets/*.gif` and `*.mp4` at README size, the old files are removed, and the owner decides whether to rewrite history. Finish line: README and docs media render, and tracked `docs/` size falls below 10 MB. | HY01 | D |
-| HY09 | **Code analyzers.** Report IDE0051, IDE0052 and CA1812, run InspectCode and `knip`, record baselines, and remove findings in batches. Finish line: baselines recorded and the first removal batch merged with tests green. | HY01 | M |
+| HY07 | **Large media.** Done with the "README demo GIFs" item in `TODO.md`: the new captures replace `docs/assets/*.gif` and `*.mp4` at README size, the old files are removed. History is not rewritten (HY01, 2026-12-01). Finish line: README and docs media render, and tracked `docs/` size falls below 10 MB. | HY01 (done) | S |
 | HY10 | **Hygiene gate and release step.** Fail PRs that add unreferenced folders or scripts, commit run output, add tracked files over 5 MB without an allowlist entry, or raise analyzer or `knip` counts. Add a release-checklist step that regenerates the ledger for owner review. Finish line: a fixture PR for each rule fails, and the checklist step is used in one release. | HY02, HY09 | S |
-| HY11 | **Old compatibility paths.** Review `COMPAT_BREAK` markers from v0.19 and older and remove those no user needs, with their regression tests. Finish line: markers older than v0.20 removed or justified. | HY01 | S |
 
 **Acceptance evidence:** the ledger summary before and after each slice, and the HY10 fixture PRs.
 
