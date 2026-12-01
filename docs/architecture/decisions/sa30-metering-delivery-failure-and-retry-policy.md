@@ -28,7 +28,7 @@ A ledger write failure must be immediately visible to operators without affectin
    - `etlsql.orchestrator.metering.append_failed` (`Counter<long>`, tags: `source`, `stage=inline|outbox`, `error_type`)
    - `etlsql.orchestrator.metering.outbox_enqueued` (`Counter<long>`, tags: `source`)
    - `etlsql.orchestrator.metering.outbox_delivered` (`Counter<long>`, tags: `source`)
-   - `etlsql.orchestrator.metering.outbox_dropped` (`Counter<long>`, tags: `source`, `reason=expired|capacity`)
+   - `etlsql.orchestrator.metering.outbox_dropped` (`Counter<long>`, tags: `source`, `reason=expired|capacity`, and `tenant` on capacity drops)
    - `etlsql.orchestrator.metering.outbox_pending` (`ObservableGauge<long>`)
 3. **Health & admission isolation:** Outbox backlog or inline append failures surface in Orchestrator diagnostics/metrics and must **not** fail `/health/live`, revoke scheduler leases, block `JobThrottle` / `ISandboxAdmissionController`, or alter `ScriptExecutionResult.RetryAllowed` / `LogJobEndAsync`.
 
@@ -48,7 +48,7 @@ To guarantee a prolonged ledger outage cannot exhaust local disk and destabilize
 | Control | Default | Config Key | Behavior on Limit |
 | :--- | :--- | :--- | :--- |
 | Retention TTL | `7` days (`168h`) | `Orchestrator:MeteringOutbox:RetentionDays` | Rows older than TTL are pruned during drain/enqueue; increment `outbox_dropped{reason=expired}` and log one `LogWarning` summary per prune cycle. |
-| Max pending events | `100,000` rows | `Orchestrator:MeteringOutbox:MaxPendingEvents` | Evict oldest pending rows before inserting new rows so recent outage evidence survives; increment `outbox_dropped{reason=capacity}` and log `LogWarning`. |
+| Max pending events | `100,000` rows | `Orchestrator:MeteringOutbox:MaxPendingEvents` | Before inserting, evict the oldest pending rows of the tenant holding the most (SA36, amended 2026-12-01), so one busy tenant during an outage cannot push out a quiet tenant's evidence and recent evidence survives; increment `outbox_dropped{reason=capacity, tenant}` and log `LogWarning` naming the tenant. |
 | Delivered cleanup | Immediate delete | — | Delete outbox row immediately after `AppendAsync` succeeds (no dual retention in the outbox). |
 | Per-attempt retry cap | None inside TTL | — | Keep retrying at the 5-minute ceiling until `AppendAsync` succeeds or TTL expires. |
 
@@ -101,6 +101,10 @@ Target backlog item: `SA04` (**Metering delivery failure/retry**, Size **M**).
 - **One added drop reason.** `outbox_dropped{reason=invalid}` counts an event this host may not
   write for its tenant (for example after `Orchestrator:TenantId` changed). It can never succeed,
   so it is dropped and logged instead of retried until expiry.
+- **Per-tenant capacity eviction (SA36, 2026-12-01).** The cap originally evicted the oldest rows
+  regardless of tenant. It now takes from the tenant with the most pending rows (oldest first, and
+  from the largest down to the runner-up's size when a lowered cap removes many), and tags each
+  capacity drop with that tenant.
 - **Settings and telemetry.** The `Orchestrator:MeteringOutbox` keys and metric names are listed in
   the [Orchestrator configuration reference](../../administration/platform/config/orchestrator-configuration.md#metering-outbox).
 - **Evidence.** `TenantMeteringDeliveryTests` (outage, recovery, restart, replay idempotency

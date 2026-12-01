@@ -45,13 +45,14 @@ job.
 | :--- | :--- | :--- | :--- |
 | `Orchestrator:MeteringOutbox:Path` | string | `metering-outbox.db` beside `Orchestrator:DatabasePath` (or its default) | Outbox file. Keep it on local disk: with `Postgres`, a database outage must not also take the outbox. |
 | `Orchestrator:MeteringOutbox:RetentionDays` | int | `7` | Events older than this are dropped and counted as `outbox_dropped{reason=expired}`. |
-| `Orchestrator:MeteringOutbox:MaxPendingEvents` | int | `100000` | At this size the oldest events are dropped first (`reason=capacity`), so recent evidence survives. |
+| `Orchestrator:MeteringOutbox:MaxPendingEvents` | int | `100000` | At this size the tenant holding the most pending events loses its oldest first (`reason=capacity`, tagged with `tenant`), so a quiet tenant keeps its evidence and recent evidence survives. |
 | `Orchestrator:MeteringOutbox:BatchSize` | int | `50` | Events replayed per pass, oldest first. A pass stops at the first refusal. |
 | `Orchestrator:MeteringOutbox:PollIntervalSeconds` | int | `5` | How often the scheduler looks for due events. |
 
 The `ETL-SQL.Orchestrator` meter reports `etlsql.orchestrator.metering.append_failed`
 (`stage=inline|outbox`), `outbox_enqueued`, `outbox_delivered`, `outbox_dropped`
-(`reason=expired|capacity|spool_failed|invalid`) and the `outbox_pending` gauge. None of them
+(`reason=expired|capacity|spool_failed|invalid`; capacity drops also carry `tenant`) and the
+`outbox_pending` gauge. None of them
 affects health checks, leases or admission.
 
 ### Scheduled-job activity API

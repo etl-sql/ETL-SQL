@@ -177,6 +177,48 @@ public sealed class TenantMeteringDeliveryTests : IDisposable
     }
 
     [Fact]
+    public async Task AFullOutboxEvictsFromTheBusiestTenantSoAQuietTenantKeepsItsEvidence()
+    {
+        var ledger = new SwitchableLedger { Down = true };
+        var delivery = Delivery(ledger, Outbox(), out var outbox, new MeteringOutboxOptions { MaxPendingEvents = 6 });
+        // The quiet tenant's two events are the oldest in the outbox, then a busy tenant floods it.
+        await delivery.DeliverAsync("tenant-quiet", Event("quiet-1"));
+        await delivery.DeliverAsync("tenant-quiet", Event("quiet-2"));
+        for (var i = 1; i <= 10; i++)
+            await delivery.DeliverAsync("tenant-busy", Event($"busy-{i}"));
+
+        var pending = await outbox.DueAsync(_clock.GetUtcNow(), 100);
+        Assert.Equal(6, pending.Count);
+        Assert.Equal(["quiet-1", "quiet-2"], pending.Where(e => e.TenantId == "tenant-quiet").Select(e => e.Event.SourceEventId));
+        // The busy tenant lost its own oldest events, not its newest.
+        Assert.Equal(["busy-7", "busy-8", "busy-9", "busy-10"],
+            pending.Where(e => e.TenantId == "tenant-busy").Select(e => e.Event.SourceEventId));
+
+        ledger.Down = false;
+        Assert.Equal(6, await delivery.DrainOnceAsync());
+        Assert.Equal(["quiet-1", "quiet-2"],
+            ledger.Written.Where(w => w.Tenant.Tenant.Value == "tenant-quiet").Select(w => w.Event.SourceEventId));
+    }
+
+    [Fact]
+    public async Task CapacityEvictionReportsWhoseEventsWereDropped()
+    {
+        var outbox = Outbox();
+        await outbox.EnqueueAsync("tenant-a", Event("a-1"), _clock.GetUtcNow(), 3);
+        await outbox.EnqueueAsync("tenant-b", Event("b-1"), _clock.GetUtcNow(), 3);
+        await outbox.EnqueueAsync("tenant-b", Event("b-2"), _clock.GetUtcNow(), 3);
+
+        var evicted = await outbox.EnqueueAsync("tenant-a", Event("a-2"), _clock.GetUtcNow(), 3);
+        Assert.Equal([new MeteringOutboxEviction("tenant-b", 1)], evicted);
+
+        // A lowered cap evicts across tenants, largest first, until the new event fits.
+        evicted = await outbox.EnqueueAsync("tenant-c", Event("c-1"), _clock.GetUtcNow(), 2);
+        Assert.Equal(2, evicted.Sum(e => e.Count));
+        Assert.Equal(2, await outbox.CountAsync());
+        Assert.Contains("c-1", (await outbox.DueAsync(_clock.GetUtcNow(), 10)).Select(e => e.Event.SourceEventId));
+    }
+
+    [Fact]
     public async Task AnOutboxThatCannotBeWrittenLosesTheEventWithoutThrowing()
     {
         var blocker = Path.Combine(_root, "not-a-directory");

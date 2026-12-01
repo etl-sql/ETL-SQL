@@ -59,8 +59,15 @@ internal static class SchedulerObservability
     public static void RecordMeteringOutboxDelivered(Core.Multitenancy.TenantMeteringSource source) =>
         MeteringOutboxDelivered.Add(1, new TagList { { "source", source.ToString() } });
 
-    public static void RecordMeteringDropped(Core.Multitenancy.TenantMeteringSource source, string reason, long count = 1) =>
-        MeteringOutboxDropped.Add(count, new TagList { { "source", source.ToString() }, { "reason", reason } });
+    /// <param name="tenantId">Whose events were dropped; set for capacity eviction, which takes from one tenant (SA36).</param>
+    public static void RecordMeteringDropped(Core.Multitenancy.TenantMeteringSource source, string reason, long count = 1,
+        string? tenantId = null)
+    {
+        var tags = new TagList { { "source", source.ToString() }, { "reason", reason } };
+        if (tenantId is not null)
+            tags.Add("tenant", tenantId);
+        MeteringOutboxDropped.Add(count, tags);
+    }
 
     public static Activity? StartScheduledJobActivity(long historyId, string scriptHash, int attempt)
     {

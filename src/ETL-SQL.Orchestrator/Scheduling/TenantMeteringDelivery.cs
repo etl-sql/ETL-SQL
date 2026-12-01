@@ -57,6 +57,9 @@ public sealed class MeteringOutboxOptions
 /// <summary>One counts-only event waiting in the outbox.</summary>
 public sealed record MeteringOutboxEntry(long Id, string TenantId, TenantMeteringEvent Event, int Attempts, DateTimeOffset EnqueuedUtc);
 
+/// <summary>Events dropped from one tenant to keep the outbox within its cap (SA36).</summary>
+public sealed record MeteringOutboxEviction(string TenantId, int Count);
+
 /// <summary>
 /// The node-local SQLite outbox for metering events the ledger refused (SA30 §2.2). It holds only the
 /// already-validated counts-only event and its tenant id, keyed by the event's ledger identity, so a
@@ -91,22 +94,38 @@ public sealed class SqliteMeteringOutbox
     /// <summary>Whether the outbox has ever been written. A healthy ledger never creates it.</summary>
     public bool Exists => _initialized || File.Exists(FilePath);
 
-    /// <summary>Adds an event. Returns how many of the oldest events were dropped to stay within <paramref name="maxPending"/>.</summary>
-    public async Task<int> EnqueueAsync(string tenantId, TenantMeteringEvent usage, DateTimeOffset nowUtc, int maxPending)
+    /// <summary>
+    /// Adds an event. To stay within <paramref name="maxPending"/> it first drops the oldest events of the
+    /// tenant holding the most, so one busy tenant during a ledger outage cannot push out a quiet tenant's
+    /// evidence (SA36). Returns whose events were dropped, and how many.
+    /// </summary>
+    public async Task<IReadOnlyList<MeteringOutboxEviction>> EnqueueAsync(string tenantId, TenantMeteringEvent usage,
+        DateTimeOffset nowUtc, int maxPending)
     {
         await _gate.WaitAsync();
         try
         {
             await using var connection = await OpenAsync();
             await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync();
-            var pending = await CountAsync(connection, transaction);
-            var evicted = 0;
-            if (pending >= maxPending)
+            var overflow = await CountAsync(connection, transaction) - maxPending + 1;
+            var evicted = new Dictionary<string, int>(StringComparer.Ordinal);
+            while (overflow > 0)
             {
-                await using var evict = Command(connection, transaction,
-                    "DELETE FROM tenant_metering_outbox WHERE id IN (SELECT id FROM tenant_metering_outbox ORDER BY id LIMIT $n)");
-                evict.Parameters.AddWithValue("$n", pending - maxPending + 1);
-                evicted = await evict.ExecuteNonQueryAsync();
+                // Take from the largest tenant down to the runner-up's size (at least one event), so a
+                // lowered cap evicts in a few statements rather than one row at a time.
+                var (largest, runnerUp) = await LargestTenantsAsync(connection, transaction);
+                if (largest is null)
+                    break;
+
+                await using var evict = Command(connection, transaction, """
+                    DELETE FROM tenant_metering_outbox WHERE id IN
+                        (SELECT id FROM tenant_metering_outbox WHERE tenant_id = $tenant ORDER BY id LIMIT $n)
+                    """);
+                evict.Parameters.AddWithValue("$tenant", largest.Value.Tenant);
+                evict.Parameters.AddWithValue("$n", Math.Min(overflow, Math.Max(1, largest.Value.Pending - runnerUp)));
+                var removed = await evict.ExecuteNonQueryAsync();
+                evicted[largest.Value.Tenant] = evicted.GetValueOrDefault(largest.Value.Tenant) + removed;
+                overflow -= removed;
             }
 
             // The same attempt enqueued twice is one event; the first copy keeps its place in line.
@@ -123,12 +142,27 @@ public sealed class SqliteMeteringOutbox
             insert.Parameters.AddWithValue("$now", nowUtc.ToUnixTimeMilliseconds());
             await insert.ExecuteNonQueryAsync();
             await transaction.CommitAsync();
-            return evicted;
+            return [.. evicted.Select(e => new MeteringOutboxEviction(e.Key, e.Value))];
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>The tenant with the most pending events (oldest first on a tie) and the next-largest count.</summary>
+    private static async Task<((string Tenant, long Pending)? Largest, long RunnerUp)> LargestTenantsAsync(
+        SqliteConnection connection, SqliteTransaction transaction)
+    {
+        await using var query = Command(connection, transaction, """
+            SELECT tenant_id, COUNT(*) AS pending FROM tenant_metering_outbox
+            GROUP BY tenant_id ORDER BY pending DESC, MIN(id) LIMIT 2
+            """);
+        await using var reader = await query.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+            return (null, 0);
+        var largest = (reader.GetString(0), reader.GetInt64(1));
+        return (largest, await reader.ReadAsync() ? reader.GetInt64(1) : 0);
     }
 
     /// <summary>Events due for a retry at <paramref name="nowUtc"/>, oldest first.</summary>
@@ -346,14 +380,14 @@ public sealed class TenantMeteringDelivery
 
         try
         {
-            var evicted = await _outbox.EnqueueAsync(tenantId, usage, _clock.GetUtcNow(), _options.MaxPendingEvents);
+            var evictions = await _outbox.EnqueueAsync(tenantId, usage, _clock.GetUtcNow(), _options.MaxPendingEvents);
             SchedulerObservability.RecordMeteringOutboxEnqueued(usage.Source);
-            if (evicted > 0)
+            foreach (var eviction in evictions)
             {
                 _logger.LogWarning(
-                    "The metering outbox reached {MaxPendingEvents} events; dropped the {Evicted} oldest.",
-                    _options.MaxPendingEvents, evicted);
-                SchedulerObservability.RecordMeteringDropped(usage.Source, "capacity", evicted);
+                    "The metering outbox reached {MaxPendingEvents} events; dropped the {Evicted} oldest of tenant {TenantId}, which held the most.",
+                    _options.MaxPendingEvents, eviction.Count, eviction.TenantId);
+                SchedulerObservability.RecordMeteringDropped(usage.Source, "capacity", eviction.Count, eviction.TenantId);
             }
             LastKnownPending = await _outbox.CountAsync();
         }
