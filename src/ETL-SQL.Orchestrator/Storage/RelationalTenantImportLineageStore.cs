@@ -90,12 +90,6 @@ public partial class RelationalJobHistoryStore
              WHERE tenant_id = @tenant AND sequence = @sequence AND state = 'Applying';",
             targetTenant, sequence, cancellationToken);
 
-    public Task ReleaseAsync(string targetTenant, long sequence, CancellationToken cancellationToken = default) =>
-        ExecuteLineageAsync(@"
-            DELETE FROM tenant_portability_applied_points
-             WHERE tenant_id = @tenant AND sequence = @sequence AND state = 'Applying';",
-            targetTenant, sequence, cancellationToken);
-
     private async Task ExecuteLineageAsync(string sql, string targetTenant, long sequence, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(targetTenant);

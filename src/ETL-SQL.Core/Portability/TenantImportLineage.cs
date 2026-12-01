@@ -47,9 +47,6 @@ public interface ITenantImportLineageStore
 
     /// <summary>Marks a claimed entry applied.</summary>
     Task MarkAppliedAsync(string targetTenant, long sequence, CancellationToken cancellationToken = default);
-
-    /// <summary>Removes a claimed entry that never finished, so the bundle can be imported again.</summary>
-    Task ReleaseAsync(string targetTenant, long sequence, CancellationToken cancellationToken = default);
 }
 
 /// <summary>What the lineage record says about importing one bundle.</summary>
@@ -69,10 +66,23 @@ public static class TenantImportLineageRules
             or TenantBundleExportMode.FinalCutoverDelta;
         var declared = manifest.DeclaredConsistencyPoint;
 
+        // Every bundle's own point is checked first, so no branch below (resume included) can skip it.
+        var verified = declared is not null && !string.IsNullOrWhiteSpace(declared.Digest)
+            && TenantExportConsistencyCoordinator.Verify(declared);
+        if (verified && !string.Equals(declared!.TenantId, manifest.TenantExportIdentity, StringComparison.Ordinal))
+            return Refuse("The bundle's consistency point belongs to another tenant than the bundle. " +
+                "Refusing a mixed-source bundle before mutation.");
+
         if (head?.State == TenantAppliedPointState.Applying)
         {
-            return string.Equals(head.BundleId, manifest.BundleId, StringComparison.Ordinal)
-                && string.Equals(head.ConsistencyDigest, declared?.Digest, StringComparison.OrdinalIgnoreCase)
+            // Only the very bundle that claimed the slot may finish it: same id, point, mode, base and source.
+            return verified
+                && string.Equals(head.BundleId, manifest.BundleId, StringComparison.Ordinal)
+                && string.Equals(head.ConsistencyDigest, declared!.Digest, StringComparison.OrdinalIgnoreCase)
+                && head.ExportMode == manifest.ExportMode
+                && string.Equals(head.SourceTenant, manifest.TenantExportIdentity, StringComparison.Ordinal)
+                && string.Equals(head.BaseDigest, isDelta ? manifest.BaseConsistencyPointDigest : null,
+                    StringComparison.OrdinalIgnoreCase)
                 ? new(null, Record: true, Resumes: true)
                 : Refuse($"An earlier import of bundle '{head.BundleId}' into this tenant did not finish. " +
                     "Re-run that bundle to complete it before importing another.");
@@ -82,8 +92,7 @@ public static class TenantImportLineageRules
             return Refuse("This tenant already applied its final cutover delta; the target owns it now. " +
                 "Refusing a post-final bundle before mutation.");
 
-        if (declared is null || string.IsNullOrWhiteSpace(declared.Digest)
-            || !TenantExportConsistencyCoordinator.Verify(declared))
+        if (!verified)
         {
             // A configuration-only or v1 bundle has no point to anchor deltas on; it imports as before.
             return isDelta
@@ -91,12 +100,8 @@ public static class TenantImportLineageRules
                 : new(null, Record: false, Resumes: false);
         }
 
-        if (!string.Equals(declared.TenantId, manifest.TenantExportIdentity, StringComparison.Ordinal))
-            return Refuse("The bundle's consistency point belongs to another tenant than the bundle. " +
-                "Refusing a mixed-source bundle before mutation.");
-
         if (digestAlreadyRecorded)
-            return Refuse($"This tenant already applied consistency point '{declared.Digest}'. " +
+            return Refuse($"This tenant already applied consistency point '{declared!.Digest}'. " +
                 "Refusing a replayed bundle before mutation.");
 
         if (!isDelta)

@@ -48,10 +48,8 @@ public static class TenantChunkTransfer
         if (chunkSize < 64 * 1024) throw new ArgumentOutOfRangeException(nameof(chunkSize));
         if (maxParallelism < 1 || maxParallelism > 32) throw new ArgumentOutOfRangeException(nameof(maxParallelism));
 
-        var safeTenant = Segment(tenantId);
-        var safeOperation = Segment(operationId);
-        var safeStableId = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stableId)))
-            .ToLowerInvariant();
+        _ = Segment(tenantId);
+        _ = Segment(operationId);
         var chunks = new List<TenantContentChunk>();
         using var wholeHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var rented = ArrayPool<byte>.Shared.Rent(chunkSize);
@@ -77,7 +75,7 @@ public static class TenantChunkTransfer
                     ? rented.AsMemory(0, read).ToArray()
                     : await protector.ProtectAsync(rented.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 var storedHash = Convert.ToHexString(SHA256.HashData(stored)).ToLowerInvariant();
-                var path = $"portability/{safeTenant}/{safeOperation}/{safeStableId}/{chunks.Count:D8}-{plaintextHash}.chunk";
+                var path = ChunkPath(tenantId, operationId, stableId, chunks.Count, plaintextHash);
 
                 chunks.Add(new TenantContentChunk(chunks.Count, offset, read, plaintextHash,
                     storedHash, stored.LongLength, path));
@@ -116,10 +114,17 @@ public static class TenantChunkTransfer
         ArgumentNullException.ThrowIfNull(destination);
         using var wholeHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long offset = 0;
+        var expectedIndex = 0;
         foreach (var chunk in content.Chunks.OrderBy(x => x.Index))
         {
-            if (chunk.Index < 0 || chunk.PlaintextOffset != offset)
+            if (chunk.Index != expectedIndex++ || chunk.PlaintextOffset != offset)
                 throw new InvalidDataException("Chunk indexes or offsets are not contiguous.");
+            // A chunk is read only from the object its index names for this tenant, operation and
+            // content, so an edited index cannot pull another tenant's or operation's object.
+            if (!string.Equals(chunk.ArtifactPath,
+                    ChunkPath(content.TenantId, content.OperationId, content.StableId, chunk.Index, chunk.PlaintextSha256),
+                    StringComparison.Ordinal))
+                throw new InvalidDataException($"Chunk {chunk.Index} names an object outside its content's location.");
             await using var read = await storage.OpenReadAsync(ArtifactArea.Datasets, chunk.ArtifactPath, cancellationToken)
                 .ConfigureAwait(false) ?? throw new InvalidDataException($"Missing chunk '{chunk.ArtifactPath}'.");
             using var buffer = new MemoryStream();
@@ -140,6 +145,18 @@ public static class TenantChunkTransfer
         var fullHash = Convert.ToHexString(wholeHash.GetHashAndReset()).ToLowerInvariant();
         if (offset != content.TotalLength || !fullHash.Equals(content.ContentSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Reassembled content does not match its declared length and hash.");
+    }
+
+    /// <summary>
+    /// The object path of one chunk: stable for an operation, content and plaintext hash, so a retry
+    /// finds a complete commit and an import can check that an index names only its own objects.
+    /// </summary>
+    public static string ChunkPath(string tenantId, string operationId, string stableId, int index, string plaintextSha256)
+    {
+        var stable = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(stableId))).ToLowerInvariant();
+        if (plaintextSha256.Length != 64 || !plaintextSha256.All(char.IsAsciiHexDigitLower))
+            throw new InvalidDataException("A chunk's plaintext hash is not a lowercase SHA-256 digest.");
+        return $"portability/{Segment(tenantId)}/{Segment(operationId)}/{stable}/{index:D8}-{plaintextSha256}.chunk";
     }
 
     private static string Segment(string value)

@@ -1,0 +1,120 @@
+using System.Security.Cryptography;
+using System.Text;
+using ETL_SQL.Core.Portability;
+using ETL_SQL.Core.Storage;
+
+namespace ETL_SQL.App.Portability;
+
+/// <summary>Receives a bundle's large content after every chunk of it has been verified (SA34).</summary>
+public interface IChunkedContentTarget
+{
+    /// <summary>Writes one piece of verified content. Never called for content that failed a check.</summary>
+    Task WriteAsync(TenantChunkedContent content, Stream plaintext, CancellationToken ct);
+}
+
+/// <summary>
+/// Writes imported content into the target's artifact storage, in the Datasets area under
+/// <c>portability/imported/</c>, named by a hash of its stable id. Pass a tenant-scoped storage view
+/// so the content lands in the target tenant's partition.
+/// </summary>
+public sealed class ArtifactStorageChunkedContentTarget(IArtifactStorage storage) : IChunkedContentTarget
+{
+    public static string PathFor(string stableId) =>
+        "portability/imported/" +
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stableId))).ToLowerInvariant() + ".content";
+
+    public Task WriteAsync(TenantChunkedContent content, Stream plaintext, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return storage.WriteAsync(ArtifactArea.Datasets, PathFor(content.StableId), plaintext, overwrite: true, ct);
+    }
+}
+
+/// <summary>
+/// Where an import reads a bundle's chunks (the export's companion object store) and where the
+/// reassembled content goes.
+/// </summary>
+public sealed record TenantChunkedContentImport(
+    ObjectNativeArtifactStorage Source,
+    IChunkedContentTarget Target,
+    ITenantChunkProtector? Protector = null);
+
+/// <summary>
+/// Reassembles and verifies every chunked content item into local staging files before anything is
+/// written to the target. Disposing deletes the staging directory.
+/// </summary>
+internal sealed class StagedChunkedContent : IAsyncDisposable
+{
+    private readonly string _directory;
+    private readonly List<(TenantChunkedContent Content, string File)> _items = [];
+
+    private StagedChunkedContent(string directory) => _directory = directory;
+
+    public int Count => _items.Count;
+
+    /// <summary>
+    /// Returns the staged content, or a refusal when any chunk is missing, tampered with, out of
+    /// order, or outside its content's location. Nothing is written to the target here.
+    /// </summary>
+    public static async Task<(StagedChunkedContent? Staged, string? Refusal)> StageAsync(
+        TenantBundleManifest manifest, TenantChunkedContentImport import, CancellationToken ct)
+    {
+        var contents = manifest.ChunkedContent ?? [];
+        var duplicate = contents.GroupBy(c => c.StableId, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
+        if (duplicate is not null)
+            return (null, $"The bundle indexes content '{duplicate.Key}' more than once.");
+
+        var staged = new StagedChunkedContent(Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"etlsql-tenant-import-{Guid.NewGuid():N}")).FullName);
+        try
+        {
+            foreach (var content in contents)
+            {
+                if (!string.Equals(content.TenantId, manifest.TenantExportIdentity, StringComparison.Ordinal))
+                    return await RefuseAsync(staged, $"Content '{content.StableId}' belongs to another tenant than the bundle.");
+
+                var file = Path.Combine(staged._directory, $"{staged._items.Count:D6}.content");
+                try
+                {
+                    await using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await TenantChunkTransfer.ImportAsync(import.Source, content, output, import.Protector, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+                {
+                    return await RefuseAsync(staged, $"Content '{content.StableId}' failed verification: {ex.Message}");
+                }
+                staged._items.Add((content, file));
+            }
+            return (staged, null);
+        }
+        catch
+        {
+            await staged.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>Writes every staged item to the target, in manifest order.</summary>
+    public async Task WriteAsync(IChunkedContentTarget target, CancellationToken ct)
+    {
+        foreach (var (content, file) in _items)
+        {
+            await using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await target.WriteAsync(content, input, ct).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        if (Directory.Exists(_directory))
+            Directory.Delete(_directory, recursive: true);
+        return ValueTask.CompletedTask;
+    }
+
+    private static async Task<(StagedChunkedContent?, string?)> RefuseAsync(StagedChunkedContent staged, string reason)
+    {
+        await staged.DisposeAsync().ConfigureAwait(false);
+        return (null, reason + " Nothing was applied.");
+    }
+}

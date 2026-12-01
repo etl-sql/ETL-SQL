@@ -577,11 +577,20 @@ rollback/restore result, and isolation-negative results.
   `tenant_portability_applied_points` (SA33). Import checks a bundle against that record, not an
   operator-supplied base: a delta must continue from the last applied point, from the same source
   tenant, and nothing imports after a final cutover delta. Import claims the next slot before it
-  changes anything, so two imports of one tenant cannot both proceed; a failed apply releases its
-  claim, and a claim left by a crashed import blocks every other bundle until that same bundle is
-  re-run. A bundle without a declared consistency point (configuration-only or v1) imports as before
+  changes anything, so two imports of one tenant cannot both proceed. A claim left by a failed or
+  crashed import stays, because the target may be partly changed: every other bundle is refused
+  until that same bundle (same id, consistency point, mode, base and source) is re-run. A bundle without a declared consistency point (configuration-only or v1) imports as before
   and is not recorded. The record is target evidence: it is excluded from backups and deleted when a
   Shared tenant is purged.
+- Import reads a bundle's chunked content from the export's companion object store through
+  `TenantChunkTransfer.ImportAsync` (SA34). Every chunk's stored and plaintext hash, its index and
+  offset, and its object path (which must be the one derived from the content's tenant, operation,
+  stable id and plaintext hash) are verified into local staging, along with the whole content's
+  length and hash, before anything is written. A tampered, missing, reordered or misplaced chunk
+  refuses the bundle with nothing applied; a dry run verifies too. Verified content is then written
+  to the target's artifact storage (Datasets area, `portability/imported/<sha256 of stable id>.content`)
+  before the Portal and Orchestrator halves. A bundle that carries chunked content is refused when
+  no companion store is supplied; `admin tenant import` does not take one yet.
 - `ETL-SQL.TenantValidator` publishes as a self-contained single-file executable for `win-x64`,
   `linux-x64`, and `osx-arm64`; it verifies signatures, stored hashes, and—with the customer-held
   recipient private key—decrypted plaintext hashes without network or source access.

@@ -93,7 +93,8 @@ public static class TenantBundleImporter
         IPortalConfigurationTarget portal,
         IOrchestratorPackageTarget? orchestrator = null,
         CancellationToken ct = default,
-        TenantImportLineageTarget? lineage = null)
+        TenantImportLineageTarget? lineage = null,
+        TenantChunkedContentImport? chunkedContent = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(portal);
@@ -196,6 +197,26 @@ public static class TenantBundleImporter
                     plan, preflight.Findings, 0, refusal);
         }
 
+        // SA34: large content is reassembled and every stored and plaintext chunk hash verified into
+        // local staging before anything is written, so a tampered, missing or reordered chunk refuses
+        // the whole bundle with nothing applied. A dry run verifies too.
+        StagedChunkedContent? staged = null;
+        if (manifest.ChunkedContent is { Count: > 0 } chunked)
+        {
+            if (chunkedContent is null)
+                return new TenantImportResult(TenantPortabilityExitCode.BundleInvalid, Applied: false, plan,
+                    preflight.Findings, 0,
+                    $"The bundle carries {chunked.Count} chunked content item(s), but no chunk store was supplied " +
+                    "to read them from. Nothing was applied.");
+            var (verified, refusal) = await StagedChunkedContent.StageAsync(manifest, chunkedContent, ct)
+                .ConfigureAwait(false);
+            if (refusal is not null)
+                return new TenantImportResult(TenantPortabilityExitCode.BundleInvalid, Applied: false, plan,
+                    preflight.Findings, 0, refusal);
+            staged = verified;
+        }
+        await using var stagedScope = staged;
+
         if (options.DryRun)
         {
             return new TenantImportResult(TenantPortabilityExitCode.Ok, Applied: false, plan,
@@ -210,25 +231,19 @@ public static class TenantBundleImporter
                 "Another import recorded a bundle for this tenant first. Nothing was applied; re-check the " +
                 "tenant's applied bundles and import the next one in order.");
 
+        // A failure below leaves the claim in the Applying state on purpose: the target may be partly
+        // changed, so only a re-run of this same bundle may continue, never a different one on top.
         var orchestratorObjects = 0;
-        try
+        // Content first: the Portal and Orchestrator halves may reference it.
+        if (staged is not null)
+            await staged.WriteAsync(chunkedContent!.Target, ct).ConfigureAwait(false);
+        await portal.ApplyAsync(script, options.Bindings, ct).ConfigureAwait(false);
+        if (package is not null)
         {
-            await portal.ApplyAsync(script, options.Bindings, ct).ConfigureAwait(false);
-            if (package is not null)
-            {
-                // leaveDisabled is not configurable. An import that starts executing the tenant's
-                // pipelines against a freshly bound environment is the failure mode this guards.
-                orchestratorObjects = await orchestrator!
-                    .ImportAsync(package, leaveDisabled: true, ct).ConfigureAwait(false);
-            }
-        }
-        catch when (claim is not null && !resumes)
-        {
-            // The claim is released so the same bundle can be imported again; the bundles after it
-            // stay refused until it is, because the record's head has not moved.
-            await lineage!.Store.ReleaseAsync(claim.TargetTenant, claim.Sequence, CancellationToken.None)
-                .ConfigureAwait(false);
-            throw;
+            // leaveDisabled is not configurable. An import that starts executing the tenant's
+            // pipelines against a freshly bound environment is the failure mode this guards.
+            orchestratorObjects = await orchestrator!
+                .ImportAsync(package, leaveDisabled: true, ct).ConfigureAwait(false);
         }
 
         if (claim is not null)

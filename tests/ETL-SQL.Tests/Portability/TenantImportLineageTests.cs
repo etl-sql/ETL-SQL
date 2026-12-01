@@ -157,20 +157,43 @@ public sealed class TenantImportLineageTests : IDisposable
     }
 
     [Fact]
-    public async Task AFailedApplyReleasesItsClaimSoTheSameBundleCanBeRetried()
+    public async Task AFailedApplyKeepsItsClaimSoOnlyTheSameBundleCanContinue()
     {
         var portal = new FakePortal();
-        var p0 = Point("r0");
+        var p0 = Point("r0"); var p1 = Point("r1");
         await ImportAsync(await BundleAsync(TenantBundleExportMode.FullEligibleTenantExport, p0), portal);
-        var delta = await BundleAsync(TenantBundleExportMode.IncrementalDelta, Point("r1"), p0.Digest);
+        var delta = await BundleAsync(TenantBundleExportMode.IncrementalDelta, p1, p0.Digest);
 
         portal.FailWith = new InvalidOperationException("portal unavailable");
         await Assert.ThrowsAsync<InvalidOperationException>(() => ImportAsync(delta, portal));
-        Assert.Equal(1L, (await _store.ReadHeadAsync(Target))!.Sequence);
-
+        Assert.Equal(TenantAppliedPointState.Applying, (await _store.ReadHeadAsync(Target))!.State);
         portal.FailWith = null;
+
+        // A different delta from the same base must not land on a partly changed tenant.
+        var rival = await ImportAsync(
+            await BundleAsync(TenantBundleExportMode.IncrementalDelta, Point("r1b"), p0.Digest), portal);
+        Assert.Contains("did not finish", rival.RefusalReason!, StringComparison.Ordinal);
+
         Assert.True((await ImportAsync(delta, portal)).Applied);
-        Assert.Equal(2L, (await _store.ReadHeadAsync(Target))!.Sequence);
+        var head = (await _store.ReadHeadAsync(Target))!;
+        Assert.Equal((2L, TenantAppliedPointState.Applied), (head.Sequence, head.State));
+    }
+
+    [Fact]
+    public async Task AResumeMustMatchTheClaimsModeBaseAndSource()
+    {
+        var portal = new FakePortal();
+        var p0 = Point("r0"); var p1 = Point("r1");
+        await ImportAsync(await BundleAsync(TenantBundleExportMode.FullEligibleTenantExport, p0), portal);
+        // A claim left with a different base than the bundle now presenting the same id and point.
+        Assert.True(await _store.TryReserveAsync(new TenantAppliedPoint(Target, 2, "bundle-2", "tenant-acme",
+            TenantBundleExportMode.IncrementalDelta, "some-other-base", p1.Digest, false,
+            TenantAppliedPointState.Applying, DateTimeOffset.UtcNow)));
+
+        var result = await ImportAsync(await BundleAsync(TenantBundleExportMode.IncrementalDelta, p1, p0.Digest), portal);
+
+        Assert.False(result.Applied);
+        Assert.Contains("did not finish", result.RefusalReason!, StringComparison.Ordinal);
     }
 
     [Fact]
