@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T11:55:42.3494879+00:00",
+  "updatedAt": "2026-12-01T16:03:40.5702022+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -671,15 +671,6 @@
       "baselinedAt": "2026-11-28T17:24:15.478159+00:00"
     },
     {
-      "hash": "24423b75a47cd84e",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Core/Storage/TenantScopedArtifactStorage.cs",
-      "lineNumber": 40,
-      "codeSnippet": "catch\r\n        {\r\n            // Storage operations must never fail due to metering ledger errors\r\n        }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4781606+00:00"
-    },
-    {
       "hash": "100d2cf514ebf180",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Engine/Evaluator.cs",
@@ -894,33 +885,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782073+00:00"
-    },
-    {
-      "hash": "5ad928186fdf42a9",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Gateway/GatewayBroker.cs",
-      "lineNumber": 138,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782092+00:00"
-    },
-    {
-      "hash": "c81065864999d825",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Gateway/GatewayBroker.cs",
-      "lineNumber": 233,
-      "codeSnippet": "catch (WebSocketException) { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782103+00:00"
-    },
-    {
-      "hash": "c564eb78300bb1d7",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Gateway/GatewayBroker.cs",
-      "lineNumber": 433,
-      "codeSnippet": "catch\r\n                {\r\n                    // Metering ledger failures never alter execution results\r\n                }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782121+00:00"
     },
     {
       "hash": "3b3bb5690832f9f6",
@@ -6312,6 +6276,24 @@
       "codeSnippet": "Task.Delay(50)",
       "message": "Test uses Task.Delay(50) which may indicate a timing-dependent test",
       "baselinedAt": "2026-12-01T11:36:33.5016795+00:00"
+    },
+    {
+      "hash": "0d037d526a108d54",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.Gateway/GatewayBroker.cs",
+      "lineNumber": 138,
+      "codeSnippet": "catch { }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-01T16:03:40.5691182+00:00"
+    },
+    {
+      "hash": "1272b25defcfebfb",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.Gateway/GatewayBroker.cs",
+      "lineNumber": 233,
+      "codeSnippet": "catch (WebSocketException) { }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-01T16:03:40.569133+00:00"
     }
   ]
 }

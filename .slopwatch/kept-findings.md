@@ -73,10 +73,9 @@ Kept:
   an outage.
 - `Storage/ObjectNativeArtifactStorageAdapter.cs:86`, `:105` — temporary download cleanup on failure
   and on lease disposal.
-- `Storage/TenantScopedArtifactStorage.cs:40` — **Review.** A failed storage-metering append is
-  dropped. No production host passes a metering ledger to `TenantArtifactStorageFactory` today, so
-  storage usage is not metered at all and this catch never runs; wiring storage metering must route
-  it through the SA04 delivery outbox instead (ROADMAP SA37).
+- `Storage/TenantScopedArtifactStorage.cs` — the storage-metering catch is gone (SA37,
+  2026-12-01): storage is metered as a daily per-tenant total through the SA04 delivery path, not per
+  read and write.
 
 ## SW003 — `src/ETL-SQL.TUI` (reviewed 2026-11-30)
 
@@ -317,9 +316,9 @@ Fixed in this batch (3 baseline entries removed):
 
 Kept:
 
-- `Gateway/GatewayBroker.cs:433` — **Review.** A failed Gateway metering append is dropped. As with
-  storage, no production host registers a metering ledger for `GatewayBroker`, so Gateway usage is
-  not metered today and this never runs; wiring it through the SA04 outbox is ROADMAP SA37.
+- `Gateway/GatewayBroker.cs` — the Gateway-metering catch is gone (SA37, 2026-12-01): the broker
+  records each operation through `ITenantMeteringSink`, which outboxes a refused event and never
+  throws.
 - `Gateway/GatewayBroker.cs:138`, `:552`, `:558`, `:233`, `Gateway/GatewaySessionClient.cs:229` —
   disposing a displaced half-open session, closing a socket the peer may already have closed, and
   waiting briefly for the pump to stop during dispose.

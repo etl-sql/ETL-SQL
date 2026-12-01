@@ -107,6 +107,12 @@ Target backlog item: `SA04` (**Metering delivery failure/retry**, Size **M**).
   first, and never the event just added. On a tie it takes from the tenant that enqueued most
   recently. When a lowered cap removes many, it takes from the largest down to the runner-up's size
   per statement. Each capacity drop is tagged with that tenant.
+- **Portal storage and Gateway usage (SA37, owner decision 2026-12-01).** Gateway usage is billed
+  per operation; storage is billed as one daily per-tenant total of bytes stored, because per-read
+  and per-write events would flood the outbox in an outage. Both go through `ITenantMeteringSink`,
+  which `TenantMeteringDelivery` implements, with a Portal-local outbox replayed by
+  `PortalTenantMeteringService`. The daily total's identity is `storage-total-yyyyMMdd`, so a
+  retry or a second replica adds nothing.
 - **Settings and telemetry.** The `Orchestrator:MeteringOutbox` keys and metric names are listed in
   the [Orchestrator configuration reference](../../administration/platform/config/orchestrator-configuration.md#metering-outbox).
 - **Evidence.** `TenantMeteringDeliveryTests` (outage, recovery, restart, replay idempotency

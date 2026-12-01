@@ -293,6 +293,35 @@ builder.Services.AddSingleton<ETL_SQL.Core.Storage.ITenantArtifactStorageFactory
 builder.Services.AddSingleton<ETL_SQL.Core.Storage.IArtifactStorage,
     ETL_SQL.Portal.Services.PortalTenantArtifactStorage>();
 
+// SA37: Gateway operations and daily per-tenant storage totals reach the tenant metering ledger
+// through the SA30 delivery path: inline append, then a Portal-local outbox replayed by
+// PortalTenantMeteringService. These replace AddEtlSqlEngine's Orchestrator-host registrations: the
+// ledger is the Orchestrator database the Portal already locates, the outbox sits beside the
+// Portal database, and a Dedicated host's events must belong to its configured tenant.
+builder.Services.AddSingleton(_ =>
+{
+    var options = ETL_SQL.Orchestrator.Scheduling.MeteringOutboxOptions.FromConfiguration(builder.Configuration);
+    if (string.IsNullOrWhiteSpace(builder.Configuration["Orchestrator:MeteringOutbox:Path"]))
+        options.Path = Path.Combine(
+            Path.GetDirectoryName(Path.GetFullPath(portalConfig.DatabasePath))!, "portal-metering-outbox.db");
+    return options;
+});
+builder.Services.AddSingleton<ETL_SQL.Core.Multitenancy.ITenantMeteringLedger>(sp => sp
+    .GetRequiredService<ETL_SQL.Orchestrator.Storage.IOrchestratorStoreFactory>()
+    .CreateTenantMeteringLedger(sp.GetRequiredService<ETL_SQL.Portal.Services.OrchestratorDbLocator>().Resolve()));
+builder.Services.AddSingleton(sp => new ETL_SQL.Orchestrator.Scheduling.TenantMeteringDelivery(
+    sp.GetRequiredService<ETL_SQL.Core.Multitenancy.ITenantMeteringLedger>(),
+    portalConfig.SharedTenancy.Enabled ? null : portalConfig.TenantId,
+    sp.GetRequiredService<ILogger<ETL_SQL.Orchestrator.Scheduling.TenantMeteringDelivery>>(),
+    sp.GetRequiredService<ETL_SQL.Orchestrator.Scheduling.SqliteMeteringOutbox>(),
+    sp.GetRequiredService<ETL_SQL.Orchestrator.Scheduling.MeteringOutboxOptions>(),
+    sp.GetRequiredService<TimeProvider>(),
+    jitter: null));
+builder.Services.AddSingleton<ETL_SQL.Core.Multitenancy.ITenantMeteringSink>(sp =>
+    sp.GetRequiredService<ETL_SQL.Orchestrator.Scheduling.TenantMeteringDelivery>());
+builder.Services.AddSingleton<ETL_SQL.Core.Storage.TenantStorageUsageMeter>();
+builder.Services.AddHostedService<ETL_SQL.Portal.Services.PortalTenantMeteringService>();
+
 // ── EF Core (provider configurable: SQLite default, Postgres for HA) ────────────
 var dbPath = Path.GetFullPath(portalConfig.DatabasePath);
 // The fail-closed audit interceptor (P1.12) blocks audited mutations when required remote audit

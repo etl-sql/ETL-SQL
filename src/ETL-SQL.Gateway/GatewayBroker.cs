@@ -19,14 +19,14 @@ public interface IGatewayAmbiguousOutcomeSink
 public sealed class GatewayBroker(
     IGatewayEnrollmentStore enrollmentStore,
     GatewaySessionRegistry sessionRegistry,
-    ITenantMeteringLedger? meteringLedger = null,
+    ITenantMeteringSink? meteringSink = null,
     int maxFrameBytes = 1 << 20,
     TimeProvider? timeProvider = null,
     bool allowUnprovenTestIdentities = false,
     IGatewayAmbiguousOutcomeSink? ambiguousOutcomeSink = null)
 {
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
-    private readonly ITenantMeteringLedger? _meteringLedger = meteringLedger;
+    private readonly ITenantMeteringSink? _meteringSink = meteringSink;
 
     /// <summary>
     /// Accepts and authenticates an incoming WebSocket connection from an on-premises Gateway.
@@ -122,7 +122,7 @@ public sealed class GatewayBroker(
             socket,
             maxFrameBytes,
             _time.GetUtcNow(),
-            _meteringLedger,
+            _meteringSink,
             helloFrame.PublishedResources ?? []);
 
         if (!sessionRegistry.TryRegister(session, out var displaced))
@@ -254,7 +254,8 @@ internal sealed class ActiveGatewaySession : IGatewaySession
     private readonly TaskCompletionSource _acknowledged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _sessionCts = new();
     private readonly Task _pumpTask;
-    private readonly ITenantMeteringLedger? _meteringLedger;
+    private readonly ITenantMeteringSink? _meteringSink;
+    private readonly TenantContext? _meteringTenant;
     private long _lastSeenUtcTicks;
     // The operation a caller is waiting on. Row frames for any other operation are dropped as they
     // arrive, so a caller that gave up cannot leave an unbounded backlog in the inbound channel.
@@ -277,7 +278,7 @@ internal sealed class ActiveGatewaySession : IGatewaySession
         WebSocket socket,
         int maxFrameBytes,
         DateTimeOffset connectedUtc,
-        ITenantMeteringLedger? meteringLedger = null,
+        ITenantMeteringSink? meteringSink = null,
         IReadOnlyList<GatewayPublishedResource>? publishedResources = null)
     {
         TenantId = tenantId;
@@ -288,7 +289,10 @@ internal sealed class ActiveGatewaySession : IGatewaySession
         _maxFrameBytes = maxFrameBytes;
         ConnectedUtc = connectedUtc;
         _lastSeenUtcTicks = connectedUtc.UtcTicks;
-        _meteringLedger = meteringLedger;
+        _meteringSink = meteringSink;
+        // Built here, not after an operation, so an unusable tenant id fails the session at the start
+        // instead of replacing an operation's result from its finally block.
+        _meteringTenant = meteringSink is null ? null : TenantContext.FromVerifiedCredential(tenantId);
         PublishedResources = publishedResources ?? [];
         _pumpTask = Task.Run(PumpInboundAsync);
     }
@@ -410,30 +414,24 @@ internal sealed class ActiveGatewaySession : IGatewaySession
             Volatile.Write(ref _activeOperationId, null);
             _executeGate.Release();
 
-            if (_meteringLedger is not null)
+            // SA37: the sink writes the ledger inline and keeps a refused event in the outbox for replay,
+            // so a ledger outage delays this usage rather than losing it. It never throws.
+            if (_meteringSink is not null && _meteringTenant is not null)
             {
-                try
+                await _meteringSink.RecordAsync(_meteringTenant, new TenantMeteringEvent
                 {
-                    var tenant = TenantContext.FromVerifiedCredential(TenantId);
-                    await _meteringLedger.AppendAsync(tenant, new TenantMeteringEvent
-                    {
-                        SourceEventId = $"gw-{operation.OperationId}",
-                        Source = TenantMeteringSource.Gateway,
-                        WorkloadClass = TenantWorkloadClass.Gateway,
-                        ConnectorClass = TenantConnectorClass.Gateway,
-                        Status = status,
-                        Rows = totalRows,
-                        GatewayIngressBytes = ingressBytes,
-                        GatewayEgressBytes = egressBytes,
-                        ConcurrencyUnits = 1,
-                        DurationMilliseconds = sw.ElapsedMilliseconds,
-                        RecordedAtUtc = DateTimeOffset.UtcNow
-                    }, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Metering ledger failures never alter execution results
-                }
+                    SourceEventId = $"gw-{operation.OperationId}",
+                    Source = TenantMeteringSource.Gateway,
+                    WorkloadClass = TenantWorkloadClass.Gateway,
+                    ConnectorClass = TenantConnectorClass.Gateway,
+                    Status = status,
+                    Rows = totalRows,
+                    GatewayIngressBytes = ingressBytes,
+                    GatewayEgressBytes = egressBytes,
+                    ConcurrencyUnits = 1,
+                    DurationMilliseconds = sw.ElapsedMilliseconds,
+                    RecordedAtUtc = DateTimeOffset.UtcNow
+                }).ConfigureAwait(false);
             }
         }
     }

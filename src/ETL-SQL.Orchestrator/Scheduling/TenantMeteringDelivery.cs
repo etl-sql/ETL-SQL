@@ -308,11 +308,12 @@ public sealed class SqliteMeteringOutbox
 }
 
 /// <summary>
-/// Delivers the scheduler's counts-only metering events (SA30). A healthy ledger is written inline;
+/// Delivers counts-only metering events from the scheduler (SA30) and from Portal storage and the
+/// Gateway broker (SA37). A healthy ledger is written inline;
 /// an event the ledger refuses goes to the node-local outbox and is replayed with backoff. Delivery
 /// is observational only: nothing here can fail, retry, or change the outcome of the attempt it records.
 /// </summary>
-public sealed class TenantMeteringDelivery
+public sealed class TenantMeteringDelivery : ITenantMeteringSink
 {
     private readonly ITenantMeteringLedger _ledger;
     private readonly SqliteMeteringOutbox? _outbox;
@@ -335,7 +336,9 @@ public sealed class TenantMeteringDelivery
     {
     }
 
-    internal TenantMeteringDelivery(
+    /// <param name="hostTenant">A dedicated host's configured tenant, or null on a shared host, where each
+    /// event's tenant comes from a verified credential.</param>
+    public TenantMeteringDelivery(
         ITenantMeteringLedger ledger,
         string? hostTenant,
         ILogger logger,
@@ -366,6 +369,13 @@ public sealed class TenantMeteringDelivery
     /// Records one attempt's event. Never throws: a failure is logged, counted and, when an outbox is
     /// configured, kept for replay.
     /// </summary>
+    /// <inheritdoc />
+    public Task RecordAsync(TenantContext tenant, TenantMeteringEvent usage)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        return DeliverAsync(tenant.Tenant.Value, usage);
+    }
+
     public async Task DeliverAsync(string tenantId, TenantMeteringEvent usage)
     {
         TenantContext tenant;

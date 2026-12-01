@@ -41,6 +41,12 @@ the ledger already holds is ignored by the ledger's unique key, so nothing is co
 outbox is never written while the ledger is healthy, and nothing here can fail, retry or change a
 job.
 
+The Portal records Gateway usage (one event per Gateway operation) and storage usage (one total of
+bytes stored per tenant per UTC day, across scripts, snapshots, datasets and maps) the same way.
+Its outbox is `portal-metering-outbox.db` beside the Portal database unless
+`Orchestrator:MeteringOutbox:Path` is set, and the Portal replays it on the same schedule. Every
+Portal replica may take the daily total; the ledger keeps one per tenant and day.
+
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `Orchestrator:MeteringOutbox:Path` | string | `metering-outbox.db` beside `Orchestrator:DatabasePath` (or its default) | Outbox file. Keep it on local disk: with `Postgres`, a database outage must not also take the outbox. |

@@ -11,8 +11,10 @@ using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Storage;
 using ETL_SQL.Gateway;
+using ETL_SQL.Orchestrator.Scheduling;
 using ETL_SQL.Orchestrator.Storage;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace ETL_SQL.Tests.Orchestration;
@@ -31,28 +33,88 @@ public sealed class SharedTenantMeteringIntegrationTests : IDisposable
         return new OrchestratorStoreFactory(configuration).CreateTenantMeteringLedger(_dbPath);
     }
 
+    private TenantMeteringDelivery Delivery(ITenantMeteringLedger ledger) =>
+        new(ledger, hostTenant: null, NullLogger.Instance,
+            new SqliteMeteringOutbox(Path.Combine(_artifactDir, "outbox", "metering-outbox.db")),
+            new MeteringOutboxOptions(), TimeProvider.System, jitter: () => 0);
+
+    private TenantArtifactStorageFactory Storage()
+    {
+        // Every billed area is configured, as in the Portal; Keys is left out to show it is never read.
+        var roots = new Dictionary<ArtifactArea, string>();
+        foreach (var area in TenantStorageUsageMeter.BilledAreas)
+            roots[area] = Directory.CreateDirectory(Path.Combine(_artifactDir, area.ToString())).FullName;
+        return new TenantArtifactStorageFactory(new FileSystemArtifactStorage(roots), requireExclusiveBackend: false);
+    }
+
     [Fact]
-    public async Task TenantScopedArtifactStorage_AppendsStorageMeteringEvents()
+    public async Task StorageIsMeteredAsOneDailyTotalPerTenant()
     {
         var ledger = Ledger();
+        var storage = Storage();
         var alpha = TenantContext.FromVerifiedCredential("tenant-alpha");
-        Directory.CreateDirectory(_artifactDir);
-        var baseStorage = new FileSystemArtifactStorage(new Dictionary<ArtifactArea, string>
+        var beta = TenantContext.FromVerifiedCredential("tenant-beta");
+        await storage.ForTenant(alpha).WriteAllTextAsync(ArtifactArea.Scripts, "a.etlsql", "SELECT 12345;");
+        await storage.ForTenant(alpha).WriteAllBytesAsync(ArtifactArea.Snapshots, "s/one.bin", new byte[100]);
+        await storage.ForTenant(beta).WriteAllBytesAsync(ArtifactArea.Snapshots, "b.bin", new byte[5000]);
+
+        var meter = new TenantStorageUsageMeter(storage, Delivery(ledger));
+        var day = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        Assert.Equal(113, await meter.RecordDailyTotalAsync(alpha, day));
+        // A second pass the same day (another replica, or a retry) is the same ledger event.
+        await meter.RecordDailyTotalAsync(alpha, day.AddHours(5));
+
+        var record = Assert.Single(await ledger.ListAsync(alpha));
+        Assert.Equal(TenantMeteringSource.Storage, record.Event.Source);
+        Assert.Equal("storage-total-20261201", record.Event.SourceEventId);
+        Assert.Equal(113, record.Event.StorageBytes);
+        Assert.Equal(TenantMeteringStatus.Sampled, record.Event.Status);
+        // Reads and writes are not metered one by one.
+        Assert.Empty(await ledger.ListAsync(beta));
+    }
+
+    [Fact]
+    public async Task LedgerOutage_StorageAndGatewayUsageWaitInTheOutboxAndReplay()
+    {
+        var ledger = new SwitchableLedger(Ledger()) { Down = true };
+        var delivery = Delivery(ledger);
+        var alpha = TenantContext.FromVerifiedCredential("tenant-alpha");
+        var storage = Storage();
+        await storage.ForTenant(alpha).WriteAllBytesAsync(ArtifactArea.Scripts, "x.bin", new byte[42]);
+
+        await new TenantStorageUsageMeter(storage, delivery)
+            .RecordDailyTotalAsync(alpha, new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        await ((ITenantMeteringSink)delivery).RecordAsync(alpha, new TenantMeteringEvent
         {
-            [ArtifactArea.Scripts] = _artifactDir
+            SourceEventId = "gw-op-7",
+            Source = TenantMeteringSource.Gateway,
+            WorkloadClass = TenantWorkloadClass.Gateway,
+            ConnectorClass = TenantConnectorClass.Gateway,
+            Status = TenantMeteringStatus.Succeeded,
+            Rows = 3,
+            ConcurrencyUnits = 1,
+            RecordedAtUtc = DateTimeOffset.UtcNow
         });
-        var factory = new TenantArtifactStorageFactory(baseStorage, requireExclusiveBackend: false, meteringLedger: ledger);
+        Assert.Empty(await ledger.Inner.ListAsync(alpha));
 
-        var tenantStorage = factory.ForTenant(alpha);
-        await tenantStorage.WriteAllTextAsync(ArtifactArea.Scripts, "test.etlsql", "SELECT 12345;");
-        var readContent = await tenantStorage.ReadAllTextAsync(ArtifactArea.Scripts, "test.etlsql");
+        ledger.Down = false;
+        Assert.Equal(2, await delivery.DrainOnceAsync());
+        var records = await ledger.Inner.ListAsync(alpha);
+        Assert.Contains(records, r => r.Event.Source == TenantMeteringSource.Storage && r.Event.StorageBytes == 42);
+        Assert.Contains(records, r => r.Event.Source == TenantMeteringSource.Gateway && r.Event.Rows == 3);
+    }
 
-        Assert.Equal("SELECT 12345;", readContent);
+    private sealed class SwitchableLedger(ITenantMeteringLedger inner) : ITenantMeteringLedger
+    {
+        public bool Down { get; set; }
+        public ITenantMeteringLedger Inner => inner;
 
-        var records = await ledger.ListAsync(alpha);
-        Assert.NotEmpty(records);
-        Assert.Contains(records, r => r.Event.Source == TenantMeteringSource.Storage && r.Event.BytesWritten > 0);
-        Assert.Contains(records, r => r.Event.Source == TenantMeteringSource.Storage && r.Event.BytesRead > 0);
+        public Task AppendAsync(TenantContext tenant, TenantMeteringEvent usage, CancellationToken cancellationToken = default) =>
+            Down ? throw new IOException("ledger unavailable") : inner.AppendAsync(tenant, usage, cancellationToken);
+
+        public Task<IReadOnlyList<TenantMeteringRecord>> ListAsync(TenantContext tenant, DateTimeOffset? fromUtc = null,
+            int limit = 1000, CancellationToken cancellationToken = default) =>
+            inner.ListAsync(tenant, fromUtc, limit, cancellationToken);
     }
 
     [Fact]
@@ -61,7 +123,7 @@ public sealed class SharedTenantMeteringIntegrationTests : IDisposable
         var ledger = Ledger();
         var registry = new GatewaySessionRegistry();
         var store = new InMemoryGatewayEnrollmentStore();
-        var broker = new GatewayBroker(store, registry, meteringLedger: ledger, allowUnprovenTestIdentities: true);
+        var broker = new GatewayBroker(store, registry, meteringSink: Delivery(ledger), allowUnprovenTestIdentities: true);
 
         var alpha = TenantContext.FromVerifiedCredential("tenant-alpha");
 
