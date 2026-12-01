@@ -230,6 +230,59 @@ public class PipelineTaskDependencyTests
         Assert.Equal(["fetch_orders", "fetch_rates"], _tasks.Read(removed.Script).Select(task => task.Id));
     }
 
+    /// <summary>
+    /// Running the second task first moves it whole above the first, and the tag on the task after
+    /// it stays on its own line. It used to be pulled up onto the moved-up task's <c>END;</c> line,
+    /// where it no longer sits above the label it declares a dependency for.
+    /// </summary>
+    [Fact]
+    public void RunningATaskFirstLeavesTheNextTasksTagOnItsOwnLine()
+    {
+        const string fetchOrders = "fetch_orders:\nEXECUTE staging_db BEGIN\n    SELECT 1;\nEND;\n\n";
+        const string fetchRates = "fetch_rates:\nEXECUTE staging_db BEGIN\n    SELECT 2;\nEND;\n\n";
+        const string header = "CREATE CONNECTION staging_db AS MOCKDB();\n\n";
+        const string mergeAll = "-- @after: fetch_orders\nmerge_all:\nEXECUTE staging_db BEGIN\n    SELECT 3;\nEND;\n";
+
+        var moved = _tasks.Move(header + fetchOrders + fetchRates + mergeAll, "fetch_rates", null);
+
+        Assert.True(moved.Applied, moved.Error);
+        Assert.Equal(header + fetchRates + fetchOrders + mergeAll, moved.Script);
+        Assert.Equal(["fetch_orders"], DependenciesOf(moved.Script, "merge_all"));
+    }
+
+    /// <summary>
+    /// The same edits in a script written without blank lines between tasks. The span a task travels
+    /// with takes the line break above it, which here ends the previous task's <c>END;</c> line: cut
+    /// without putting it back, the next line was glued onto that <c>END;</c>, tag and all, and the
+    /// moved task landed with a blank line the author never wrote.
+    /// </summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void TasksWithoutBlankLinesBetweenThemMoveAndDeleteAsWholeLines(string lineEnding)
+    {
+        static string With(string text, string ending) => text.Replace("\n", ending, StringComparison.Ordinal);
+        var header = With("CREATE CONNECTION staging_db AS MOCKDB();\n", lineEnding);
+        var fetchOrders = With("fetch_orders:\nEXECUTE staging_db BEGIN\n    SELECT 1;\nEND;\n", lineEnding);
+        var fetchRates = With("fetch_rates:\nEXECUTE staging_db BEGIN\n    SELECT 2;\nEND;\n", lineEnding);
+        var mergeAll = With("-- @after: fetch_orders\nmerge_all:\nEXECUTE staging_db BEGIN\n    SELECT 3;\nEND;\n", lineEnding);
+        var script = header + fetchOrders + fetchRates + mergeAll;
+
+        var first = _tasks.Move(script, "fetch_rates", null);
+        Assert.True(first.Applied, first.Error);
+        Assert.Equal(header + fetchRates + fetchOrders + mergeAll, first.Script);
+        Assert.Equal(["fetch_orders"], DependenciesOf(first.Script, "merge_all"));
+
+        var after = _tasks.Move(script, "fetch_orders", "fetch_rates");
+        Assert.True(after.Applied, after.Error);
+        Assert.Equal(header + fetchRates + fetchOrders + mergeAll, after.Script);
+
+        var removed = _tasks.Remove(script, "fetch_rates");
+        Assert.True(removed.Applied, removed.Error);
+        Assert.Equal(header + fetchOrders + mergeAll, removed.Script);
+        Assert.Equal(["fetch_orders"], DependenciesOf(removed.Script, "merge_all"));
+    }
+
     [Fact]
     public void DeclarationsSurviveTheCanonicalFormatter()
     {
