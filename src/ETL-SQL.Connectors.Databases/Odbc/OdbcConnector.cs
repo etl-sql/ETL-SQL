@@ -84,9 +84,10 @@ namespace ETL_SQL.Connectors.Odbc
                     if (!string.IsNullOrEmpty(proc)) procs.Add(proc);
                 }
             }
-            catch (Exception ex) when (ex is OdbcException or InvalidOperationException or ArgumentException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Like the other database connectors: a failed discovery is an error, not "no procedures".
+                // A failed discovery is an error, not "no procedures". Every provider failure (including
+                // a missing driver manager) goes through the wrapper, which sanitizes the message.
                 throw ETL_SQL.Connectors.Shared.ConnectorExceptionWrapper.Wrap("ODBC", ex);
             }
             return procs;

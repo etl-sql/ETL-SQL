@@ -41,7 +41,10 @@ namespace ETL_SQL.LSP
             {
                 filePath = new System.Uri(request.TextDocument.Uri.ToString()).LocalPath;
             }
-            catch { }
+            catch (Exception ex) when (ex is UriFormatException or InvalidOperationException)
+            {
+                filePath = null; // not a file URI (e.g. untitled:): no workspace .etlsqlformat.json applies
+            }
 
             // 1. Try loading from workspace or local folder .etlsqlformat.json first
             var options = FormatterOptions.LoadFromWorkspace(filePath);
@@ -111,7 +114,10 @@ namespace ETL_SQL.LSP
             {
                 filePath = new System.Uri(request.TextDocument.Uri.ToString()).LocalPath;
             }
-            catch { }
+            catch (Exception ex) when (ex is UriFormatException or InvalidOperationException)
+            {
+                filePath = null; // not a file URI (e.g. untitled:): no workspace .etlsqlformat.json applies
+            }
 
             var options = FormatterOptions.LoadFromWorkspace(filePath);
             if (options == null)

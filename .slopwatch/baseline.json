@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-01T10:43:34.97911+00:00",
+  "updatedAt": "2026-12-01T10:47:05.7499893+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -986,24 +986,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4782198+00:00"
     },
     {
-      "hash": "c7523cbc45d055e8",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.LanguageServer/FormattingProvider.cs",
-      "lineNumber": 44,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478221+00:00"
-    },
-    {
-      "hash": "6f2291017ca91ad6",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.LanguageServer/FormattingProvider.cs",
-      "lineNumber": 114,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478222+00:00"
-    },
-    {
       "hash": "c8318c7e5d78161a",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.LanguageServer/TextDocumentHandler.cs",
@@ -1596,15 +1578,6 @@
       "codeSnippet": "catch (JsonException) { /* legacy input below */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4783396+00:00"
-    },
-    {
-      "hash": "e7f4b77fc554f0b3",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Reporting/ManifestBuilder.cs",
-      "lineNumber": 369,
-      "codeSnippet": "catch { /* source may not support ReadBatches */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783414+00:00"
     },
     {
       "hash": "6c8da6241f45ce91",

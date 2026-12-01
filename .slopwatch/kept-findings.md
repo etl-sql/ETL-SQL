@@ -301,3 +301,36 @@ Kept:
   error.
 - `Sqlite/SqliteDataSource.cs:328`, `:682`, `:689`, `:700` — rollback and dispose on a failure path
   that rethrows, or when the caller asked for suppression while closing a transaction.
+
+## SW003 — Gateway, LanguageServer, Reporting, Connectors.Files (reviewed 2026-12-01)
+
+Fixed in this batch (3 baseline entries removed):
+
+- **Report manifest row count:** a dataset whose rows cannot be read still gets 0 in the manifest,
+  but the run output now warns that the count is unavailable, naming the dataset and error type
+  (`ManifestBuilder.cs`; the old "may not support ReadBatches" comment was stale, since
+  `ReadBatches` is part of the data source interface).
+- **Formatting:** a document URI that is not a file (for example `untitled:`) narrows to
+  `UriFormatException`/`InvalidOperationException` with an explicit null path, in both formatting
+  handlers (`FormattingProvider.cs`).
+
+Kept:
+
+- `Gateway/GatewayBroker.cs:433` — **Review.** A failed Gateway metering append is dropped. As with
+  storage, no production host registers a metering ledger for `GatewayBroker`, so Gateway usage is
+  not metered today and this never runs; wiring it through the SA04 outbox is ROADMAP SA37.
+- `Gateway/GatewayBroker.cs:138`, `:552`, `:558`, `:233`, `Gateway/GatewaySessionClient.cs:229` —
+  disposing a displaced half-open session, closing a socket the peer may already have closed, and
+  waiting briefly for the pump to stop during dispose.
+- `LanguageServer/TextDocumentHandler.cs:201`, `:375`, `:387`, `:388` — a debounce token cancelled by
+  a newer edit, or disposed when the document closed.
+- `Reporting/CascadingFilters.cs:231` — non-JSON filter input is read with the legacy parser below.
+- `Reporting/HtmlVisual/HtmlTemplateEvaluator.cs:321` — values that are not comparable as numbers
+  fall through to string comparison.
+- `Reporting/SnapshotStore.cs:95`, `:166`, `:171` — deleting orphaned snapshot temp files; another
+  writer may still hold one.
+- `Connectors.Files/Excel/ExcelDataSource.cs:626`, `:635`, `FlatFile/FlatFileDataSource.cs:1147`,
+  `Json/JsonDataSource.cs:216`, `Xml/XmlDataSource.cs:418` — deleting a zip or encryption temp file
+  after the output was published.
+- `Connectors.Files/Parquet/ParquetDataSource.cs:295` — a metadata probe the Parquet reader does not
+  support falls back to reading the schema.

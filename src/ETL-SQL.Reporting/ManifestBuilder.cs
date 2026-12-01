@@ -366,7 +366,11 @@ namespace ETL_SQL.Reporting
                         await foreach (var batch in src.ReadBatches())
                             rowCount += batch.Rows.Count;
                     }
-                    catch { /* source may not support ReadBatches */ }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    {
+                        // The manifest still builds; say the count is not real rather than imply an empty dataset.
+                        _ctx.Log($"Row count for dataset '{ETL_SQL.Core.Common.LogSanitizer.Clean(tableName)}' is unavailable ({ex.GetType().Name}); the report manifest records 0.", ConsoleColor.Yellow);
+                    }
                 }
 
                 var dm = _datasetBuilder.Build(dStmt);

@@ -576,8 +576,14 @@ shifts, but a copied finding fails as new.
     ODBC procedure discovery raised no error on a broken connection (empty list); it now throws the
     wrapped connector error like the other database connectors. Connector tests 164 passed;
     `OdbcTransactionCloneTests` fails with or without this change because it needs a local ODBC
-    DSN. Remaining (about 47): Gateway, LanguageServer, Reporting and Connectors.Files 6 each, and a
-    tail of 1–5 per project.
+    DSN. A security review then widened the ODBC wrap to every non-cancellation exception, so no
+    raw provider message escapes the sanitizing wrapper.
+  - **Gateway, LanguageServer, Reporting, Connectors.Files (Claude):** 24 reviewed; 3 fixed
+    (baseline 723 → 720), 21 kept. The report manifest warns when a dataset's row count is
+    unavailable instead of silently recording 0; LSP formatting narrows the URI parse. The Gateway
+    metering catch is the same gap as storage (no ledger wired), so ROADMAP SA37 now covers both.
+    Manifest and Gateway tests 225 passed, LanguageServer 476. Remaining (about 23): a tail of 1–5
+    per project (Analysis, WorkstationEditor, Connectors.Remote, and others).
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
