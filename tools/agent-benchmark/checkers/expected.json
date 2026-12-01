@@ -44,7 +44,9 @@
   "ab03": {
     "batch1_count": 200,
     "batch2_count": 250,
-    "delta_count": 50
+    "delta_count": 50,
+    "sentinel_event_id": 7,
+    "sentinel_payload": "event-payload-0007"
   },
   "ab04": {
     "orders_count": 50,

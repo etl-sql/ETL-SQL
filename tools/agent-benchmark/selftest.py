@@ -235,7 +235,17 @@ def test_ab03() -> list[str]:
         rc, res = run_checker("check_ab03.py", ["--workspace", str(ws)])
         assert rc != 0, f"AB03 known-wrong unexpectedly passed: {res}"
 
-    return ["AB03: reference PASS, known-wrong FAIL"]
+    # Known-wrong: the second run reloads everything (right ids, but ignores the high-water mark)
+    with tempfile.TemporaryDirectory(prefix="ar02a-ab03-reload-") as td:
+        ws = Path(td)
+        out = ws / "output"
+        out.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(FIXTURES / "ab03" / "source_batch1.db", out / "after_run1.db")
+        shutil.copy2(FIXTURES / "ab03" / "source_batch2.db", out / "target.db")
+        rc, res = run_checker("check_ab03.py", ["--workspace", str(ws)])
+        assert rc != 0, f"AB03 full-reload known-wrong unexpectedly passed: {res}"
+
+    return ["AB03: reference PASS, known-wrong FAIL (missing rows and full reload)"]
 
 
 def test_ab04() -> list[str]:
@@ -445,6 +455,27 @@ SELECT tx_id, account, gross_amount, fee_amount, 'negative gross_amount' FROM #r
     return notes
 
 
+def test_isolation() -> list[str]:
+    """prepare_run gives each arm only its own starter and never the checkers or expected values."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from prepare_run import TASKS, prepare
+
+    for task in TASKS:
+        for arm in "ABCD":
+            with tempfile.TemporaryDirectory(prefix=f"ar02a-iso-{task}-{arm}-") as td:
+                ws = prepare(task, arm, Path(td) / "ws")
+                names = {p.name for p in ws.rglob("*")}
+                assert "PROMPT.md" in names and (ws / "output").is_dir(), f"{task}/{arm}: incomplete workspace"
+                assert not any(n.startswith("check_") or n == "expected.json" for n in names), f"{task}/{arm}: checker leaked"
+                assert not any(n.startswith("arm-") for n in names), f"{task}/{arm}: another arm's starter folder leaked"
+                has_etlsql = any(n.endswith(".etlsql") for n in names)
+                if arm in "AB":
+                    assert not has_etlsql, f"{task}/{arm}: ETL-SQL starter visible to a non-ETL-SQL arm"
+                elif task in ("AB07", "AB08"):
+                    assert has_etlsql, f"{task}/{arm}: ETL-SQL starter missing"
+    return ["Isolation: every task and arm gets only its own starter, never the checkers"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="AR02a benchmark checker self-test")
     parser.add_argument("--etl-sql", type=Path, default=REPO_ROOT / "src" / "ETL-SQL.App" / "bin" / "Debug" / "net10.0" / "ETL-SQL.exe")
@@ -453,6 +484,7 @@ def main() -> int:
 
     etl_exe = args.etl_sql if args.etl_sql.exists() else None
     results: list[str] = []
+    results.extend(test_isolation())
     results.extend(test_ab01())
     results.extend(test_ab02(etl_exe, use_docker=not args.skip_docker))
     results.extend(test_ab03())

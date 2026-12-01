@@ -102,34 +102,10 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
 Split from roadmap AR02 so fixture engineering is separate from run time.
 [Agent Readiness backlog](ROADMAP.md#agent-readiness--make-etl-sql-the-tool-coding-agents-pick-for-data-work)
 
-- [x] **AR02a — Benchmark fixtures and hidden checkers (M, 3–4 days).** Build and freeze the
-  AB01–AB08 fixtures from the [task list](docs/benchmarks/agent-benchmark-tasks.md) (SQLite, CSV and a
-  Postgres container) and a checker per task that scores the success criterion without being visible
-  to the agent. Prove each checker passes a reference solution and fails a known-wrong one.
-  Environment: Docker for Postgres; DuckDB and Python for arms A–B. Depends on: AR01 (done).
-  **Done (Fable, uncommitted):** built and froze the harness under `tools/agent-benchmark/`:
-  - **Fixtures and prompts.** Deterministic generator (`fixtures/generate_fixtures.py`, seed
-    `20261201`) froze `fixtures/ab01`–`ab08` (2,000-row `customers.csv` with 60 blank emails, 20
-    duplicate IDs, and mixed dates; `region_targets.csv` + pinned `postgres:16-alpine` compose and
-    `postgres/init.sql` for AB02; two-batch SQLite incremental DBs for AB03; 50 orders + 143 valid /
-    37 orphan lines for AB04; two-month `sales.db` for AB05; renamed `sales_v2.csv` + three-arm
-    starters for AB07; 100-row `transactions.csv` with 7 negative rows + three-arm starters for
-    AB08) and tool-neutral `prompts/AB01.md`–`AB08.md`.
-  - **Hidden checkers.** Stdlib-only Python 3 checkers (`checkers/check_ab01.py`–`check_ab08.py`,
-    `common.py`, `expected.json`) emit structured JSON verdicts, verify exact row counts/values/
-    lineages/guards/diff bounds, and scan workspace scripts and logs for leaked secrets.
-  - **Evidence.** `python tools/agent-benchmark/selftest.py` passed 12/12 checks, proving every
-    checker passes its reference solution (including real Docker Postgres 16 + `ETL-SQL.exe` on
-    AB02 and `ETL-SQL.exe` on AB07 and AB08) and fails a known-wrong solution. `dotnet slopwatch
-    analyze` (0 issues), `dotnet format --verify-no-changes` (clean), and `Compile-Changelog.ps1
-    -CheckCoverageOnly` passed.
-  - **Known limits.** Arm B (`arm-b-duckdb/pipeline.sql`) starters for AB07 and AB08 are checked in
-    but were not executed locally because the `duckdb` CLI is not installed on this machine; run
-    them once DuckDB is installed before AR02b. AB01/AB03/AB04/AB05/AB06 reference checks in
-    `selftest.py` used Python reference implementations (AB02, AB07, and AB08 ran `ETL-SQL.exe`).
-  - Changelog: `changelog.d/ar02a-agent-benchmark-fixtures.md`.
-  - **Review:** pending — implemented by Fable in uncommitted; needs a second agent (a different
-    model) to review.
 - [ ] **AR02b — Run the benchmark privately (S engineering, plus run time).** Run arms A–D across three
   agents at five runs each, triage every Arm D failure by cause, and write the go/no-go note.
-  Run time and agent account access are recorded separately from engineering effort. Depends on: AR02a.
+  Run time and agent account access are recorded separately from engineering effort. Depends on: AR02a
+  (done; harness in [`tools/agent-benchmark/`](tools/agent-benchmark/README.md)). Before the first run:
+  install the DuckDB CLI and run the arm B starters for AB07 and AB08 once (AR02a could not), and build
+  every run's workspace with `prepare_run.py`. AB04's checker confirms a preview file and a visible
+  guard, not that the preview ran before the delete; confirm that order from each run's transcript.

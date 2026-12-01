@@ -172,10 +172,18 @@ def generate_ab03() -> dict:
             for i in range(1, count + 1)
         ]
 
+    # Batch 2 also revises one already-loaded row without moving its updated_at. A load that honours
+    # the high-water mark never picks that change up; a full delete-and-reload does, which is how the
+    # checker tells the two apart (both otherwise end with the same 250 event ids).
+    sentinel_id = 7
     for name, count in [("source_batch1.db", 200), ("source_batch2.db", 250)]:
+        rows = make_rows(count)
+        if name == "source_batch2.db":
+            i, payload, updated = rows[sentinel_id - 1]
+            rows[sentinel_id - 1] = (i, payload + "-revised", updated)
         conn = _reset_sqlite(out_dir / name)
         conn.executescript(schema)
-        conn.executemany("INSERT INTO events VALUES (?, ?, ?)", make_rows(count))
+        conn.executemany("INSERT INTO events VALUES (?, ?, ?)", rows)
         conn.commit()
         conn.close()
 
@@ -184,7 +192,13 @@ def generate_ab03() -> dict:
     target.commit()
     target.close()
 
-    return {"batch1_count": 200, "batch2_count": 250, "delta_count": 50}
+    return {
+        "batch1_count": 200,
+        "batch2_count": 250,
+        "delta_count": 50,
+        "sentinel_event_id": sentinel_id,
+        "sentinel_payload": f"event-payload-{sentinel_id:04d}",
+    }
 
 
 def generate_ab04() -> dict:

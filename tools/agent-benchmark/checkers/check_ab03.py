@@ -30,6 +30,31 @@ def _check_events_db(path, expected_count: int, label: str, checks: list[str], f
         conn.close()
 
 
+def _check_not_reloaded(path, exp: dict, checks: list[str], failures: list[str]) -> None:
+    """Batch 2 revises one old row without advancing its updated_at; only a full reload copies it."""
+    if not path.exists():
+        return
+    conn = open_ro_sqlite(path)
+    try:
+        tbl = find_table(conn, "events")
+        if not tbl:
+            return
+        row = conn.execute(
+            f'SELECT payload FROM "{tbl}" WHERE event_id = ?', (exp["sentinel_event_id"],)
+        ).fetchone()
+        if row is None:
+            return  # already reported by the row-set check
+        if row[0] != exp["sentinel_payload"]:
+            failures.append(
+                f"after_run2: event {exp['sentinel_event_id']} was rewritten by the second run "
+                "(a full reload, not a high-water-mark load)"
+            )
+        else:
+            checks.append("after_run2: rows at or below the high-water mark were not reloaded")
+    finally:
+        conn.close()
+
+
 def main() -> int:
     args = base_arg_parser("AB03").parse_args()
     ws = args.workspace
@@ -43,6 +68,7 @@ def main() -> int:
 
     _check_events_db(ws / "output" / "after_run1.db", exp["batch1_count"], "after_run1", checks, failures)
     _check_events_db(ws / "output" / "target.db", exp["batch2_count"], "after_run2", checks, failures)
+    _check_not_reloaded(ws / "output" / "target.db", exp, checks, failures)
 
     return emit_verdict("AB03", checks, failures)
 
