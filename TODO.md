@@ -557,7 +557,12 @@ shifts, but a copied finding fails as new.
     under another node's key) as an empty active connection, so a backup silently lost it; it now
     carries `readError` (`ListAndExport_FlagAnEntryWhoseDefinitionCannotBeRead`). Hash-Block
     bookkeeping failures are logged. Portal catalog tests 49 passed, scheduler and hash-policy 65
-    passed. Remaining: Engine 31, Portal 31, App 15, and the rest.
+    passed.
+  - **`ETL-SQL.Engine` (Claude):** 31 reviewed; 7 fixed (baseline 742 → 735), 24 kept with reasons.
+    View lineage skips and local-source/cache disposal failures now log at debug level;
+    `JsonFunctions` narrows to `JsonException`. No behavior change beyond log lines, so no new
+    tests; JSON, lineage, view, subquery and reset tests 794 passed. Remaining: Portal 31, App 15,
+    and the rest.
   - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
     different model) to review.
 - [ ] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits

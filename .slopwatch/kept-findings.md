@@ -175,3 +175,41 @@ Kept:
 - `Storage/RelationalJobHistoryStore.Bundles.cs:731` — malformed legacy script text while finding
   bundle references; ambiguous bundles are left for operator reassignment.
 - `Storage/SQLiteJobHistoryStore.cs:605` — a concurrent node created the same schema object.
+
+## SW003 — `src/ETL-SQL.Engine` (reviewed 2026-11-30)
+
+Fixed in this batch (7 baseline entries removed):
+
+- **View lineage:** a view whose definition cannot be read or parsed is still left out of lineage
+  expansion, but now leaves a debug line naming the view and error type (`Evaluator.cs`, catalog
+  lineage and `ExpandViewLineageAsync`).
+- **Disposal:** disposing local sources on reset and teardown, evicted subquery results, and the
+  fork's subquery cache logs failures at debug level, matching the fork's existing local-source
+  path.
+- **`JsonFunctions.ValueToJsonNode`:** narrowed to `JsonException`, with the string fallback
+  explicit.
+
+Kept:
+
+- `Engines/ExternalAggregateEngine.cs:215`, `:409` — memory pressure in the in-memory pass leaves the
+  result null, which selects repartitioning or the governor policy.
+- `Engines/ExternalDistinctEngine.cs:85`, `Handlers/FileOperationStatementHandler.cs:658`,
+  `Handlers/FileTransferStatementHandler.cs:402`, `Services/ColumnQualityValidator.cs:1350`,
+  `Services/SafeArchiveService.cs:686` — temporary or partial file cleanup on a failure path that
+  rethrows.
+- `Handlers/CreateDatasetStatementHandler.cs:210`, `Handlers/PublishDatasetStatementHandler.cs:157`,
+  `Handlers/SelectStatementHandler.cs:177`, `Services/CteManager.cs:317` — cleanup that must not
+  replace the statement's own error.
+- `Handlers/DatasetFileTransaction.cs:92`, `Handlers/DatasetTransport.cs:44`, `:48` — best-effort
+  removal of staged dataset files; startup reconciliation removes what is left.
+- `Evaluator.cs:847`, `:869` — awaiting the adaptive sampler this code just cancelled.
+- `Handlers/ExecuteStatementHandler.cs:110`, `Handlers/RunScriptStatementHandler.cs:118`,
+  `Services/ProcedureExecutor.cs:81` — `RETURN` ends a called script or procedure normally.
+- `Handlers/ExecuteToolStatementHandler.cs:601`, `:692` — stream read failures already observed and
+  reported above; this only waits for the tasks to finish.
+- `Handlers/FileOperationStatementHandler.cs:638` — the protocol has no server-side copy (SFTP, FTP);
+  falls through to the temp-file copy.
+- `Handlers/OutputClauseHelper.cs:45` — the pre-mutation OUTPUT probe only checks names; any other
+  error is decided by the real evaluation after the mutation.
+- `Handlers/WaitForFileStatementHandler.cs:73` — the file exists but is still locked by its writer;
+  the wait loop polls again.

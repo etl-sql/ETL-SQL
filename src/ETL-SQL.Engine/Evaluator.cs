@@ -599,7 +599,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _subqueryCache = new ETL_SQL.Core.Common.LruCache<SubqueryCacheKey, ETL_SQL.Core.Data.SubqueryResult>(_options.SubqueryCacheSize);
         _subqueryCache.OnEvictedAsync = async (val) =>
         {
-            try { await val.DisposeAsync(); } catch { }
+            try { await val.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing evicted subquery result: {ErrorType}", ex.GetType().Name); }
         };
 
         _variableScopeManager = variableScopeManager ?? new VariableScopeManager();
@@ -1033,7 +1034,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                     if (!string.IsNullOrWhiteSpace(def))
                         await ExpandViewLineageAsync(src, def, ct);
                 }
-                catch { /* unparseable DDL or unsupported object — silently skip */ }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Lineage stops at the view; leave a trace of why it was not expanded.
+                    _logger.Debug("View lineage for {View} not expanded: {ErrorType}", src, ex.GetType().Name);
+                }
             }
         }
         catch (Exception ex)
@@ -1070,7 +1075,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 }
             }
         }
-        catch { /* unparseable DDL — silently skip */ }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Lineage stops at the view; leave a trace of why it was not expanded.
+            _logger.Debug("View lineage for {View} not expanded: {ErrorType}", viewQualifiedName, ex.GetType().Name);
+        }
     }
 
     private HashSet<string>? _expandedViews;
@@ -1137,7 +1146,10 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _expressionEvaluator.ClearCaches();
             await _subqueryCache.ClearAsync();
             foreach (var src in _localSources.Values)
-                try { await src.DisposeAsync(); } catch { }
+            {
+                try { await src.DisposeAsync(); }
+                catch (Exception ex) { _logger.Debug("Error disposing local source: {ErrorType}", ex.GetType().Name); }
+            }
             _localSources.Clear();
 
             if (!InteractiveMode)
@@ -1921,7 +1933,10 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         await DockerManager.DisposeAsync();
         _connections.Clear();
         foreach (var src in _localSources.Values)
-            try { await src.DisposeAsync(); } catch { }
+        {
+            try { await src.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing local source: {ErrorType}", ex.GetType().Name); }
+        }
         _localSources.Clear();
         if (_ownsAdaptiveAdvisor)
             _adaptiveAdvisor?.Dispose();
@@ -2025,7 +2040,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
         _localSources.Clear();
 
-        try { _subqueryCache.Clear(); } catch { }
+        try { _subqueryCache.Clear(); }
+        catch (Exception ex) { _logger.Debug("Error clearing fork subquery cache: {ErrorType}", ex.GetType().Name); }
 
         // The fork's spill store cannot be disposed here. Forks share the parent's connection map,
         // so a #temp table a branch creates belongs to the parent while its spilled batches live in

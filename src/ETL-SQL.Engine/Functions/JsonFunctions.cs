@@ -571,8 +571,8 @@ namespace ETL_SQL.Engine.Functions
             if (value is double dbl) return JValue.Create(dbl);
             if (value is int n) return JValue.Create(n);
             if (value is long l) return JValue.Create(l);
-            try { return JNode.Parse(value.ToString()!); } catch (Exception ex) when (ex is not OutOfMemoryException && ex is not StackOverflowException) { }
-            return JValue.Create(value.ToString());
+            try { return JNode.Parse(value.ToString()!); }
+            catch (System.Text.Json.JsonException) { return JValue.Create(value.ToString()); } // not JSON text: embed as a string
         }
 
         // ── Misc helpers ──────────────────────────────────────────────────────
