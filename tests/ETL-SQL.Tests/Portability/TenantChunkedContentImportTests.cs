@@ -114,19 +114,39 @@ public sealed class TenantChunkedContentImportTests : IDisposable
     }
 
     [Fact]
-    public async Task TheArtifactStorageTargetWritesIntoTheDatasetsArea()
+    public async Task TheArtifactStorageTargetWritesIntoTheTargetTenantsDatasetsArea()
     {
         var content = await ExportAsync();
         var datasets = Directory.CreateDirectory(Path.Combine(_root, "datasets")).FullName;
-        var storage = new FileSystemArtifactStorage(new Dictionary<ArtifactArea, string> { [ArtifactArea.Datasets] = datasets });
+        var storage = new TenantArtifactStorageFactory(new FileSystemArtifactStorage(
+            new Dictionary<ArtifactArea, string> { [ArtifactArea.Datasets] = datasets }), requireExclusiveBackend: false);
+        var target = ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential("tenant-target");
+        var other = ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential("tenant-other");
 
         var result = await TenantBundleImporter.ImportAsync(await BundleAsync(content),
             new TenantImportOptions(new Dictionary<string, string>()), new FakePortal([]),
-            chunkedContent: new TenantChunkedContentImport(_companion, new ArtifactStorageChunkedContentTarget(storage)));
+            chunkedContent: new TenantChunkedContentImport(_companion,
+                ArtifactStorageChunkedContentTarget.ForTenant(storage, target)));
 
         Assert.True(result.Applied, result.RefusalReason);
-        Assert.Equal(_content, await storage.ReadAllBytesAsync(ArtifactArea.Datasets,
-            ArtifactStorageChunkedContentTarget.PathFor("dataset:large")));
+        var path = ArtifactStorageChunkedContentTarget.PathFor("dataset:large");
+        Assert.Equal(_content, await storage.ForTenant(target).ReadAllBytesAsync(ArtifactArea.Datasets, path));
+        Assert.False(await storage.ForTenant(other).ExistsAsync(ArtifactArea.Datasets, path));
+    }
+
+    [Fact]
+    public async Task AChunkIndexTheInventoryDoesNotDeclareIsRefused()
+    {
+        var content = await ExportAsync();
+        var undeclared = content with { StableId = "dataset:smuggled" };
+        var order = new List<string>();
+
+        var result = await ImportAsync(await BundleAsync(content, extra: undeclared), new FakePortal(order),
+            new RecordingTarget(order));
+
+        Assert.False(result.Applied);
+        Assert.Contains(result.Findings, f => f.Code == "bundle.inventory.chunk-undeclared");
+        Assert.Empty(order);
     }
 
     private async Task AssertRefusedAsync(string bundle, string reason, ObjectNativeArtifactStorage? source = null)
@@ -154,7 +174,7 @@ public sealed class TenantChunkedContentImportTests : IDisposable
         return content;
     }
 
-    private async Task<string> BundleAsync(TenantChunkedContent content)
+    private async Task<string> BundleAsync(TenantChunkedContent content, TenantChunkedContent? extra = null)
     {
         var payload = new TenantBundlePayload("catalog:portal-configuration", "catalog",
             "application/x-etlsql", "catalog/portal-configuration.etlsql", "CREATE FOLDER 'Sales';");
@@ -173,7 +193,7 @@ public sealed class TenantChunkedContentImportTests : IDisposable
                 new("dataset:large", "dataset", TenantInventoryDisposition.Included,
                     content.TotalLength, content.ContentSha256, "user:owner", [], null, null, "tenant-acme")
             ],
-            ChunkedContent: [content]));
+            ChunkedContent: extra is null ? [content] : [content, extra]));
         return dir;
     }
 

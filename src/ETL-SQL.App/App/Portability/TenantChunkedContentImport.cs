@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Portability;
 using ETL_SQL.Core.Storage;
 
@@ -14,11 +15,27 @@ public interface IChunkedContentTarget
 
 /// <summary>
 /// Writes imported content into the target's artifact storage, in the Datasets area under
-/// <c>portability/imported/</c>, named by a hash of its stable id. Pass a tenant-scoped storage view
-/// so the content lands in the target tenant's partition.
+/// <c>portability/imported/</c>, named by a hash of its stable id. The tenant scope is chosen
+/// explicitly at construction: <see cref="ForTenant"/> writes through the target tenant's partition,
+/// and only <see cref="ForUnboundTarget"/> (a single-tenant install) writes to unscoped storage.
+/// Re-importing the same content for the same tenant replaces it, which a resumed import relies on.
 /// </summary>
-public sealed class ArtifactStorageChunkedContentTarget(IArtifactStorage storage) : IChunkedContentTarget
+public sealed class ArtifactStorageChunkedContentTarget : IChunkedContentTarget
 {
+    private readonly IArtifactStorage storage;
+
+    private ArtifactStorageChunkedContentTarget(IArtifactStorage storage) => this.storage = storage;
+
+    public static ArtifactStorageChunkedContentTarget ForTenant(ITenantArtifactStorageFactory storage, TenantContext tenant)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(tenant);
+        return new(storage.ForTenant(tenant));
+    }
+
+    public static ArtifactStorageChunkedContentTarget ForUnboundTarget(IArtifactStorage storage) =>
+        new(storage ?? throw new ArgumentNullException(nameof(storage)));
+
     public static string PathFor(string stableId) =>
         "portability/imported/" +
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stableId))).ToLowerInvariant() + ".content";
@@ -63,6 +80,22 @@ internal sealed class StagedChunkedContent : IAsyncDisposable
         var duplicate = contents.GroupBy(c => c.StableId, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null)
             return (null, $"The bundle indexes content '{duplicate.Key}' more than once.");
+
+        // Only content the inventory declares as included, with the same length, hash and owning
+        // tenant, is imported; an index the inventory does not account for is refused, not skipped.
+        var inventory = (manifest.Inventory ?? []).GroupBy(i => i.StableId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var content in contents)
+        {
+            if (!inventory.TryGetValue(content.StableId, out var item)
+                || item.Disposition != TenantInventoryDisposition.Included
+                || item.ByteLength != content.TotalLength
+                || !string.Equals(item.Sha256, content.ContentSha256, StringComparison.OrdinalIgnoreCase)
+                || (item.SourceTenantId is not null
+                    && !string.Equals(item.SourceTenantId, manifest.TenantExportIdentity, StringComparison.Ordinal)))
+                return (null, $"Content '{content.StableId}' is not an included inventory item with the same " +
+                    "length, hash and tenant. Nothing was applied.");
+        }
 
         // Staged content is decrypted tenant data. On Unix the shared temp root is world-listable, so
         // the directory and every file in it are owner-only; on Windows %TEMP% is already per-user.

@@ -223,6 +223,15 @@ public static class TenantBundleValidator
                         || !manifest.Components.Any(x => x.LogicalId == item.ContainerLogicalId)))
                     findings.Add(new TenantBundleFinding("bundle.inventory.content-missing", "Error", item.StableId,
                         "An included inventory row has no matching component or chunk index."));
+            // The reverse direction: every chunk index must be an included inventory item, so a bundle
+            // cannot carry content its inventory does not declare.
+            foreach (var content in manifest.ChunkedContent ?? [])
+                if (!inventoryById.TryGetValue(content.StableId, out var item)
+                    || item.Disposition != TenantInventoryDisposition.Included
+                    || content.TotalLength != item.ByteLength
+                    || !string.Equals(content.ContentSha256, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                    findings.Add(new TenantBundleFinding("bundle.inventory.chunk-undeclared", "Error", content.StableId,
+                        "A chunk index has no included inventory row with the same length and hash."));
             if (manifest.ExportMode == TenantBundleExportMode.FinalCutoverDelta
                 && manifest.DeclaredConsistencyPoint?.MutationsFenced != true)
                 findings.Add(new TenantBundleFinding("bundle.cutover.unfenced", "Error", "exportMode",
