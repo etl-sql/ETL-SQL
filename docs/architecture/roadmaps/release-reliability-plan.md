@@ -237,6 +237,20 @@ Source preflight and Merge Gate and completed in 5 minutes 43 seconds including 
 [Closeout PR](https://github.com/etl-sql/ETL-SQL/pull/122) ·
 [Hosted candidate CI](https://github.com/etl-sql/ETL-SQL/actions/runs/45858440605)
 
+**RG01/RG02 receipt (2026-12-01).** Ruleset `28483990` requires `Merge Gate`, up to date with the
+base, on `main` and `release/**`; repository admins may bypass. `main`'s classic protection keeps
+both CodeQL analyses and `MSI In-Place Upgrade` and no longer lists `Build & Test` or `Build VS Code
+Extension`. Proof PR #147 added one deliberately failing test,
+`MergeGateProofTests.DeliberateFailureOutsideTheSmokeFilters`, outside the smoke filters. The engine
+smoke tests passed; engine regression shard 8/12 failed it, and its one retry failed too
+(Build Verification, job 142733525053). `Build & Test` failed, and `Merge Gate` failed with
+`build-and-test: expected 'success' (lane selected), got 'failure'` (job 142761136786). For the PR
+head, GitHub's GraphQL API reported `Merge Gate` as `isRequired: true` with conclusion `FAILURE`.
+The PR then also read `BEHIND`, because the base had moved, which the strict policy blocks too. The
+PR was closed unmerged.
+[Proof PR](https://github.com/etl-sql/ETL-SQL/pull/147) ·
+[Hosted CI run](https://github.com/etl-sql/ETL-SQL/actions/runs/46672579102)
+
 ### W8. Move the operator evidence to GitHub
 Owner decision 2026-11-13: drop no check; move every one off the workstation. The 3 reports and
 11 conditional certifications are hosted jobs in Release Evidence (`release-evidence.yml`), run
