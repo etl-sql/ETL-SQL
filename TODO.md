@@ -222,7 +222,10 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
     (R18 remainder, S), ST63 (R01 remainder, S), ST64 (E14, S). The ST03 roadmap row now depends
     on ST16b and ST60–ST64.
   Changelog: `changelog.d/studio-beginner-reassessment.md`.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `f76c2388a`: honest re-scoring in
+  `studio-beginner-acceptance-assessment.md`, verdict stays not yet accepted, ST60–ST64 sized in
+  `ROADMAP.md`, and `changelog.d/studio-beginner-reassessment.md` present. (Minor nit: Progress
+  header still says `uncommitted`.)
 
 ### 2.5 Kitchen-sink dashboard layout
 
@@ -262,7 +265,11 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   at 1760 × 750 now paints `1664x300` with 44 px text. The reporting unit suite passed (5,649), as
   did 458 Chromium chart, report, fit and dashboard tests and the browser type and lint gates.
   `visual.md`, `bar.md` and `changelog.d/chart-label-font-sizes.md` are updated.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `ef040f0bc`: first-paint/repaint RAF
+  cancellation in `rt-charts.ts` and `rt-visual.ts`, plan-level `dlFs` for PIE/DONUT/FUNNEL/HEATMAP,
+  5..72 clamp across server SVG text/background/collision box, `visual.md`/`bar.md`,
+  `changelog.d/chart-label-font-sizes.md`, unit tests, and clean browser sync/typecheck/lint gates.
+  (Minor nit: Follow-up header still says `uncommitted`.)
 
 ### 2.6 Reporting & presentation polish (from roadmap)
 
@@ -354,7 +361,8 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
     ExternalAggregate −26.7% / −29.2%. Smoke ExternalJoin +3.0% (77.5–78.2 MB), the same
     warning-band offset recorded last time; every other scenario within ±2%.
   - **Spill profile.** 578.3–578.8 B/row on all replicas, inside the unchanged 594.7 budget.
-  - **Review:** pending — needs a second agent (a different model) to review.
+  - **Review:** Fable, 2026-12-01, accepted (after adding `changelog.d/scale-baseline-recalibration.md`).
+    Verified `b6a71f187` baselines (`baseline-smoke.json` and `baseline-standard.json`, 13 scenarios each).
 
 ### 3.2 Connected placement — LINE BAND nudge
 
@@ -396,8 +404,10 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   - **Docs.** `chart.md` gains "Nudge a conditioned path" (EM and BAND; the EM forms were missing
     from the reference). Also updated: `connected-mark-conditions.md`, ROADMAP and
     `changelog.d/line-band-nudge.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in `8f3772109`; needs a second agent (a
-    different model) to review.
+  - **Review:** Fable, 2026-12-01, accepted. Verified `8f3772109` and security follow-up `8a3b4915a`
+    (ChartSpec v17 / PlotPlan v20, LINE-only BAND gate, multiplication-based `FitsBandExtent`,
+    clamped terminal coords), `chart.md`, `connected-mark-conditions.md`,
+    `changelog.d/line-band-nudge.md`, and `ConnectedDecorationTests` (329/329 in combined run).
 
 ### 3.3 Sandbox metering semantics
 
