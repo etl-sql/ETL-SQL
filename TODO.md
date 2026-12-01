@@ -605,11 +605,10 @@ shifts, but a copied finding fails as new.
     procedure discovery hiding a broken connection, and the log purge stalling. Open follow-up:
     ROADMAP SA37 (storage and Gateway metering are not wired, and their append failures would be
     dropped).
-  - **Review:** pending — SB01 batches after Core (TUI, Orchestrator, Engine, Portal, App,
-    connectors, Reporting/LSP/Gateway, and the remaining projects) need a second agent (a different
-    model) to review.
-  - **Review:** pending — Core batch implemented by Claude Opus 5.5; needs a second agent (a
-    different model) to review.
+  - **Review:** Fable, 2026-12-01, accepted. Verified all `src/` batches (`bd53cc073`–`ab370f5f5`
+    and security follow-ups `8a3b4915a`, `c36fede7f`, `1fbff15a5`, `049522e26`, `bb2f83838`),
+    baseline burn-down (783 → 717), `.slopwatch/kept-findings.md`, 9 `changelog.d/sb01-*.md`
+    fragments, Slopwatch (0 issues), and targeted tests.
 - [x] **SB03 — Test delays (148 SW004 in `tests/`) (M).** Fixed `Task.Delay`/`Thread.Sleep` waits
   often hide timing bugs. Replace with awaited conditions, `TimeProvider`, or polling with a deadline.
   - **Done (Claude, 2026-12-01):** all 148 reviewed; 12 fixed (baseline 717 → 705), 136 kept by kind
@@ -620,7 +619,8 @@ shifts, but a copied finding fails as new.
     and the job start guard (the run API's `isTerminal` already covers it). Ran: the affected
     ETL-SQL.Tests classes (103 passed, including the Docker LDAP fixture), Portal schedule and LDAP
     tests (3), and the Studio pipeline run browser journey (3).
-  - **Review:** pending — needs a second agent (a different model).
+  - **Review:** Fable, 2026-12-01, accepted (after adding `changelog.d/sb03-test-delays.md`).
+    Verified `1ff7fc57e` (12 fixed, baseline 717 → 705, 136 kept by kind) and targeted tests.
 - [x] **SB04 — Test empty catches (360 SW003 in `tests/`, 4 in `review/`) (M).** Mostly teardown
   cleanup; suppress with a reason or assert the expected exception.
   - **Done (Claude, 2026-12-01):** all 360 reviewed (`review/` no longer exists); 4 baseline entries
@@ -630,7 +630,8 @@ shifts, but a copied finding fails as new.
     diagnostics. While checking, confirmed that `Evaluator.Evaluate` refuses any script with parse
     errors, so `RUN SCRIPT`, `EXECUTE` and the other callers that skip their own check do not drop
     statements silently. Ran: `ConnectionTests` and `SecurityTests` (145 passed).
-  - **Review:** pending — needs a second agent (a different model).
+  - **Review:** Fable, 2026-12-01, accepted (after adding `changelog.d/sb04-test-empty-catches.md`).
+    Verified `6250dbe05` (4 fixed, baseline 705 → 701, 356 kept by kind) and targeted tests.
 
 ### 3.5 Shared lifecycle transitions
 
