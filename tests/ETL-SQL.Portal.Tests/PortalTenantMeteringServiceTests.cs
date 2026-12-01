@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Storage;
 using ETL_SQL.Orchestrator.Scheduling;
@@ -80,6 +81,22 @@ public sealed class PortalTenantMeteringServiceTests : IDisposable
         await storage.ForTenant(TenantContext.FromVerifiedCredential("tenant-shared"))
             .WriteAllBytesAsync(ArtifactArea.Scripts, "a.etlsql", new byte[32]);
 
+        // The failed pass is counted where operators already watch metering, not only logged.
+        var failedPasses = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Name == "etlsql.orchestrator.metering.append_failed") l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag is { Key: "stage", Value: "portal_pass" }) Interlocked.Add(ref failedPasses, (int)value);
+            }
+        });
+        listener.Start();
+
         await service.StartAsync(CancellationToken.None);
         try
         {
@@ -91,6 +108,7 @@ public sealed class PortalTenantMeteringServiceTests : IDisposable
             Assert.Equal(("tenant-shared", "storage-total-20261201", 32L),
                 (recorded.Tenant, recorded.Event.SourceEventId, recorded.Event.StorageBytes));
             Assert.True(reads >= 2, $"The tenant list was read {reads} time(s).");
+            Assert.Equal(1, Volatile.Read(ref failedPasses));
         }
         finally
         {

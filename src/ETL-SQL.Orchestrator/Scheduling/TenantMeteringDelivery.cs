@@ -433,6 +433,15 @@ public sealed class TenantMeteringDelivery : ITenantMeteringSink
     }
 
     /// <summary>
+    /// Counts a failure that happened before any event reached this delivery — a host's metering pass
+    /// that could not list its tenants, or a usage total it could not read — on the same
+    /// <c>append_failed</c> counter as ledger failures, tagged with <paramref name="stage"/>, so
+    /// operators alarm on one metric. Per SA30 §2.1 it never affects health or admission.
+    /// </summary>
+    public static void RecordUpstreamFailure(TenantMeteringSource source, string stage, Exception error) =>
+        SchedulerObservability.RecordMeteringAppendFailed(source, stage, error);
+
+    /// <summary>
     /// One drain pass: drops expired events, then replays due events oldest first until the ledger
     /// refuses one. Returns how many were delivered.
     /// </summary>

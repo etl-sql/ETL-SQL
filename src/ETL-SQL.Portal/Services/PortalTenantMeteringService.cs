@@ -37,7 +37,10 @@ public sealed class PortalTenantMeteringService(
                 // A failed pass (the Portal database unreachable while listing Shared tenants, say)
                 // must not leave this loop: the host's default StopHost behaviour would take the
                 // whole Portal down over metering (SA30 health isolation). Nothing is lost by
-                // waiting: the outbox and today's totals are retried on the next pass.
+                // waiting: the outbox and today's totals are retried on the next pass. Counted on the
+                // metering failure counter so a pass that keeps failing is alarmable, not only logged;
+                // per SA30 §2.1 it stays out of health and admission.
+                TenantMeteringDelivery.RecordUpstreamFailure(TenantMeteringSource.Storage, "portal_pass", ex);
                 log.LogError(ex, "Tenant metering pass failed; it is retried in {Interval}.", interval);
             }
 
@@ -75,6 +78,7 @@ public sealed class PortalTenantMeteringService(
             {
                 // One tenant's unreadable storage must not stop the others; the day is retried below.
                 failed++;
+                TenantMeteringDelivery.RecordUpstreamFailure(TenantMeteringSource.Storage, "storage_total", ex);
                 log.LogError(ex, "Could not total artifact storage for tenant {TenantId}; it is retried on the next pass.",
                     tenant.Tenant.Value);
             }

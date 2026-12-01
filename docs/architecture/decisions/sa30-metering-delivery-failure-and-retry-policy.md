@@ -25,7 +25,7 @@ A ledger write failure must be immediately visible to operators without affectin
 
 1. **Structured error logging:** Log one `LogError` entry per failed inline delivery containing `job.Name`, `historyId`, `sourceEventId`, and sanitized exception type/message (`SecretRedactor.Redact`). Never log script text, parameters, connection strings, or row data.
 2. **Telemetry counters & gauges (`SchedulerObservability`, `ETL-SQL.Orchestrator` meter):**
-   - `etlsql.orchestrator.metering.append_failed` (`Counter<long>`, tags: `source`, `stage=inline|outbox`, `error_type`)
+   - `etlsql.orchestrator.metering.append_failed` (`Counter<long>`, tags: `source`, `stage=inline|outbox|portal_pass|storage_total`, `error_type`; `portal_pass` is a Portal metering pass that failed before reaching the ledger, such as listing Shared tenants, and `storage_total` one tenant's unreadable storage total)
    - `etlsql.orchestrator.metering.outbox_enqueued` (`Counter<long>`, tags: `source`)
    - `etlsql.orchestrator.metering.outbox_delivered` (`Counter<long>`, tags: `source`)
    - `etlsql.orchestrator.metering.outbox_dropped` (`Counter<long>`, tags: `source`, `reason=expired|capacity`, and `tenant` on capacity drops)
