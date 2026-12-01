@@ -93,7 +93,10 @@ Publication requires the owner's explicit instruction.
   - Verified: `ReplUiSafetyTests`, `RunnableDocSampleTests`, `CliReferenceTests` and all doc tests
     passed (350), `walkthrough.test.ts` passed 8/8, and `audit-docs --strict` and Slopwatch passed.
     Changelog: `changelog.d/editor-session-reruns.md`.
-  **Review:** pending — finished by Claude; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `29b27f94f`: `SET INTERACTIVE_MODE ON;` in
+  Quickstart and walkthrough starters, reconciled `sessions-and-variables.md` and `run.md`,
+  `ReplUiSafetyTests` passed (10/10 with `CompileChangelogTests`), and
+  `changelog.d/editor-session-reruns.md` present.
 
 ### 1.2 Release reliability and merge gates
 
@@ -133,7 +136,9 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
     `23d64ef5f`: CI (46335508114), Release Candidate Supervisor, CodeQL, MSI In-Place Upgrade,
     Native Package Certification and DEB Installed Upgrade all passed (2026-11-29).
   Changelog: `changelog.d/node26-toolchain.md`.
-  **Review:** pending — implemented by Claude in `23d64ef5f`; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `23d64ef5f`: local Node v26.13.1 / npm 11.16.0,
+  `Test-Environment.ps1` reports PrePush tier ready, browser sync/typecheck/lint gates clean, and
+  `changelog.d/node26-toolchain.md` present.
 
 ### 1.3 Repository hygiene
 
@@ -151,7 +156,9 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   The owner accepted the proposed handling on 2026-11-29, and every non-Keep row now has a Decision
   that a regenerate keeps (112 rows). HY01's deprecation window is recorded in the strategy and
   AGENTS.md. Changelog: `changelog.d/repository-hygiene-ledger.md`.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `98aa1e0b1` (plus `b54d7a606` race fix):
+  `scripts/repo-inventory.mjs`, `repository-hygiene-ledger.md`, `test-changelog-compiler.mjs`,
+  `CompileChangelogTests`, and `changelog.d/repository-hygiene-ledger.md`.
 
 - [x] **HY04 · Finished working notes (S).** Remove `docs/superpowers/` and `review/` after moving
   any lasting decision into a standard or ADR. Finish line: doc tests and `audit-docs --strict` pass.
@@ -170,7 +177,9 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
     `docs/guides/testing/README.md`.
   - Verified: doc tests 344 passed, `audit-docs --strict` passed, `sync-assets.js -Check` passed
     after regenerating the asset manifest. Changelog: `changelog.d/repository-cleanup.md`.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted. Verified `98aa1e0b1`: `docs/superpowers/`, `review/`,
+  and `themes/` removed, `/themes/` ignored in `.gitignore`, `changelog.d/repository-cleanup.md`
+  present.
 
 - [x] **HY05 · Committed run output (S).** Remove committed test results and result CSVs and add
   ignore rules. Finish line: affected tests pass and the files are ignored.
@@ -185,7 +194,8 @@ required status checks. [Release reliability plan](docs/architecture/roadmaps/re
   - Nothing references any of these files. Added ignore rules for `*.trx`, `StressResult.csv`,
     `/tui-theme.json` and `/manifest_dump.json`.
   - A force-add can still get past `.gitignore`; HY10's gate is what blocks that.
-  **Review:** pending — finished by Claude, uncommitted; needs an agent other than Claude to review.
+  **Review:** Fable, 2026-12-01, accepted (after adding `StressResult.csv` to `.gitignore`).
+  Verified `98aa1e0b1` removals, ignore rules (`git check-ignore`), and `changelog.d/repository-cleanup.md`.
 
 ## Tier 2 — next
 

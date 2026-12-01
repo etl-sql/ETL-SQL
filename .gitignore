@@ -773,6 +773,7 @@ scripts/vsix/node_modules/
 
 # Run output the tools write into the working folder (HY04/HY05)
 *.trx
+StressResult.csv
 /themes/
 /tui-theme.json
 /manifest_dump.json
