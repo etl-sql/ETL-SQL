@@ -25,7 +25,7 @@ public class ParameterUtilityTests
     public void LeavesSqlStringsIdentifiersAndCommentsAlone()
     {
         const string sql = """
-            SELECT 'it''s ?7 @p6', "?8""name", [name?9], `name?10`, ?
+            SELECT 'it''s ?7 @p6', "?8""name", [name]]?9], `name?10`, ?
             /* comment ? ?2 @p5 */ -- escaped ?1
             WHERE v = ?2;
             """;
@@ -60,6 +60,9 @@ public class ParameterUtilityTests
     [InlineData("SELECT ?0", 2, "indexed markers start at ?1")]
     [InlineData("SELECT ?3", 2, "marker ?3 has no value")]
     [InlineData("SELECT ?, ?", 1, "bare marker number 2 has no value")]
+    [InlineData("SELECT @p4", 2, "marker @p4 has no value")]
+    [InlineData("SELECT ?2147483648", 2, "the index is too large")]
+    [InlineData("SELECT @p99999999999", 2, "the index is too large")]
     public void RejectsInvalidOrUnboundMarkers(string sql, int count, string message)
     {
         var error = Assert.Throws<ExecutionException>(() => ParameterUtility.ProcessParameters(sql, parameterCount: count));

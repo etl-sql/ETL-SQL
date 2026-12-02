@@ -25,3 +25,6 @@
 - **`EXECUTE 'child.etlsql'` sends a child's native blocks as written**, as `RUN SCRIPT` already
   does: it parsed the child without its source, so a block was rebuilt from ETL-SQL tokens
   (`ExecuteStatementHandler.cs`).
+- **`@pN` past the last `WITH` value, and an index too large to read, are errors that name the
+  marker,** like `?N`. A `?` after an escaped `]]` inside a bracketed identifier stays text. Found
+  by Codex's `ParameterUtilityTests` while merging (`ParameterUtility.cs`).

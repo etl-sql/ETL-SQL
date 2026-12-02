@@ -88,7 +88,10 @@ public static class ParameterUtility
                 if (digitsEnd > i + 1)
                 {
                     marker = sqlText.Substring(i, digitsEnd - i);
-                    if (!int.TryParse(marker.AsSpan(1), out var oneBased) || oneBased < 1)
+                    if (!int.TryParse(marker.AsSpan(1), out var oneBased))
+                        throw new ExecutionException(
+                            $"Parameter marker {marker} is not valid: the index is too large.");
+                    if (oneBased < 1)
                         throw new ExecutionException(
                             $"Parameter marker {marker} is not valid: indexed markers start at ?1.");
                     index = oneBased - 1;
@@ -112,6 +115,11 @@ public static class ParameterUtility
                 while (digitsEnd < sqlText.Length && char.IsAsciiDigit(sqlText[digitsEnd])) digitsEnd++;
                 if (digitsEnd >= sqlText.Length || !IsIdentifierChar(sqlText[digitsEnd]))
                 {
+                    string marker = sqlText.Substring(i, digitsEnd - i);
+                    if (!int.TryParse(marker.AsSpan(2), out var zeroBased))
+                        throw new ExecutionException(
+                            $"Parameter marker {marker} is not valid: the index is too large.");
+                    EnsureSupplied(marker, zeroBased, parameterCount);
                     output.Append(parameterPrefix).Append('p').Append(sqlText, i + 2, digitsEnd - (i + 2));
                     i = digitsEnd;
                     continue;
@@ -159,7 +167,10 @@ public static class ParameterUtility
             return SkipQuoted(s, start + 1, '`', backslash: false);
         if (c == '[' && dialect is SqlParameterDialect.SqlServer or SqlParameterDialect.Sqlite)
         {
+            // ']]' inside brackets is an escaped ']'.
             int close = s.IndexOf(']', start + 1);
+            while (close >= 0 && close + 1 < s.Length && s[close + 1] == ']')
+                close = s.IndexOf(']', close + 2);
             return close < 0 ? s.Length : close + 1;
         }
 
