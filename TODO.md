@@ -44,6 +44,17 @@ Publication requires the owner's explicit instruction.
 
 ## Tier 1 — release reliability
 
+### Native execution and interactive SQLite
+
+- [x] **EXEC-BIND · Native parameters and structured SQLite reruns.** Fix
+  SQLite marker translation, quoted SQL in the shared translator, and
+  SQLite interactive connection upserts. Cover provider binding and
+  replacement against a local SQLite file, cached PostgreSQL, SQL Server
+  and MySQL fixtures, and an isolated VS Code source extension host. Run
+  final v0.24.0 artifact checks at candidate freeze.
+  [Changelog fragment](changelog.d/native-parameters-sqlite-upsert.md)
+  **Review:** pending — implemented by Codex in `9d9b4b776`.
+
 ### 1.1 Post-release follow-ups
 
 - [ ] **README demo GIFs (owner).** Replace or re-record `docs/assets/report-demo.gif`,

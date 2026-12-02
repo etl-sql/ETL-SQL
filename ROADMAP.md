@@ -87,6 +87,16 @@ that does not schedule their proposed implementation.
 
 ## Foundation and Next Horizon
 
+### Native execution result selection
+
+**Status** Exploring. **Horizon** Next.
+
+Give script authors a reliable way to choose a native rowset when a database
+command returns several. First characterize connector enumeration and current
+capture dependencies. Compare compatible defaults and explicit selection with
+real provider fixtures. Transaction and parameter contracts remain separate.
+[Decision proposal](docs/architecture/decisions/native-execution-result-sets.md)
+
 v0.23.0 shipped the hosted release workflow improvements, the Windows MSI redesign, remote
 file-tree operations and database connector updates. v0.23.1 shipped screen-fit reporting and
 external tool governance. [v0.23.0 release notes](docs/releases/v0.23.0.md) ·
