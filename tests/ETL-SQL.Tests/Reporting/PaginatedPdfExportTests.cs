@@ -195,6 +195,47 @@ public sealed class PaginatedPdfExportTests
         Assert.Equal(1, afterTheLast);
     }
 
+    /// <summary>
+    /// A group-summary MATRIX prints its groups and totals as text. Static export drew it through the
+    /// chart path as a picture of its raw source rows, so the PDF held neither text nor the totals the
+    /// browser shows (ST65, split from ST62).
+    /// </summary>
+    [Fact]
+    public async Task AGroupSummaryMatrix_PrintsItsGroupTotalsAsText()
+    {
+        var matrix = new VisualManifest
+        {
+            Name = "group_summary",
+            VisualType = "MATRIX",
+            Columns = ["ProductName", "Category", "Price"],
+            Rows =
+            [
+                ["Widget Alpha", "Hardware", "12.5"],
+                ["Widget Beta", "Hardware", "27.5"],
+                ["Gadget Delta", "Electronics", "45.25"],
+            ],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Category",
+                ["mapping:value"] = "Price",
+                ["GRAND_TOTAL"] = "ON",
+            },
+        };
+        matrix.ChartConfig = ETL_SQL.Reporting.Builders.MatrixPivotBuilder.Build(matrix);
+
+        var pdf = await new ReportPdfExporter().ExportAsync(PaginatedManifest([matrix]), PdfExportOptions.Static);
+
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        var text = string.Join(' ', Enumerable.Range(0, document.PageCount).Select(index => PageText(document.Pages[index])));
+        var words = Regex.Replace(text, @"\s+", " ");
+        Assert.Contains("Category Price", words, StringComparison.Ordinal);
+        Assert.Contains("Hardware 40", words, StringComparison.Ordinal);
+        Assert.Contains("Electronics 45.25", words, StringComparison.Ordinal);
+        Assert.Contains("85.25", words, StringComparison.Ordinal);
+        Assert.DoesNotContain("Widget", words, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AVisualExcludedFromPrint_DoesNotReachTheExport()
     {

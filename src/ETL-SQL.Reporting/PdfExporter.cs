@@ -470,6 +470,7 @@ namespace ETL_SQL.Reporting
                 case "TEXT": RenderText(section, v, manifest); break;
                 case "HTML": RenderHtmlFallback(section, v); break;
                 case "IMAGE": await RenderImageAsync(section, v, tempFiles, cancellationToken); break;
+                case "MATRIX": await RenderTableAsync(section, MatrixAsTable(v), tempFiles, cancellationToken); break;
 
                 // Filter/input controls: render the selection that was in effect at
                 // export time, so the reader knows how the report was filtered.
@@ -556,6 +557,55 @@ namespace ETL_SQL.Reporting
                 nd.Format.Font.Italic = true;
                 nd.Format.Font.Color = _greyMedium;
             }
+        }
+
+        /// <summary>
+        /// A MATRIX as the table a reader sees: the pivot the browser draws (row headers, one column
+        /// per column group and value, the totals row when enabled), not its raw source rows. Drawn
+        /// through the chart path it was a picture of those raw rows, with no text and no totals.
+        /// </summary>
+        internal static VisualManifest MatrixAsTable(VisualManifest v)
+        {
+            using var pivot = System.Text.Json.JsonDocument.Parse(
+                v.ChartConfig is { } config && config.Contains("\"__matrix\"", StringComparison.Ordinal)
+                    ? config
+                    : Builders.MatrixPivotBuilder.Build(v));
+            var root = pivot.RootElement;
+            static List<string> Strings(System.Text.Json.JsonElement element) =>
+                element.ValueKind == System.Text.Json.JsonValueKind.Array
+                    ? element.EnumerateArray().Select(item => item.ValueKind == System.Text.Json.JsonValueKind.String ? item.GetString() ?? "" : item.ToString()).ToList()
+                    : [];
+
+            var rowHeaders = Strings(root.GetProperty("rowHeaders"));
+            var groups = root.GetProperty("colParts").EnumerateArray().Select(part => string.Join(" / ", Strings(part))).ToList();
+            var values = root.TryGetProperty("valueHeaders", out var valueHeaders) ? Strings(valueHeaders) : [];
+            var columns = rowHeaders
+                .Concat(groups.SelectMany(group => values.Count > 1 ? values.Select(value => $"{group} {value}") : [group]))
+                .ToList();
+
+            var table = new VisualManifest
+            {
+                Name = v.Name,
+                VisualType = "TABLE",
+                Columns = columns,
+                Rows = root.GetProperty("rows").EnumerateArray()
+                    .Select(row => row.EnumerateArray().Select(cell => cell.ValueKind == System.Text.Json.JsonValueKind.Null ? null : cell.ToString()).ToList())
+                    .ToList(),
+                PrintLayout = v.PrintLayout,
+            };
+
+            if (root.TryGetProperty("grandTotals", out var totals) && totals.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                var cells = totals.EnumerateArray().ToList();
+                var grand = new Dictionary<string, string>(StringComparer.Ordinal);
+                for (var index = rowHeaders.Count; index < Math.Min(cells.Count, columns.Count); index++)
+                {
+                    if (cells[index].ValueKind != System.Text.Json.JsonValueKind.Null) grand[columns[index]] = cells[index].ToString();
+                }
+                if (rowHeaders.Count > 0) grand[rowHeaders[0]] = "Total";
+                table.SummaryData = new TableSummaryData { GrandTotals = grand, TotalPosition = "BOTTOM" };
+            }
+            return table;
         }
 
         internal static bool UsesNativePlotPlanRendering(VisualManifest visual) =>

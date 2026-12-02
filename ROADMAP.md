@@ -387,6 +387,16 @@ v0.24.0 deprecates `PDF_MODE = AUTO | HOSTED | BROWSER`, `HOST` and `BROWSER_PAT
 in this release. Size: S. Finish line: the deprecated options fail with a clear message naming
 `PDF_MODE = STATIC`, and no browser-launch code remains.
 
+### Reporting & Presentation — MATRIX Totals Keep Their Digits
+
+**Status:** Proposed (found during ST65, 2026-12-01) · **Horizon:** Next
+
+`MatrixPivotBuilder` formats every aggregate with `G6`, six significant digits, so a group or grand
+total of 1,234,567.50 shows as `1.23457E+06` in the browser matrix and, since ST65, in the static
+PDF. Format with the precision the source value carries, the way TABLE grand totals are formatted.
+Size: S. Finish line: a pivot test with a seven-digit decimal total keeps every digit in the payload,
+the preview and the exported PDF.
+
 ### Reporting & Presentation — Client-Side 1:1 Chart Painter Coverage
 
 **Status:** Incremental
