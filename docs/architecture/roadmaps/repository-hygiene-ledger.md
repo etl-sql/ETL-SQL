@@ -14,10 +14,10 @@ the runner before acting. "Stale" means no commit in 60 days.
 
 ## Summary
 
-- 6608 tracked files. 19 top-level folders, 9 untracked local folders.
-- 201 top-level scripts: 178 Keep, 23 Review.
+- 6620 tracked files. 19 top-level folders, 9 untracked local folders.
+- 204 top-level scripts: 180 Keep, 24 Review.
 - 136 `COMPAT_BREAK` markers across 6 versions.
-- Dead-code baselines: Roslyn dead code 80 (IDE0051 8, IDE0052 29, CA1812 43); InspectCode unused public code 471 (UnusedMember.Global 341, UnusedType.Global 130); knip 34 (files 3, dependencies 3, exports 9, types 19).
+- Dead-code baselines: Roslyn dead code 0 (IDE0051 0, IDE0052 0, CA1812 0); InspectCode unused public code 471 (UnusedMember.Global 341, UnusedType.Global 130); knip 0.
 
 ## Top-level folders
 
@@ -25,21 +25,21 @@ the runner before acting. "Stale" means no commit in 60 days.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `.config/` | 1 | 343 B | 2026-11-28 | code, check, docs | Keep |  |
 | `.github/` | 30 | 271 KB | 2026-12-02 | code, check, docs | Keep |  |
-| `.slopwatch/` | 2 | 287 KB | 2026-12-01 | CI, docs | Keep |  |
+| `.slopwatch/` | 2 | 287 KB | 2026-12-02 | CI, docs | Keep |  |
 | `artifacts/` | 4 | 14 KB | 2026-09-06 | CI, code, check, docs | Keep |  |
-| `build/` | 1 | 1 KB | 2026-07-15 | CI, code, check, docs | Keep |  |
+| `build/` | 6 | 86 KB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `capacity-results/` | 17 | 190 KB | 2026-11-14 | code, check, docs | Keep |  |
 | `certification-results/` | 18 | 1.4 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
-| `changelog.d/` | 61 | 49 KB | 2026-12-02 | code, check, docs | Keep |  |
+| `changelog.d/` | 64 | 53 KB | 2026-12-02 | code, check, docs | Keep |  |
 | `deploy/` | 20 | 51 KB | 2026-11-28 | code, check, docs | Keep |  |
 | `docs/` | 1215 | 220.7 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
-| `samples/` | 326 | 6.8 MB | 2026-11-29 | CI, code, check, docs | Keep |  |
+| `samples/` | 326 | 6.8 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `schemas/` | 1 | 3 KB | 2026-08-02 | code, check, docs | Keep |  |
-| `scripts/` | 493 | 4.7 MB | 2026-12-02 | CI, code, docs | Keep |  |
+| `scripts/` | 500 | 4.8 MB | 2026-12-02 | CI, code, docs | Keep |  |
 | `snippets/` | 84 | 29 KB | 2026-08-30 | code, docs | Keep |  |
-| `src/` | 2004 | 39.2 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
+| `src/` | 2001 | 39.2 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `testdata/` | 56 | 16.7 MB | 2026-07-15 | code, docs | Keep |  |
-| `tests/` | 2130 | 424.3 MB | 2026-12-01 | CI, code, check, docs | Keep |  |
+| `tests/` | 2130 | 424.3 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `tools/` | 108 | 1.5 MB | 2026-12-01 | CI, code, check, docs | Keep |  |
 | `types/` | 2 | 76 KB | 2026-11-27 | code, check, docs | Keep |  |
 
@@ -65,8 +65,8 @@ the runner before acting. "Stale" means no commit in 60 days.
 | `docs/architecture/` | 134 | 2.2 MB | 2026-12-02 | code, check, docs | Keep |  |
 | `docs/assets/` | 37 | 214.7 MB | 2026-11-22 | code, docs | Keep |  |
 | `docs/benchmarks/` | 29 | 347 KB | 2026-12-02 | code, check, docs | Keep |  |
-| `docs/cookbooks/` | 51 | 162 KB | 2026-11-29 | code, docs | Keep |  |
-| `docs/guides/` | 72 | 359 KB | 2026-11-29 | code, check, docs | Keep |  |
+| `docs/cookbooks/` | 51 | 162 KB | 2026-12-02 | code, docs | Keep |  |
+| `docs/guides/` | 72 | 360 KB | 2026-12-02 | code, check, docs | Keep |  |
 | `docs/reference/` | 760 | 1.3 MB | 2026-12-01 | code, check, docs | Keep |  |
 | `docs/releases/` | 53 | 818 KB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `docs/spec-import/` | 3 | 30 KB | 2026-11-28 | code, docs | Keep |  |
@@ -164,6 +164,9 @@ The 25 largest tracked files of 1 MB or more.
 | `scripts/Invoke-WindowsToolArtifactQualification.ps1` | 2026-11-26 | code, docs | Keep |  |
 | `scripts/Invoke-WindowsToolArtifactServiceQualification.ps1` | 2026-11-26 | code, docs | Keep |  |
 | `scripts/Master-Release.ps1` | 2026-12-01 | code, check, docs | Keep |  |
+| `scripts/Measure-DeadCode.mjs` | 2026-12-02 | code, docs | Keep |  |
+| `scripts/Measure-InspectCode.mjs` | 2026-12-02 | docs | Review: docs only |  |
+| `scripts/Measure-Knip.mjs` | 2026-12-02 | code, docs | Keep |  |
 | `scripts/Measure-LeanWorkerProfile.ps1` | 2026-08-26 | code, docs | Keep |  |
 | `scripts/Measure-ReportingBaselines.ps1` | 2026-08-21 | docs | Review: docs only, stale | Keep: contributor or release tool |
 | `scripts/Measure-ReportingPayloadCrossover.ps1` | 2026-08-21 | code, docs | Keep |  |
@@ -290,7 +293,7 @@ The 25 largest tracked files of 1 MB or more.
 | `scripts/find-certified-deb.mjs` | 2026-11-08 | CI, code, check, docs | Keep |  |
 | `scripts/generate-browser-contracts.mjs` | 2026-10-25 | code, check, docs | Keep |  |
 | `scripts/generate-portal-browser-contract.mjs` | 2026-10-09 | code, check, docs | Keep |  |
-| `scripts/generate-sbom.js` | 2026-11-10 | CI, code, check, docs | Keep |  |
+| `scripts/generate-sbom.js` | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `scripts/generate-syntax-index.js` | 2026-11-10 | CI, code, check, docs | Keep |  |
 | `scripts/generate-third-party-inventory.js` | 2026-11-28 | CI, code, check, docs | Keep |  |
 | `scripts/invoke-release.sh` | 2026-11-15 | check, docs | Review: only a check refers to it | Keep: contributor or release tool |
@@ -310,7 +313,7 @@ The 25 largest tracked files of 1 MB or more.
 | `scripts/release-draft-manifest.mjs` | 2026-11-24 | CI, code, check, docs | Keep |  |
 | `scripts/release-package-manifest.mjs` | 2026-11-24 | code, check, docs | Keep |  |
 | `scripts/release-preflight.mjs` | 2026-11-22 | CI, code, check, docs | Keep |  |
-| `scripts/repo-inventory.mjs` | 2026-11-30 | docs | Review: docs only |  |
+| `scripts/repo-inventory.mjs` | 2026-12-02 | docs | Review: docs only |  |
 | `scripts/report-browser-shard-recovery.mjs` | 2026-10-23 | CI, check, docs | Keep |  |
 | `scripts/report-package-upload-recovery.mjs` | 2026-10-23 | CI, check, docs | Keep |  |
 | `scripts/run-ha-soak-certification.mjs` | 2026-11-15 | CI, docs | Keep |  |
