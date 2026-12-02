@@ -205,7 +205,10 @@ extend.
 **Boundaries:** Rowsets are buffered, as today, so the M < N check can run before any target
 changes; streaming into targets is a separate optimization. Local `EXEC (@sql) INTO` (an
 ETL-SQL script) keeps one target, and a list there is a parse error. Making `INTO` from a block with
-no rowset behave the same on every connector is a separate owner decision.
+no rowset behave the same on every connector is a separate owner decision. The list grammar must
+leave room for one-row capture into variables
+([SC01](#native-execution--capture-one-row-into-variables)). Until SC01 decides it, `INTO @a, @b` is
+a parse error.
 
 **Dependencies:** the v0.24.0 EXECUTE contract (`fix/execute-contract`: `ResultCapture`, rowset
 indexes per connector, `EXECUTE conn.schema.proc ... INTO`).
@@ -219,6 +222,134 @@ indexes per connector, `EXECUTE conn.schema.proc ... INTO`).
 
 **Acceptance evidence:** the MR02 and MR03 integration runs on all five databases, and the
 `execution-blocks.md` section documenting the list form.
+
+### Native Execution — Named Parameters in WITH (...)
+
+**Status:** Accepted
+**Horizon:** Next
+**Authoritative design:** the marker contract in
+[Execution Blocks](docs/reference/statements/execution-blocks.md) and `ParameterUtility` (v0.24.0).
+The rules below come from the owner's design review on 2026-12-02.
+
+**Problem:** Native blocks and `EXEC (...) AT` take values only by position (`?`, `?1`, `@p0`). In a
+long block `?7` says nothing about what it holds, and adding a value renumbers the rest. `@name`,
+`:name` and `$name` all clash with a native dialect (T-SQL and MySQL variables, PostgreSQL `::` casts
+and Oracle `:=`, PostgreSQL dollar quoting).
+
+**Outcome:**
+
+```sql
+EXECUTE ehr INTO #patients
+WITH (patient_name = @name, patient_dob = @dob)
+BEGIN
+    SELECT * FROM dbo.Patients
+    WHERE full_name = ?patient_name AND dob = ?patient_dob;
+END
+```
+
+- `?name`, starting with a letter or `_`, takes the WITH value of that name. It can be used any
+  number of times, in any statement of the block.
+- Names match case-insensitively. A name given twice in WITH is a parse error. A `?name` with no
+  WITH entry, or a WITH entry no marker uses, is an error before any SQL is sent.
+- A WITH list is either all named or all positional. In a named list, `?`, `?n` and `@pN` markers
+  are errors.
+- `name = expr` is the only named form. `WITH (@x)` stays a positional value. `@x = expr` in WITH
+  becomes a parse error with a hint; today it parses as a comparison.
+- `EXEC (@sql) AT conn WITH (name = expr)` follows the same rules, checked at run time.
+- WHAT IF and logs show parameter names, never values.
+
+**Why Next:** It extends the v0.24.0 marker contract and needs no new connector work once EX10 and
+EX11 land. Today `?name` reaches the database as `@p0name`, which no database accepts, so no
+working script changes meaning.
+
+**Boundaries:** The engine resolves names to indexed markers, so connectors keep receiving an
+ordered value list and their interface does not change. No shorthand where `WITH (@name)` binds
+`?name`; it could be added later without breaking scripts. Stored-procedure calls keep
+`@Param = value`.
+
+**Dependencies:** EX10 (the connection's dialect visible to the engine) and EX11 (Snowflake and
+BigQuery translate markers), both in `TODO.md`.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| NP01 | **Bare `?` in a named PostgreSQL block (decision).** Decide whether a bare `?` in a named-only PostgreSQL block passes through as the jsonb operator (recommended: it removes the `jsonb_exists` workaround there) or stays an error. Finish line: the decision recorded in this entry. | — | D |
+| NP02 | **Named parameters for blocks and `EXEC ... AT`.** Named WITH entries on `ExecutePushdownStatement` and `ExecStatement`, AST serializer, grammar, a scanner pass that rewrites `?name` to indexed markers in the connection's dialect, NP01's outcome, and the docs section. Finish line: rule tests in `ParameterUtilityTests` and the parser tests; a block reusing a name across two statements passes on SQLite, SQL Server, PostgreSQL, MySQL and Oracle; `ToSql` round-trips the named list. | NP01, EX10, EX11 | M |
+| NP03 | **Tooling.** The linter flags unknown and unused names in a literal block, the language server completes `?name` from the WITH list, and WHAT IF lists names. Finish line: one test per surface. | NP02 | S |
+
+**Acceptance evidence:** the NP02 runs on the five databases and the `execution-blocks.md` section.
+
+### Native Execution — Capture One Row into Variables
+
+**Status:** Exploring
+**Horizon:** Next
+**Authoritative design:** `ResultCapture.Select` (v0.24.0) and the MR02 target-list grammar.
+
+**Problem:** A watermark or a count from a native block has to go through a throwaway table today:
+`INTO #wm`, then `SELECT @wm = ... FROM #wm`.
+
+**Outcome:** One rowset with exactly one row fills a list of variables by column position. The
+syntax below is a candidate:
+
+```sql
+EXECUTE src INTO (@wm, @cnt)
+BEGIN
+    SELECT MAX(modified_at), COUNT(*) FROM orders;
+END
+```
+
+More than one row, or a column count that differs from the variable count, is an error. SC01 decides
+what zero rows does.
+
+**Why Next:** MR02 changes the `INTO` grammar. Deciding variable capture now avoids changing it
+twice.
+
+**Boundaries:** No `OUTPUT` parameters on anonymous blocks: PostgreSQL `DO` blocks cannot return
+values, and a final `SELECT` works on every connector. Stored-procedure `OUTPUT` is unchanged.
+
+**Dependencies:** MR02.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| SC01 | **Grammar and edge rules (decision).** Agree the form with MR02. Recommended: a parenthesized group fills one slot, so `INTO #t, (@a, @b)` works. Also decide zero rows (recommended: an error) and how a timestamp is converted into a less precise variable type (recommended: an error, because a truncated watermark re-reads or skips rows). Finish line: decisions recorded here, and the form reserved in MR02's parser tests. | — | D |
+| SC02 | **Variable capture.** Parser, AST, serializer and `ResultCapture` for blocks, `EXEC ... AT` and procedure calls. Finish line: tests for each rule on SQLite and the four container databases, including a `datetime2(7)` / `TIMESTAMP(6)` watermark round trip with no lost precision. | SC01, MR02 | M |
+
+**Acceptance evidence:** the SC02 runs and the `execution-blocks.md` section.
+
+### Native Execution — Per-Block Timeout and Opt-In Retry
+
+**Status:** Accepted
+**Horizon:** Next (NT03 can wait)
+**Authoritative design:** `ConnectorTimeouts` (per-connection `TIMEOUT_SECONDS`) and
+`ConnectorRetryPolicy`.
+
+**Problem:** A block runs with its connection's command timeout, which is 30 seconds by default for
+OLTP connections. One heavy block means defining a second connection. A deadlock or serialization
+failure fails the run. Today connectors retry only opening a connection; BigQuery's whole-query
+retry is fixed in EX12.
+
+**Outcome:** One `EXECUTE` or `EXEC ... AT` can raise or lower its timeout, and can opt in to a
+bounded retry on transient errors.
+
+**Why Next:** It removes the most common reason to define duplicate connections. EX09 makes blocks
+cancellable first.
+
+**Boundaries:**
+- `WITH (...)` carries values, so the option needs its own syntax, decided in NT01.
+- Cancelling through the token can only shorten a call. Lengthening one needs the provider's
+  command timeout set per call.
+- Governance sets a maximum timeout, so a script cannot hold a production OLTP database for hours.
+- No retry inside `BEGIN TRANSACTION`: a deadlock victim's whole transaction is rolled back, not
+  just the block.
+
+**Dependencies:** EX09 and EX12 in `TODO.md`.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| NT01 | **Syntax and ceiling (decision).** Choose the option syntax (for example `OPTION (TIMEOUT_SECONDS = 600, RETRY = 2)`) and the governance setting for the maximum timeout and retry count. Finish line: decisions recorded here. | — | D |
+| NT02 | **Per-block timeout.** A per-call options record on `IDatabaseSource.ExecuteRawSql`, added as a default interface overload like the cancellation overload; each connector applies it (command timeout; BigQuery job timeout). Finish line: a block longer than the connection timeout succeeds with the option on SQLite, SQL Server, PostgreSQL, MySQL and Oracle; a value over the ceiling fails before any SQL is sent. | NT01, EX09 | M |
+| NT03 | **Opt-in retry.** Retry only classified transient errors: SQL Server deadlock 1205, SQLSTATE 40001, and a lost connection before the first row. Refuse inside a transaction and after rows have reached a target. Finish line: a SQL Server deadlock fixture and a PostgreSQL serialization failure are retried; the same block inside a transaction fails with an error that says why. | NT02, EX12 | S |
+
+**Acceptance evidence:** the NT02 and NT03 runs and the `execution-blocks.md` options section.
 
 ## Later Reporting and Presentation Work
 
@@ -621,6 +752,133 @@ Add focused regression evidence for defects found within that task. Preserve exi
 asset sync, lint/type gates, isolation, draft policy and performance ceilings. Sandbox/source-pattern
 checks alone do not certify a production-host journey. The ST03 assessment identifies which task IDs
 must complete before the unified beginner experience can be accepted.
+
+---
+
+## Later Native Execution Work
+
+These extend the v0.24.0 `EXECUTE` contract after the Next entries above. Each needs its decision
+task before sizing is firm.
+
+### Native Execution — Server Messages, Row Counts and Warehouse Query Telemetry
+
+**Status:** Incremental
+**Horizon:** Later
+**Authoritative design:** [Execution Blocks](docs/reference/statements/execution-blocks.md).
+
+**Baseline:** SQL Server `PRINT` (`InfoMessage`) and PostgreSQL `RAISE NOTICE` already reach the run
+log, and each rowset carries the database's `RowsAffected`.
+
+**Problem:**
+- Oracle `DBMS_OUTPUT` and MySQL warnings are not read.
+- `@@ROWCOUNT` after a native block counts only rows loaded by `INTO`. It reads 0 for a DML-only
+  block, and 0 after `EXEC ... AT ... INTO`, whose load adds nothing to the run telemetry.
+- Snowflake query IDs and BigQuery job IDs and bytes processed are not recorded, so warehouse cost
+  can't be traced to a statement.
+
+**Outcome:** Server messages appear in the run log on every connector that has them. `@@ROWCOUNT`
+has one documented meaning after a native block. Warehouse runs record their query identity and
+cost.
+
+**Boundaries:** Messages can contain data, so they pass through log redaction and never reach Portal
+telemetry unredacted. Row-count meaning differs by database (SQL Server totals a batch unless
+`NOCOUNT` is set); it is documented, not normalized.
+
+**Dependencies:** EX11 for the warehouse slice.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| NM01 | **`@@ROWCOUNT` after a native block.** Rows loaded into the target when there is one, otherwise the database's affected-row count, the same for blocks and `EXEC ... AT`. Finish line: tests for DML-only, `SELECT ... INTO` and mixed blocks on SQLite and the four container databases. | — | S |
+| NM02 | **Oracle and MySQL messages.** Read `DBMS_OUTPUT` after the call when a connection option enables it, and log MySQL warnings. Finish line: container tests show both in the run log. | — | S |
+| NM03 | **Warehouse query identity and cost.** Log and record the Snowflake query ID, and the BigQuery job ID and bytes processed, in run telemetry. Finish line: a live run on each warehouse shows them. | EX11 | S |
+
+**Acceptance evidence:** the NM01 to NM03 tests and live runs.
+
+### Native Execution — Local Key Sets in Remote Blocks
+
+**Status:** Exploring
+**Horizon:** Later
+**Authoritative design:** none yet; NK01 produces it.
+
+**Problem:** To filter a large remote table by a small local `#temp` key set, a script either pulls
+the remote table or builds an `IN (...)` list by string concatenation, which invites injection.
+
+**Outcome:** A remote block can filter by a local key set that is sent as a bound value. The first
+slice sends one column as a single JSON array value, which each database parses natively
+(`OPENJSON`, `json_array_elements_text`, `JSON_TABLE`, `json_each`, `FLATTEN`,
+`UNNEST(JSON_EXTRACT_ARRAY(...))`). A later slice stages the rows into a remote temp table.
+
+**Boundaries:** This sends local data to the remote system, so governance treats it as egress to
+that connection, checked like a write, with row and byte caps. WHAT IF reports the row count, not
+the values. No table-valued parameters: SQL Server needs a table type to exist on the server, and
+no other connector has them.
+
+**Dependencies:** NP02 (named values keep the block readable); NS02 for the staged slice.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| NK01 | **Egress policy and syntax (decision).** Which governance check applies, the default caps, and the syntax for binding a column as a JSON value. Finish line: decisions recorded here. | — | D |
+| NK02 | **JSON key-set value.** Finish line: a block filtering by 1,000 local keys passes on SQLite and the four container databases; a set over the cap fails before any SQL is sent; a cookbook example. | NK01, NP02 | S |
+| NK03 | **Staged remote temp table.** Create and load a temp table on a pinned session, dropped when the scope ends. Finish line: SQL Server and PostgreSQL tests, including cleanup after an error. | NK01, NS02 | M |
+
+**Acceptance evidence:** the NK02 and NK03 tests and the governance check's test.
+
+### Native Execution — Session Pinning Across Blocks
+
+**Status:** Exploring
+**Horizon:** Later
+**Authoritative design:** none yet; NS01 produces it. Connectors already keep one connection
+(`_transactionalConnection`) during an ETL-SQL transaction.
+
+**Problem:** Outside a transaction, each block opens its own pooled connection, so a SQL Server
+`#temp` or a PostgreSQL `TEMP` table made in one block is gone in the next. Only
+`BEGIN TRANSACTION` keeps a connection, and holding a transaction open just for that is costly.
+
+**Outcome:** A scope keeps one connection per named connection across blocks without a transaction.
+Candidate syntax: `BEGIN SESSION src ... END SESSION`, or a connection option.
+
+**Boundaries:**
+- Parallel statements on a pinned connection are refused or serialized.
+- The scope releases its connection on error, `RETURN` and cancellation.
+- Session state (`SET ROLE`, `EXECUTE AS`, `search_path`) lasts across blocks inside the scope.
+  Pooled connections reset it today, so this is documented, and governance can forbid pinning per
+  connection.
+
+**Dependencies:** none beyond the transaction support that already exists.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| NS01 | **Scope, coverage and Gateway (decision).** Syntax; behavior on Oracle (which does not join ETL-SQL transactions) and BigQuery (which needs its sessions API); behavior through the Gateway; the parallelism rule. Finish line: decisions recorded here. | — | D |
+| NS02 | **Session scope.** Finish line: a SQL Server `#temp` and a PostgreSQL `TEMP` table made in one block are read in the next; a scope ended by an error returns its connection to the pool; parallel use fails with an error that says why. | NS01 | M |
+
+**Acceptance evidence:** the NS02 container tests.
+
+### Native Execution — Stream Large Rowsets into Targets
+
+**Status:** Exploring
+**Horizon:** Later
+**Authoritative design:** none yet; NI01 produces it. MR02's rule that a failed block leaves every
+target unchanged is kept.
+
+**Problem:** Connectors yield rows in batches of 10,000, but the engine holds a block's rowsets in
+memory until the block ends, so a large pushed-down extract is limited by engine memory.
+
+**Outcome:** Rows reach the target as they arrive, and a failed block still leaves every target
+unchanged.
+
+**Boundaries:** Buffering stays the default. Streaming loads into staging and swaps it in at the end,
+because the last-rowset rule only knows which rowset is last when the reader finishes. A database
+target needs a staging table, so it gets its own slice.
+
+**Dependencies:** MR02 and EX09.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| NI01 | **Measure and design (decision).** Measure memory for a one-million-row block, check whether `InMemoryDataSource` spills past `MaxInMemoryBatches`, and propose the staging-and-swap design. Finish line: measurements and a proposal with an estimate. | — | D |
+| NI02 | **Stream into a `#temp` target.** Finish line: peak memory for the one-million-row block stays within the target NI01 sets; a failure after the first batch leaves the target unchanged. | NI01, MR02, EX09 | M |
+| NI03 | **Stream into a database target.** Finish line: the same tests with a SQL Server and a PostgreSQL target. | NI02 | M |
+
+**Acceptance evidence:** the NI01 measurements and the NI02 and NI03 tests.
 
 ---
 

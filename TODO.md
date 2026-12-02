@@ -124,6 +124,58 @@ into `release/v0.24.0`.
   - **Review:** pending — fix implemented by Claude Opus 5.5 in 702be67a5; needs a second agent (a
     different model) to re-review.
 
+### 1.5 EXECUTE follow-ups from the contract review
+
+Defects found while reviewing the next native-execution features (owner selection, 2026-12-02).
+The features themselves are on the roadmap: named parameters, variable capture, per-block timeout,
+and the later native-execution entries.
+
+- [ ] **EX09 · Native blocks can be cancelled.** `ExecutePushdownStatementHandler` calls
+  `ExecuteRawSql(sql, parameters)` without `context.CancellationToken`, and its own `LoadIntoTable`
+  writes without it, so cancelling a run does not stop an `EXECUTE conn BEGIN ... END` block.
+  `EXEC (...) AT` already passes the token. Pass it to both calls.
+  - Fixture: a SQLite block running a long recursive CTE, cancelled after the first batch, ends
+    with a cancellation and releases its connection. A SQL Server container block with
+    `WAITFOR DELAY '00:01:00'` stops within seconds of cancelling.
+  - Depends on: none. Environment: local, plus the SQL Server container. Size: S (under one day).
+- [ ] **EX10 · Connection-prefix stripping skips strings and comments.** The regex in
+  `ExecutePushdownStatementHandler` removes `conn.` everywhere except after `.` or a word character,
+  so `'see ehr.notes'` reaches the database as `'see notes'`. Its comment says literals are
+  protected, but they aren't.
+  - Fix: strip only in SQL code, using the dialect-aware scanner from `ParameterUtility`. That
+    means making the connection's `SqlParameterDialect` visible to the engine. A property on
+    `IDatabaseSource` that defaults to `Generic` is the candidate. Named parameters need the same
+    thing.
+  - Fixture: `FROM ehr.dbo.T` is stripped. `'ehr.x'`, `-- ehr.x`, `/* ehr.x */`, `[ehr.x]` on
+    SQL Server and `$$ehr.x$$` on PostgreSQL are unchanged.
+  - Depends on: none. Environment: local. Size: S.
+- [ ] **EX11 · Snowflake and BigQuery follow the marker contract.**
+  [Execution Blocks](docs/reference/statements/execution-blocks.md) documents `?`, `?n` and `@pN`
+  for every connection, but these two connectors send the SQL without `ParameterUtility`:
+  - Snowflake binds values named `"0"`, `"1"` against the raw text.
+  - BigQuery binds named `p0`, `p1`, so `?` and `?n` fail.
+
+  Work:
+  - Add `Snowflake` and `BigQuery` scanner dialects. Snowflake needs `$$` bodies. BigQuery needs
+    backtick identifiers, `#` comments, triple-quoted strings and `r''`/`b''` prefixes.
+  - Add an output hook to the translator, since Snowflake's native markers are not `{prefix}pN`.
+  - Document that BigQuery types a `NULL` value as `STRING`.
+
+  Fixture: dialect tests in `ParameterUtilityTests`, and a live block on each warehouse using `?`, a
+  reused `?1` and `@p0`.
+  Depends on: none. Environment: a Snowflake account and a BigQuery project; record the access wait
+  separately. Size: M (about three days).
+- [ ] **EX12 · BigQuery retries don't run a query twice.** `ConnectorRetryPolicy.ForBigQuery`
+  retries all of `ExecuteQueryAsync` on HTTP 408, 429, 500 and 503 and on `TimeoutException`. A
+  timeout while polling a job whose DML already ran submits the job again.
+  - Candidate fix: create one job ID per call and reuse it on every attempt. BigQuery answers 409
+    for a duplicate job ID, and the retry then reads the existing job. Retrying only job creation
+    is the alternative.
+  - Fixture: a fake client that fails after the job is inserted, where the test shows exactly one
+    job submitted. A live run that retries a `MERGE` once and changes the rows once.
+  - Depends on: none. Environment: local for the fake, a BigQuery project for the live run.
+    Size: S.
+
 ## Tier 2 — next
 
 ### 2.7 Product communication and technical documentation — v0.24.0
