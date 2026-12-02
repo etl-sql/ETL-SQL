@@ -1,0 +1,18 @@
+SET INTERACTIVE_MODE ON;
+
+DECLARE @startDate STRING = '2026-01-01';
+DECLARE @endDate STRING = '2026-04-01';
+
+RUN SCRIPT 'setup.etlsql';
+
+CREATE CONNECTION sales AS SQLITE(
+    DATABASE = 'academy_orders.db');
+CREATE CONNECTION regions AS FLATFILE(PATH = 'customer_regions.csv', HEADER = ON);
+
+SELECT o.customer_id, r.region,
+       SUM(o.order_amount) AS total_spending
+FROM sales.orders AS o
+LEFT JOIN regions.FILE AS r ON o.customer_id = r.customer_id
+WHERE o.order_date >= @startDate AND o.order_date < @endDate
+GROUP BY o.customer_id, r.region
+ORDER BY o.customer_id;

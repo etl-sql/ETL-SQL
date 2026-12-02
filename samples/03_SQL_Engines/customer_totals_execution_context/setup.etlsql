@@ -1,0 +1,21 @@
+CREATE CONNECTION academy_seed AS SQLITE(DATABASE = 'academy_orders.db');
+
+EXECUTE academy_seed
+BEGIN
+    CREATE TABLE IF NOT EXISTS orders (
+        order_id INTEGER PRIMARY KEY,
+        customer_id INTEGER NOT NULL,
+        order_date TEXT NOT NULL,
+        order_amount INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO orders VALUES
+        (1, 101, '2025-12-31', 900),
+        (2, 101, '2026-01-01', 120),
+        (3, 101, '2026-02-10', 30),
+        (4, 102, '2026-01-12', 80),
+        (5, 102, '2026-03-31', 70),
+        (6, 103, '2026-02-20', 50),
+        (7, 103, '2026-04-01', 500);
+END;
+
+DROP CONNECTION academy_seed;
