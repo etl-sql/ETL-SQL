@@ -74,6 +74,112 @@ generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md).
 | :--- | :--- | :--- | :--- |
 | HY11 | **Old compatibility paths.** Review `COMPAT_BREAK` markers from v0.19 and older and remove those no user needs, with their regression tests. Finish line: markers older than v0.20 removed or justified. **Progress (Claude Opus 5.5, 2026-12-01):** v0.10 to v0.17 retired. None of their eight markers guarded an old code path; each annotated today's stricter behavior (SMTP attachment MIME type, audited audit-log export, subscription visibility, share-link token hashing, JWT security stamp, optimistic concurrency, JWT issuer/audience, SFTP host-key pinning). The marker comments are removed (SFTP and Program.cs keep a one-line note), and the nine tests lose `[Trait("CompatBreak", …)]` but stay: they are the security and behavior regression tests for that code, and nothing filters on the trait. 112 tests in the affected classes pass. SFTP's `ALLOW_UNPINNED_HOST_KEY` opt-out is a user-facing option, so it stays; removing it would need its own deprecation. `BREAKING_CHANGES.md` keeps the history. **Remaining:** the ten v0.19 markers, which the ledger dates for removal after 2026-12-06. | HY01 (done) | S |
 
+### 1.4 EXECUTE contract and connector correctness (v0.24.0)
+
+Owner assignment from the Academy 002 investigation, with owner decisions 1 to 6 (2026-12-02). All
+work is on the local branch `fix/execute-contract` (worktree `ETL-SQL-execfix`), not yet merged
+into `release/v0.24.0` or pushed. Shared evidence for every item below:
+
+- Build: 0 warnings, 0 errors.
+- EXECUTE regression set: 206 of 206 pass on SQLite, SQL Server, PostgreSQL, MySQL and Oracle.
+- Full `ETL-SQL.Tests` run: 10,612 passed, 21 failed, 24 skipped. Run alone, the failing classes
+  pass 137 of 138. The one remaining failure is `OdbcTransactionCloneTests` (IM002: no ODBC driver
+  on this machine), which also fails on the release branch.
+- LanguageServer 477/477.
+- Docs and syntax-index audits pass (strict). Changelog coverage is present. Slopwatch is clean.
+
+Each item still needs a second agent (a different model) to review it.
+
+- [x] **EX01 · Parameter markers bind natively.** `?` and `?n` in `EXECUTE ... WITH` are translated
+  by a dialect-aware scanner, not a regex.
+  - Strings, quoted identifiers, comments, PostgreSQL dollar quotes and PostgreSQL `?` operators are
+    left alone.
+  - `?0`, or a marker without a value, is an error that names the marker.
+  - SQLite, Oracle and ODBC now translate. RUN SCRIPT, the TUI editor, REFRESH DATASET and local EXEC
+    pass the script text, so native bodies go out as written.
+  - Tests: `ParameterMarkerTranslationTests`, `SqliteExecuteParameterTests`,
+    `ExecuteParameterContractTests`.
+  - Fragment: `changelog.d/execute-parameter-markers.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in dbd491fe7; needs a second agent (a
+    different model) to review.
+- [x] **EX02 · Interactive connection upsert keeps its declared target.** A re-run of
+  `CREATE CONNECTION`, `CREATE OR ALTER CONNECTION` or `ALTER CONNECTION` used to rebuild the
+  connection from a label such as `SQLITE`. It now uses the target the connection was declared with.
+  A failed replacement keeps the earlier connection.
+  - Tests: `ConnectionUpsertTests`, `ConnectionUpsertDatabaseTests`.
+  - Fragment: `changelog.d/connection-upsert-declared-target.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in 8a3e1c156 and b24dc20a9; needs a second
+    agent (a different model) to review.
+- [x] **EX03 · INTO loads the last rowset that has columns (breaking for `EXEC ... AT`).**
+  - Connector fixes:
+    - SQLite now reads every rowset.
+    - Oracle no longer merges statements.
+    - SQL Server and ODBC no longer drop empty rowsets or merge across a 10,000-row batch.
+  - `ResultCapture.Select` is shared by blocks, `EXEC ... AT` and procedure calls. It warns when
+    rowsets are left out.
+  - `EXEC ... AT ... INTO` loads only the last rowset (owner decision 3). This is recorded in
+    `BREAKING_CHANGES.md` with `COMPAT_BREAK` and `CompatBreak` tests.
+  - Tests: `SqliteExecuteCaptureTests`, `ExecuteCaptureContractTests`,
+    `ExecuteIntoLastRowsetCompatTests`.
+  - Fragment: `changelog.d/execute-into-last-rowset.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in f47a77e8d and 440b0067d; needs a second
+    agent (a different model) to review.
+- [x] **EX04 · SQLite binds a native block's whole numbers as INTEGER** (owner decision 2), through
+  the optional `INativeParameterBinding`. This applies only to `EXECUTE` blocks and `EXEC ... AT`;
+  compiled pushdown keeps its binding.
+  - Tests: `SqliteExecuteParameterTests` (`LIMIT ?1`, dynamic EXEC, compiler pushdown unchanged).
+  - Fragment: `changelog.d/sqlite-native-integer-binding.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in f66f4f634; needs a second agent (a
+    different model) to review.
+- [x] **EX05 · Native blocks read with the database's quoting** (owner decision 6).
+  - When a body does not lex as ETL-SQL, or would end at a different `END`, it becomes one
+    `NATIVE_TEXT` token that is sent as written.
+  - A `BEGIN TRANSACTION`, `BEGIN;` or `BEGIN WORK` inside a block no longer opens a level.
+  - `EXECUTE 'child.etlsql'` parses with its source text.
+  - Known limits, documented: `END IF`, `END LOOP` and `END WHILE`, and `'C:\'AS`.
+  - Tests: `NativeBlockQuotingTests`, `NativeQuotingContractTests` (PostgreSQL, SQL Server, Oracle
+    and MySQL quoting), and the child-script Theory over RUN SCRIPT and EXECUTE.
+  - Fragment: `changelog.d/native-block-quoting.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in 347ab3167 and 030336273; needs a second
+    agent (a different model) to review.
+- [x] **EX06 · Native SQL joins an open ETL-SQL transaction (breaking)** (owner decision 5).
+  - Blocks and `EXEC ... AT` enlist their connection.
+  - A native `COMMIT` or `ROLLBACK` inside an open transaction is an error; `ROLLBACK TO` is allowed.
+  - Oracle warns instead of joining. MySQL and Oracle DDL implicit commits are documented.
+  - Recorded in `BREAKING_CHANGES.md`.
+  - Tests: `SqliteExecuteTransactionTests` (CompatBreak; 7 of 12 fail without the fix) and
+    `NativeTransactionContractTests` (PostgreSQL, SQL Server, MySQL and Oracle).
+  - Fragment: `changelog.d/native-sql-transactions.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in fece06191; needs a second agent (a
+    different model) to review.
+- [x] **EX07 · Remote stored procedures** (owner decision 4). `EXECUTE conn.schema.proc` calls the
+  database's procedure on SQL Server, PostgreSQL, MySQL and Oracle.
+  - Supports named and positional arguments, `OUTPUT` write-back and `INTO` (last rowset), and the
+    call joins the transaction.
+  - PostgreSQL uses `CALL` for a procedure and `SELECT * FROM` for a function.
+  - Oracle commits on its own and reads no `REF CURSOR` rows.
+  - Other connections, such as SQLite, give a "cannot call stored procedures" error.
+  - The Oracle splitter keeps PL/SQL units whole, up to a line holding only `/` or the end of the
+    block.
+  - The argument list stops at `INTO`.
+  - Tests: `RemoteProcedureContractTests` (all four databases), `RemoteProcedureDispatchTests`,
+    `OracleStatementSplitTests`.
+  - Fragment: `changelog.d/remote-stored-procedures.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in 9fe45734c; needs a second agent (a
+    different model) to review.
+- [x] **EX08 · EXECUTE contract documentation.**
+  - `execution-blocks.md` covers markers, INTO capture, native quoting, transaction scope and
+    stored procedures per connector.
+  - `execute.md` drops the `EXECUTE MyDB '...'` example, which never ran. Its error now names the
+    forms that work (`RemoteProcedureDispatchTests.AConnectionNameAlone_PointsToTheFormsThatWork`).
+  - The SQLite, MySQL, Oracle, `CREATE`/`ALTER CONNECTION` and `@@RESULTSETS` pages are updated.
+  - The grammar gains `WITH (...)`, `?n`, procedure `INTO` and POSITION's first argument
+    (`EbnfConformanceTests`).
+  - The slopwatch baseline moves six kept findings to their new lines (67c9dce97).
+  - Fragment: `changelog.d/execute-contract-docs.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in 69d4c7f4b; needs a second agent (a
+    different model) to review.
+
 ## Tier 2 — next
 
 ### 2.7 Product communication and technical documentation — v0.24.0
