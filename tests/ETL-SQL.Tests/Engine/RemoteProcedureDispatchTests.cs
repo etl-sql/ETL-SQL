@@ -39,6 +39,21 @@ public sealed class RemoteProcedureDispatchTests
         Assert.Contains(Parse(sql).Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains(message));
     }
 
+    [Theory]
+    [InlineData("EXECUTE db.dbo.p @a = 1, @b = @v OUTPUT INTO #t;")]
+    [InlineData("EXECUTE db.dbo.p INTO #t;")]
+    [InlineData("EXECUTE db.p 1, 'x';")]
+    public void ProcedureCall_RoundTripsThroughToSql(string sql)
+    {
+        // Canonical formatting used to drop INTO #t from a procedure call.
+        var statement = Assert.IsType<ExecuteStatement>(Parse(sql).Statements[0]);
+        var again = Assert.IsType<ExecuteStatement>(Parse(statement.ToSql()).Statements[0]);
+        Assert.Equal(statement.IntoTable?.TableName, again.IntoTable?.TableName);
+        Assert.Equal(statement.Parameters.Count, again.Parameters.Count);
+        Assert.Equal(statement.ToSql(), again.ToSql());
+        if (sql.Contains("INTO")) Assert.Contains("INTO #t", statement.ToSql());
+    }
+
     private static async Task WithSqlite(Func<Evaluator, Task> test)
     {
         var directory = Path.Combine(Path.GetTempPath(), "etlsql-proc-dispatch-" + Guid.NewGuid().ToString("N"));

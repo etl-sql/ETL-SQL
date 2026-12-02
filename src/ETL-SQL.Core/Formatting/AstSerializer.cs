@@ -662,7 +662,8 @@ public static class AstSerializer
     private static string FormatExecuteProcedure(ExecuteStatement s)
     {
         var paramsStr = s.Parameters.Count > 0 ? " " + string.Join(", ", s.Parameters.Select(p => p.ToSql())) : "";
-        return $"EXECUTE {s.ProcedureName}{paramsStr};";
+        var into = s.IntoTable != null ? $" INTO {s.IntoTable.ToSql()}" : "";
+        return $"EXECUTE {s.ProcedureName}{paramsStr}{into};";
     }
 
     private static string FormatCreateConnection(CreateConnectionStatement s)
