@@ -76,76 +76,10 @@ generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md).
 
 ### 1.4 EXECUTE contract and connector correctness (v0.24.0)
 
-Owner assignment from the Academy 002 investigation, with owner decisions 1 to 6 (2026-12-02). All
-work is on the local branch `fix/execute-contract` (worktree `ETL-SQL-execfix`), not yet merged
-into `release/v0.24.0` or pushed. Shared evidence for every item below:
+Owner assignment from the Academy 002 investigation. EX01 to EX06 and EX08 were reviewed, accepted
+and removed; their changelog fragments keep the record. The branch `fix/execute-contract` is merged
+into `release/v0.24.0`.
 
-- Build: 0 warnings, 0 errors.
-- EXECUTE regression set: 206 of 206 pass on SQLite, SQL Server, PostgreSQL, MySQL and Oracle.
-- Full `ETL-SQL.Tests` run: 10,612 passed, 21 failed, 24 skipped. Run alone, the failing classes
-  pass 137 of 138. The one remaining failure is `OdbcTransactionCloneTests` (IM002: no ODBC driver
-  on this machine), which also fails on the release branch.
-- LanguageServer 477/477.
-- Docs and syntax-index audits pass (strict). Changelog coverage is present. Slopwatch is clean.
-
-Each item still needs a second agent (a different model) to review it.
-
-- [x] **EX01 · Parameter markers bind natively.** `?` and `?n` in `EXECUTE ... WITH` are translated
-  by a dialect-aware scanner, not a regex.
-  - Strings, quoted identifiers, comments, PostgreSQL dollar quotes and PostgreSQL `?` operators are
-    left alone.
-  - `?0`, or a marker without a value, is an error that names the marker.
-  - SQLite, Oracle and ODBC now translate. RUN SCRIPT, the TUI editor, REFRESH DATASET and local EXEC
-    pass the script text, so native bodies go out as written.
-  - Tests: `ParameterMarkerTranslationTests`, `SqliteExecuteParameterTests`,
-    `ExecuteParameterContractTests`.
-  - Fragment: `changelog.d/execute-parameter-markers.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
-- [x] **EX02 · Interactive connection upsert keeps its declared target.** A re-run of
-  `CREATE CONNECTION`, `CREATE OR ALTER CONNECTION` or `ALTER CONNECTION` used to rebuild the
-  connection from a label such as `SQLITE`. It now uses the target the connection was declared with.
-  A failed replacement keeps the earlier connection.
-  - Tests: `ConnectionUpsertTests`, `ConnectionUpsertDatabaseTests`.
-  - Fragment: `changelog.d/connection-upsert-declared-target.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
-- [x] **EX03 · INTO loads the last rowset that has columns (breaking for `EXEC ... AT`).**
-  - Connector fixes:
-    - SQLite now reads every rowset.
-    - Oracle no longer merges statements.
-    - SQL Server and ODBC no longer drop empty rowsets or merge across a 10,000-row batch.
-  - `ResultCapture.Select` is shared by blocks, `EXEC ... AT` and procedure calls. It warns when
-    rowsets are left out.
-  - `EXEC ... AT ... INTO` loads only the last rowset (owner decision 3). This is recorded in
-    `BREAKING_CHANGES.md` with `COMPAT_BREAK` and `CompatBreak` tests.
-  - Tests: `SqliteExecuteCaptureTests`, `ExecuteCaptureContractTests`,
-    `ExecuteIntoLastRowsetCompatTests`.
-  - Fragment: `changelog.d/execute-into-last-rowset.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
-- [x] **EX04 · SQLite binds a native block's whole numbers as INTEGER** (owner decision 2), through
-  the optional `INativeParameterBinding`. This applies only to `EXECUTE` blocks and `EXEC ... AT`;
-  compiled pushdown keeps its binding.
-  - Tests: `SqliteExecuteParameterTests` (`LIMIT ?1`, dynamic EXEC, compiler pushdown unchanged).
-  - Fragment: `changelog.d/sqlite-native-integer-binding.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
-- [x] **EX05 · Native blocks read with the database's quoting** (owner decision 6).
-  - When a body does not lex as ETL-SQL, or would end at a different `END`, it becomes one
-    `NATIVE_TEXT` token that is sent as written.
-  - A `BEGIN TRANSACTION`, `BEGIN;` or `BEGIN WORK` inside a block no longer opens a level.
-  - `EXECUTE 'child.etlsql'` parses with its source text.
-  - Known limits, documented: `END IF`, `END LOOP` and `END WHILE`, and `'C:\'AS`.
-  - Tests: `NativeBlockQuotingTests`, `NativeQuotingContractTests` (PostgreSQL, SQL Server, Oracle
-    and MySQL quoting), and the child-script Theory over RUN SCRIPT and EXECUTE.
-  - Fragment: `changelog.d/native-block-quoting.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
-- [x] **EX06 · Native SQL joins an open ETL-SQL transaction (breaking)** (owner decision 5).
-  - Blocks and `EXEC ... AT` enlist their connection.
-  - A native `COMMIT` or `ROLLBACK` inside an open transaction is an error; `ROLLBACK TO` is allowed.
-  - Oracle warns instead of joining. MySQL and Oracle DDL implicit commits are documented.
-  - Recorded in `BREAKING_CHANGES.md`.
-  - Tests: `SqliteExecuteTransactionTests` (CompatBreak; 7 of 12 fail without the fix) and
-    `NativeTransactionContractTests` (PostgreSQL, SQL Server, MySQL and Oracle).
-  - Fragment: `changelog.d/native-sql-transactions.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX07 · Remote stored procedures** (owner decision 4). `EXECUTE conn.schema.proc` calls the
   database's procedure on SQL Server, PostgreSQL, MySQL and Oracle.
   - Supports named and positional arguments, `OUTPUT` write-back and `INTO` (last rowset), and the
@@ -159,18 +93,13 @@ Each item still needs a second agent (a different model) to review it.
   - Tests: `RemoteProcedureContractTests` (all four databases), `RemoteProcedureDispatchTests`,
     `OracleStatementSplitTests`.
   - Fragment: `changelog.d/remote-stored-procedures.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, changes requested: `AstSerializer.FormatExecuteProcedure` (`src/ETL-SQL.Core/Formatting/AstSerializer.cs`) omits `s.IntoTable`, so `ToSql()` / canonical formatting silently drops `INTO #t` on `EXECUTE conn.schema.proc ... INTO #t;`. Add `INTO` serialization and a round-trip test.
-- [x] **EX08 · EXECUTE contract documentation.**
-  - `execution-blocks.md` covers markers, INTO capture, native quoting, transaction scope and
-    stored procedures per connector.
-  - `execute.md` drops the `EXECUTE MyDB '...'` example, which never ran. Its error now names the
-    forms that work (`RemoteProcedureDispatchTests.AConnectionNameAlone_PointsToTheFormsThatWork`).
-  - The SQLite, MySQL, Oracle, `CREATE`/`ALTER CONNECTION` and `@@RESULTSETS` pages are updated.
-  - The grammar gains `WITH (...)`, `?n`, procedure `INTO` and POSITION's first argument
-    (`EbnfConformanceTests`).
-  - The slopwatch baseline moves six kept findings to their new lines (67c9dce97).
-  - Fragment: `changelog.d/execute-contract-docs.md`.
-  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
+  - The second-agent review (Antigravity, Gemini 4 Neon, 2026-12-02) found that
+    `AstSerializer.FormatExecuteProcedure` dropped `INTO #t`, so canonical formatting changed what
+    the call loads. Fixed in 702be67a5: `INTO` is serialized, and
+    `RemoteProcedureDispatchTests.ProcedureCall_RoundTripsThroughToSql` (two of its three cases fail
+    without the fix) passes.
+  - **Review:** pending — fix implemented by Claude Opus 5.5 in 702be67a5; needs a second agent (a
+    different model) to re-review.
 
 ## Tier 2 — next
 
