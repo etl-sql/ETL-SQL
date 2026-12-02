@@ -9,18 +9,22 @@ EXECUTE MyDB BEGIN
   UPDATE staging SET active = 1 WHERE loaded_at >= GETDATE();
 END;
 
--- Single-statement shorthand
-EXECUTE MyDB 'TRUNCATE TABLE staging';
+-- One statement from a string
+EXEC ('TRUNCATE TABLE staging') AT MyDB;
+
+-- A stored procedure on the connection
+EXECUTE MyDB.dbo.usp_RefreshStaging @Since = '2025-01-01';
 ```
 
 ## Notes
-- The body uses the target connection's dialect. ETL-SQL translates the
-  [parameter markers](../statements/execution-blocks.md#syntax) bound by `WITH`.
+- The body between `BEGIN` and `END` is forwarded as written, comments included. ETL-SQL reads it only to find the closing `END`; it does not validate the native SQL.
 - Use for DDL, admin commands, or vendor-specific SQL that ETL-SQL does not natively support.
-- Use `EXECUTE connection INTO #table` to capture the rows from a native query.
-- `EXECUTE` does not open a new transaction — it runs inside any active transaction on that connection.
+- `EXECUTE MyDB INTO #t WITH (...) BEGIN ... END` binds parameter markers and captures the last rowset; see [Execution Blocks](../statements/execution-blocks.md#parameters).
+- `EXECUTE` does not open a transaction. Inside an ETL-SQL `BEGIN TRANSACTION`, a block joins the transaction on its connection, `ROLLBACK` undoes it, and a native `COMMIT` or `ROLLBACK` in the block is an error; see [Execution Blocks](../statements/execution-blocks.md#security-and-behavior).
+- `EXECUTE MyDB.schema.procedure @a = 1, @b = @v OUTPUT INTO #t` calls a stored procedure on the database; see [Stored Procedure Call](../statements/execution-blocks.md#stored-procedure-call).
 - For running another ETL-SQL script, see: RUN SCRIPT
 - See: RUN, TRANSACTION
 
 References:
 - [Control Flow](README.md)
+- [Execution Blocks](../statements/execution-blocks.md)

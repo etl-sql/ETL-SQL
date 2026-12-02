@@ -58,7 +58,13 @@ Publication requires the owner's explicit instruction.
   sandbox paths, resource limits and assertions. Rerun the full lane
   in the supported release environment and test the exact candidate
   CLI, sample package and installed VSIX at freeze.
-  [Changelog fragment](changelog.d/native-parameters-sqlite-upsert.md)
+  **Merged with `fix/execute-contract` (Claude Opus 5.5, 2026-12-02):** both fixed the same
+  defects. Its code is superseded by EX01 (`ParameterUtility`, every connector) and EX02 (declared
+  targets for every connector), which were reviewed and accepted. Its tests are kept:
+  `SqliteConnectionDeclarationTests` passes unchanged, and `ParameterUtilityTests` is adapted to the
+  owner's rule that a bare `?` is always a marker (PostgreSQL's jsonb `?` is written `jsonb_exists`
+  in a block with values). Its changelog fragment is folded into
+  `changelog.d/execute-parameter-markers.md` and `changelog.d/connection-upsert-declared-target.md`.
   **Review:** pending — implemented by Codex in `9d9b4b776`.
 
 ### 1.1 Post-release follow-ups
@@ -90,6 +96,33 @@ generated [ledger](docs/architecture/roadmaps/repository-hygiene-ledger.md).
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | HY11 | **Old compatibility paths.** Review `COMPAT_BREAK` markers from v0.19 and older and remove those no user needs, with their regression tests. Finish line: markers older than v0.20 removed or justified. **Progress (Claude Opus 5.5, 2026-12-01):** v0.10 to v0.17 retired. None of their eight markers guarded an old code path; each annotated today's stricter behavior (SMTP attachment MIME type, audited audit-log export, subscription visibility, share-link token hashing, JWT security stamp, optimistic concurrency, JWT issuer/audience, SFTP host-key pinning). The marker comments are removed (SFTP and Program.cs keep a one-line note), and the nine tests lose `[Trait("CompatBreak", …)]` but stay: they are the security and behavior regression tests for that code, and nothing filters on the trait. 112 tests in the affected classes pass. SFTP's `ALLOW_UNPINNED_HOST_KEY` opt-out is a user-facing option, so it stays; removing it would need its own deprecation. `BREAKING_CHANGES.md` keeps the history. **Remaining:** the ten v0.19 markers, which the ledger dates for removal after 2026-12-06. | HY01 (done) | S |
+
+### 1.4 EXECUTE contract and connector correctness (v0.24.0)
+
+Owner assignment from the Academy 002 investigation. EX01 to EX06 and EX08 were reviewed, accepted
+and removed; their changelog fragments keep the record. The branch `fix/execute-contract` is merged
+into `release/v0.24.0`.
+
+- [x] **EX07 · Remote stored procedures** (owner decision 4). `EXECUTE conn.schema.proc` calls the
+  database's procedure on SQL Server, PostgreSQL, MySQL and Oracle.
+  - Supports named and positional arguments, `OUTPUT` write-back and `INTO` (last rowset), and the
+    call joins the transaction.
+  - PostgreSQL uses `CALL` for a procedure and `SELECT * FROM` for a function.
+  - Oracle commits on its own and reads no `REF CURSOR` rows.
+  - Other connections, such as SQLite, give a "cannot call stored procedures" error.
+  - The Oracle splitter keeps PL/SQL units whole, up to a line holding only `/` or the end of the
+    block.
+  - The argument list stops at `INTO`.
+  - Tests: `RemoteProcedureContractTests` (all four databases), `RemoteProcedureDispatchTests`,
+    `OracleStatementSplitTests`.
+  - Fragment: `changelog.d/remote-stored-procedures.md`.
+  - The second-agent review (Antigravity, Gemini 4 Neon, 2026-12-02) found that
+    `AstSerializer.FormatExecuteProcedure` dropped `INTO #t`, so canonical formatting changed what
+    the call loads. Fixed in 702be67a5: `INTO` is serialized, and
+    `RemoteProcedureDispatchTests.ProcedureCall_RoundTripsThroughToSql` (two of its three cases fail
+    without the fix) passes.
+  - **Review:** pending — fix implemented by Claude Opus 5.5 in 702be67a5; needs a second agent (a
+    different model) to re-review.
 
 ## Tier 2 — next
 

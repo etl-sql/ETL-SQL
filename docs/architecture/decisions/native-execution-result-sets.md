@@ -1,57 +1,54 @@
 # Native execution result sets
 
-Status: Proposed. The v0.24.0 binder and SQLite connection fixes preserve
-existing capture behavior. This decision is separate.
+Status: Accepted for v0.24.0 (owner decision, 2026-12-02): **the last result-producing rowset
+wins** for a single `INTO` target. Explicit capture of several rowsets is planned for v0.25.0 in
+[ROADMAP.md](../../../ROADMAP.md) ("Native Execution — Multiple INTO Targets for EXECUTE and
+EXEC").
 
-## Current behavior
+Proposed by Codex in `345f9f133`, which compared first-rowset, last-rowset, single-rowset and
+explicit-selection defaults against the behavior before v0.24.0. The owner chose the last-rowset
+default in the EXECUTE contract assignment. This page now records what v0.24.0 ships; the
+comparison it started from is in git history.
 
-| Surface | Current behavior and evidence |
+## Contract
+
+`EXECUTE conn INTO #t ... BEGIN ... END`, `EXEC (...) AT conn INTO #t` and
+`EXECUTE conn.schema.proc ... INTO #t` load the last rowset that has columns. The rule lives in
+one place, `ResultCapture.Select`
+([source](../../../src/ETL-SQL.Engine/Handlers/ResultCapture.cs)).
+
+- A rowset is a result with columns. An empty `SELECT` is a rowset: `#t` gets its columns and no
+  rows, and capture never falls back to an earlier rowset with rows.
+- Update counts and statements without a rowset (`INSERT`, DDL, `DROP`) never replace it.
+- When more than one rowset is returned, a warning says that only the last was loaded.
+  `@@RESULTSETS` counts every rowset.
+- When nothing returns a rowset, the earlier behavior is kept: SQLite loads a one-row
+  `RowsAffected` table and most connectors a table without columns. A procedure call with `INTO`
+  and no rowset is an error. Making this uniform is an open owner decision.
+- When the native SQL fails, nothing is loaded and `#t` keeps its previous contents.
+- `EXEC (...) AT ... INTO` used to stream every batch into a target shaped by the first rowset.
+  Its change is recorded in [BREAKING_CHANGES.md](../../../BREAKING_CHANGES.md).
+
+## Connector enumeration (v0.24.0)
+
+| Connector | Rowsets |
 | --- | --- |
-| Block `EXECUTE` | Groups connector batches by `ResultSetIndex`. The final exposed set becomes the default result and the optional `INTO` target receives that set. All exposed sets are available to the session. [Block handler](../../../src/ETL-SQL.Engine/Handlers/ExecutePushdownStatementHandler.cs) |
-| Dynamic remote `EXEC (... ) AT` | Retains provider batches and displays the last batch. `INTO` streams all batches into a target initialized from the first schema. On PostgreSQL, two compatible SELECTs with values 11 and 22 appended both into the dynamic target while the block target contained 22. Different schemas need characterization. [Dynamic handler](../../../src/ETL-SQL.Engine/Handlers/ExecStatementHandler.cs) |
-| SQLite | ETL-SQL reads the first result from its raw SQLite reader. The underlying provider can enumerate later results, including an empty result with column names. The connector can emit a `RowsAffected` summary when there is no schema. Exposing later sets could change existing block targets. [SQLite reader](../../../src/ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs) |
-| SQL Server and PostgreSQL | Both advance the reader. Source review found differences in when their index advances and which empty results they expose. Test empty sets and the exact 10,000-row batch boundary against both. [SQL Server reader](../../../src/ETL-SQL.Connectors.Databases/SqlServer/SqlServerDataSource.cs) · [PostgreSQL reader](../../../src/ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.cs) |
-| Other connectors | MySQL and ODBC advance their readers. Oracle splits raw commands and can emit batches without distinct indices. Shape and numbering need provider-backed tests. [MySQL](../../../src/ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.cs) · [ODBC](../../../src/ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.cs) · [Oracle](../../../src/ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.cs) |
+| SQLite | Reads every rowset, empty ones with their columns. |
+| SQL Server, ODBC | Every rowset carries its own index. An empty later rowset is kept, and a rowset after one of exactly 10,000 rows is not merged into it. |
+| PostgreSQL, MySQL | Advance the reader per rowset. A procedure's `INOUT`/`OUT` row is PostgreSQL's rowset for `CALL`. |
+| Oracle | Runs a block one statement at a time; each `SELECT` is its own rowset. PL/SQL units run whole. Procedure `REF CURSOR` rows are not read. |
+| BigQuery, Excel | One result per call. |
 
-The dedicated [execution reference](../../reference/statements/execution-blocks.md)
-shows single-target capture. [The system variable page](../../reference/variables-parameters/@@resultsets.md)
-describes a count and a first-result example. The evaluator exposes a
-collection. [Existing tests](../../../tests/ETL-SQL.Tests/Engine/MultiResultSetTests.cs)
-exercise mock multiple-result iteration. [Remote execution tests](../../../tests/ETL-SQL.Tests/Engine/RemoteExecuteTests.cs)
-check basic dispatch and capture. The experimental
-[parameterized execution sample](../../../samples/99_Experimental/Tests/parameterized_exec_test.etlsql)
-uses mock data and leaves provider result-set behavior open.
+## Evidence
 
-Treat native stored procedures invoked inside a block or string as another
-provider result source. Check rowsets, output status and procedure return
-values separately. ETL-SQL-authored procedures use a different engine path,
-including output argument propagation, and need their own compatibility
-tests before sharing a rule.
-
-## Options and recommendation
-
-| Option | Compatibility |
-| --- | --- |
-| First rowset | Matches today's SQLite observed behavior. Changes which data established block scripts on SQL Server and PostgreSQL capture. |
-| Last rowset | Matches block behavior on providers that already enumerate. Changes SQLite results when enumeration is enabled and changes dynamic scripts that currently combine compatible batches. A trailing empty schema would be selected. |
-| Require one rowset or explicit selection | Makes a multi-result target unambiguous and prevents silent capture. Applying it as a default would reject existing scripts. |
-| Explicit selection with compatibility defaults | Lets authors choose a stable ordered rowset immediately while retaining current defaults. Requires a policy for new provider enumeration and a deliberate migration if defaults are unified later. |
-
-Recommend first defining the ordered provider rowset contract, distinguishing
-it from update counts, procedure return values, and internal batches. An empty
-rowset with a schema counts as a rowset and retains its schema. Define behavior
-for zero rowsets before altering a target, with a clear error for an explicit
-selection with no match. Validate incompatible schemas before touching an
-existing target. Then review explicit selection with compatibility defaults.
-A last-rowset default remains a candidate for later review.
-
-## Acceptance fixtures
-
-- Capture the session collection, default display and `INTO` target
-  independently for blocks, dynamic strings and native stored procedures.
-- Use two compatible schemas, two incompatible schemas, an empty first and
-  last rowset, zero rowsets, DML before a SELECT and cleanup after it. Include
-  exactly 10,000 rows in the first set, followed by a distinct second result.
-- Confirm the meaning of `@@RESULTSETS` and align its documentation and
-  examples. Cover target preservation when capture fails, batch order, and
-  any compatibility switch with upgrade notes and migration examples.
+The contract is tested against real providers, not mocks:
+- `SqliteExecuteCaptureTests` and `ExecuteCaptureContractTests` (SQL Server, PostgreSQL, MySQL
+  and Oracle) cover:
+  - compatible and incompatible schemas;
+  - empty first and last rowsets;
+  - DML before a `SELECT` and cleanup after it;
+  - the 10,000-row boundary;
+  - a failure after a `SELECT`;
+  - repeated capture into the same table.
+- `ExecuteIntoLastRowsetCompatTests` covers `EXEC ... AT` and its warning.
+- `RemoteProcedureContractTests` covers procedure rowsets.

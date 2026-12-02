@@ -1,104 +1,254 @@
 using System;
-using System.Globalization;
-using System.Text.RegularExpressions;
+using System.Text;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Core.Common;
 
 /// <summary>
-/// Utility for processing SQL parameters, supporting standard '?' and indexed '?n' placeholders.
+/// The native SQL dialect whose lexical rules decide where a parameter marker can appear.
 /// </summary>
-public static partial class ParameterUtility
+public enum SqlParameterDialect
 {
-    private const string Trivia = """(?<trivia>--[^\r\n]*|/\*(?>[^*/]+|\*(?!/)|/(?!\*)|(?<depth>/\*)|(?<-depth>\*/))*(?(depth)(?!))\*/)""";
-    private const string QuotedSql = """(?<quoted>'(?:''|[^'])*'|"(?:""|[^"])*")""";
-    private const string Markers = """(?<marker>\?(?<index>[0-9]+)?|(?<![\w@$])@p(?<pindex>[0-9]+)(?![\w$]))""";
+    /// <summary>Standard quoting and comments only.</summary>
+    Generic,
+    /// <summary>SQL Server: <c>[identifiers]</c>.</summary>
+    SqlServer,
+    /// <summary>PostgreSQL: dollar quoting, <c>E''</c> escapes, nested comments and <c>?</c> operators.</summary>
+    Postgres,
+    /// <summary>MySQL and MariaDB: backslash escapes, backtick identifiers and <c>#</c> comments.</summary>
+    MySql,
+    /// <summary>Oracle: <c>q'[...]'</c> quoting.</summary>
+    Oracle,
+    /// <summary>SQLite: <c>[identifiers]</c> and backtick identifiers.</summary>
+    Sqlite,
+}
 
-    [GeneratedRegex(Trivia + "|" + QuotedSql + """|\[(?:\]\]|[^\]])*\]|`(?:``|[^`])*`|""" + Markers,
-        RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex ParameterRegex();
-
-    // PostgreSQL uses brackets for subscripts and can quote SQL text with dollar tags or E strings.
-    [GeneratedRegex(Trivia + """|(?<quoted>(?<![\w$])\$(?<tag>[\p{L}_][\p{L}\p{N}_]*|)\$[\s\S]*?\$\k<tag>\$|(?<![\w$])[Ee]'(?:\\[\s\S]|''|[^'\\])*')|""" +
-        QuotedSql + """|@\?|\?[|&]|\b(?i:operator)\s*\([^()]+\)|""" + Markers +
-        """|(?<word>[\w$]+)|[^\s]""", RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex PostgresParameterRegex();
-
+/// <summary>
+/// Translates the ETL-SQL parameter markers in native SQL — sequential <c>?</c>, one-based indexed
+/// <c>?1</c>, <c>?2</c>, and the zero-based <c>@p0</c> the query compiler emits — into the numbered
+/// provider parameters <c>{prefix}p0</c>, <c>{prefix}p1</c>, which connectors bind natively.
+/// </summary>
+/// <remarks>
+/// Markers are recognized only in SQL code: text inside string literals, quoted identifiers,
+/// comments and (PostgreSQL) dollar-quoted bodies is copied unchanged, and so are PostgreSQL
+/// operators that contain <c>?</c> (<c>?|</c>, <c>?&amp;</c>, <c>?-</c>, <c>?#</c>, <c>@?</c>).
+/// A bare <c>?</c> is always a marker: PostgreSQL's <c>jsonb ? key</c> operator cannot be told
+/// apart from it, so a block that passes WITH values uses <c>jsonb_exists(doc, key)</c> instead.
+/// Bare markers are numbered on their own, independent of indexed markers.
+/// </remarks>
+public static class ParameterUtility
+{
     /// <summary>
-    /// Processes the SQL text, replacing '?', '?n' (1-indexed), and '@pn' (0-indexed) with numbered parameter tokens (e.g., '@p0').
+    /// Processes the SQL text, replacing '?', '?n' (1-indexed), and '@pn' (0-indexed) with numbered
+    /// parameter tokens (e.g., '@p0').
     /// </summary>
     /// <param name="sqlText">The raw SQL text to process.</param>
     /// <param name="parameterPrefix">The prefix to use for generated parameters (default is '@').</param>
+    /// <param name="dialect">The native dialect whose quoting and comments are skipped.</param>
+    /// <param name="parameterCount">
+    /// The number of values supplied. When given, a marker past the last value is an error that
+    /// names the marker, instead of a provider error about an unbound parameter.
+    /// </param>
     /// <returns>The processed SQL with normalized parameter tokens.</returns>
-    public static string ProcessParameters(string sqlText, string parameterPrefix = "@") =>
-        ProcessParameters(sqlText, parameterPrefix, parameterCount: null, postgresSyntax: false);
-
-    /// <summary>Processes markers and validates their indices against the supplied arguments.</summary>
-    public static string ProcessParameters(string sqlText, int parameterCount, bool postgresSyntax = false) =>
-        ProcessParameters(sqlText, "@", parameterCount, postgresSyntax);
-
-    private static string ProcessParameters(string sqlText, string parameterPrefix, int? parameterCount, bool postgresSyntax)
+    public static string ProcessParameters(
+        string sqlText,
+        string parameterPrefix = "@",
+        SqlParameterDialect dialect = SqlParameterDialect.Generic,
+        int? parameterCount = null)
     {
         if (string.IsNullOrWhiteSpace(sqlText)) return sqlText;
 
+        var output = new StringBuilder(sqlText.Length + 16);
         int sequentialIndex = 0;
-        bool afterOperand = false;
-        var pattern = postgresSyntax ? PostgresParameterRegex() : ParameterRegex();
-        return pattern.Replace(sqlText, match =>
+        int i = 0;
+        while (i < sqlText.Length)
         {
-            if (!match.Groups["marker"].Success)
+            char c = sqlText[i];
+            int skipped = SkipNonCode(sqlText, i, dialect);
+            if (skipped > i)
             {
-                if (postgresSyntax && !match.Groups["trivia"].Success)
-                    afterOperand = EndsPostgresOperand(match);
-                return match.Value;
+                output.Append(sqlText, i, skipped - i);
+                i = skipped;
+                continue;
             }
 
-            // The JSON existence operator is a bare '?' following an operand.
-            // Placeholders following it begin a new operand, as in "data ? ?".
-            if (postgresSyntax && match.Length == 1 && afterOperand && StartsPostgresOperand(match.NextMatch()))
+            if (c == '?')
             {
-                afterOperand = false;
-                return match.Value;
+                if (IsQuestionMarkOperator(sqlText, i, dialect))
+                {
+                    output.Append(c);
+                    i++;
+                    continue;
+                }
+
+                int digitsEnd = i + 1;
+                while (digitsEnd < sqlText.Length && char.IsAsciiDigit(sqlText[digitsEnd])) digitsEnd++;
+                int index;
+                string marker;
+                if (digitsEnd > i + 1)
+                {
+                    marker = sqlText.Substring(i, digitsEnd - i);
+                    if (!int.TryParse(marker.AsSpan(1), out var oneBased) || oneBased < 1)
+                        throw new ExecutionException(
+                            $"Parameter marker {marker} is not valid: indexed markers start at ?1.");
+                    index = oneBased - 1;
+                }
+                else
+                {
+                    marker = "?";
+                    index = sequentialIndex++;
+                }
+
+                EnsureSupplied(marker, index, parameterCount);
+                output.Append(parameterPrefix).Append('p').Append(index);
+                i = digitsEnd;
+                continue;
             }
 
-            afterOperand = true;
-            var indexed = match.Groups["index"];
-            var named = match.Groups["pindex"];
-            int index = indexed.Success ? ParseIndex(indexed, oneBased: true)
-                : named.Success ? ParseIndex(named, oneBased: false)
-                : sequentialIndex++;
-            if (index >= parameterCount)
-                throw new ArgumentException($"Parameter marker '{match.Value}' has no matching WITH argument.");
+            if (c == '@' && i + 2 < sqlText.Length && sqlText[i + 1] == 'p' && char.IsAsciiDigit(sqlText[i + 2])
+                && (i == 0 || !IsIdentifierChar(sqlText[i - 1])))
+            {
+                int digitsEnd = i + 2;
+                while (digitsEnd < sqlText.Length && char.IsAsciiDigit(sqlText[digitsEnd])) digitsEnd++;
+                if (digitsEnd >= sqlText.Length || !IsIdentifierChar(sqlText[digitsEnd]))
+                {
+                    output.Append(parameterPrefix).Append('p').Append(sqlText, i + 2, digitsEnd - (i + 2));
+                    i = digitsEnd;
+                    continue;
+                }
+            }
 
-            return $"{parameterPrefix}p{index}";
-        });
+            output.Append(c);
+            i++;
+        }
+
+        return output.ToString();
     }
 
-    private static int ParseIndex(Group digits, bool oneBased)
+    private static void EnsureSupplied(string marker, int index, int? parameterCount)
     {
-        if (!int.TryParse(digits.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int index))
-            throw new ArgumentException("Parameter index is outside the supported integer range.");
-        if (oneBased && index == 0)
-            throw new ArgumentException("Parameter index must be greater than 0.");
-        return oneBased ? index - 1 : index;
+        if (parameterCount is not { } count || index < count) return;
+        string which = marker == "?" ? $"bare marker number {index + 1}" : $"marker {marker}";
+        throw new ExecutionException(
+            $"Parameter {which} has no value: WITH supplies {count} value{(count == 1 ? "" : "s")}.");
     }
 
-    private static bool EndsPostgresOperand(Match token)
+    /// <summary>
+    /// When <paramref name="start"/> begins a string literal, quoted identifier, comment or
+    /// dollar-quoted body, returns the index just past it; otherwise returns <paramref name="start"/>.
+    /// An unterminated construct runs to the end of the text, which the database then rejects.
+    /// </summary>
+    private static int SkipNonCode(string s, int start, SqlParameterDialect dialect)
     {
-        if (token.Groups["quoted"].Success || token.Value is ")" or "]")
-            return true;
-        return token.Groups["word"].Success && token.Value.ToUpperInvariant() is not
-            ("SELECT" or "DISTINCT" or "ALL" or "WHERE" or "HAVING" or "ON" or "BY" or "AND" or "OR"
-            or "NOT" or "BETWEEN" or "WHEN" or "THEN" or "ELSE" or "AS" or "LIMIT" or "OFFSET"
-            or "FIRST" or "NEXT" or "RETURNING" or "USING" or "ILIKE" or "LIKE" or "SIMILAR"
-            or "TO" or "FROM" or "AT" or "ZONE" or "ESCAPE" or "IS" or "VALUES" or "FOR"
-            or "GROUP" or "ORDER" or "FETCH" or "UNION" or "EXCEPT" or "INTERSECT");
+        char c = s[start];
+        char next = start + 1 < s.Length ? s[start + 1] : '\0';
+
+        if (c == '-' && next == '-') return SkipLine(s, start + 2);
+        if (c == '#' && dialect == SqlParameterDialect.MySql) return SkipLine(s, start + 1);
+        if (c == '/' && next == '*') return SkipBlockComment(s, start + 2, nested: dialect == SqlParameterDialect.Postgres);
+
+        if (c == '\'')
+        {
+            bool backslash = dialect == SqlParameterDialect.MySql
+                || (dialect == SqlParameterDialect.Postgres && start > 0 && (s[start - 1] == 'E' || s[start - 1] == 'e')
+                    && (start == 1 || !IsIdentifierChar(s[start - 2])));
+            return SkipQuoted(s, start + 1, '\'', backslash);
+        }
+        if (c == '"') return SkipQuoted(s, start + 1, '"', backslash: dialect == SqlParameterDialect.MySql);
+        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite)
+            return SkipQuoted(s, start + 1, '`', backslash: false);
+        if (c == '[' && dialect is SqlParameterDialect.SqlServer or SqlParameterDialect.Sqlite)
+        {
+            int close = s.IndexOf(']', start + 1);
+            return close < 0 ? s.Length : close + 1;
+        }
+
+        if (dialect == SqlParameterDialect.Oracle && (c == 'q' || c == 'Q') && next == '\''
+            && (start == 0 || !IsIdentifierChar(s[start - 1])) && start + 2 < s.Length)
+            return SkipOracleQuote(s, start + 2);
+
+        if (dialect == SqlParameterDialect.Postgres && c == '$')
+            return SkipDollarQuote(s, start);
+
+        return start;
     }
 
-    private static bool StartsPostgresOperand(Match next)
+    private static int SkipLine(string s, int from)
     {
-        while (next.Success && next.Groups["trivia"].Success)
-            next = next.NextMatch();
-        return next.Success && (next.Value == "(" || next.Groups["marker"].Success ||
-            (next.Value is not (")" or "]") && EndsPostgresOperand(next)));
+        int end = s.IndexOf('\n', from);
+        return end < 0 ? s.Length : end + 1;
     }
+
+    private static int SkipBlockComment(string s, int from, bool nested)
+    {
+        int depth = 1;
+        int i = from;
+        while (i < s.Length)
+        {
+            if (s[i] == '*' && i + 1 < s.Length && s[i + 1] == '/')
+            {
+                i += 2;
+                if (--depth == 0) return i;
+                continue;
+            }
+            if (nested && s[i] == '/' && i + 1 < s.Length && s[i + 1] == '*')
+            {
+                depth++;
+                i += 2;
+                continue;
+            }
+            i++;
+        }
+        return s.Length;
+    }
+
+    private static int SkipQuoted(string s, int from, char quote, bool backslash)
+    {
+        int i = from;
+        while (i < s.Length)
+        {
+            char c = s[i];
+            if (backslash && c == '\\') { i += 2; continue; }
+            if (c == quote)
+            {
+                if (i + 1 < s.Length && s[i + 1] == quote) { i += 2; continue; }
+                return i + 1;
+            }
+            i++;
+        }
+        return s.Length;
+    }
+
+    private static int SkipOracleQuote(string s, int delimiterIndex)
+    {
+        char open = s[delimiterIndex];
+        char close = open switch { '[' => ']', '(' => ')', '{' => '}', '<' => '>', _ => open };
+        int end = s.IndexOf(close + "'", delimiterIndex + 1, StringComparison.Ordinal);
+        return end < 0 ? s.Length : end + 2;
+    }
+
+    private static int SkipDollarQuote(string s, int start)
+    {
+        // $tag$ ... $tag$, where the tag is empty or an identifier that does not start with a digit
+        // ($1 is PostgreSQL's own positional parameter, not a quote).
+        int i = start + 1;
+        if (i < s.Length && char.IsAsciiDigit(s[i])) return start;
+        while (i < s.Length && IsIdentifierChar(s[i]) && s[i] != '$') i++;
+        if (i >= s.Length || s[i] != '$') return start;
+        if (start > 0 && IsIdentifierChar(s[start - 1])) return start;
+        string tag = s.Substring(start, i - start + 1);
+        int end = s.IndexOf(tag, i + 1, StringComparison.Ordinal);
+        return end < 0 ? s.Length : end + tag.Length;
+    }
+
+    private static bool IsQuestionMarkOperator(string s, int index, SqlParameterDialect dialect)
+    {
+        if (dialect != SqlParameterDialect.Postgres) return false;
+        char previous = index > 0 ? s[index - 1] : '\0';
+        char next = index + 1 < s.Length ? s[index + 1] : '\0';
+        // @? (jsonpath exists), ?| ?& (jsonb any/all keys), ?- ?-| ?# ?|| (geometric).
+        return previous == '@' || next is '|' or '&' or '-' or '#';
+    }
+
+    private static bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '$';
 }

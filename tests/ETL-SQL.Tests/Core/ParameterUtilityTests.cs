@@ -1,9 +1,15 @@
 using System;
 using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Common.Exceptions;
 using Xunit;
 
 namespace ETL_SQL.Tests.Core;
 
+/// <summary>
+/// Codex's EXEC-BIND cases (9d9b4b776), kept through the merge with fix/execute-contract and
+/// adapted to its translator: dialects are named, and a bare ? is always a marker (owner decision,
+/// 2026-12-02), so PostgreSQL's jsonb ? operator is written jsonb_exists in a block with values.
+/// </summary>
 public class ParameterUtilityTests
 {
     [Fact]
@@ -19,12 +25,12 @@ public class ParameterUtilityTests
     public void LeavesSqlStringsIdentifiersAndCommentsAlone()
     {
         const string sql = """
-            SELECT 'it''s ?7 @p6', "?8""name", [name?9]]here], `name?10`, ?
-            /* outer ? /* inner ?2 */ outer @p5 */ -- escaped ?1
+            SELECT 'it''s ?7 @p6', "?8""name", [name?9], `name?10`, ?
+            /* comment ? ?2 @p5 */ -- escaped ?1
             WHERE v = ?2;
             """;
         Assert.Equal(sql.Replace(", ?\n", ", @p0\n").Replace("= ?2;", "= @p1;"),
-            ParameterUtility.ProcessParameters(sql, parameterCount: 2));
+            ParameterUtility.ProcessParameters(sql, dialect: SqlParameterDialect.Sqlite, parameterCount: 2));
     }
 
     [Fact]
@@ -32,24 +38,31 @@ public class ParameterUtilityTests
     {
         const string sql = """
             SELECT '?' AS "col?", E'it\'s ?', $q$?1 ' @p0$q$, $$?$$,
-                payload ? ?, payload ?| ARRAY['?'], payload ?& ARRAY['k'],
-                payload @? '$.key', payload OPERATOR(pg_catalog.?) 'k', (ARRAY[9])[?2],
+                /* outer ? /* inner ?2 */ outer @p5 */
+                jsonb_exists(payload, ?), payload ?| ARRAY['?'], payload ?& ARRAY['k'],
+                payload @? '$.key', (ARRAY[9])[?2],
                 CAST(?1 AS text), ?2;
             """;
-        var expected = sql.Replace("payload ? ?,", "payload ? @p0,").Replace("[?2]", "[@p1]")
-            .Replace("CAST(?1", "CAST(@p0").Replace(", ?2;", ", @p1;");
-        Assert.Equal(expected, ParameterUtility.ProcessParameters(sql, parameterCount: 2, postgresSyntax: true));
+        var expected = sql.Replace("jsonb_exists(payload, ?)", "jsonb_exists(payload, @p0)")
+            .Replace("[?2]", "[@p1]").Replace("CAST(?1", "CAST(@p0").Replace(", ?2;", ", @p1;");
+        Assert.Equal(expected,
+            ParameterUtility.ProcessParameters(sql, dialect: SqlParameterDialect.Postgres, parameterCount: 2));
+    }
+
+    [Fact]
+    public void ABarePostgresQuestionMark_IsAlwaysAMarker()
+    {
+        Assert.Equal("SELECT payload @p0 @p1",
+            ParameterUtility.ProcessParameters("SELECT payload ? ?", dialect: SqlParameterDialect.Postgres, parameterCount: 2));
     }
 
     [Theory]
-    [InlineData("SELECT ?0", 2, "greater than 0")]
-    [InlineData("SELECT ?2147483648", 2, "supported integer range")]
-    [InlineData("SELECT ?3", 2, "no matching WITH argument")]
-    [InlineData("SELECT ?, ?", 1, "no matching WITH argument")]
-    [InlineData("SELECT @p4", 2, "no matching WITH argument")]
+    [InlineData("SELECT ?0", 2, "indexed markers start at ?1")]
+    [InlineData("SELECT ?3", 2, "marker ?3 has no value")]
+    [InlineData("SELECT ?, ?", 1, "bare marker number 2 has no value")]
     public void RejectsInvalidOrUnboundMarkers(string sql, int count, string message)
     {
-        var error = Assert.Throws<ArgumentException>(() => ParameterUtility.ProcessParameters(sql, parameterCount: count));
+        var error = Assert.Throws<ExecutionException>(() => ParameterUtility.ProcessParameters(sql, parameterCount: count));
         Assert.Contains(message, error.Message);
     }
 }

@@ -56,7 +56,7 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
 
         // ── 1. Parse and re-execute the stored source SQL ─────────────────
         var tokens = new Lexer(existing.SourceQuery).Tokenize();
-        var parser = new Parser(tokens);
+        var parser = new Parser(tokens, existing.SourceQuery);
         var sourceStmt = new StatementParser(parser).ParseStatement();
 
         Statement selectInto;

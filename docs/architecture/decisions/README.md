@@ -4,7 +4,7 @@
 
 | Page | Description |
 | :--- | :--- |
-| [Native execution result sets](native-execution-result-sets.md) | Proposed provider enumeration and capture contract with compatibility options. |
+| [Native execution result sets](native-execution-result-sets.md) | Accepted v0.24.0 capture contract: the last result-producing rowset wins. |
 | [Portal RLS report viewing](portal-rls-report-viewing.md) | Reader identity and report row-level security evidence. |
 | [Studio execution scope evidence](studio-execution-scope-evidence.md) | Scope selection, cancellation, and bounded helper preview verification. |
 | [Studio failed recovery evidence](studio-failed-recovery-evidence.md) | Degraded editor, startup, and expired-session recovery verification. |

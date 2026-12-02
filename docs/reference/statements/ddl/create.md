@@ -57,6 +57,7 @@ See syntax above for connections, tables, indexes, sets, and views.
 - Connection types: MSSQL, POSTGRES, MYSQL, SQLITE, ORACLE, FLATFILE, SFTP, S3, SMTP, API, SNOWFLAKE, BIGQUERY, REDSHIFT, ODBC.
 - Supported lifecycle modifiers vary by object kind. See the [Lifecycle Capability Matrix](../lifecycle-matrix.md) before using `CREATE IF NOT EXISTS`, `CREATE OR ALTER`, or `CREATE OR REPLACE`.
 - `ENC:` prefix marks an encrypted credential value decrypted at connect time.
+- `CREATE OR ALTER CONNECTION`, and a re-run of `CREATE CONNECTION` in an interactive session (VS Code, the TUI), update the connection in place: options you name replace the old values, the others are kept, and the connection is reopened from the target it was declared with. A structured connection (`SQLITE(DATABASE = ...)`, `POSTGRES(HOST = ...)`) is rebuilt from the merged options, so a re-run with a new `DATABASE` points it at that database. Outside an interactive session, a second plain `CREATE CONNECTION` with the same name is an error.
 - `CREATE TABLE` is optional when using `SELECT ... INTO #table`. The schema is inferred automatically.
 - `CREATE VIEW` stores a query definition only; rows are evaluated when the view is selected.
 - Portal administration variants require `EXECUTE <portal-connection> BEGIN ... END`.

@@ -87,16 +87,6 @@ that does not schedule their proposed implementation.
 
 ## Foundation and Next Horizon
 
-### Native execution result selection
-
-**Status** Exploring. **Horizon** Next.
-
-Give script authors a reliable way to choose a native rowset when a database
-command returns several. First characterize connector enumeration and current
-capture dependencies. Compare compatible defaults and explicit selection with
-real provider fixtures. Transaction and parameter contracts remain separate.
-[Decision proposal](docs/architecture/decisions/native-execution-result-sets.md)
-
 v0.23.0 shipped the hosted release workflow improvements, the Windows MSI redesign, remote
 file-tree operations and database connector updates. v0.23.1 shipped screen-fit reporting and
 external tool governance. [v0.23.0 release notes](docs/releases/v0.23.0.md) ·
@@ -168,6 +158,67 @@ their reorganization into a tutorial sequence is marketing work in the `ETL-SQL-
 | HY10 | **Hygiene gate and release step.** Fail PRs that add unreferenced folders or scripts, commit run output, add tracked files over 5 MB without an allowlist entry, or raise analyzer or `knip` counts. Add a release-checklist step that regenerates the ledger for owner review. Finish line: a fixture PR for each rule fails, and the checklist step is used in one release. | HY02, HY09 | S |
 
 **Acceptance evidence:** the ledger summary before and after each slice, and the HY10 fixture PRs.
+
+### Native Execution — Multiple INTO Targets for EXECUTE and EXEC (v0.25.0)
+
+**Status:** Accepted
+**Horizon:** Next (target v0.25.0)
+**Authoritative design:** the single-target contract in
+[Execution Blocks](docs/reference/statements/execution-blocks.md#capturing-results-with-into) and
+`ResultCapture.Select` (v0.24.0), accepted in
+[Native execution result sets](docs/architecture/decisions/native-execution-result-sets.md). This
+entry extends that rule; it does not replace it. It also covers the explicit rowset selection that
+Codex's "Native execution result selection" entry proposed (merged here, 2026-12-02).
+
+**Problem:** `INTO #t` keeps only the last rowset of a native block, an `EXEC (...) AT` string or a
+stored-procedure call. A batch or procedure that computes related rowsets in one pass (order
+headers and lines, a status row and its details) must run once per rowset, which costs a round
+trip each and is not atomic.
+
+**Outcome:** `INTO` takes a comma-separated list of targets, with `_` discarding a slot:
+
+```sql
+EXECUTE src INTO #headers, #lines
+BEGIN
+    SELECT * FROM orders;
+    SELECT * FROM order_lines;
+END
+
+EXECUTE src.dbo.GetOrderAndLines @Id = 42 INTO _, #headers, #lines;
+```
+
+With N slots and M rowsets (counting only rowsets with columns, an empty one included):
+
+- M = N: one to one.
+- M > N: slots 1 to N-1 take the first rowsets, the last slot takes the last rowset, and a warning
+  names the dropped ones. With one slot this is the v0.24.0 rule.
+- M < N: an error naming both counts, before any target is created or changed.
+- `_` takes its rowset without loading it, anywhere in the list (`INTO #first, _` keeps only the
+  first). No warning for rowsets dropped into `_`. `INTO _` alone, an all-`_` list and a target
+  named twice are errors; a real table named `_` is written `[_]`.
+- `LastResult` stays the last rowset; `@@RESULTSETS` counts every rowset.
+
+**Why Next:** v0.24.0 made single-target capture consistent across connectors and added remote
+stored procedures, which commonly return several rowsets. The shared capture rule is the place to
+extend.
+
+**Boundaries:** Rowsets are buffered, as today, so the M < N check can run before any target
+changes; streaming into targets is a separate optimization. Local `EXEC (@sql) INTO` (an
+ETL-SQL script) keeps one target, and a list there is a parse error. Making `INTO` from a block with
+no rowset behave the same on every connector is a separate owner decision.
+
+**Dependencies:** the v0.24.0 EXECUTE contract (`fix/execute-contract`: `ResultCapture`, rowset
+indexes per connector, `EXECUTE conn.schema.proc ... INTO`).
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| MR01 | **Count rowsets the same way everywhere.** SQLite's no-rowset `RowsAffected` table is marked as a row count, not a rowset. Connectors that read one result (BigQuery, Excel) fail a list of more than one target with an error that says so. Finish line: tests on SQLite and the four container databases show identical rowset counts for the same blocks, with DML and DDL between SELECTs. | — | S |
+| MR02 | **Target lists for blocks and `EXEC ... AT`.** Parser, AST (`IntoTables`), AST serializer, grammar and the mapping rules above in `ResultCapture`. Finish line: tests for every rule above on SQLite, SQL Server, PostgreSQL, MySQL and Oracle, including a failure after the first SELECT leaving every target unchanged. | MR01 | M |
+| MR03 | **Target lists for stored-procedure calls.** Same rules for `EXECUTE conn.schema.proc ... INTO`. PostgreSQL's `INOUT` row counts as a rowset and is documented. Finish line: integration tests on all four procedure connectors. | MR02 | S |
+| MR04 | **Tooling follows every target.** Lineage records each loaded target; WHAT_IF lists them; the linter and language server know each `#` target as defined; the script DAG and Studio pipeline canvas draw an edge per target. Finish line: one test per surface with a three-slot list including `_`. | MR02 | S |
+
+**Acceptance evidence:** the MR02 and MR03 integration runs on all five databases, and the
+`execution-blocks.md` section documenting the list form.
 
 ## Later Reporting and Presentation Work
 

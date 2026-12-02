@@ -430,7 +430,8 @@ create_binding_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "BINDING" i
 run_script_statement = "RUN" "SCRIPT" expression [ "WITH" "(" parameter_assignments ")" ] ;
 parameter_assignments = variable_name "=" expression [ "OUTPUT" ] { "," variable_name "=" expression [ "OUTPUT" ] } ;
 
-execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" table_reference ] "BEGIN"
+execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" table_reference ]
+                    [ "WITH" "(" expression_list ")" ] "BEGIN"
                     ( json_document | { execute_inner_command [ ";" ] } ) "END" ;
 json_document = json_object | json_array ;
 json_object = [ "{" ] [ json_member { "," json_member } ] [ "}" ] ;
@@ -492,7 +493,8 @@ execute_tool_statement = ( "EXECUTE" | "EXEC" ) "TOOL" string_literal
                          [ "EXPECT" "SCHEMA" "(" identifier data_type [ "NOT" "NULL" ] { "," identifier data_type [ "NOT" "NULL" ] } ")" ] ;
 execute_expression_statement = ( "EXECUTE" | "EXEC" ) "(" expression ")" [ "AT" expression ] [ "INTO" table_reference ]
                                [ "WITH" "(" expression_list ")" ] ;
-execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expression [ "OUTPUT" | "INPUT" ] { "," expression [ "OUTPUT" | "INPUT" ] } ] ;
+execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expression [ "OUTPUT" | "INPUT" ] { "," expression [ "OUTPUT" | "INPUT" ] } ]
+                              [ "INTO" table_reference ] ;
 
 column_list = identifier { "," identifier } ;
 expression_list = expression { "," expression } ;
@@ -647,6 +649,7 @@ primary_expression = literal
                    | qualified_identifier
                    | variable_name { "." identifier }
                    | "?"
+                   | positional_parameter
                    | function_call
                    | cast_expression
                    | case_expression
@@ -665,7 +668,7 @@ list_expression = "[" [ expression_list ] "]" ;
 exists_expression = "EXISTS" "(" query_expression ")" ;
 qualified_identifier = identifier { "." ( identifier | "*" ) } ;
 special_sql_expression = "SUBSTRING" "(" expression ( "FROM" expression [ "FOR" expression ] | "," expression [ "," expression ] ) ")"
-                       | "POSITION" "(" expression "IN" expression ")"
+                       | "POSITION" "(" multiplicative_expression { ( "+" | "-" ) multiplicative_expression } "IN" expression ")"
                        | "EXTRACT" "(" identifier "FROM" expression ")"
                        | "OVERLAY" "(" expression "PLACING" expression "FROM" expression [ "FOR" expression ] ")"
                        | "TRIM" "(" expression ")"
@@ -943,6 +946,8 @@ report_clause = identifier [ "=" expression | "(" report_options ")" ] ;
 number = digit { digit } ;
 string_literal = "'" { any_char_except_quote | "''" } "'" ;
 number_literal = digit { digit } [ "." digit { digit } ] ;
+/* ?1, ?2: one-based positional parameter of EXECUTE ... WITH, lexed as one token. */
+positional_parameter = "?" digit { digit } ;
 
 letter = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M"
        | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"

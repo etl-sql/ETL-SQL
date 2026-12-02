@@ -297,9 +297,9 @@ Kept:
   is not narrowed.
 - `Neo4j/Neo4jConnector.cs:51` — a non-URI endpoint is treated as a host name.
 - `Postgres/PostgresDataSource.cs:247` — a cancel request on a connection already closing.
-- `SqlServer/SqlServerDataSource.cs:727` — rollback after a failed statement must not replace its
+- `SqlServer/SqlServerDataSource.cs:738` — rollback after a failed statement must not replace its
   error.
-- `Sqlite/SqliteDataSource.cs:328`, `:682`, `:689`, `:700` — rollback and dispose on a failure path
+- `Sqlite/SqliteDataSource.cs:326`, `:708`, `:715`, `:726` — rollback and dispose on a failure path
   that rethrows, or when the caller asked for suppression while closing a transaction.
 
 ## SW003 — Gateway, LanguageServer, Reporting, Connectors.Files (reviewed 2026-12-01)

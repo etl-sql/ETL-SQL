@@ -43,13 +43,36 @@ CREATE CONNECTION local_db AS SQLITE(DATABASE='${SQLITE_DB_PATH}', JOURNAL_MODE=
 CREATE CONNECTION legacy_db AS SQLITE('Data Source=C:\Data\legacy.db;Mode=ReadOnly;');
 ```
 
+## EXECUTE Blocks
+
+```sql
+CREATE CONNECTION local_db AS SQLITE(DATABASE = 'data/sales.db');
+
+DECLARE @region VARCHAR(20) = 'West';
+EXECUTE local_db INTO #west WITH (@region, 100)
+BEGIN
+    SELECT region, SUM(amount) AS total FROM sales WHERE region = ?1 GROUP BY region HAVING SUM(amount) > ?2;
+END
+```
+
+- `?`, `?1`, `?2` and `@p0` markers bind as SQLite parameters. A `?` in a string, a
+  `[bracketed]` or `` `backtick` `` identifier, or a comment is left alone.
+- A whole number binds as `INTEGER` (`typeof(?1)` is `integer`), so `LIMIT ?1` and `id = ?1`
+  work. A number with a fraction, such as `2.5`, still arrives as `TEXT`; SQLite converts it in
+  arithmetic and against a numeric column. Write `CAST(?1 AS REAL)` where no column decides the
+  type. This applies to `EXECUTE` blocks and `EXEC (...) AT`, not to queries ETL-SQL compiles.
+- Every rowset of a block is read, so `INTO` takes the last `SELECT`.
+- A relative `DATABASE` path resolves against the folder of the script.
+- Re-running `CREATE CONNECTION` in an interactive session (VS Code, the TUI) reopens the same
+  database; change `DATABASE` in the re-run to point the connection at another file.
+
 ## Write Path & Transactions
 
 - **Bulk / write path** — Cross-source `INSERT INTO` and `COPY INTO` run a single prepared parameterized `INSERT INTO ... VALUES ($p0, ...)` per row inside one transaction (either the active engine transaction or a local `SqliteTransaction` created for the write call). Same-connection `INSERT INTO ... SELECT` pushes down as native SQLite SQL. `COPY INTO ... APPEND=FALSE` runs `DELETE FROM` (SQLite has no `TRUNCATE TABLE`) inside the same transaction before inserting.
 - **`MERGE` behavior** — Engine-emulated. `MERGE` against a `SQLITE` target evaluates in bounded engine memory and rewrites the target via `DELETE FROM` + parameterized `INSERT` inside a transaction. For larger tables, load `#delta` into a staging table and run SQLite's native `INSERT INTO ... ON CONFLICT (...) DO UPDATE SET ...` inside `EXECUTE local_db BEGIN ... END`.
 - **Transactions** — Full `ITransactionalDataSource` support (`BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK`). SQLite is **single-writer**: only one writer transaction can hold the database lock at a time, so keep write transactions short to avoid `SQLITE_BUSY`.
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` return without modifying the database file. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.
-- **Idempotent-load pattern** — Wrap staging + native `INSERT ... ON CONFLICT DO UPDATE` (or `DELETE` + reload of a partition key) inside `BEGIN TRANSACTION ... COMMIT`.
+- **Idempotent-load pattern** — Put the native `INSERT ... ON CONFLICT DO UPDATE` (or `DELETE` + reload of a partition key) and SQLite's own `BEGIN; ... COMMIT;` inside one `EXECUTE local_db BEGIN ... END` block. An ETL-SQL `BEGIN TRANSACTION` covers engine writes such as `INSERT INTO local_db.t` and native blocks alike: `ROLLBACK` undoes both. Inside such a transaction, leave SQLite's own `BEGIN; ... COMMIT;` out of the block; a native `COMMIT` there is an error.
 
 ## Troubleshooting
 

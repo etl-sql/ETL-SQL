@@ -194,58 +194,58 @@
       "baselinedAt": "2026-11-28T17:24:15.4780516+00:00"
     },
     {
-      "hash": "5e3acabd6e56ad47",
+      "hash": "11db8f0237c6018b",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.cs",
       "lineNumber": 247,
       "codeSnippet": "catch (Exception cancelEx) when (cancelEx is NpgsqlException or InvalidOperationException)\n                    {\n                        // A broken connection cannot commit the COPY either. Keep the original\n                        // failure as the one the caller sees.\n                    }",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780579+00:00"
+      "baselinedAt": "2026-12-02T17:57:53.2645663+00:00"
     },
     {
-      "hash": "ee673beedc1f5a25",
+      "hash": "7cbc2ad138e62bf5",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs",
-      "lineNumber": 328,
+      "lineNumber": 326,
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780592+00:00"
+      "baselinedAt": "2026-12-02T17:57:53.2645875+00:00"
     },
     {
-      "hash": "f74180b5bf807506",
+      "hash": "f611a10c05ccb5c7",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs",
-      "lineNumber": 682,
+      "lineNumber": 708,
       "codeSnippet": "catch when (suppressErrors) { }",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780611+00:00"
+      "baselinedAt": "2026-12-02T17:57:53.2645891+00:00"
     },
     {
-      "hash": "fb24e7e5ab82ae5c",
+      "hash": "c53efd44abb28c7f",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs",
-      "lineNumber": 689,
+      "lineNumber": 715,
       "codeSnippet": "catch when (suppressErrors) { }",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478062+00:00"
+      "baselinedAt": "2026-12-02T17:57:53.2645911+00:00"
     },
     {
-      "hash": "520de33d62540b91",
+      "hash": "4aac39087c4f372b",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs",
-      "lineNumber": 700,
+      "lineNumber": 726,
       "codeSnippet": "catch when (suppressErrors) { }",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780633+00:00"
+      "baselinedAt": "2026-12-02T17:57:53.2645925+00:00"
     },
     {
-      "hash": "b534661393c38b66",
+      "hash": "7da4b580ae65637f",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Databases/SqlServer/SqlServerDataSource.cs",
-      "lineNumber": 727,
+      "lineNumber": 738,
       "codeSnippet": "catch (ExecutionException)\r\n                {\r\n                    // Rollback can report a zombie transaction after cancellation, timeout, or a\r\n                    // killed session. RollbackAsync has already cleared/evicted and disposed the\r\n                    // connection in its finally path, so disposal remains idempotent.\r\n    // ...",
       "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.478066+00:00"
+      "baselinedAt": "2026-12-02T17:57:53.2645813+00:00"
     },
     {
       "hash": "9c5316e2bfb55b79",

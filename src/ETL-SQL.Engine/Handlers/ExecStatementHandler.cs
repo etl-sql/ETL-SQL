@@ -33,7 +33,8 @@ public class ExecStatementHandler : IStatementHandler
                 var parameters = new List<object?>();
                 foreach (var paramExpr in stmt.Parameters)
                 {
-                    parameters.Add(await context.EvaluateValue(paramExpr, new Row()));
+                    var value = await context.EvaluateValue(paramExpr, new Row());
+                    parameters.Add(db is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
                 }
 
                 context.Log($"Executing remote SQL on {connName}...");
@@ -42,6 +43,8 @@ public class ExecStatementHandler : IStatementHandler
                     context.Log($"WHAT IF: Would execute remote SQL on {connName}:\n{sql}", ConsoleColor.Yellow);
                     return;
                 }
+
+                await NativeTransaction.JoinAsync(context, db, connName, sql);
 
                 context.LastResultSets.Clear();
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -56,9 +59,13 @@ public class ExecStatementHandler : IStatementHandler
                 sw.Stop();
                 if (results.Count > 0)
                 {
-                    context.LastResult = results[^1];
+                    // One entry per rowset, not per batch: a rowset over 10,000 rows arrives in
+                    // several batches, which @@RESULTSETS counted as separate result sets and
+                    // LastResult cut to the final batch.
+                    var resultSets = await GroupByResultSet(results);
+                    context.LastResult = resultSets[^1];
                     context.LastResultSets.Clear();
-                    context.LastResultSets.AddRange(results);
+                    context.LastResultSets.AddRange(resultSets);
 
                     foreach (var rs in context.LastResultSets)
                     {
@@ -68,7 +75,11 @@ public class ExecStatementHandler : IStatementHandler
 
                     if (stmt.IntoTable != null)
                     {
-                        await LoadIntoTable(stmt.IntoTable, results, context);
+                        // The last result-producing rowset, as in an EXECUTE block; it used to load
+                        // every rowset under the first one's columns.
+                        var captured = ResultCapture.Select(resultSets, stmt.IntoTable.TableName,
+                            message => context.Log(message, ConsoleColor.Yellow));
+                        await LoadIntoTable(stmt.IntoTable, [captured], context);
                     }
                 }
             }
@@ -79,7 +90,7 @@ public class ExecStatementHandler : IStatementHandler
         }
         else
         {
-            var parser = new Parser(new Lexer(sql).Tokenize());
+            var parser = new Parser(new Lexer(sql).Tokenize(), sql);
             var script = parser.Parse();
             // A nested level: at depth 0 Evaluate starts a new run, re-capturing the execution
             // policy and resetting the file-operation budget and results mid-script.
@@ -104,7 +115,24 @@ public class ExecStatementHandler : IStatementHandler
         }
     }
 
-    private async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)
+    private static async Task<List<DataTable>> GroupByResultSet(List<DataTable> batches)
+    {
+        if (batches.Select(b => b.ResultSetIndex).Distinct().Count() == batches.Count) return batches;
+        var grouped = new List<DataTable>();
+        foreach (var group in batches.GroupBy(b => b.ResultSetIndex))
+        {
+            var first = group.First();
+            var resultSet = new DataTable { ResultSetIndex = first.ResultSetIndex, RowsAffected = first.RowsAffected };
+            resultSet.SetColumns(first.ColumnNames);
+            foreach (var batch in group)
+                foreach (var row in batch.Rows)
+                    await resultSet.AddRowAsync(row);
+            grouped.Add(resultSet);
+        }
+        return grouped;
+    }
+
+    internal static async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)
     {
         if (context.IsWhatIf)
             return;

@@ -53,7 +53,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
         {
             foreach (var paramExpr in stmt.Parameters)
             {
-                parameters.Add(await context.EvaluateValue(paramExpr, new Row()));
+                var value = await context.EvaluateValue(paramExpr, new Row());
+                parameters.Add(databaseSource is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
             }
         }
 
@@ -81,6 +82,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
             return;
         }
 
+        await NativeTransaction.JoinAsync(context, databaseSource, connectionName, sqlToExecute);
+
         var resultMap = new Dictionary<int, DataTable>();
         await foreach (var batch in databaseSource.ExecuteRawSql(sqlToExecute, parameters))
         {
@@ -106,7 +109,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
 
             if (stmt.IntoTable != null)
             {
-                var lastResult = allResultSets.Last();
+                var lastResult = ResultCapture.Select(allResultSets, stmt.IntoTable.TableName,
+                    message => _logger.WriteLine(message, ConsoleColor.Yellow));
 
                 await LoadIntoTable(stmt.IntoTable, new List<DataTable> { lastResult }, evaluator);
                 RecordLineage(stmt, new List<DataTable> { lastResult }, evaluator);

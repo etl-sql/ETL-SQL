@@ -48,7 +48,8 @@ public class AlterConnectionStatementHandler(
 
         // Start from the existing state — type, path, and options are all inherited
         var connectionType = stmt.ConnectionType ?? existingDs.ConnectorType;
-        var target = existingDs.Path;
+        // The target as declared, not Path, which a database connector fills with its label.
+        var target = ConnectionDeclarations.TargetOf(existingDs);
         var options = new Dictionary<string, string>(
             existingDs.Options ?? new Dictionary<string, string>(),
             StringComparer.OrdinalIgnoreCase);
@@ -66,6 +67,8 @@ public class AlterConnectionStatementHandler(
         // Replace target if a new one was provided
         if (stmt.TargetExpression != null)
             target = (await context.EvaluateValue(stmt.TargetExpression, new Row(), decryptSensitive: true))?.ToString() ?? "";
+
+        string declaredTarget = target ?? "";
 
         // Decrypt target if necessary
         if (target != null && target.StartsWith("ENC:"))
@@ -117,6 +120,7 @@ public class AlterConnectionStatementHandler(
         }
 
         await existingDs.DisposeAsync();
+        ConnectionDeclarations.Record(newDs, declaredTarget);
         context.Connections[stmt.ConnectionName] = newDs;
         _logger.WriteLine($"Connection '{stmt.ConnectionName}' altered.", ConsoleColor.Green);
 

@@ -254,6 +254,36 @@ public interface IColumnarDataSink
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Optional: how a connector binds the values of a native block's markers (<c>EXECUTE conn WITH
+/// (...) BEGIN ... END</c>, <c>EXEC (...) AT conn WITH (...)</c>, a remote procedure call). Only
+/// those forms apply it; the query compiler's own pushdown parameters keep their usual binding.
+/// </summary>
+public interface INativeParameterBinding
+{
+    object? ToNativeParameter(object? value);
+}
+
+/// <summary>One argument of a remote procedure call: named (<c>@Status = 'A'</c>) or positional.</summary>
+public sealed record ProcedureArgument(string? Name, object? Value, bool IsOutput);
+
+/// <summary>
+/// What a remote procedure returned: its rowsets in order, and the final value of each
+/// <c>OUTPUT</c> argument, keyed by the argument's position in the call.
+/// </summary>
+public sealed record ProcedureCallResult(IReadOnlyList<DataTable> ResultSets, IReadOnlyDictionary<int, object?> OutputValues);
+
+/// <summary>
+/// Optional: a database connector that calls its own stored procedures, for
+/// <c>EXECUTE conn.schema.proc @a = 1, @b = @v OUTPUT [INTO #t]</c>. The procedure name is the
+/// part after the connection name; arguments are always bound as parameters.
+/// </summary>
+public interface IStoredProcedureSource
+{
+    Task<ProcedureCallResult> ExecuteProcedureAsync(
+        string procedureName, IReadOnlyList<ProcedureArgument> arguments, CancellationToken cancellationToken);
+}
+
 public interface IDatabaseSource : IDataSource
 {
     Task<string> GetVersionAsync();

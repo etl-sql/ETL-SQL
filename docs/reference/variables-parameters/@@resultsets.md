@@ -14,7 +14,7 @@ PRINT 'Result sets returned: ' + @@RESULTSETS;
 -- Branch on multi-result-set output
 IF @@RESULTSETS > 1
 BEGIN
-  PRINT 'Warning: unexpected multiple result sets — only the first will be used.';
+  PRINT 'Warning: unexpected multiple result sets — EXECUTE ... INTO keeps only the last.';
 END;
 ```
 

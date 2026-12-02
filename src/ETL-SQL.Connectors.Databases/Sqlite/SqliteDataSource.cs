@@ -7,14 +7,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
-using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 using Microsoft.Data.Sqlite;
 
 namespace ETL_SQL.Connectors.Sqlite
 {
-    public class SqliteDataSource : IDatabaseSource, ITransactionalDataSource, IDataQualityRetentionPruner
+    public class SqliteDataSource : IDatabaseSource, ITransactionalDataSource, IDataQualityRetentionPruner, INativeParameterBinding
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -516,6 +515,18 @@ namespace ETL_SQL.Connectors.Sqlite
             }
         }
 
+        /// <summary>
+        /// A native block's whole number binds as INTEGER. ETL-SQL numbers are decimals, which the
+        /// provider binds as TEXT ('3.0'), so <c>LIMIT ?1</c> failed and <c>id = ?1</c> compared an
+        /// integer column with text. Fractions and every other value bind as before.
+        /// </summary>
+        public object? ToNativeParameter(object? value) => value switch
+        {
+            decimal d when d == decimal.Truncate(d) && d >= long.MinValue && d <= long.MaxValue => (long)d,
+            double v when v == Math.Truncate(v) && Math.Abs(v) < 9.2e18 => (long)v,
+            _ => value
+        };
+
         public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null) =>
             ExecuteRawSql(sql, parameters, CancellationToken.None);
 
@@ -539,24 +550,72 @@ namespace ETL_SQL.Connectors.Sqlite
 
                 if (parameters != null)
                 {
-                    // Bind both native EXECUTE markers and QueryCompiler's @p0, @p1, ... names.
+                    // Must match the names in the SQL, which the query compiler emits as @p0, @p1…
+                    // Microsoft.Data.Sqlite accepts either prefix, but it binds by name: parameters
+                    // registered as $p0 against SQL saying @p0 simply never bind, and the provider
+                    // then rejects the command for a missing value. Any pushdown carrying a literal
+                    // — a WHERE with a constant is enough — failed on that mismatch.
                     int idx = 0;
                     foreach (var val in parameters)
                     {
                         cmd.Parameters.Add(new SqliteParameter($"@p{idx++}", val ?? DBNull.Value));
                     }
-                    cmd.CommandText = ParameterUtility.ProcessParameters(cmd.CommandText, parameterCount: idx);
+
+                    // The ETL-SQL markers ? and ?1, ?2 become those names; text in quotes,
+                    // identifiers and comments is left alone.
+                    if (idx > 0)
+                        cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                            cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.Sqlite, idx);
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(EffectiveCancellationToken(cancellationToken));
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
-                {
-                    columns.Add(reader.GetName(i));
-                }
 
-                // If query returns no schemas (like INSERT/UPDATE), return empty table with rows affected
-                if (columns.Count == 0)
+                // Every rowset of the batch, in order, each with its own index, so a block's INTO
+                // can take the last one. The provider runs statements that return no columns
+                // (INSERT, DROP) without stopping at them, so they never surface as rowsets.
+                int resultSetIndex = 0;
+                do
+                {
+                    if (reader.FieldCount == 0) continue;
+
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+
+                    var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
+                    currentBatch.SetColumns(columns);
+
+                    var noRows = true;
+                    while (await reader.ReadAsync(EffectiveCancellationToken(cancellationToken)))
+                    {
+                        noRows = false;
+                        var row = currentBatch.NewRow();
+                        for (int i = 0; i < reader.FieldCount; i++)
+                        {
+                            row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                        }
+                        await currentBatch.AddRowAsync(row);
+
+                        if (currentBatch.Rows.Count >= 10000)
+                        {
+                            yield return currentBatch;
+                            currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
+                            currentBatch.SetColumns(columns);
+                        }
+                    }
+
+                    // An empty result still names its columns, so an outer join can name an empty side.
+                    if (currentBatch.Rows.Count > 0 || noRows)
+                    {
+                        yield return currentBatch;
+                    }
+                    resultSetIndex++;
+                } while (await reader.NextResultAsync(EffectiveCancellationToken(cancellationToken)));
+
+                // A batch that returned no rowset at all (only INSERT/UPDATE/DDL) reports its count.
+                if (resultSetIndex == 0)
                 {
                     var resultTable = new DataTable();
                     resultTable.SetColumns(new[] { "RowsAffected" });
@@ -564,35 +623,6 @@ namespace ETL_SQL.Connectors.Sqlite
                     affectedRow["RowsAffected"] = reader.RecordsAffected;
                     await resultTable.AddRowAsync(affectedRow);
                     yield return resultTable;
-                    yield break;
-                }
-
-                var currentBatch = new DataTable();
-                currentBatch.SetColumns(columns);
-
-                var noRows = true;
-                while (await reader.ReadAsync(EffectiveCancellationToken(cancellationToken)))
-                {
-                    noRows = false;
-                    var row = currentBatch.NewRow();
-                    for (int i = 0; i < reader.FieldCount; i++)
-                    {
-                        row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-                    }
-                    await currentBatch.AddRowAsync(row);
-
-                    if (currentBatch.Rows.Count >= 10000)
-                    {
-                        yield return currentBatch;
-                        currentBatch = new DataTable();
-                        currentBatch.SetColumns(columns);
-                    }
-                }
-
-                // An empty result still names its columns, so an outer join can name an empty side.
-                if (currentBatch.Rows.Count > 0 || noRows)
-                {
-                    yield return currentBatch;
                 }
             }
             finally

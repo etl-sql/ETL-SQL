@@ -180,7 +180,7 @@ public class RunScriptStatementHandler : IStatementHandler
             return cached.Script;
 
         var tokens = new Lexer(source).Tokenize();
-        var script = new Parser(tokens).Parse();
+        var script = new Parser(tokens, source).Parse();
         ScriptCache[cacheKey] = new CachedScript(cacheStamp, script);
         return script;
     }
