@@ -37,13 +37,13 @@ Send feedback through [GitHub Issues](https://github.com/etl-sql/ETL-SQL/issues)
 > **Restart VS Code after installing.** On a fresh install you may need to close and reopen VS Code before ETL-SQL commands, F5 and syntax features appear. Do the same after an update.
 
 1. **Install** ETL-SQL Tools. The engine, language server, and report renderer are bundled for your platform, so you don't need .NET, an SDK or a database.
-2. **Create** a `.etlsql` file in any folder and paste the [pipeline below](#try-it-right-now--no-database-required).
-3. **Press F5.** Results open in the **ETL-SQL Results** panel.
+2. **Run your first script** with the [5-Minute Quickstart](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md). Focus the editor with no text selected and press **F5** for a whole-file run. Results open in **ETL-SQL Results**.
+3. **Explore quality rules and lineage** with the [bundled pipeline below](#try-it-right-now--no-database-required).
 4. **Make it a dashboard:** save the [dashboard example](#interactive-dashboard-sales_reportrptsql) as `sales_report.rptsql` and run **`F1` → `ETL-SQL: Preview Report`**.
 
 Prefer a guided tour? Open **Help → Welcome → Walkthroughs → Get Started with ETL-SQL**: it opens these samples, runs them, and previews the dashboard for you.
 
-Then follow the [5-Minute Quickstart](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md) or open a ready-made dashboard from the [Report Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/report/README.md).
+Next, try the [Academy 001 cross-source sample](https://github.com/etl-sql/ETL-SQL/tree/main/samples/11_Academy/001_Cross_Source_Join) or open a ready-made dashboard from the [Report Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/report/README.md).
 
 ---
 

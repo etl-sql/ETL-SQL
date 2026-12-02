@@ -12,10 +12,10 @@ and version. If you want to run something first, start with the [5-Minute Quicks
 
 ## What Makes ETL-SQL Different
 
-The Octocolee orchestration engine coordinates reads and writes across named connections. Use
-engine-managed `#temp` tables to combine or validate data without creating a database table just to
-run those queries. A report and a pipeline can both use SQL for preparation, then deliver the
-result in different ways.
+The Octocolee orchestration engine coordinates reads and writes across named connections. Query
+supported sources directly when the query expresses the whole task. Use engine-managed
+`#temp` tables when you need an intermediate result to inspect, validate, transform, or reuse.
+A report and a pipeline can both use SQL for preparation, then deliver the result in different ways.
 
 Keep quality rules and metadata beside the query where you know what the data means. Use
 [`eng.lineage`](../../reference/statements/session-control/lineage.md) to inspect source columns
@@ -25,11 +25,14 @@ requirements and verify the result.
 
 ## First Hour Walkthrough
 
-The fastest way to understand ETL-SQL is to run one small pipeline that has no external dependencies. `MOCKDB` is an in-memory demo connector, so this script needs no database server, files, credentials, or network access.
+Run the [5-Minute Quickstart](QUICKSTART.md) for your first result. This follow-on adds
+statement profiling to a small in-memory pipeline. `MOCKDB()` needs no database server,
+credentials, or network access.
 
 Save this as `first_hour.etlsql`:
 
 ```sql
+SET INTERACTIVE_MODE ON;
 SET PROFILING ON;
 
 CREATE CONNECTION demo AS MOCKDB();
@@ -68,7 +71,12 @@ SELECT * FROM eng.profile;
 SET PROFILING OFF;
 ```
 
-Press **F5** in VS Code, or run it from a terminal with the CLI:
+With the editor focused and no text selected, press **F5** in VS Code. Interactive mode
+lets `CREATE CONNECTION` update `demo` on a full rerun of this file in its editor session.
+A normal CLI run starts fresh. See [editor sessions](../../administration/orchestration/sessions-and-variables.md#editor-sessions-vs-code)
+for partial execution and reset.
+
+To run it from a terminal:
 
 ```powershell
 ETL-SQL run first_hour.etlsql
@@ -114,9 +122,10 @@ database has its own SQL execution context.
 | **Remote** | Native SQL in the target database's dialect | `EXECUTE mssql_conn BEGIN ... END` |
 
 > [!IMPORTANT]
-> To apply engine-side validation, masking, or transformations to PostgreSQL rows before a CSV
-> export, stage those rows in an engine `#temp` table. An explicit native `EXECUTE` block runs in
-> its connection. The optimizer can also push eligible query work to a compatible connector.
+> Use an engine `#temp` table when the workflow needs a named boundary for engine-side
+> validation, masking, or transformations before delivery. An explicit native `EXECUTE`
+> block runs in its target database. The optimizer can also push eligible work from an
+> ETL-SQL query to a compatible connector.
 
 Two consequences worth internalizing early:
 
@@ -227,7 +236,14 @@ ETL-SQL's query surface is broad — full clause order, `TOP`/`LIMIT`/pagination
 
 ### Cross-source joins
 
-When data comes from multiple systems, stage each side into engine `#temp` tables first. This avoids asking one remote database to understand another system's dialect or credentials.
+For a supported join with compatible keys, start by naming the sources directly.
+[Academy 001](../../../samples/11_Academy/001_Cross_Source_Join/README.md) runs this pattern
+with built-in data and a CSV. The [README's SQLite example](../../../README.md#join-a-csv-to-database-rows)
+uses a real database and the same direct pattern.
+
+Stage explicitly when you want to inspect or reuse a prepared result, convert keys, or
+validate data before delivery. This example filters the active customers and prepares a
+revenue summary before the join. Each prepared input can be inspected on its own.
 
 ```sql
 SELECT CustomerId, Email, Region
@@ -247,11 +263,16 @@ LEFT JOIN #revenue AS r ON c.CustomerId = r.CustomerId
 GROUP BY c.Region;
 ```
 
-This is the safest default. Push work down with `EXECUTE ... BEGIN ... END` only when it is clearly native to one remote system and needs no engine-side tables. More complete patterns — incremental load, quality gates, dead-letter queues — are in the [ETL Recipes](../../cookbooks/etl/README.md) cookbook.
+For the same SQLite/CSV result with explicit staging, see the
+[staged variant](../../cookbooks/etl/sqlite-csv-staging.md). Find incremental loads,
+quality gates, and dead-letter queues in the [ETL Cookbook](../../cookbooks/etl/README.md).
 
 ### Dialect awareness
 
-ETL-SQL validates dialect mismatches before execution: a query against a Postgres connection should use Postgres syntax; a query against SQL Server can use T-SQL. The portable move is to **stage to `#temp`**, where engine functions behave the same regardless of source.
+Use ETL-SQL expressions in engine context. Use the target database's dialect inside an
+explicit `EXECUTE ... BEGIN ... END` block. For example, SQL Server accepts `TOP` and
+PostgreSQL accepts `LIMIT`. A named engine `#temp` table is useful when you need to use a
+returned result in a later engine query.
 
 | Pattern | SQL Server | Postgres | Engine-safe alternative |
 | :--- | :--- | :--- | :--- |
@@ -259,7 +280,10 @@ ETL-SQL validates dialect mismatches before execution: a query against a Postgre
 | Current timestamp | `GETDATE()` | `NOW()` | Engine-side `GETDATE()` after staging |
 | Null fallback | `ISNULL(x, y)` | `COALESCE(x, y)` | `COALESCE(x, y)` |
 
-Rule of thumb: if the query touches one remote SQL system and benefits from its indexes, push it down; if it touches multiple systems, files, variables, or engine-only functions, stage to `#temp`.
+Use explicit `EXECUTE` when you need to choose the database execution boundary or use
+native SQL. A direct query lets Octocolee coordinate the sources and may still push
+eligible operations to a connector. See [execution blocks](../../reference/statements/execution-blocks.md)
+for supported result capture and variants.
 
 ---
 

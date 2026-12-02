@@ -5,6 +5,10 @@
 Recipes marked **▶ Runs as-is** include a block that runs on the built-in `MOCKDB()` connector — paste
 into a `.etlsql` file and press **F5**. The rest show production patterns against your own servers.
 
+Start with the [5-Minute Quickstart](../../guides/onboarding/QUICKSTART.md) for installation
+and a first run. Use the [Academy 001 sample](../../../samples/11_Academy/001_Cross_Source_Join/README.md)
+to try a direct join and its staged alternative on the same inputs.
+
 | Page | Description |
 | :--- | :--- |
 | [Automated Email Alerting](automated-email-alerting.md) | Centralized error reporting pattern using an `SMTP` connection and `SEND EMAIL`. |

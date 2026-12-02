@@ -4,9 +4,17 @@ This directory contains runnable `.etlsql` and `.rptsql` examples for learning, 
 
 For the comprehensive walkthrough of highlighted scripts, see [`../docs/guides/patterns/sample-guide.md`](../docs/guides/patterns/sample-guide.md).
 
+## Start learning
+
+Follow the [5-Minute Quickstart](../docs/guides/onboarding/QUICKSTART.md) to install the
+tools and run the first `MOCKDB()` pipeline in VS Code or at the command line. Then try
+[Academy 001](11_Academy/001_Cross_Source_Join/) for a join across two sources, or choose a
+workflow from the [ETL Cookbook](../docs/cookbooks/etl/README.md).
+
 ## Quick Start (30 Seconds)
 
-To run your first script without any database setup:
+These standalone examples use generated or embedded data and run from a source checkout
+without a database:
 
 ```bash
 # 1. Hello World check

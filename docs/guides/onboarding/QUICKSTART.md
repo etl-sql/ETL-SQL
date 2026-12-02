@@ -179,6 +179,8 @@ types match.
 
 ## Next Steps
 
+- [Academy 001 sample](../../../samples/11_Academy/001_Cross_Source_Join/README.md) — run a cross-source join, compare explicit staging, and rerun after editing the CSV.
+- [Sample library](../../../samples/README.md) — choose a runnable example by topic.
 - [Report Cookbook](../../cookbooks/report/README.md) — runnable reports with example data.
 - [ETL Cookbook](../../cookbooks/etl/README.md) — production patterns: incremental loads, SCD Type 2, dead-letter queues, fuzzy matching.
 - [Thinking in Pipelines](getting-started.md) — the multi-context engine model.
