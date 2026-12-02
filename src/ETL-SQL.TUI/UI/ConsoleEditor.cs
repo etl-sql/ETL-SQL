@@ -1793,7 +1793,7 @@ namespace ETL_SQL.TUI.UI
             _evaluator.LastLexTimeMs = lexSw.ElapsedMilliseconds;
 
             var parseSw = System.Diagnostics.Stopwatch.StartNew();
-            var script = new Parser(tokens).Parse();
+            var script = new Parser(tokens, source).Parse();
             parseSw.Stop();
             _evaluator.LastParseTimeMs = parseSw.ElapsedMilliseconds;
 

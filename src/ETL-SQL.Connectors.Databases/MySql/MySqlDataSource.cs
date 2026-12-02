@@ -264,7 +264,8 @@ namespace ETL_SQL.Connectors.MySql
 
                 if (paramCount > 0)
                 {
-                    cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(cmd.CommandText);
+                    cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                        cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.MySql, paramCount);
                 }
 
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);

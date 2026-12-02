@@ -79,7 +79,7 @@ public class ExecStatementHandler : IStatementHandler
         }
         else
         {
-            var parser = new Parser(new Lexer(sql).Tokenize());
+            var parser = new Parser(new Lexer(sql).Tokenize(), sql);
             var script = parser.Parse();
             // A nested level: at depth 0 Evaluate starts a new run, re-capturing the execution
             // policy and resetting the file-operation budget and results mid-script.

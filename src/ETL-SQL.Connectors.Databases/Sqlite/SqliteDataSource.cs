@@ -548,6 +548,12 @@ namespace ETL_SQL.Connectors.Sqlite
                     {
                         cmd.Parameters.Add(new SqliteParameter($"@p{idx++}", val ?? DBNull.Value));
                     }
+
+                    // The ETL-SQL markers ? and ?1, ?2 become those names; text in quotes,
+                    // identifiers and comments is left alone.
+                    if (idx > 0)
+                        cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                            cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.Sqlite, idx);
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(EffectiveCancellationToken(cancellationToken));

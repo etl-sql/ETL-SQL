@@ -523,7 +523,14 @@ namespace ETL_SQL.Connectors.Odbc
         internal static (string Sql, List<object?> Parameters) BindPositionally(string sql, List<object?>? parameters)
         {
             parameters ??= [];
-            if (parameters.Count == 0 || !sql.Contains("@p", StringComparison.Ordinal)) return (sql, parameters);
+            if (parameters.Count == 0) return (sql, parameters);
+
+            // The ETL-SQL markers ? and ?1, ?2 become @p names first, so indexed and repeated
+            // markers bind like the query compiler's: a bare ? stays in order as before.
+            if (sql.Contains('?'))
+                sql = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                    sql, "@", ETL_SQL.Core.Common.SqlParameterDialect.Generic, parameters.Count);
+            if (!sql.Contains("@p", StringComparison.Ordinal)) return (sql, parameters);
 
             var sb = new System.Text.StringBuilder(sql.Length);
             var ordered = new List<object?>();

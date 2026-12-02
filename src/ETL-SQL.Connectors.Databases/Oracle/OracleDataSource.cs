@@ -226,25 +226,32 @@ namespace ETL_SQL.Connectors.Oracle
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
+            var paramList = parameters?.ToList() ?? new List<object?>();
+
+            // Translate the markers across the whole block first, so bare ? markers keep counting
+            // from one statement to the next instead of restarting at :p0 in each.
+            if (paramList.Count > 0)
+                sql = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                    sql, ":", ETL_SQL.Core.Common.SqlParameterDialect.Oracle, paramList.Count);
+
             // Oracle ODP.NET does not support multi-statement batches. Split on ';' and execute individually.
             var statements = SplitOracleStatements(sql);
-            var paramList = parameters?.ToList() ?? new List<object?>();
 
             foreach (var stmtSql in statements)
             {
                 using var cmd = CreateCommand(stmtSql, conn);
-                int paramCount = 0;
-                foreach (var param in paramList)
+                // Bound by name, so each statement gets only the values it names: ODP.NET rejects
+                // a command that carries a parameter its text does not use.
+                foreach (var index in ReferencedParameterIndexes(stmtSql, paramList.Count))
                 {
-                    var p = new OracleParameter($"p{paramCount++}", param ?? DBNull.Value);
+                    var param = paramList[index];
+                    var p = new OracleParameter($"p{index}", param ?? DBNull.Value);
                     if (param is DateTimeOffset)
                     {
                         p.OracleDbType = OracleDbType.TimeStampTZ;
                     }
                     cmd.Parameters.Add(p);
                 }
-                if (paramCount > 0)
-                    cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(cmd.CommandText, ":");
 
                 using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
                 var columns = new List<string>();
@@ -262,6 +269,19 @@ namespace ETL_SQL.Connectors.Oracle
                 }
                 resultBatch.RowsAffected = (int)reader.RecordsAffected;
                 yield return resultBatch;
+            }
+        }
+
+        // The :pN names a translated statement uses, each once, in first-use order.
+        private static IEnumerable<int> ReferencedParameterIndexes(string statementSql, int parameterCount)
+        {
+            if (parameterCount == 0) yield break;
+            var seen = new HashSet<int>();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                         statementSql, @"(?<![\w:]):p(\d+)(?!\w)"))
+            {
+                if (int.TryParse(m.Groups[1].Value, out var index) && index < parameterCount && seen.Add(index))
+                    yield return index;
             }
         }
 
