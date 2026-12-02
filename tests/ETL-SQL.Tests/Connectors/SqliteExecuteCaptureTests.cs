@@ -116,4 +116,20 @@ public sealed class SqliteExecuteCaptureTests
         cmd.CommandText = "SELECT COUNT(*) FROM side";
         Assert.Equal(1L, (long)(await cmd.ExecuteScalarAsync())!);
     });
+
+    [Fact]
+    public async Task NativeTransactionAndBackslashText_InsideABlock() => await WithSqlite(async (ev, _) =>
+    {
+        // BEGIN TRANSACTION used to open a level that nothing closed, so the block never ended.
+        // A string ending in a backslash ('C:\') is still read with standard quoting.
+        var r = await Capture(ev, """
+            BEGIN TRANSACTION;
+            CREATE TABLE tx(x INTEGER); INSERT INTO tx VALUES (4);
+            COMMIT;
+            SELECT SUM(x) AS total, 'C:\' AS path FROM tx;
+            """);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal(4L, Num(row["total"]));
+        Assert.Equal("C:\\", row["path"]);
+    });
 }

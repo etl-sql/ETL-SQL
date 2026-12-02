@@ -187,5 +187,7 @@ public enum TokenType
     HYPERLINK, SPARKLINE,
 
     COLON, GOTO,
+    // The body of a native EXECUTE block that the ETL-SQL lexer cannot read, kept as written.
+    NATIVE_TEXT,
     EOF         // End of file / string
 }

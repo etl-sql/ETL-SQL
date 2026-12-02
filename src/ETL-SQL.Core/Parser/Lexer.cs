@@ -403,7 +403,10 @@ public class Lexer
                 // unknown character, which used to turn it into `action`, an unknown name.
                 || (CurrentChar == '$' && (char.IsLetter(Peek()) || Peek() == '_')))
             {
-                tokens.Add(ReadIdentifierOrKeyword(startLine, startColumn, startOffset));
+                var word = ReadIdentifierOrKeyword(startLine, startColumn, startOffset);
+                tokens.Add(word);
+                if (word.Type == TokenType.BEGIN && IsNativeBlockHeader(tokens))
+                    ReadNativeBodyIfNeeded(tokens);
                 continue;
             }
 
@@ -644,6 +647,83 @@ public class Lexer
         // Riverside: lexer no longer crashes on unknown characters.
         tokens.Add(new Token(TokenType.EOF, "", _line, _column, _line, _column, _position, _position));
         return tokens;
+    }
+
+    /// <summary>
+    /// True when the BEGIN just added opens a native block: <c>EXEC|EXECUTE conn [INTO t]
+    /// [WITH (...)] BEGIN</c>. Not a procedure call, a tool, or a dynamic <c>EXEC (...)</c>.
+    /// </summary>
+    private static bool IsNativeBlockHeader(List<Token> tokens)
+    {
+        int parens = 0;
+        for (int i = tokens.Count - 2, seen = 0; i >= 0 && seen < 256; i--, seen++)
+        {
+            var type = tokens[i].Type;
+            if (type == TokenType.COLUMN_TAG) continue;
+            if (type == TokenType.RPAREN) { parens++; continue; }
+            if (type == TokenType.LPAREN) { if (--parens < 0) return false; continue; }
+            if (parens > 0) continue;
+            if (type is TokenType.SEMICOLON or TokenType.BEGIN or TokenType.END) return false;
+            if (type is not (TokenType.EXEC or TokenType.EXECUTE)) continue;
+
+            int name = i + 1, after = i + 2;
+            if (after > tokens.Count - 1) return false;
+            if (tokens[name].Type is TokenType.LPAREN or TokenType.TOOL) return false;
+            return after == tokens.Count - 1 || tokens[after].Type is TokenType.INTO or TokenType.WITH;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A native block's body is the database's SQL, which may quote text in ways this lexer does
+    /// not know (E'it's', q'[it's]', MySQL 'it's', $tag$ ... $tag$). When lexing the body as
+    /// ETL-SQL fails, or would end the block at a different END than the database's quoting
+    /// does, the body becomes one NATIVE_TEXT token and the parser takes it as written.
+    /// Otherwise lexing goes on as before.
+    /// </summary>
+    private void ReadNativeBodyIfNeeded(List<Token> tokens)
+    {
+        int bodyStart = _position;
+        int end = NativeBlockScanner.FindClosingEnd(_source, bodyStart, backslashEscapes: false, out bool looksBackslashEscaped);
+        if (end < 0 || looksBackslashEscaped)
+        {
+            int escaped = NativeBlockScanner.FindClosingEnd(_source, bodyStart, backslashEscapes: true);
+            if (escaped >= 0) end = escaped;
+        }
+        if (end < 0 || LexesToTheSameEnd(bodyStart, end)) return;
+
+        SkipWhitespace();
+        int textStart = _position;
+        int textEnd = end;
+        while (textEnd > textStart && char.IsWhiteSpace(_source[textEnd - 1])) textEnd--;
+        int line = _line, column = _column;
+        while (_position < textEnd) Advance();
+        if (textEnd > textStart)
+            tokens.Add(new Token(TokenType.NATIVE_TEXT, _source.Substring(textStart, textEnd - textStart),
+                line, column, _line, _column, textStart, textEnd));
+    }
+
+    private bool LexesToTheSameEnd(int bodyStart, int end)
+    {
+        List<Token> inner;
+        try
+        {
+            inner = new Lexer(_source.Substring(bodyStart, end - bodyStart)).Tokenize();
+        }
+        catch (SyntaxException)
+        {
+            return false;
+        }
+
+        int depth = 1;
+        var previous = TokenType.BEGIN;
+        for (int i = 0; i < inner.Count && inner[i].Type != TokenType.EOF; i++)
+        {
+            depth += Parser.RawBlockDepthDelta(previous, inner[i], inner[Math.Min(i + 1, inner.Count - 1)]);
+            if (depth <= 0) return false;
+            previous = inner[i].Type;
+        }
+        return depth == 1;
     }
 
     private Token ReadIdentifierOrKeyword(int line, int column, int startOffset)

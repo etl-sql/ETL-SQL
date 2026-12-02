@@ -713,7 +713,7 @@ public class StatementParser
         var previous = TokenType.BEGIN;
         while (depth > 0 && _parser.Current.Type != TokenType.EOF)
         {
-            depth += Parser.RawBlockDepthDelta(previous, _parser.Current.Type);
+            depth += Parser.RawBlockDepthDelta(previous, _parser.Current, _parser.Peek);
             if (depth == 0) break;
             previous = _parser.Current.Type;
 

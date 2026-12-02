@@ -478,7 +478,7 @@ public class Parser : IParser
 
         while (depth > 0 && Current.Type != TokenType.EOF)
         {
-            depth += RawBlockDepthDelta(previous, Current.Type);
+            depth += RawBlockDepthDelta(previous, Current, Peek);
 
             if (depth == 0) break;
             previous = Current.Type;
@@ -498,10 +498,12 @@ public class Parser : IParser
     /// How a token moves the nesting depth of a raw <c>BEGIN ... END</c> block. <c>CASE</c> opens
     /// a level that its <c>END</c> closes, so <c>CASE WHEN ... END</c> inside the block does not end
     /// it early. A <c>CASE</c> straight after <c>END</c> is the procedural <c>END CASE</c> closer,
-    /// whose <c>END</c> already closed the level.
+    /// whose <c>END</c> already closed the level. A <c>BEGIN</c> that starts a transaction
+    /// (<c>BEGIN TRANSACTION</c>, <c>BEGIN;</c>) opens nothing, so its block still closes.
     /// </summary>
-    internal static int RawBlockDepthDelta(TokenType previous, TokenType current) => current switch
+    internal static int RawBlockDepthDelta(TokenType previous, Token current, Token next) => current.Type switch
     {
+        TokenType.BEGIN when NativeBlockScanner.StartsTransaction(next.Type == TokenType.SEMICOLON ? ";" : next.Value) => 0,
         TokenType.BEGIN => 1,
         TokenType.CASE when previous != TokenType.END => 1,
         TokenType.END => -1,
