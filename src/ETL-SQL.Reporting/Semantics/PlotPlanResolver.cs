@@ -2384,13 +2384,6 @@ public sealed class PlotPlanResolver
             ? column.Values[rowIndex]
             : binding.Constant ?? ChartValue.Null();
 
-    private static bool IsEnabled(ImmutableArray<StyleToken> tokens, string name)
-    {
-        var value = tokens.FirstOrDefault(token => token.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value;
-        return value is not null && !value.Equals("OFF", StringComparison.OrdinalIgnoreCase) &&
-            !value.Equals("FALSE", StringComparison.OrdinalIgnoreCase) && value != "0";
-    }
-
     internal static decimal? Number(ChartValue value) => value.Kind switch
     {
         ChartValueKind.Integer => value.Integer,

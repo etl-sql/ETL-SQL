@@ -352,9 +352,6 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         return opts;
     }
 
-    private static string MakeSafeAlias(string name) =>
-        Regex.Replace(name.TrimStart('&', '#'), @"[^\w]", "_").ToLowerInvariant();
-
     private static TimeSpan? ParseDuration(string? duration)
     {
         if (string.IsNullOrWhiteSpace(duration)) return null;

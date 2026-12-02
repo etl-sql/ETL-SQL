@@ -25,7 +25,6 @@ namespace ETL_SQL.Connectors
         private readonly string? _password;
         private readonly string? _keyFilePath;
         private readonly string? _passphrase;
-        private readonly int _timeoutSeconds = 30;
         private readonly string? _hostKeyFingerprint;
         private readonly bool _allowUnpinnedHostKey;
         private readonly bool _atomicUpload;
@@ -104,7 +103,6 @@ namespace ETL_SQL.Connectors
             _password = password;
             _keyFilePath = (string.IsNullOrEmpty(keyFilePath) || context == null) ? keyFilePath : context.ResolvePath(keyFilePath);
             _passphrase = passphrase;
-            _timeoutSeconds = timeoutSeconds;
             _hostKeyFingerprint = string.IsNullOrWhiteSpace(hostKeyFingerprint) ? null : hostKeyFingerprint.Trim();
             _allowUnpinnedHostKey = allowUnpinnedHostKey;
             _atomicUpload = atomicUpload;

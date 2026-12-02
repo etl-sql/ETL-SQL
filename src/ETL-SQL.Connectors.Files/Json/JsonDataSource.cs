@@ -240,14 +240,6 @@ namespace ETL_SQL.Connectors.Json
             catch (Exception ex) { _logger.Debug("[JsonDataSource.GetColumnsAsync] Failed to read columns from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
         }
 
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
-            }
-        }
-
         public async Task TruncateAsync()
         {
             await WriteBatches(AsyncEnumerable.Empty<DataTable>());

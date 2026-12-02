@@ -1087,23 +1087,6 @@ namespace ETL_SQL.Connectors.Excel
                 ? "'" + s
                 : s;
 
-        // Resolves the sheet this connector targets. When a sheet name is configured, try the raw
-        // name first, then the sanitized form the writer would have produced (Excel forbids the
-        // sanitized chars in real sheet names, so this only helps round-tripping our own output).
-        // Deliberately no first-sheet fallback for a named lookup: that would mask typos on read and
-        // merge an unrelated sheet on append. A null/empty name means "the first sheet".
-        private System.Data.DataTable? ResolveSheet(System.Data.DataSet result)
-        {
-            if (_sheetIndex.HasValue)
-            {
-                int idx = _sheetIndex.Value - 1;
-                return idx >= 0 && idx < result.Tables.Count ? result.Tables[idx] : null;
-            }
-            if (!string.IsNullOrEmpty(_sheetName))
-                return result.Tables[_sheetName] ?? result.Tables[SanitizeSheetName(_sheetName)];
-            return result.Tables.Count > 0 ? result.Tables[0] : null;
-        }
-
         private static string SanitizeSheetName(string? name)
         {
             var s = string.IsNullOrWhiteSpace(name) ? "Sheet" : name!;
@@ -1246,14 +1229,6 @@ namespace ETL_SQL.Connectors.Excel
 
         private CancellationToken EffectiveCancellationToken(CancellationToken cancellationToken) =>
             cancellationToken.CanBeCanceled ? cancellationToken : (_context?.CancellationToken ?? CancellationToken.None);
-
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
-            }
-        }
 
         private class ExcelRange
         {

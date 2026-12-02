@@ -1151,20 +1151,6 @@ namespace ETL_SQL.App
             return fallback;
         }
 
-        private static async Task<bool> SqliteTableExistsAsync(
-            SqliteConnection connection,
-            System.Data.Common.DbTransaction transaction,
-            string table)
-        {
-            await using var command = connection.CreateCommand();
-            command.Transaction = (SqliteTransaction)transaction;
-            command.CommandText =
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND (name = @table OR name = lower(@table) OR name = @snake) COLLATE NOCASE;";
-            command.Parameters.AddWithValue("@table", table);
-            command.Parameters.AddWithValue("@snake", DatabaseNamingConvention.ToSnakeCase(table));
-            return Convert.ToInt64(await command.ExecuteScalarAsync()) > 0;
-        }
-
         // ── Config secret split / merge ──────────────────────────────────────────────
 
         /// <summary>
@@ -1381,13 +1367,6 @@ namespace ETL_SQL.App
             return files;
         }
 
-        /// <summary>A manifest entry whose path is recorded relative to the archive root, slash-normalized.</summary>
-        private static BackupFile Describe(string fullPath, string archiveRoot)
-        {
-            var fi = new FileInfo(fullPath);
-            return new BackupFile(RelativeForArchive(fullPath, archiveRoot), Sha256(fullPath), fi.Length);
-        }
-
         private static async Task<BackupFile> DescribeAsync(string fullPath, string archiveRoot)
         {
             var fi = new FileInfo(fullPath);
@@ -1396,13 +1375,6 @@ namespace ETL_SQL.App
 
         private static string RelativeForArchive(string fullPath, string archiveRoot) =>
             Path.GetRelativePath(archiveRoot, fullPath).Replace('\\', '/');
-
-        private static string Sha256(string path)
-        {
-            using var sha = SHA256.Create();
-            using var stream = File.OpenRead(path);
-            return Convert.ToHexString(sha.ComputeHash(stream));
-        }
 
         private static async Task<string> Sha256Async(string path)
         {

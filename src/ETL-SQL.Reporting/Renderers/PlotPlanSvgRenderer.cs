@@ -256,10 +256,6 @@ internal sealed class PlotPlanSvgRenderer
         return builder.ToString();
     }
 
-    private const decimal BaseLeftMargin = 60m;
-    private const decimal BaseRightMargin = 20m;
-    private const decimal MinimumPlotWidth = 100m;
-
     internal readonly record struct CartesianPlotArea(
         decimal Left,
         decimal Top,
@@ -4864,12 +4860,6 @@ internal sealed class PlotPlanSvgRenderer
         return (x, cy + normalizedY * height * zoom);
     }
 
-    private static string GeographicRamp(decimal value, decimal minimum, decimal maximum)
-    {
-        var t = maximum <= minimum ? 1m : Math.Clamp((value - minimum) / (maximum - minimum), 0m, 1m);
-        return $"#{(int)(219m - 190m * t):X2}{(int)(234m - 156m * t):X2}{(int)(254m - 38m * t):X2}";
-    }
-
     private static bool Overlaps(LabelBox left, LabelBox right) =>
         left.Left < right.Right + 2m && left.Right + 2m > right.Left
         && left.Top < right.Bottom + 2m && left.Bottom + 2m > right.Top;
@@ -5357,16 +5347,6 @@ internal sealed class PlotPlanSvgRenderer
     private static bool SkipTickLabel(ResolvedScale scale, int index) =>
         scale.LabelSkip is { } skip && skip > 0 && index % (skip + 1) != 0 && index != scale.Ticks.Length - 1;
 
-    private void RenderHorizontalMinorTicks(StringBuilder builder, ResolvedScale scale, decimal width, decimal y, decimal plotLeft = Left)
-    {
-        if (!scale.MinorTicks) return;
-        foreach (var value in MinorTickValues(scale))
-        {
-            var x = MapX(value, scale, width, plotLeft);
-            builder.AppendLine($"<line class='plot-minor-tick' x1='{N(x)}' y1='{N(y)}' x2='{N(x)}' y2='{N(y + 2m)}' stroke='{Esc(_theme.AxisLine)}'/>");
-        }
-    }
-
     private void RenderHorizontalMinorTicks(StringBuilder builder, ResolvedScale scale, in CartesianPlotArea area)
     {
         if (!scale.MinorTicks) return;
@@ -5567,24 +5547,6 @@ internal sealed class PlotPlanSvgRenderer
             "gray" or "grey" => "#6b7280",
             _ => fallback
         };
-    }
-
-    private static string InterpolatePaint(string from, string to, decimal ratio)
-    {
-        if (from.Length != 7 || to.Length != 7 || from[0] != '#' || to[0] != '#') return to;
-        ratio = Math.Clamp(ratio, 0m, 1m);
-        var rFrom = ParseHexByte(from.AsSpan(1, 2));
-        var gFrom = ParseHexByte(from.AsSpan(3, 2));
-        var bFrom = ParseHexByte(from.AsSpan(5, 2));
-
-        var rTo = ParseHexByte(to.AsSpan(1, 2));
-        var gTo = ParseHexByte(to.AsSpan(3, 2));
-        var bTo = ParseHexByte(to.AsSpan(5, 2));
-
-        var red = (int)Math.Round(rFrom + (rTo - rFrom) * ratio);
-        var green = (int)Math.Round(gFrom + (gTo - gFrom) * ratio);
-        var blue = (int)Math.Round(bFrom + (bTo - bFrom) * ratio);
-        return $"#{red:X2}{green:X2}{blue:X2}";
     }
 
     internal static string DefaultColor(int index) => new[] { "#5470c6", "#91cc75", "#fac858", "#ee6666", "#73c0de", "#3ba272", "#fc8452" }[Math.Abs(index) % 7];

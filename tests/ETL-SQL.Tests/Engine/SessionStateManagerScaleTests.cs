@@ -51,7 +51,7 @@ public class SessionStateManagerScaleTests : IDisposable
 
         var manager = CreateManager();
         var method = typeof(SessionStateManager).GetMethod(
-            "PurgeUnreferencedSpillChunks",
+            "PurgeUnreferencedSpillChunksAtRoot",
             BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
 
@@ -61,7 +61,8 @@ public class SessionStateManagerScaleTests : IDisposable
             new List<SavedTempTable>
             {
                 new("#t", [new ColumnDefinition("id", "INT", false)], ["live.arrow"])
-            }
+            },
+            _root
         });
 
         Assert.True(File.Exists(Path.Combine(spillDir, "live.arrow")));

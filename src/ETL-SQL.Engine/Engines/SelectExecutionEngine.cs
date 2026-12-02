@@ -1762,12 +1762,6 @@ public class SelectExecutionEngine
         }
     }
 
-    private async IAsyncEnumerable<Row> ConvertToAsyncEnumerable(List<Row> rows)
-    {
-        foreach (var r in rows) yield return r;
-        await Task.CompletedTask;
-    }
-
     /// <summary>
     /// Builds a single AND expression from a list of predicates.
     /// </summary>

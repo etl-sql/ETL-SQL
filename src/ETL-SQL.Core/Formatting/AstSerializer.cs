@@ -2137,12 +2137,6 @@ public static class AstSerializer
         return string.Join(", ", parts);
     }
 
-    private static string FormatStringAssignments(IReadOnlyDictionary<string, string> values) =>
-        string.Join(", ", values.Select(kv => $"{kv.Key} = {Quote(kv.Value)}"));
-
-    private static string FormatVisualOptions(IEnumerable<VisualOption> options) =>
-        string.Join(", ", options.Select(o => $"{o.Key} = {Quote(o.Value)}"));
-
     private static string FormatPublishBundle(PublishBundleStatement s)
     {
         var options = new List<string>();

@@ -40,8 +40,6 @@ namespace ETL_SQL.Connectors
         }
         private readonly string? _host;
         private readonly int _port;
-        private readonly string? _username;
-        private readonly string? _password;
         private readonly string? _certFingerprint;
         private readonly bool _allowUntrustedCert;
 
@@ -59,8 +57,6 @@ namespace ETL_SQL.Connectors
         {
             _logger = NullLogger.Instance;
             (_host, _port) = NormalizeEndpoint(host, port);
-            _username = username;
-            _password = password;
             _client = CreateClient(_host, _port, username, password);
             _client.ValidateCertificate += OnValidateCertificate;
         }
@@ -77,8 +73,6 @@ namespace ETL_SQL.Connectors
             _context = context;
             _logger = context.Logger;
             (_host, _port) = NormalizeEndpoint(host, port);
-            _username = username;
-            _password = password;
             _certFingerprint = certFingerprint;
             _allowUntrustedCert = allowUntrustedCert;
             _client = CreateClient(_host, _port, username, password, useSsl, passive, timeoutSeconds);

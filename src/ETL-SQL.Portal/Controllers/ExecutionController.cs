@@ -48,8 +48,6 @@ public class ExecutionController(
         ? string.Join(' ', User.FindAll(TokenService.ScopeClaim).Select(value => value.Value).OrderBy(value => value))
         : null;
 
-    private Task<FolderPermission?> GetEffectivePermissionAsync(int folderId) =>
-        folderPermissions.GetEffectivePermissionAsync(folderId, User);
     private Task<FolderPermission?> GetEffectiveReportPermissionAsync(Report report) =>
         folderPermissions.GetEffectiveReportPermissionAsync(report, User);
 

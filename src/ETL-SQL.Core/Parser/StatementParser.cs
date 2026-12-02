@@ -844,16 +844,4 @@ public class StatementParser
 
         return PortalParser.ParseRevoke(t);
     }
-
-    private static bool IsContextualKeyword(TokenType type)
-    {
-        if (type <= TokenType.DECLARE || type == TokenType.BEGIN || type == TokenType.END ||
-            type == TokenType.COMMIT || type == TokenType.ROLLBACK || type == TokenType.TRANSACTION ||
-            type == TokenType.IF || type == TokenType.WHILE || type == TokenType.TRY || type == TokenType.CATCH)
-            return false;
-
-        if (type >= TokenType.VISUAL && type <= TokenType.ICON_SET) return true;
-
-        return type < TokenType.STAR;
-    }
 }

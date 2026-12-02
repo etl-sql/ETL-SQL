@@ -85,11 +85,28 @@ Its reference search is plain text, so treat its output as review candidates:
 | Layer | Tool | Finds |
 | :--- | :--- | :--- |
 | Folders, scripts, docs, evidence | `scripts/repo-inventory.mjs` | Items nothing references, stale items, large files |
-| C# | Roslyn analyzers IDE0051, IDE0052, CA1812 as a report | Unused private members, never-created internal classes |
-| C# public surface | JetBrains InspectCode command line | Public members unused across the solution |
-| TypeScript and JavaScript | `knip` | Unused files, exports and npm dependencies |
+| C# | Roslyn analyzers IDE0051, IDE0052, CA1812 as a report (`scripts/Measure-DeadCode.mjs`) | Unused private members, never-created internal classes |
+| C# public surface | JetBrains InspectCode, `UnusedMember.Global` and `UnusedType.Global` (`scripts/Measure-InspectCode.mjs`) | Public members and types unused across the solution |
+| TypeScript and JavaScript | `knip` (`scripts/Measure-Knip.mjs`) | Unused files, exports and npm dependencies in the VS Code extension and its webview |
 | Behavior kept for old versions | `COMPAT_BREAK` markers by version | Compatibility paths and their regression tests |
 | Unexercised code | Coverage plus `crap-analysis` | Code that no test or sample runs |
+
+Commands and baselines are described in [`build/analyzers/`](../../../build/analyzers/README.md).
+
+**InspectCode is a development-only license exception (owner decision, 2026-12-02).** ReSharper
+Command Line Tools is proprietary JetBrains software: free to use, but it may not be redistributed,
+sublicensed or reverse engineered, and using it lets JetBrains name the user as a customer. No
+open-source tool finds unused public members across a solution, so it is approved under AGENTS.md
+§11 for development use only, on these terms:
+
+- The tool never enters the repository or the product. It is not pinned in
+  `.config/dotnet-tools.json`, so `dotnet tool restore` never fetches it, and it is not in
+  `THIRD-PARTY-INVENTORY.md` or `THIRD-PARTY-NOTICES.md` because nothing ships it.
+- `scripts/Measure-InspectCode.mjs` installs the pinned version from NuGet into a per-user cache
+  outside the repository, only when someone runs it, and prints where the license is. Each person or
+  CI runner that runs it accepts the license for itself.
+- Only the findings, which are our own analysis output, are committed
+  (`build/analyzers/inspectcode-baseline.json`).
 
 Slopwatch stays as it is. It catches shortcuts in changed code, such as disabled tests and
 suppressed warnings, not dead code, and its baseline-that-only-shrinks model is what the hygiene

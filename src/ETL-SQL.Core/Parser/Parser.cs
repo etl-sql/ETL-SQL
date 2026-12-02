@@ -496,11 +496,6 @@ public class Parser : IParser
         return _source.Substring(start, end - start).Trim();
     }
 
-    private Statement ParseSelect()
-    {
-        return ParseQuery();
-    }
-
     private Statement ParseSelectBody()
     {
         var startToken = Current;

@@ -1208,14 +1208,6 @@ namespace ETL_SQL.Connectors.FlatFile
             }
         }
 
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
-            }
-        }
-
         public async Task TruncateAsync()
         {
             // Security Hardening: Block truncating script files

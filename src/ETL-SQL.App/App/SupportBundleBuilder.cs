@@ -30,8 +30,6 @@ namespace ETL_SQL.App
         // almost the same in two places is worse than none — it yields two artifacts that look
         // equally safe and are not. These forwarders keep the call sites here unchanged.
 
-        private const string RedactedMarker = ETL_SQL.Core.Common.SupportBundleRedactor.RedactedMarker;
-
         /// <inheritdoc cref="ETL_SQL.Core.Common.SupportBundleRedactor.IsSecretKey"/>
         internal static bool IsSecretKey(string key) =>
             ETL_SQL.Core.Common.SupportBundleRedactor.IsSecretKey(key);

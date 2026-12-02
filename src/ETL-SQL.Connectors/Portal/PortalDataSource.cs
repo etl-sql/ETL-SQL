@@ -2235,13 +2235,6 @@ namespace ETL_SQL.Connectors.Portal
                 "Portal shutdown requested.");
         }
 
-        private void NotYetSupported(string statement, string reason)
-        {
-            _logger.WriteLine(
-                $"{statement}: not yet supported — {reason}. See TODO.md v1.1 item.",
-                ConsoleColor.Yellow);
-        }
-
         private static ExecutionException ConnectionError(HttpRequestException ex) =>
             new($"Portal connection error: {SanitizeBody(ex.Message)}");
 

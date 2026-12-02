@@ -188,16 +188,6 @@ public class DataParser : ParserComponent
         };
     }
 
-    private static string ExpressionToOptionString(Expression expression, string optionName)
-    {
-        return expression switch
-        {
-            LiteralExpression { Value: string s } => s,
-            IdentifierExpression c => c.Name,
-            _ => throw new SyntaxException($"{optionName} must be a string literal or identifier", expression.Line, expression.Column)
-        };
-    }
-
     public Statement ParseCreate(Token startToken)
     {
         bool orAlter = false, orReplace = false;
@@ -2011,22 +2001,6 @@ public class DataParser : ParserComponent
             Line = startToken.Line,
             Column = startToken.Column
         };
-    }
-
-    private ScheduleInfo ParseSchedule()
-    {
-        Consume(TokenType.EVERY, "Expected EVERY in SCHEDULE");
-        int interval = int.Parse(Consume(TokenType.NUMBER, "Expected interval number").Value);
-        var unitToken = Advance();
-        string unit = unitToken.Value.ToUpper();
-        if (unit != "SECOND" && unit != "SECONDS" && unit != "MINUTE" && unit != "MINUTES" &&
-            unit != "HOUR" && unit != "HOURS" && unit != "DAY" && unit != "DAYS")
-            throw new SyntaxException($"Unexpected schedule unit: {unit}", unitToken.Line, unitToken.Column);
-        if (unit.EndsWith("S")) unit = unit.Substring(0, unit.Length - 1);
-        string? atTime = null;
-        if (Match(TokenType.AT))
-            atTime = Consume(TokenType.STRING_LITERAL, "Expected time string (e.g. '02:00') after AT").Value;
-        return new ScheduleInfo(interval, unit, atTime);
     }
 
     private Statement ParseCreateSets(Token startToken)

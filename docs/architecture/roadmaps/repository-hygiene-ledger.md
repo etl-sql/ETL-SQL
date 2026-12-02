@@ -14,29 +14,30 @@ the runner before acting. "Stale" means no commit in 60 days.
 
 ## Summary
 
-- 6607 tracked files. 19 top-level folders, 9 untracked local folders.
+- 6608 tracked files. 19 top-level folders, 9 untracked local folders.
 - 201 top-level scripts: 178 Keep, 23 Review.
 - 136 `COMPAT_BREAK` markers across 6 versions.
+- Dead-code baselines: Roslyn dead code 80 (IDE0051 8, IDE0052 29, CA1812 43); InspectCode unused public code 471 (UnusedMember.Global 341, UnusedType.Global 130); knip 34 (files 3, dependencies 3, exports 9, types 19).
 
 ## Top-level folders
 
 | Item | Files | Size | Last change | Referenced by | Proposed | Decision |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `.config/` | 1 | 343 B | 2026-11-28 | code, check, docs | Keep |  |
-| `.github/` | 30 | 271 KB | 2026-12-01 | code, check, docs | Keep |  |
+| `.github/` | 30 | 271 KB | 2026-12-02 | code, check, docs | Keep |  |
 | `.slopwatch/` | 2 | 287 KB | 2026-12-01 | CI, docs | Keep |  |
 | `artifacts/` | 4 | 14 KB | 2026-09-06 | CI, code, check, docs | Keep |  |
 | `build/` | 1 | 1 KB | 2026-07-15 | CI, code, check, docs | Keep |  |
 | `capacity-results/` | 17 | 190 KB | 2026-11-14 | code, check, docs | Keep |  |
-| `certification-results/` | 18 | 1.4 MB | 2026-11-30 | CI, code, check, docs | Keep |  |
-| `changelog.d/` | 60 | 48 KB | 2026-12-01 | code, check, docs | Keep |  |
+| `certification-results/` | 18 | 1.4 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
+| `changelog.d/` | 61 | 49 KB | 2026-12-02 | code, check, docs | Keep |  |
 | `deploy/` | 20 | 51 KB | 2026-11-28 | code, check, docs | Keep |  |
-| `docs/` | 1215 | 220.7 MB | 2026-12-01 | CI, code, check, docs | Keep |  |
+| `docs/` | 1215 | 220.7 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `samples/` | 326 | 6.8 MB | 2026-11-29 | CI, code, check, docs | Keep |  |
 | `schemas/` | 1 | 3 KB | 2026-08-02 | code, check, docs | Keep |  |
-| `scripts/` | 493 | 4.5 MB | 2026-12-01 | CI, code, docs | Keep |  |
+| `scripts/` | 493 | 4.7 MB | 2026-12-02 | CI, code, docs | Keep |  |
 | `snippets/` | 84 | 29 KB | 2026-08-30 | code, docs | Keep |  |
-| `src/` | 2004 | 39.2 MB | 2026-12-01 | CI, code, check, docs | Keep |  |
+| `src/` | 2004 | 39.2 MB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `testdata/` | 56 | 16.7 MB | 2026-07-15 | code, docs | Keep |  |
 | `tests/` | 2130 | 424.3 MB | 2026-12-01 | CI, code, check, docs | Keep |  |
 | `tools/` | 108 | 1.5 MB | 2026-12-01 | CI, code, check, docs | Keep |  |
@@ -61,13 +62,13 @@ the runner before acting. "Stale" means no commit in 60 days.
 | Item | Files | Size | Last change | Referenced by | Proposed | Decision |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `docs/administration/` | 59 | 467 KB | 2026-12-01 | code, docs | Keep |  |
-| `docs/architecture/` | 134 | 2.2 MB | 2026-12-01 | code, check, docs | Keep |  |
+| `docs/architecture/` | 134 | 2.2 MB | 2026-12-02 | code, check, docs | Keep |  |
 | `docs/assets/` | 37 | 214.7 MB | 2026-11-22 | code, docs | Keep |  |
-| `docs/benchmarks/` | 29 | 347 KB | 2026-12-01 | code, check, docs | Keep |  |
+| `docs/benchmarks/` | 29 | 347 KB | 2026-12-02 | code, check, docs | Keep |  |
 | `docs/cookbooks/` | 51 | 162 KB | 2026-11-29 | code, docs | Keep |  |
 | `docs/guides/` | 72 | 359 KB | 2026-11-29 | code, check, docs | Keep |  |
 | `docs/reference/` | 760 | 1.3 MB | 2026-12-01 | code, check, docs | Keep |  |
-| `docs/releases/` | 53 | 817 KB | 2026-11-29 | CI, code, check, docs | Keep |  |
+| `docs/releases/` | 53 | 818 KB | 2026-12-02 | CI, code, check, docs | Keep |  |
 | `docs/spec-import/` | 3 | 30 KB | 2026-11-28 | code, docs | Keep |  |
 | `docs/templates/` | 13 | 16 KB | 2026-08-25 | code, docs | Keep |  |
 

@@ -115,10 +115,7 @@ namespace ETL_SQL.Tests.Connectors
 
             // Assert
             Assert.NotNull(dataSource);
-            var timeoutField = typeof(SftpConnector).GetField("_timeoutSeconds", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(timeoutField);
-            var timeoutValue = (int)timeoutField!.GetValue(dataSource)!;
-            Assert.Equal(45, timeoutValue);
+            Assert.Equal("45", dataSource!.Options!["TIMEOUT_SECONDS"]);
         }
 
         [Fact]

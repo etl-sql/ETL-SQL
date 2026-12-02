@@ -1,0 +1,8 @@
+is_global = true
+global_level = 100
+
+# HY09 dead-code report. Loaded only when the build sets ReportDeadCode=true
+# (scripts/Measure-DeadCode.mjs); normal builds never see these rules.
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+dotnet_diagnostic.CA1812.severity = warning

@@ -644,23 +644,6 @@ public class DataSourceManager(
         return result;
     }
 
-    private Expression ParseExpression(string sql)
-    {
-        var tokens = new Lexer(sql).Tokenize();
-        var parser = new Parser(tokens, sql);
-        return parser.ParseExpression();
-    }
-
-    private ForeignKeyReference ParseForeignKeyReference(string sql)
-    {
-        // The info.Expression for FK was Reference.ToSql() -> "REFERENCES Table(Col)"
-        var fkSql = sql.StartsWith("REFERENCES ", StringComparison.OrdinalIgnoreCase) ? sql.Substring(11) : sql;
-        var tokens = new Lexer(fkSql).Tokenize();
-        var parser = new Parser(tokens, fkSql);
-        var stmtParser = new StatementParser(parser);
-        return stmtParser.ParseForeignKeyReference();
-    }
-
     /// <summary>
     /// Reads batches from a data source and applies high-level operators like PIVOT or UNPIVOT.
     /// </summary>

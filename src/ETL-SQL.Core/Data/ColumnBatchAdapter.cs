@@ -445,9 +445,6 @@ public static class ColumnBatchAdapter
         };
     }
 
-    private static string InferLogicalType(IReadOnlyList<Row> rows, int ordinal)
-        => InferLogicalType(rows, ordinal, out _);
-
     /// <param name="hasEvidence">
     /// False when every value in this batch is NULL. The returned type is then a default, not a
     /// conclusion — callers that need a stable type across batches must supply their own.

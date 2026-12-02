@@ -31,7 +31,6 @@ namespace ETL_SQL.Connectors.Orchestrator
     public sealed class OrchestratorDataSource : IPortalAdminConnection
     {
         private readonly string _baseUrl;
-        private readonly string _apiKey;
         private readonly ILogger _logger;
         private readonly HttpClient _http;
 
@@ -60,7 +59,6 @@ namespace ETL_SQL.Connectors.Orchestrator
             OrchestratorPortalCredentials? portalCredentials = null)
         {
             _baseUrl = baseUrl.TrimEnd('/');
-            _apiKey = apiKey;
             _logger = logger;
             _http = PolicyBoundHttp.CreateClient(baseAddress: new Uri(_baseUrl + "/"));
             if (!string.IsNullOrWhiteSpace(apiKey))
@@ -92,7 +90,6 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             _http = http ?? throw new ArgumentNullException(nameof(http));
             _baseUrl = http.BaseAddress?.ToString().TrimEnd('/') ?? "";
-            _apiKey = apiKey;
             _logger = logger;
             if (!string.IsNullOrWhiteSpace(apiKey))
                 _http.DefaultRequestHeaders.Add("X-Orchestrator-Key", apiKey);

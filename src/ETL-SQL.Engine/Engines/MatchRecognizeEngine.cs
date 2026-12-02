@@ -261,16 +261,6 @@ namespace ETL_SQL.Engine.Engines
             return context;
         }
 
-        private static Row WithVariablePrefix(Row source, string variable)
-        {
-            var row = source.Clone();
-            foreach (var (column, value) in source.Columns)
-            {
-                row[$"{variable}.{column.Split('.').Last()}"] = value;
-            }
-            return row;
-        }
-
         private static List<PatternPart> ParsePattern(string pattern)
         {
             var raw = pattern.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);

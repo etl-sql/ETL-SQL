@@ -300,11 +300,6 @@ public class SessionStateManager : ISessionStateManager
         => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Sum(file => new FileInfo(file).Length);
 
-    private void PurgeUnreferencedSpillChunks(
-        string sessionId,
-        IReadOnlyCollection<SavedTempTable> savedTables) =>
-        PurgeUnreferencedSpillChunksAtRoot(sessionId, savedTables, SessionRoot);
-
     private void PurgeUnreferencedSpillChunksAtRoot(
         string sessionId,
         IReadOnlyCollection<SavedTempTable> savedTables,
@@ -413,32 +408,6 @@ public class SessionStateManager : ISessionStateManager
         {
             _logger.Error("Error during session reaping: {Message}", ex);
         }
-    }
-
-    private string Compress(string data)
-    {
-        if (string.IsNullOrEmpty(data)) return data;
-        var bytes = System.Text.Encoding.UTF8.GetBytes(data);
-        using var ms = new MemoryStream();
-        using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal))
-        {
-            gzip.Write(bytes, 0, bytes.Length);
-        }
-        return "COMP:" + Convert.ToBase64String(ms.ToArray());
-    }
-
-    private string Decompress(string data)
-    {
-        if (string.IsNullOrEmpty(data) || !data.StartsWith("COMP:")) return data;
-        var base64 = data.Substring(5);
-        var bytes = Convert.FromBase64String(base64);
-        using var ms = new MemoryStream(bytes);
-        using var decompressed = new MemoryStream();
-        using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Decompress))
-        {
-            gzip.CopyTo(decompressed);
-        }
-        return System.Text.Encoding.UTF8.GetString(decompressed.ToArray());
     }
 
     private long MeasureSessionSize(Evaluator evaluator)

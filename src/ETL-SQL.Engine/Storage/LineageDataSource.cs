@@ -134,16 +134,6 @@ namespace ETL_SQL.Engine.Storage
             await Task.CompletedTask;
         }
 
-        /// <summary>
-        /// Folds every observation of one hop into a single entry, preferring whichever observation
-        /// actually established each field. The base is the entry with the most resolved physical
-        /// sources, so positional alignment between <c>SourceTables</c> and
-        /// <c>SourceTablesPhysical</c> is preserved rather than stitched together from two lists
-        /// that may be ordered differently.
-        /// </summary>
-        private static LineageEntry MergeObservations(IGrouping<object, LineageEntry> group) =>
-            MergeObservations((IEnumerable<LineageEntry>)group);
-
         internal static LineageEntry MergeObservations(IEnumerable<LineageEntry> observations)
         {
             var all = observations.ToList();

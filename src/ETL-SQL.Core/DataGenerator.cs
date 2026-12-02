@@ -7,12 +7,10 @@ namespace ETL_SQL.Core;
 
 public class DataGenerator
 {
-    private readonly int? _seed;
     private readonly Random _random;
 
     public DataGenerator(int? seed = null)
     {
-        _seed = seed;
         _random = seed.HasValue ? new Random(seed.Value) : new Random();
     }
 
