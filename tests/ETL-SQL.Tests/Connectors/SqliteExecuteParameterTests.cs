@@ -38,7 +38,7 @@ public sealed class SqliteExecuteParameterTests
         }
     }
 
-    // Pass-through values come back as SQLite stores them; a decimal WITH value is TEXT, such as "3.0".
+    // Pass-through values come back as SQLite stores them: a whole number as INTEGER, a fraction as TEXT.
     private static long Num(object? value) => (long)Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
 
     private static async Task<Dictionary<string, object?>> Row(Evaluator evaluator, string script)
@@ -162,5 +162,38 @@ public sealed class SqliteExecuteParameterTests
         var ex = await Assert.ThrowsAnyAsync<Exception>(() =>
             ev.Evaluate(Parse($"EXECUTE db INTO #out WITH (3, 4)\nBEGIN\n    {select};\nEND")));
         Assert.Contains(expected, ex.ToString());
+    });
+
+    [Fact]
+    public async Task WholeNumbers_BindAsInteger_FractionsDoNot() => await WithSqlite(async ev =>
+    {
+        var row = await Row(ev, "EXECUTE db INTO #out WITH (3, 2.5, 'x')\nBEGIN\n    SELECT typeof(?1) AS a, typeof(?2) AS b, typeof(?3) AS c;\nEND");
+        Assert.Equal("integer", row["a"]);
+        Assert.NotEqual("integer", row["b"]);
+        Assert.Equal("text", row["c"]);
+    });
+
+    [Fact]
+    public async Task WholeNumber_WorksInLimitAndAgainstAnIntegerColumn() => await WithSqlite(async ev =>
+    {
+        await ev.Evaluate(Parse("EXECUTE db\nBEGIN\n    CREATE TABLE n(id INTEGER); INSERT INTO n VALUES (1), (2), (3);\nEND"));
+        var row = await Row(ev, "EXECUTE db INTO #out WITH (2)\nBEGIN\n    SELECT COUNT(*) AS a, (SELECT id FROM n WHERE id = ?1) AS b FROM (SELECT id FROM n LIMIT ?1);\nEND");
+        Assert.Equal(2L, Num(row["a"]));
+        Assert.Equal(2L, Num(row["b"]));
+    });
+
+    [Fact]
+    public async Task DynamicExec_BindsWholeNumbersAsInteger() => await WithSqlite(async ev =>
+    {
+        var row = await Row(ev, "EXEC ('SELECT typeof(?1) AS a') AT db INTO #out WITH (7);");
+        Assert.Equal("integer", row["a"]);
+    });
+
+    [Fact]
+    public async Task CompilerPushdown_KeepsItsDecimalBinding() => await WithSqlite(async ev =>
+    {
+        await ev.Evaluate(Parse("EXECUTE db\nBEGIN\n    CREATE TABLE d(id INTEGER); INSERT INTO d VALUES (3);\nEND"));
+        await ev.Evaluate(Parse("SELECT id / 2 AS half FROM db.d;"));
+        Assert.Equal(1.5m, Convert.ToDecimal(Assert.Single(ev.LastResult!.Rows)["half"]));
     });
 }

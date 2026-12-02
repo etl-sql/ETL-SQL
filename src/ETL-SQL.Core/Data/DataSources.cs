@@ -254,6 +254,16 @@ public interface IColumnarDataSink
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Optional: how a connector binds the values of a native block's markers (<c>EXECUTE conn WITH
+/// (...) BEGIN ... END</c>, <c>EXEC (...) AT conn WITH (...)</c>, a remote procedure call). Only
+/// those forms apply it; the query compiler's own pushdown parameters keep their usual binding.
+/// </summary>
+public interface INativeParameterBinding
+{
+    object? ToNativeParameter(object? value);
+}
+
 public interface IDatabaseSource : IDataSource
 {
     Task<string> GetVersionAsync();

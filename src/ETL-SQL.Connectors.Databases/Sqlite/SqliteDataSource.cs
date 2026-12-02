@@ -13,7 +13,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ETL_SQL.Connectors.Sqlite
 {
-    public class SqliteDataSource : IDatabaseSource, ITransactionalDataSource, IDataQualityRetentionPruner
+    public class SqliteDataSource : IDatabaseSource, ITransactionalDataSource, IDataQualityRetentionPruner, INativeParameterBinding
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -514,6 +514,18 @@ namespace ETL_SQL.Connectors.Sqlite
                 if (!isShared) await conn.DisposeAsync();
             }
         }
+
+        /// <summary>
+        /// A native block's whole number binds as INTEGER. ETL-SQL numbers are decimals, which the
+        /// provider binds as TEXT ('3.0'), so <c>LIMIT ?1</c> failed and <c>id = ?1</c> compared an
+        /// integer column with text. Fractions and every other value bind as before.
+        /// </summary>
+        public object? ToNativeParameter(object? value) => value switch
+        {
+            decimal d when d == decimal.Truncate(d) && d >= long.MinValue && d <= long.MaxValue => (long)d,
+            double v when v == Math.Truncate(v) && Math.Abs(v) < 9.2e18 => (long)v,
+            _ => value
+        };
 
         public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null) =>
             ExecuteRawSql(sql, parameters, CancellationToken.None);

@@ -53,7 +53,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
         {
             foreach (var paramExpr in stmt.Parameters)
             {
-                parameters.Add(await context.EvaluateValue(paramExpr, new Row()));
+                var value = await context.EvaluateValue(paramExpr, new Row());
+                parameters.Add(databaseSource is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
             }
         }
 

@@ -33,7 +33,8 @@ public class ExecStatementHandler : IStatementHandler
                 var parameters = new List<object?>();
                 foreach (var paramExpr in stmt.Parameters)
                 {
-                    parameters.Add(await context.EvaluateValue(paramExpr, new Row()));
+                    var value = await context.EvaluateValue(paramExpr, new Row());
+                    parameters.Add(db is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
                 }
 
                 context.Log($"Executing remote SQL on {connName}...");
