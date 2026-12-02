@@ -7,7 +7,7 @@ See [scaled warm-up calibration](#scaled-warm-up-calibration) for the accepted e
 
 The first calibration attempt below failed one of twenty-four comparator checks despite passing
 all 1,040 measured correctness/memory checks. Its baselines were not promoted. Its
-[curated results](../../certification-results/scale-calibration-2026-10-23.json)
+[curated results](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/scale-calibration-2026-10-23.json)
 retain capture hashes, source/config fingerprints, scenario summaries, temp-table samples and
 every comparison outcome.
 
@@ -79,7 +79,7 @@ A diagnostic copy of the fixture compares the current 50,000-row warm-up with a 
 warm-up for the Standard temp-table scenario. Run Smoke-sized / Standard-sized / Standard-sized /
 Smoke-sized warm-ups, ten fresh-process measured samples per capture. Both variants emit GC
 configuration and memory state after measured resource capture. Product sources remain unchanged.
-The [probe record](../../certification-results/scale-warmup-probe-2026-10-23.json) retains all forty
+The [probe record](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/scale-warmup-probe-2026-10-23.json) retains all forty
 sample outcomes and GC snapshots.
 
 | Warm-up capture | Median elapsed (ms) | Median GC pause (ms) | GC pause p05–p95 (ms) | Peak working set (MB) | Gen 2 collections per sample |
@@ -111,7 +111,7 @@ tiers at 10x), and records completed warm-up scale, selected GC configuration an
 GC memory state. Captures reject incomplete warm-up provenance or changing GC settings; comparisons
 reject different protocol versions or GC configurations. Historical captures retain their version.
 
-Native [functional validation](../../certification-results/scale-warmup-functional-2026-10-23.json)
+Native [functional validation](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/scale-warmup-functional-2026-10-23.json)
 of this implementation passes two full samples of each tier: all 52
 measured checks use the expected warm-up scale and absolute peak-memory gate, with retained GC
 state. Evidence is under
@@ -161,10 +161,10 @@ when staged or checked out on another platform. Their SHA-256 hashes are:
 - **Smoke:** `de59e4e11bf0b29b3e2dda1214316a3303771da1e9bc573bd2f81e30aa41e004`
 - **Standard:** `4ac752b1d2f9971996b175baeebb826b642fd1407a6bdbf503573e0286c72c80`
 
-The [curated review and promotion record](../../certification-results/scale-calibration-v2-2026-10-23.json)
+The [curated review and promotion record](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/scale-calibration-v2-2026-10-23.json)
 retains all capture hashes, scenario summaries, full comparison warnings, order comparisons,
 timing-view/original hashes, source/config fingerprints and old/new reference hashes. Original
-October 4 baselines remain under [historical references](../../certification-results/historical-baselines/README.md).
+October 4 baselines remain under [historical references](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/historical-baselines/README.md).
 Raw reports, child logs, frozen harness inventory, controller, replacement plan and independent
 review remain at
 `release-validation/calibration-preparation-20261023/captures-v2-20261023T192353-3dda32c3/`.

@@ -66,7 +66,7 @@ observed GC configuration. Interval CPU readings before capture were 0–7.6%.
 | Temp-table spill | 13.2 ms | 12.55 ms |
 
 Switching the selected runtime does not explain the stored-reference gap in this capture context.
-The [runtime-control audit](../../certification-results/gc-runtime-control-2026-10-27.json) retains
+The [runtime-control audit](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/gc-runtime-control-2026-10-27.json) retains
 all 40 samples, raw-output hashes, fixed test/console hashes and the GC configuration. A subsequent
 dependency audit finds no binary/config file timestamp after capture began; its closure hashes
 were recorded after capture. The older runtime uses a private workspace directory, with no change
@@ -88,7 +88,7 @@ heap hard limit. Both paired arms run on .NET 10.0.14 on the same Windows x64 wo
 No other repository validation jobs overlap the paired captures. Three load readings before each
 comparison show 0–10% CPU and about 19 GiB free memory.
 
-The [curated audit](../../certification-results/gc-diagnostic-2026-10-27.json) retains the paired
+The [curated audit](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/gc-diagnostic-2026-10-27.json) retains the paired
 samples, failed follow-ups, source identity, fixture/reference/report hashes and recomputed
 medians. The executable local audit checks all 48 measured cases, including the failed comparison
 exits, clean source metadata and equality between raw paired reports and summaries.

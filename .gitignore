@@ -187,28 +187,29 @@ etlsql.db
 *.cs.scratch
 *.etlsql.scratch
 
-# Transient cert-run logs (baseline-*.json and cert-report.* stay tracked)
-certification-results/*.log
-certification-results/*.err
-certification-results/*.out
-certification-results/baseline-*-runs/
-certification-results/commit-comparison/
-# Local HA/enterprise certification evidence is retained for release packaging, not source control.
-certification-results/enterprise-hardening/
-# Deployment-profile lanes write a timestamped bundle per run. Release evidence goes to
-# artifacts/release-evidence/<version>/ via -ReleaseVersion (already ignored); a local run is
-# development evidence and is never release eligible, so it does not belong in source control.
-certification-results/deployment-profiles/
-# Production-canary runs write a timestamped bundle here and then check that the source tree did
-# not change during the run, so a new bundle must not show up as untracked. The tracked
-# 20260906 sample stays tracked.
-certification-results/production-canaries/
-certification-results/postgres-ha-soak/ha-overnight-*/
-certification-results/ha-large-job-soak/ha-overnight-*/
-certification-results/ha-fault-injection/ha-overnight-*/
-# Gate F keeps one compact, reproducible report; child logs, keys, and status are run-local.
+# certification-results/ keeps only the files CI, scripts, tests or the product read, plus the
+# README evidence index (HY06). Every run writes here (scale reports, spill profiles, HA soak,
+# production canaries, deployment profiles, enterprise hardening); raw output goes to Actions
+# artifacts and release assets, never to source control. Production-canary runs also check that
+# the source tree did not change, so their bundles must stay ignored.
+certification-results/*
+!certification-results/README.md
+!certification-results/baseline-smoke.json
+!certification-results/baseline-standard.json
+!certification-results/billion-row-operator-scenarios.json
+!certification-results/columnar-crossover-admission.json
+!certification-results/columnar-crossover-benchmarks/
+!certification-results/native-path-differential-requirements.json
+!certification-results/ha-fault-injection-matrix.json
+!certification-results/ha-large-job-soak-scenarios.json
+!certification-results/spill-alloc-budgets/
+!certification-results/gate-f-1b/
 certification-results/gate-f-1b/*
 !certification-results/gate-f-1b/gate-f-report.json
+!certification-results/lean-worker/
+certification-results/lean-worker/*
+!certification-results/lean-worker/boundary-measurement.json
+!certification-results/lean-worker/trimmed-experiment.json
 test_lineage.md
 test_out.txt
 tests_list.txt

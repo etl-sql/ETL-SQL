@@ -71,7 +71,7 @@ public class StreamingQueryEngine(IExecutionContext context, ILogger logger)
         // array over that shared schema replaces the previous per-row form — a row.Columns
         // dictionary copy plus one interpolated "from.col" string and dynamic-dictionary entry per
         // column per row, ~40% of the Gate F round-trip's total allocation (see
-        // certification-results/spill-alloc-profile). Real columns (not schema aliases) so every
+        // certification-results/README.md#spill-allocation). Real columns (not schema aliases) so every
         // consumer — enumeration, fallbacks, correlated-subquery capture — sees the qualified names.
         var qualifier = string.IsNullOrEmpty(fromName) ? null : new QualifiedRowLayout(fromName);
         await foreach (var batch in batches)

@@ -451,7 +451,7 @@ public class Row
         // Positional identity mapping is exactly what the occurrence-based migration below produces
         // for identical layouts — including duplicate names — so keep the values array and skip the
         // per-row occurrence dictionary (~10% of the Gate F round-trip's total allocation; see
-        // certification-results/spill-alloc-profile).
+        // certification-results/README.md#spill-allocation).
         if (_values != null && _schema != null && _dynamicColumns == null
             && _values.Length == schema.ColumnCount && HasSameLayout(_schema, schema))
         {

@@ -11,7 +11,7 @@ assert.ok(process.argv.length === 2 || (process.argv.length === 4 && ['--legacy-
   && /^[a-f0-9]{7,40}$/.test(process.argv[3])), 'Expected no arguments or --legacy-producer/--legacy-boundaries/--legacy-enterprise <commit>.');
 const temporary = mkdtempSync(path.join(os.tmpdir(), 'certification-source-'));
 const legacy = process.argv[3] ?? null;
-const templates = path.join(root, 'certification-results/production-canaries/20260906-173002-120/journey-evidence');
+const templates = path.join(root, 'scripts/checks/fixtures/production-canary-journey-evidence');
 function git(repo, args) {
   const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);

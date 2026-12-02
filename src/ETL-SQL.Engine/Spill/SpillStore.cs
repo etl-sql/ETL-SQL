@@ -1165,7 +1165,7 @@ public partial class SpillStore : ISpillStore
 
             // One values-array copy per row (the snapshot must survive caller mutation) and no
             // per-row dictionaries — this was ~20% of the Gate F round-trip's total allocation
-            // (a dynamic-dictionary copy per spilled row; see certification-results/spill-alloc-profile).
+            // (a dynamic-dictionary copy per spilled row; see certification-results/README.md#spill-allocation).
             int canonical = schema.ColumnCount;
             var values = new object?[canonical + _snapshotDynamicNames.Length];
             for (int i = 0; i < canonical; i++) values[i] = row[i];
@@ -2362,7 +2362,7 @@ public partial class SpillStore : ISpillStore
             // TableSchema and per-column logical types are built once and reused for every row.
             // Array-backed rows here removed ~20% of the Gate F round-trip's total allocation
             // (a Dictionary<string,object> + entry array per rehydrated row) plus the per-row
-            // metadata-key string interpolation — see certification-results/spill-alloc-profile.
+            // metadata-key string interpolation — see certification-results/README.md#spill-allocation.
             EnsureRowSchema(batch);
 
             var row = new Row(_rowSchema!);

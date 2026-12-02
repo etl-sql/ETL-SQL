@@ -97,7 +97,7 @@ class load and shared background-service state from its startup/shutdown observa
   [third inventory](https://github.com/etl-sql/ETL-SQL/actions/runs/41270889034) each pass all
   557 methods / 1,016 cases without retries, skips or overlapping shards. This establishes
   consecutive hosted stability for the mitigation, without establishing every historical
-  timeout's cause. The [development evidence summary](../../certification-results/release-process-development-2026-11-01.json)
+  timeout's cause. The [development evidence summary](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/release-process-development-2026-11-01.json)
   retains original run identities and receipt hashes. Raw probes and shard audits:
   `release-validation/current-ci-review/`.
 - **v0.22.0 — missing-chart timeout evidence:** CI `41205139235` times out waiting for the
@@ -472,7 +472,7 @@ a decoded log identical to the first attempt, so it counts once. Later completed
 in CI 251 and 254 also passed; [CI 258 at the current base](https://github.com/etl-sql/ETL-SQL/actions/runs/39171524120/job/117805403570)
 passed the same 287 cases without skips. Cancelled executions do not add successful samples.
 
-The [historical evidence record](../../certification-results/flaky-docker-stability-2026-10-24.json)
+The [historical evidence record](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/flaky-docker-stability-2026-10-24.json)
 retains candidate identities, original job links, log hashes and limitations. This closes the FTP
 and scheduled-job stability follow-up. It does not certify the eventual release candidate or prove
 that a timing defect can never recur. The browser transport and desktop exit investigations remain open.

@@ -134,7 +134,7 @@ jobs:
         timeout-minutes: 60
         shell: pwsh
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-ProductionCanaryCertification.ps1 -ScriptArguments @('-Configuration', 'Release') -EvidenceDirectory release-validation/canary -TimeoutSeconds 3480
-      # The folder also holds a checked-in historical run; retain only what this run wrote.
+      # The folder is ignored and may hold earlier local runs; retain only what this run wrote.
       - name: Collect this run's canary evidence
         if: always()
         timeout-minutes: 3
