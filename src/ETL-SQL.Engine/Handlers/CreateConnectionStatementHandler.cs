@@ -65,14 +65,16 @@ public class CreateConnectionStatementHandler(
             if (existingDataSource == null) throw new ExecutionException($"Connection '{stmt.ConnectionName}' exists but its data source is null.");
             connectionType ??= existingDataSource.ConnectorType;
             options = new Dictionary<string, string>(existingDataSource.Options ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
-            target = existingDataSource.Path;
+            // The target as first declared, not Path: a database connector reports its label
+            // there, and a structured connection (SQLITE(DATABASE = ...)) declared none at all.
+            target = ConnectionDeclarations.TargetOf(existingDataSource);
 
             if (stmt.Options != null)
             {
                 foreach (var kvp in stmt.Options)
                 {
                     var val = StringifyOption(await context.EvaluateValue(kvp.Value, OptionRow(), decryptSensitive: true), kvp.Value);
-                    options[kvp.Key] = val;
+                    options[kvp.Key] = Interpolate(val, context);
                 }
             }
 
@@ -97,6 +99,8 @@ public class CreateConnectionStatementHandler(
                 }
             }
         }
+
+        string declaredTarget = target ?? "";
 
         _logger.Debug("{Action} connection {ConnectionName} of type {ConnectionType}", alreadyExists ? "Upserting" : "Creating", stmt.ConnectionName, connectionType);
 
@@ -236,6 +240,7 @@ public class CreateConnectionStatementHandler(
             await existingDataSource.DisposeAsync();
         }
 
+        ConnectionDeclarations.Record(ds, declaredTarget);
         context.Connections[stmt.ConnectionName] = ds;
         _logger.WriteLine($"Connection {stmt.ConnectionName} {(alreadyExists ? "altered" : "created")}.", ConsoleColor.Green);
 
