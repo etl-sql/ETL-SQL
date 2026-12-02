@@ -520,6 +520,7 @@ internal sealed class EbnfRecognizer
             "number" or "number_literal" or "digit" => token.Type == TokenType.NUMBER,
             "string_literal" or "any_char_except_quote" => token.Type == TokenType.STRING_LITERAL,
             "letter" => IsWordToken(token),
+            "positional_parameter" => token.Type == TokenType.PARAMETER && token.Value.Length > 1,
             _ => false
         };
         if (lexical) return [position + 1];
@@ -643,6 +644,7 @@ public class EbnfRef : EbnfNode
         if (Name == "dataset_name") return "&x ";
         if (Name == "temp_table_name") return "#x ";
         if (Name == "number" || Name == "number_literal") return "1 ";
+        if (Name == "positional_parameter") return "?1 ";
         if (Name == "string_literal") return "'x' ";
         if (Name == "retention_literal") return "'30 DAYS' ";
         if (Name == "ldap_literal") return "'LDAP' ";

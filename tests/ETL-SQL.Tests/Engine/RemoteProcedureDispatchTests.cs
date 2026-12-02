@@ -82,6 +82,15 @@ public sealed class RemoteProcedureDispatchTests
     });
 
     [Fact]
+    public async Task AConnectionNameAlone_PointsToTheFormsThatWork() => await WithSqlite(async ev =>
+    {
+        // The EXECUTE page used to show EXECUTE MyDB 'TRUNCATE ...', which failed as "Procedure not found: MyDB".
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse("EXECUTE db 'DELETE FROM t';")));
+        Assert.Contains("db is a connection, not a procedure", ex.Message);
+        Assert.Contains("EXEC ('...') AT db", ex.Message);
+    });
+
+    [Fact]
     public async Task AnUnknownNameWithoutAConnection_IsStillProcedureNotFound() => await WithSqlite(async ev =>
     {
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => ev.Evaluate(Parse("EXECUTE nodb.p;")));

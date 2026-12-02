@@ -31,6 +31,7 @@ See syntax above.
 - Dropping a column permanently removes it and all its data from the in-memory table.
 - Column names are case-insensitive.
 - ALTER TABLE applies only to #temp tables, not external connection tables.
+- `ALTER CONNECTION name WITH (OPTION = value)` changes options of an existing connection and reopens it from the target it was declared with; `ALTER CONNECTION name AS TYPE(...)` replaces the definition.
 - `ALTER VIEW` requires the view to exist. Use `CREATE OR ALTER VIEW` for idempotent scripts.
 - See: CREATE TABLE, CREATE VIEW, SELECT INTO
 

@@ -22,7 +22,67 @@ BEGIN
 END
 ```
 
-Parameters: `?` = sequential, `?1`/`?2` = indexed.
+### Parameters
+
+`WITH (...)` supplies values that the native SQL refers to with markers. Each value is bound
+natively by the connector, never pasted into the text.
+
+| Marker | Meaning |
+| :--- | :--- |
+| `?` | The next value: the first `?` is the first value, the second `?` the second. Bare markers count on their own, whatever indexed markers sit between them. |
+| `?1`, `?2`, ... `?10` | The value at that position, counting from 1. Use one as often as you like, in any order. |
+| `@p0`, `@p1` | The value at that position, counting from 0 (the form the query compiler emits). |
+
+- Markers count across the whole block, so a block's second statement can use `?2`.
+- A `?` inside a string literal, a quoted identifier (`"a?"`, `[a?]`, `` `a?` ``), a `--` or
+  `/* */` comment, or a PostgreSQL dollar-quoted body (`$$ ? $$`) is text, not a marker.
+  PostgreSQL's `?|`, `?&`, `@?`, `?-` and `?#` operators are left alone.
+- Without `WITH`, the body is sent as written and no marker is translated.
+- `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
+  with an error that names the marker. Values you do not use are allowed.
+- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE and ODBC.
+
+> [!WARNING]
+> With `WITH` values, a bare `?` is always a marker. PostgreSQL's `jsonb ? 'key'` operator
+> cannot be told apart from it: write `jsonb_exists(doc, 'key')` in a block that takes values.
+
+### Capturing results with INTO
+
+`EXECUTE conn INTO #t ... BEGIN ... END` loads **the last statement that returns a rowset**:
+
+- A later `SELECT` replaces an earlier one; its columns become the columns of a new `#t`.
+- A `SELECT` that matches no rows still counts: `#t` is loaded empty, with its columns.
+- Statements that return no rowset (`INSERT`, `UPDATE`, DDL) never replace it.
+- When no statement returns a rowset, `INTO` loads the connector's row-count result: a one-row `RowsAffected` table on SQLite, a table without columns on most others.
+- If a statement fails, `INTO` loads nothing and `#t` keeps its previous contents.
+- When `#t` already exists, the rowset is loaded into its existing columns: a column the
+  table does not have is dropped. Run `DROP TABLE IF EXISTS #t;` first when the shape changes.
+- `@@RESULTSETS` counts the results the block returned (on some connectors a statement without a
+  rowset counts too). Only the last rowset is captured; to keep several, run one block per
+  `INTO` table.
+
+```sql
+EXECUTE src INTO #latest WITH (@batchId)
+BEGIN
+    UPDATE staging SET processed = 1 WHERE batch_id = ?1;
+    SELECT COUNT(*) AS processed FROM staging WHERE batch_id = ?1;  -- captured
+END
+```
+
+The body between `BEGIN` and `END` is sent as written, comments included. ETL-SQL reads it only
+to find the closing `END`, and it reads the database's quoting: PostgreSQL `E'it\'s'` and
+`$$ ... $$`, MySQL `'it\'s'` and `#` comments, Oracle `q'[it's]'`, and `[...]`, `` `...` `` and
+`"..."` identifiers. `BEGIN` and `CASE` inside the body open a level that `END` closes, while a
+`BEGIN` that starts a transaction (`BEGIN TRANSACTION`, `BEGIN TRAN`, `BEGIN;`, `BEGIN WORK`)
+opens none.
+
+Two cases can still end the block at the wrong `END`:
+
+- A procedural `END IF`, `END LOOP` or `END WHILE` closes a level that nothing opened. Create the
+  procedure on the database and call it instead.
+- On a database where a backslash is plain text, a string that ends in a backslash with a letter
+  right after its closing quote (`'C:\'AS dir`) is read as MySQL escaping. Put a space after
+  the quote (`'C:\' AS dir`).
 
 ## Examples
 
@@ -38,14 +98,49 @@ EXEC (@sql) INTO #results;
 EXECUTE ('SELECT TOP 10 * FROM Users ORDER BY LastLogin DESC') AT mssql_conn INTO #top_users;
 ```
 
-### Stored Procedure Call
-```sql
-DECLARE @Count INT;
-EXECUTE prod_db.dbo.sp_GetCustomerCount @Status = 'Active', @Count = @Count OUTPUT;
+`EXEC (...) AT conn INTO #t` follows the same rule as a block: it loads only the last
+result-producing rowset, and warns when the SQL returned more than one. Before v0.24.0 it loaded
+every rowset under the first rowset's columns; see [Breaking Changes](../../../BREAKING_CHANGES.md).
+`@@RESULTSETS` still counts every rowset.
 
--- Shorthand
+### Stored Procedure Call
+`EXECUTE conn.schema.procedure` calls a stored procedure on the database behind `conn`. A name
+without a connection prefix calls an ETL-SQL procedure from [`CREATE PROCEDURE`](procedures.md).
+
+```sql
+DECLARE @Count INT = 0;
+
+-- Named arguments, an OUTPUT argument, and the procedure's last rowset loaded into #customers
+EXECUTE prod_db.dbo.sp_GetCustomerCount @Status = 'Active', @Count = @Count OUTPUT INTO #customers;
+PRINT @Count;
+
+-- Positional arguments come first; parameters left out take their defaults
+EXEC prod_db.dbo.sp_GetCustomerCount 'Closed', @Count OUTPUT;
+
+-- An ETL-SQL procedure
 EXEC ArchiveSales '2025-01-01';
 ```
+
+- **Arguments** are bound as parameters, never written into SQL text. Named arguments
+  (`@Status = 'Active'`) match the procedure's parameters by name; positional ones match in order
+  and must come before named ones. An unknown name, an argument passed twice, or `OUTPUT` on a
+  parameter that is not an output parameter is an error before the procedure runs.
+- **`OUTPUT`** takes a variable. When the procedure returns, the variable holds the parameter's
+  final value.
+- **`INTO #t`** loads the last rowset the procedure returned, the same rule as a native block; a
+  procedure that returns no rowset is an error with `INTO`. `@@RESULTSETS` counts every rowset.
+- **Transactions**: inside an ETL-SQL `BEGIN TRANSACTION` the call joins the transaction on its
+  connection, so `ROLLBACK` undoes it.
+
+| Connector | How it calls | Notes |
+| :--- | :--- | :--- |
+| SQL Server | `EXEC` with the procedure's declared parameters | `OUTPUT` values keep their SQL Server types. |
+| PostgreSQL | `CALL` for a procedure, `SELECT * FROM` for a function | Arguments are typed by the procedure's declaration. `OUTPUT` takes an `INOUT` or `OUT` parameter; the call's row of those values is its rowset. A set-returning function's rows load with `INTO`. |
+| MySQL | `CALL` with the procedure's declared parameters | `OUTPUT` takes an `INOUT` or `OUT` parameter. |
+| Oracle | The procedure's declared parameters | `OUTPUT` takes an `IN OUT` or `OUT` parameter. Rows from a `REF CURSOR` are not read, and the call commits on its own: Oracle does not take part in ETL-SQL transactions. |
+
+Other connections, such as SQLite, have no stored procedures; send the call as native SQL in an
+`EXECUTE conn BEGIN ... END` block instead.
 
 ### Service Admin Blocks
 Sends a block of admin statements to a `PORTAL` or `ORCHESTRATOR` connection.
@@ -73,8 +168,18 @@ END
   logs the SQL that *would* be executed without actually transmitting it.
 - **SQL injection** — Always prefer parameterized execution (`WITH`) or block pushdown over string
   concatenation when building SQL with user-provided input.
-- **Transaction scope** — Remote `EXEC`/`EXECUTE` statements participate in the ambient ETL-SQL
-  transaction if `BEGIN TRANSACTION` has been called and the connector supports it.
+- **Transaction scope** — Inside an ETL-SQL `BEGIN TRANSACTION`, a native block and an
+  `EXEC ... AT` string join the transaction on their connection, as an ETL-SQL write through
+  that connection does: `COMMIT` keeps their changes and `ROLLBACK` undoes them. Native SQL may
+  not end that transaction itself: a `COMMIT` or `ROLLBACK` in it is an error while the
+  transaction is open (`ROLLBACK TO` a savepoint is allowed). Outside an ETL-SQL transaction a
+  block commits as it runs, and it may use the database's own transaction
+  (`BEGIN TRANSACTION; ... COMMIT;` on SQL Server, `BEGIN; ... COMMIT;` on PostgreSQL).
+
+  Some statements commit on the server whatever ETL-SQL does: DDL (`CREATE`, `ALTER`, `DROP`,
+  `TRUNCATE`) on MySQL and Oracle commits the open transaction, so a later `ROLLBACK` cannot undo
+  what ran before it. Oracle connections do not take part in ETL-SQL transactions at all; their
+  native SQL commits as it runs, and the script is warned.
 
 ---
 

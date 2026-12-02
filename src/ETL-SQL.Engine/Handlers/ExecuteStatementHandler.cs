@@ -48,6 +48,12 @@ public class ExecuteStatementHandler : IStatementHandler
         if (stmt.IntoTable is not null)
             throw new ExecutionException(
                 $"INTO takes the rowset of a database procedure (EXECUTE conn.schema.proc ... INTO #t); {stmt.ProcedureName} is not one.");
+        if (!context.ProcedureExists(stmt.ProcedureName) && context.Connections.TryGetValue(stmt.ProcedureName, out var named)
+            && named is IDatabaseSource)
+            throw new ExecutionException(
+                $"{stmt.ProcedureName} is a connection, not a procedure. Send native SQL with EXECUTE {stmt.ProcedureName} " +
+                $"BEGIN ... END or EXEC ('...') AT {stmt.ProcedureName}, or call one of its procedures as " +
+                $"EXECUTE {stmt.ProcedureName}.schema.procedure.");
 
         _logger.Debug("Executing procedure {ProcedureName}", stmt.ProcedureName);
         var args = new List<(string? Name, object? Value, string? OutputVariable)>();
