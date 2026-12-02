@@ -116,4 +116,17 @@ public sealed class ConnectionUpsertTests
         var ex = await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse(create)));
         Assert.Contains("already exists", ex.Message);
     });
+
+    [Fact]
+    public async Task FailedReplacement_KeepsTheEarlierConnection() => await WithFolder(true, async (ev, dir) =>
+    {
+        await ev.Evaluate(Parse($"CREATE CONNECTION db AS SQLITE(DATABASE = '{dir}/g.db');"));
+        var before = ev.Connections["db"];
+
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            ev.Evaluate(Parse($"CREATE CONNECTION db AS SQLITE(DATABASE = '{dir}/g.db', JOURNAL_MODE = 'NOPE');")));
+
+        Assert.Same(before, ev.Connections["db"]);
+        Assert.Equal(1L, await Scalar(ev, "SELECT 1;"));
+    });
 }
