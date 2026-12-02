@@ -557,14 +557,53 @@ namespace ETL_SQL.Connectors.Sqlite
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(EffectiveCancellationToken(cancellationToken));
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
-                {
-                    columns.Add(reader.GetName(i));
-                }
 
-                // If query returns no schemas (like INSERT/UPDATE), return empty table with rows affected
-                if (columns.Count == 0)
+                // Every rowset of the batch, in order, each with its own index, so a block's INTO
+                // can take the last one. The provider runs statements that return no columns
+                // (INSERT, DROP) without stopping at them, so they never surface as rowsets.
+                int resultSetIndex = 0;
+                do
+                {
+                    if (reader.FieldCount == 0) continue;
+
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+
+                    var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
+                    currentBatch.SetColumns(columns);
+
+                    var noRows = true;
+                    while (await reader.ReadAsync(EffectiveCancellationToken(cancellationToken)))
+                    {
+                        noRows = false;
+                        var row = currentBatch.NewRow();
+                        for (int i = 0; i < reader.FieldCount; i++)
+                        {
+                            row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                        }
+                        await currentBatch.AddRowAsync(row);
+
+                        if (currentBatch.Rows.Count >= 10000)
+                        {
+                            yield return currentBatch;
+                            currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
+                            currentBatch.SetColumns(columns);
+                        }
+                    }
+
+                    // An empty result still names its columns, so an outer join can name an empty side.
+                    if (currentBatch.Rows.Count > 0 || noRows)
+                    {
+                        yield return currentBatch;
+                    }
+                    resultSetIndex++;
+                } while (await reader.NextResultAsync(EffectiveCancellationToken(cancellationToken)));
+
+                // A batch that returned no rowset at all (only INSERT/UPDATE/DDL) reports its count.
+                if (resultSetIndex == 0)
                 {
                     var resultTable = new DataTable();
                     resultTable.SetColumns(new[] { "RowsAffected" });
@@ -572,35 +611,6 @@ namespace ETL_SQL.Connectors.Sqlite
                     affectedRow["RowsAffected"] = reader.RecordsAffected;
                     await resultTable.AddRowAsync(affectedRow);
                     yield return resultTable;
-                    yield break;
-                }
-
-                var currentBatch = new DataTable();
-                currentBatch.SetColumns(columns);
-
-                var noRows = true;
-                while (await reader.ReadAsync(EffectiveCancellationToken(cancellationToken)))
-                {
-                    noRows = false;
-                    var row = currentBatch.NewRow();
-                    for (int i = 0; i < reader.FieldCount; i++)
-                    {
-                        row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-                    }
-                    await currentBatch.AddRowAsync(row);
-
-                    if (currentBatch.Rows.Count >= 10000)
-                    {
-                        yield return currentBatch;
-                        currentBatch = new DataTable();
-                        currentBatch.SetColumns(columns);
-                    }
-                }
-
-                // An empty result still names its columns, so an outer join can name an empty side.
-                if (currentBatch.Rows.Count > 0 || noRows)
-                {
-                    yield return currentBatch;
                 }
             }
             finally

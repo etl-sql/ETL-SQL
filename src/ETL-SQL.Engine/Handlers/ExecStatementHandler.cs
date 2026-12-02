@@ -56,9 +56,13 @@ public class ExecStatementHandler : IStatementHandler
                 sw.Stop();
                 if (results.Count > 0)
                 {
-                    context.LastResult = results[^1];
+                    // One entry per rowset, not per batch: a rowset over 10,000 rows arrives in
+                    // several batches, which @@RESULTSETS counted as separate result sets and
+                    // LastResult cut to the final batch. INTO below still loads every batch.
+                    var resultSets = await GroupByResultSet(results);
+                    context.LastResult = resultSets[^1];
                     context.LastResultSets.Clear();
-                    context.LastResultSets.AddRange(results);
+                    context.LastResultSets.AddRange(resultSets);
 
                     foreach (var rs in context.LastResultSets)
                     {
@@ -102,6 +106,23 @@ public class ExecStatementHandler : IStatementHandler
                 await LoadIntoTable(stmt.IntoTable, [result], context);
             }
         }
+    }
+
+    private static async Task<List<DataTable>> GroupByResultSet(List<DataTable> batches)
+    {
+        if (batches.Select(b => b.ResultSetIndex).Distinct().Count() == batches.Count) return batches;
+        var grouped = new List<DataTable>();
+        foreach (var group in batches.GroupBy(b => b.ResultSetIndex))
+        {
+            var first = group.First();
+            var resultSet = new DataTable { ResultSetIndex = first.ResultSetIndex, RowsAffected = first.RowsAffected };
+            resultSet.SetColumns(first.ColumnNames);
+            foreach (var batch in group)
+                foreach (var row in batch.Rows)
+                    await resultSet.AddRowAsync(row);
+            grouped.Add(resultSet);
+        }
+        return grouped;
     }
 
     private async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)

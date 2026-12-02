@@ -261,6 +261,7 @@ namespace ETL_SQL.Connectors.Odbc
 
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    bool emitted = false;
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
                     {
@@ -273,24 +274,31 @@ namespace ETL_SQL.Connectors.Odbc
 
                         if (currentBatch.Rows.Count >= 10000)
                         {
+                            emitted = true;
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
                         }
                     }
 
-                    if (currentBatch.Rows.Count > 0 || (reader.FieldCount > 0 && resultSetIndex == 0))
+                    // Every rowset that has columns is its own result set, an empty one included, so
+                    // a block's INTO takes the last SELECT even when it matched nothing. The index
+                    // moves on once per rowset, not per yielded batch: a rowset of exactly 10,000
+                    // rows used to leave the index unchanged and merge with the next one.
+                    if (currentBatch.Rows.Count > 0 || (reader.FieldCount > 0 && !emitted))
                     {
                         currentBatch.RowsAffected = reader.RecordsAffected;
+                        emitted = true;
                         yield return currentBatch;
-                        resultSetIndex++;
                     }
-                    else if (resultSetIndex == 0 && reader.RecordsAffected >= 0)
+                    else if (resultSetIndex == 0 && !emitted && reader.RecordsAffected >= 0)
                     {
+                        // DML statement with no results - yield a summary batch
                         currentBatch.RowsAffected = reader.RecordsAffected;
+                        emitted = true;
                         yield return currentBatch;
-                        resultSetIndex++;
                     }
+                    if (emitted) resultSetIndex++;
                 } while (await reader.NextResultAsync(effectiveCancellationToken));
             }
             finally

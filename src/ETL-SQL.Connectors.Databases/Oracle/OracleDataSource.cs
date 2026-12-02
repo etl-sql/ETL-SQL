@@ -237,6 +237,9 @@ namespace ETL_SQL.Connectors.Oracle
             // Oracle ODP.NET does not support multi-statement batches. Split on ';' and execute individually.
             var statements = SplitOracleStatements(sql);
 
+            // Each statement is its own result set, so a block's INTO takes
+            // the last SELECT instead of every statement's rows under the first one's columns.
+            int resultSetIndex = 0;
             foreach (var stmtSql in statements)
             {
                 using var cmd = CreateCommand(stmtSql, conn);
@@ -258,7 +261,7 @@ namespace ETL_SQL.Connectors.Oracle
                 for (int i = 0; i < reader.FieldCount; i++)
                     columns.Add(reader.GetName(i));
 
-                var resultBatch = new DataTable();
+                var resultBatch = new DataTable { ResultSetIndex = resultSetIndex++ };
                 resultBatch.SetColumns(columns);
                 while (await reader.ReadAsync(effectiveCancellationToken))
                 {
