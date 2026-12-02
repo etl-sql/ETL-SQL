@@ -397,6 +397,17 @@ PDF. Format with the precision the source value carries, the way TABLE grand tot
 Size: S. Finish line: a pivot test with a seven-digit decimal total keeps every digit in the payload,
 the preview and the exported PDF.
 
+### Reporting & Presentation — MATRIX Row Totals and Subtotals in Static PDF
+
+**Status:** Proposed (found during ST65 review, 2026-12-01) · **Horizon:** Next
+
+`MatrixPivotBuilder` emits only boolean flags (`rowTotalsEnabled`, `subtotalsEnabled`) and the
+browser computes the row-total column and group subtotal rows client-side, so `PdfExporter.MatrixAsTable`
+omits them in static PDF export. Compute row totals and subtotals in `MatrixPivotBuilder` (or a
+shared helper) and render them in `MatrixAsTable`. Size: S. Finish line: a static PDF export of a
+multi-column `MATRIX` with `ROW_TOTAL = ON` and `SUBTOTALS = ON` prints both the row-total column
+and subtotal rows as text matching the browser preview.
+
 ### Reporting & Presentation — Client-Side 1:1 Chart Painter Coverage
 
 **Status:** Incremental
