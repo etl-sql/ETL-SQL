@@ -22,6 +22,10 @@ public class Parser : IParser
     private int _generatedAliasCounter;
     private readonly ExpressionParser _expressionParser;
     private readonly StatementParser _statementParser;
+    // Each '(' around a query adds a stack frame; without a cap, a script of a few thousand '('
+    // overflows the stack, which no catch can handle, and takes the whole host process down.
+    private const int MaxQueryNestingDepth = 100;
+    private int _queryNestingDepth;
 
     private static readonly HashSet<TokenType> IdentifierTokens = new()
     {
@@ -329,14 +333,17 @@ public class Parser : IParser
         return next.Type == TokenType.LPAREN && IsParenthesizedQueryAt(1, requireFollowingQueryContext: true);
     }
 
-    private bool IsParenthesizedQueryAt(int offset, bool requireFollowingQueryContext)
+    private bool IsParenthesizedQueryAt(int offset, bool requireFollowingQueryContext, int nesting = 0)
     {
         if (LookAhead(offset).Type != TokenType.LPAREN) return false;
 
         var inner = LookAhead(offset + 1);
         if (inner.Type == TokenType.LPAREN)
         {
-            if (!IsParenthesizedQueryAt(offset + 1, requireFollowingQueryContext: true))
+            // Deeper than ParseQueryTerm accepts is not a query start; whatever parses it next
+            // reports the depth instead of this lookahead overflowing the stack.
+            if (nesting >= MaxQueryNestingDepth
+                || !IsParenthesizedQueryAt(offset + 1, requireFollowingQueryContext: true, nesting + 1))
                 return false;
         }
         else if (inner.Type != TokenType.SELECT && inner.Type != TokenType.WITH)
@@ -439,9 +446,23 @@ public class Parser : IParser
 
         if (Match(TokenType.LPAREN))
         {
-            var inner = ParseQuery();
-            Consume(TokenType.RPAREN, "Expected ')' after parenthesized query");
-            return inner;
+            if (++_queryNestingDepth > MaxQueryNestingDepth)
+            {
+                _queryNestingDepth--;
+                throw new SyntaxException(
+                    $"Query nesting exceeds the maximum supported depth of {MaxQueryNestingDepth}.",
+                    Current.Line, Current.Column);
+            }
+            try
+            {
+                var inner = ParseQuery();
+                Consume(TokenType.RPAREN, "Expected ')' after parenthesized query");
+                return inner;
+            }
+            finally
+            {
+                _queryNestingDepth--;
+            }
         }
 
         throw new SyntaxException("Expected SELECT or '(' in query expression", Current.Line, Current.Column);

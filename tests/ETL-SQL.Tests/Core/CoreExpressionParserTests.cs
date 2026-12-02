@@ -176,5 +176,36 @@ namespace ETL_SQL.Tests.Core
             var ex = Assert.Throws<ETL_SQL.Core.Common.Exceptions.SyntaxException>(() => Parse(expr));
             Assert.Contains("maximum supported depth", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
+
+        [Fact]
+        public void DeeplyNestedQuery_FailsWithSyntaxException()
+        {
+            // 5,000 levels overflowed the stack and killed the host (Portal's script projection).
+            var source = new string('(', 5000) + "SELECT 1" + new string(')', 5000);
+
+            var ex = Assert.Throws<ETL_SQL.Core.Common.Exceptions.SyntaxException>(
+                () => new Parser(new Lexer(source).Tokenize(), source).ParseQuery());
+            Assert.Contains("maximum supported depth", ex.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Theory]
+        [InlineData(5000, "")]
+        [InlineData(5000, "SELECT 1")]
+        public void DeeplyNestedScript_IsAParseErrorNotACrash(int depth, string body)
+        {
+            var source = new string('(', depth) + body;
+
+            var ex = Record.Exception(() => new Parser(new Lexer(source).Tokenize(), source).Parse());
+            Assert.True(ex is null or ETL_SQL.Core.Common.Exceptions.SyntaxException, ex?.ToString());
+        }
+
+        [Fact]
+        public void NestedQueryWithinTheLimit_StillParses()
+        {
+            var source = new string('(', 50) + "SELECT 1" + new string(')', 50) + " UNION SELECT 2";
+
+            var statement = new Parser(new Lexer(source).Tokenize(), source).ParseQuery();
+            Assert.IsType<SetOperationStatement>(statement);
+        }
     }
 }
