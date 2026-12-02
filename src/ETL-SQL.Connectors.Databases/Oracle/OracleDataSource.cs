@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Oracle
     /// Data source implementation for Oracle Database.
     /// Supports batch reading, bulk insertion, and raw SQL execution.
     /// </summary>
-    public class OracleDataSource : IDatabaseSource
+    public class OracleDataSource : IDatabaseSource, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -288,14 +288,37 @@ namespace ETL_SQL.Connectors.Oracle
             }
         }
 
-        private static IEnumerable<string> SplitOracleStatements(string sql)
+        // A PL/SQL unit: an anonymous block, or CREATE [OR REPLACE] of a stored program unit.
+        private static readonly System.Text.RegularExpressions.Regex PlSqlUnitStart = new(
+            @"\G\s*(?:BEGIN\b|DECLARE\b|CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:NON)?EDITIONABLE\s+)?(?:PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE\s+BODY)\b)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        // The SQL*Plus terminator of a PL/SQL unit: a line holding only '/'.
+        private static readonly System.Text.RegularExpressions.Regex PlSqlTerminator = new(
+            @"^[ \t]*/[ \t]*\r?$", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        internal static IEnumerable<string> SplitOracleStatements(string sql)
         {
-            // Split by semicolons outside string literals, skip empty segments.
+            // Split by semicolons outside string literals, skip empty segments. A PL/SQL unit has
+            // semicolons of its own, so it runs whole to a line holding only '/', or to the end.
             var sb = new System.Text.StringBuilder();
             bool inString = false;
+            bool atStatementStart = true;
             for (int i = 0; i < sql.Length; i++)
             {
+                if (atStatementStart && !char.IsWhiteSpace(sql[i]) && PlSqlUnitStart.IsMatch(sql, i))
+                {
+                    var terminator = PlSqlTerminator.Match(sql, i);
+                    int end = terminator.Success ? terminator.Index : sql.Length;
+                    var unit = sql[i..end].Trim();
+                    if (unit.Length > 0) yield return unit;
+                    sb.Clear();
+                    i = terminator.Success ? terminator.Index + terminator.Length - 1 : sql.Length;
+                    continue;
+                }
+
                 char c = sql[i];
+                if (!char.IsWhiteSpace(c)) atStatementStart = c == ';' && !inString;
                 if (c == '\'' && !inString) { inString = true; sb.Append(c); }
                 else if (c == '\'' && inString)
                 {
@@ -437,6 +460,29 @@ namespace ETL_SQL.Connectors.Oracle
         public async ValueTask DisposeAsync()
         {
             await Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Calls a stored procedure on its own connection, which commits as it ends: Oracle does not
+        /// take part in ETL-SQL transactions. OUT and IN OUT values come back with their types; a
+        /// procedure's rows reach ETL-SQL only through a REF CURSOR, which is not read.
+        /// </summary>
+        public async Task<ProcedureCallResult> ExecuteProcedureAsync(
+            string procedureName, IReadOnlyList<ProcedureArgument> arguments, CancellationToken cancellationToken)
+        {
+            StoredProcedureCall.ValidateName(procedureName);
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            try
+            {
+                using var conn = await OpenConnectionAsync(effectiveCancellationToken);
+                using var cmd = CreateCommand(procedureName, conn);
+                return await StoredProcedureCall.RunAsync(
+                    cmd, c => OracleCommandBuilder.DeriveParameters((OracleCommand)c), arguments, value => value, effectiveCancellationToken);
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+            }
         }
 
         private OracleCommand CreateCommand(string sql, OracleConnection conn)

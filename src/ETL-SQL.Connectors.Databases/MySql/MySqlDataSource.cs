@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.MySql
     /// Data source implementation for MySQL & MariaDB.
     /// Supports high-performance bulk operations via MySqlBulkCopy and transaction management.
     /// </summary>
-    public class MySqlDataSource : IDatabaseSource, ITransactionalDataSource
+    public class MySqlDataSource : IDatabaseSource, ITransactionalDataSource, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -558,6 +558,33 @@ namespace ETL_SQL.Connectors.MySql
             if (_transactionalConnection != null) await _transactionalConnection.DisposeAsync();
             _activeTransaction = null;
             _transactionalConnection = null;
+        }
+
+        /// <summary>
+        /// Calls a stored procedure on this connection, inside the open transaction if there is one.
+        /// MySQL describes the procedure's parameters, so OUT and INOUT values keep their types.
+        /// </summary>
+        public async Task<ProcedureCallResult> ExecuteProcedureAsync(
+            string procedureName, IReadOnlyList<ProcedureArgument> arguments, CancellationToken cancellationToken)
+        {
+            StoredProcedureCall.ValidateName(procedureName);
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            try
+            {
+                await using var cmd = CreateCommand(procedureName, conn);
+                if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
+                return await StoredProcedureCall.RunAsync(
+                    cmd, c => MySqlCommandBuilder.DeriveParameters((MySqlCommand)c), arguments, value => value, effectiveCancellationToken);
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.Wrap("MySql", ex);
+            }
+            finally
+            {
+                if (!isShared) await conn.DisposeAsync();
+            }
         }
 
         private MySqlCommand CreateCommand(string sql, MySqlConnection conn)

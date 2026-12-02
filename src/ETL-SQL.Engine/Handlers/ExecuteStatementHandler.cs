@@ -36,6 +36,19 @@ public class ExecuteStatementHandler : IStatementHandler
             return;
         }
 
+        // conn.schema.proc names a procedure on a database connection, unless the session defined
+        // a procedure with exactly that name.
+        int dot = stmt.ProcedureName.IndexOf('.');
+        if (dot > 0 && !context.ProcedureExists(stmt.ProcedureName)
+            && context.Connections.TryGetValue(stmt.ProcedureName[..dot], out var connection))
+        {
+            await ExecuteRemoteProcedure(stmt, stmt.ProcedureName[..dot], stmt.ProcedureName[(dot + 1)..], connection, context);
+            return;
+        }
+        if (stmt.IntoTable is not null)
+            throw new ExecutionException(
+                $"INTO takes the rowset of a database procedure (EXECUTE conn.schema.proc ... INTO #t); {stmt.ProcedureName} is not one.");
+
         _logger.Debug("Executing procedure {ProcedureName}", stmt.ProcedureName);
         var args = new List<(string? Name, object? Value, string? OutputVariable)>();
         foreach (var param in stmt.Parameters)
@@ -49,6 +62,61 @@ public class ExecuteStatementHandler : IStatementHandler
         }
 
         await context.EvaluateProcedure(stmt.ProcedureName, args);
+    }
+
+    /// <summary>
+    /// Calls a stored procedure on a database connection. Arguments are bound as parameters, each
+    /// OUTPUT argument's variable receives the procedure's final value, the call joins an open
+    /// ETL-SQL transaction, and INTO loads the last rowset the procedure returned.
+    /// </summary>
+    private async Task ExecuteRemoteProcedure(
+        ExecuteStatement stmt, string connectionName, string procedureName, IDataSource connection, IExecutionContext context)
+    {
+        if (connection is not IStoredProcedureSource procedures)
+            throw new ExecutionException(
+                $"Connection {connectionName} cannot call stored procedures. Use EXECUTE {connectionName} BEGIN ... END " +
+                "to send the call as native SQL.");
+
+        var arguments = new List<ProcedureArgument>();
+        var outputVariables = new Dictionary<int, string>();
+        foreach (var param in stmt.Parameters)
+        {
+            var value = await context.EvaluateValue(param.Expression, new Row());
+            if (connection is INativeParameterBinding binding) value = binding.ToNativeParameter(value);
+            if (param.IsOutput)
+            {
+                if (param.Expression is not VariableExpression target)
+                    throw new ExecutionException($"An OUTPUT argument to {stmt.ProcedureName} must be a variable.");
+                outputVariables[arguments.Count] = target.Name;
+            }
+            arguments.Add(new ProcedureArgument(param.Name, value, param.IsOutput));
+        }
+
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would call {procedureName} on {connectionName} with {arguments.Count} argument(s).", ConsoleColor.Yellow);
+            return;
+        }
+
+        await NativeTransaction.JoinAsync(context, connection, connectionName, sql: null);
+        _logger.Debug("Calling procedure {ProcedureName} on {ConnectionName}", procedureName, connectionName);
+        var result = await procedures.ExecuteProcedureAsync(procedureName, arguments, context.CancellationToken);
+
+        foreach (var (position, variable) in outputVariables)
+            context.VarContext.SetVariable(variable, result.OutputValues.GetValueOrDefault(position));
+
+        context.LastResultSets.Clear();
+        context.LastResultSets.AddRange(result.ResultSets);
+        context.LastResult = result.ResultSets.Count > 0 ? result.ResultSets[^1] : null;
+
+        if (stmt.IntoTable is not null)
+        {
+            if (result.ResultSets.Count == 0)
+                throw new ExecutionException($"{stmt.ProcedureName} returned no rowset to load INTO {stmt.IntoTable.TableName}.");
+            var captured = ResultCapture.Select(result.ResultSets, stmt.IntoTable.TableName,
+                message => context.Log(message, ConsoleColor.Yellow));
+            await ExecStatementHandler.LoadIntoTable(stmt.IntoTable, [captured], context);
+        }
     }
 
     private async Task ExecuteScript(ExecuteStatement stmt, IExecutionContext context)

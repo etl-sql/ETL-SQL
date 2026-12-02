@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Postgres
     /// Data source implementation for PostgreSQL.
     /// Supports high-performance batch operations via COPY and transaction management.
     /// </summary>
-    public class PostgresDataSource : IDatabaseSource, ITransactionalDataSource
+    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;

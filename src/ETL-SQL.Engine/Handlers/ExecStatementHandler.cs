@@ -132,7 +132,7 @@ public class ExecStatementHandler : IStatementHandler
         return grouped;
     }
 
-    private async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)
+    internal static async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)
     {
         if (context.IsWhatIf)
             return;

@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.SqlServer
     /// Data source implementation for Microsoft SQL Server.
     /// Supports high-performance bulk operations via <see cref="SqlBulkCopy"/> and transaction management.
     /// </summary>
-    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource
+    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -745,6 +745,33 @@ namespace ETL_SQL.Connectors.SqlServer
             else if (_transactionalConnection != null) await ReleaseTransactionalConnectionAsync();
             _activeTransaction = null;
             _transactionalConnection = null;
+        }
+
+        /// <summary>
+        /// Calls a stored procedure on this connection, inside the open transaction if there is one.
+        /// SQL Server describes the procedure's parameters, so OUTPUT values keep their types.
+        /// </summary>
+        public async Task<ProcedureCallResult> ExecuteProcedureAsync(
+            string procedureName, IReadOnlyList<ProcedureArgument> arguments, CancellationToken cancellationToken)
+        {
+            StoredProcedureCall.ValidateName(procedureName);
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            try
+            {
+                await using var cmd = CreateCommand(procedureName, conn);
+                if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
+                return await StoredProcedureCall.RunAsync(
+                    cmd, c => SqlCommandBuilder.DeriveParameters((SqlCommand)c), arguments, value => value, effectiveCancellationToken);
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+            }
+            finally
+            {
+                if (!isShared) await conn.DisposeAsync();
+            }
         }
 
         private SqlCommand CreateCommand(string sql, SqlConnection conn)

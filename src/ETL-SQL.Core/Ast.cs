@@ -1699,6 +1699,8 @@ public sealed record ExecuteStatement : Statement
 {
     public string ProcedureName { get; }
     public List<ExecuteParameter> Parameters { get; }
+    /// <summary>Where a remote procedure's last rowset goes: <c>EXECUTE conn.proc @a = 1 INTO #t</c>.</summary>
+    public TableReference? IntoTable { get; init; }
 
     public ExecuteStatement(string procedureName, List<ExecuteParameter> parameters)
     {

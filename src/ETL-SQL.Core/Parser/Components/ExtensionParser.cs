@@ -946,14 +946,34 @@ public class ExtensionParser : ParserComponent
         if (identifierExpr is LiteralExpression lit && lit.Value is string s) procedureName = s;
 
         var procParameters = new List<ExecuteParameter>();
-        if (_parser.Current.Type != TokenType.SEMICOLON && _parser.Current.Type != TokenType.EOF && _parser.Current.Type != TokenType.END)
+        if (_parser.Current.Type != TokenType.SEMICOLON && _parser.Current.Type != TokenType.EOF && _parser.Current.Type != TokenType.END
+            && _parser.Current.Type != TokenType.INTO)
         {
             procParameters.Add(ParseExecuteParameter());
             while (Match(TokenType.COMMA)) procParameters.Add(ParseExecuteParameter());
         }
 
+        // INTO straight after the name was read above; after the arguments it is read here.
+        var procedureInto = remoteIntoTable;
+        if (_parser.Current.Type == TokenType.INTO)
+        {
+            if (procedureInto is not null)
+                throw new SyntaxException("EXECUTE has two INTO clauses", _parser.Current.Line, _parser.Current.Column);
+            Advance();
+            procedureInto = ParseTableReference(allowFunction: false, allowWithClause: false);
+        }
+        if (remoteParameters is not null)
+            throw new SyntaxException(
+                "WITH (...) passes values to a native block or EXEC (...); pass procedure arguments after the procedure name",
+                startToken.Line, startToken.Column);
+
         if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-        return new ExecuteStatement(procedureName, procParameters);
+        return new ExecuteStatement(procedureName, procParameters)
+        {
+            IntoTable = procedureInto,
+            Line = startToken.Line,
+            Column = startToken.Column
+        };
     }
 
     private ExecuteParameter ParseExecuteParameter()
