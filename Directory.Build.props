@@ -33,14 +33,13 @@
     <PublishReadyToRunComposite Condition="'$(PublishReadyToRunComposite)' == ''">false</PublishReadyToRunComposite>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(RuntimeIdentifier)' != ''">true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>embedded</DebugType>
-  </PropertyGroup>
-
-  <!-- HY09 dead-code report: scripts/Measure-DeadCode.mjs builds with ReportDeadCode=true to list
-       unused private members (IDE0051, IDE0052) and never-instantiated internal classes (CA1812)
-       as warnings. Normal builds do not load these rules. -->
-  <PropertyGroup Condition="'$(ReportDeadCode)' == 'true'">
-    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);IDE0051;IDE0052;CA1812</WarningsNotAsErrors>
+    <!-- HY09 dead-code report: scripts/Measure-DeadCode.mjs builds with ReportDeadCode=true to list
+         unused private members (IDE0051, IDE0052) and never-instantiated internal classes (CA1812)
+         as warnings. Normal builds do not load these rules. Keep this file to ONE PropertyGroup:
+         release workflows read Project.PropertyGroup.VersionPrefix, which a second group turns
+         into "0.24.0 " (Test-ReleaseVersions.ps1 checks this). -->
+    <EnforceCodeStyleInBuild Condition="'$(ReportDeadCode)' == 'true'">true</EnforceCodeStyleInBuild>
+    <WarningsNotAsErrors Condition="'$(ReportDeadCode)' == 'true'">$(WarningsNotAsErrors);IDE0051;IDE0052;CA1812</WarningsNotAsErrors>
   </PropertyGroup>
   <ItemGroup Condition="'$(ReportDeadCode)' == 'true'">
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/analyzers/dead-code.globalconfig" />

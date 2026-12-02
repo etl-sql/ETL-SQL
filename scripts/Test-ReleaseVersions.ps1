@@ -14,6 +14,11 @@ try {
         throw 'Expected exactly one literal Major.Minor.Patch VersionPrefix.'
     }
     $expected = $versions[0].InnerText
+    # Release workflows and scripts read the version as Project.PropertyGroup.VersionPrefix. A
+    # second top-level PropertyGroup makes that an array, which [string] turns into "0.24.0 ".
+    if ([string]$props.Project.PropertyGroup.VersionPrefix -cne $expected) {
+        throw 'Keep one top-level PropertyGroup: release workflows read Project.PropertyGroup.VersionPrefix.'
+    }
 } catch {
     Write-Output "FAIL Directory.Build.props: $($_.Exception.Message)"
     exit 1

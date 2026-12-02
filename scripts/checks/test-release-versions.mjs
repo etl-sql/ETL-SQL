@@ -116,6 +116,11 @@ try {
   assert.equal(run().status, 1);
   writeChecker('Directory.Build.props', '<Project><PropertyGroup><VersionPrefix>$(Other)</VersionPrefix></PropertyGroup></Project>');
   assert.equal(run().status, 1);
+  // A second PropertyGroup broke every workflow that reads Project.PropertyGroup.VersionPrefix.
+  writeChecker('Directory.Build.props', '<Project><PropertyGroup><VersionPrefix>1.2.3</VersionPrefix></PropertyGroup><PropertyGroup Condition="false"><X>1</X></PropertyGroup></Project>');
+  const twoGroups = run();
+  assert.equal(twoGroups.status, 1);
+  assert.match(twoGroups.stdout, /Keep one top-level PropertyGroup/);
   console.log('Release versions: consistent sources pass; partial bumps and invalid metadata fail.');
 
   // Public bump commands must reject invalid versions before changing even the first file.
