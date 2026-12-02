@@ -128,4 +128,23 @@ public sealed class NativeBlockQuotingTests
         Assert.Equal(-1, NativeBlockScanner.FindClosingEnd(body, 0, backslashEscapes: false));
         Assert.Equal(body.LastIndexOf("END", StringComparison.Ordinal), NativeBlockScanner.FindClosingEnd(body, 0, backslashEscapes: true));
     }
+
+    [Theory]
+    [InlineData("INSERT INTO t VALUES (1); COMMIT;", "COMMIT")]
+    [InlineData("commit transaction", "COMMIT")]
+    [InlineData("INSERT INTO t VALUES (1);\nROLLBACK", "ROLLBACK")]
+    [InlineData("ROLLBACK TRANSACTION;", "ROLLBACK")]
+    [InlineData("SELECT 'it\\'s'; COMMIT;", "COMMIT")]
+    [InlineData("SELECT 'COMMIT', \"ROLLBACK\", [commit], `rollback`;", null)]
+    [InlineData("-- COMMIT\n/* ROLLBACK */ SELECT 1;", null)]
+    [InlineData("DO $$ BEGIN COMMIT; END $$;", null)]
+    [InlineData("SELECT q'[COMMIT]' FROM dual", null)]
+    [InlineData("ROLLBACK TO SAVEPOINT s;", null)]
+    [InlineData("ROLLBACK TO s", null)]
+    [InlineData("SELECT t.commit, @commit, #rollback FROM t;", null)]
+    [InlineData("SELECT committed_at FROM t;", null)]
+    public void FindTransactionControl_SeesOnlyStatements(string sql, string? expected)
+    {
+        Assert.Equal(expected, NativeBlockScanner.FindTransactionControl(sql));
+    }
 }

@@ -44,6 +44,8 @@ public class ExecStatementHandler : IStatementHandler
                     return;
                 }
 
+                await NativeTransaction.JoinAsync(context, db, connName, sql);
+
                 context.LastResultSets.Clear();
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var batches = db.ExecuteRawSql(sql, parameters, context.CancellationToken);

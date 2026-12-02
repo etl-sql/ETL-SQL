@@ -138,6 +138,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Current transaction nesting level.</summary>
     public int TranCount => _transactionManager.TranCount;
+    public Task EnlistInTransaction(IDataSource source) => _transactionManager.EnlistDataSource(source, CancellationToken);
 
     private readonly EvaluatorOptions _options;
     public EvaluatorOptions Options => _options;

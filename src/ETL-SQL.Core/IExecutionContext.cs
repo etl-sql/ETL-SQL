@@ -120,6 +120,13 @@ public interface ITransactionContext
     /// <summary>Whether to automatically rollback open transactions when a script finishes (Zero-Trust safety).</summary>
     bool AutoRollbackOnFinish { get; set; }
     Task RollbackAllTransactions();
+
+    /// <summary>
+    /// Joins a connection to the open transaction, as a write through it does, so the script's
+    /// COMMIT and ROLLBACK cover native SQL sent to it. Nothing happens outside a transaction or
+    /// for a source without transactions.
+    /// </summary>
+    Task EnlistInTransaction(IDataSource source) => Task.CompletedTask;
 }
 
 public interface IDockerContext

@@ -4,14 +4,14 @@ using System.Collections.Generic;
 namespace ETL_SQL.Core.Parser;
 
 /// <summary>
-/// Finds where the body of a native <c>EXECUTE conn BEGIN ... END</c> block ends by reading it the
-/// way databases quote text, which the ETL-SQL lexer does not: PostgreSQL <c>E'it\'s'</c> and
-/// <c>$tag$ ... $tag$</c>, Oracle <c>q'[it's]'</c>, MySQL <c>'it\'s'</c>, and backtick,
-/// bracket and double-quoted identifiers. The nesting rule is the parser's: <c>BEGIN</c> and
-/// <c>CASE</c> open a level, <c>END</c> closes one, <c>END CASE</c> closes one, and a
-/// <c>BEGIN</c> that starts a transaction opens none.
+/// Reads native SQL the way databases quote text, which the ETL-SQL lexer does not: PostgreSQL
+/// <c>E'it\'s'</c> and <c>$tag$ ... $tag$</c>, Oracle <c>q'[it's]'</c>, MySQL <c>'it\'s'</c>, and
+/// backtick, bracket and double-quoted identifiers. It finds where a native
+/// <c>EXECUTE conn BEGIN ... END</c> block ends, with the parser's nesting rule (<c>BEGIN</c> and
+/// <c>CASE</c> open a level, <c>END</c> closes one, <c>END CASE</c> closes one, and a <c>BEGIN</c>
+/// that starts a transaction opens none), and whether native SQL ends a transaction itself.
 /// </summary>
-internal static class NativeBlockScanner
+public static class NativeBlockScanner
 {
     private static readonly HashSet<string> TransactionWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -44,10 +44,66 @@ internal static class NativeBlockScanner
     /// </summary>
     internal static int FindClosingEnd(string s, int bodyStart, bool backslashEscapes, out bool looksBackslashEscaped)
     {
-        looksBackslashEscaped = false;
         int depth = 1;
-        bool afterEnd = false;
-        int i = bodyStart;
+        int found = -1;
+        string? previous = null;
+        var complete = Walk(s, bodyStart, backslashEscapes, out looksBackslashEscaped, (start, end, previousWasWord) =>
+        {
+            var word = s.AsSpan(start, end - start);
+            bool afterEnd = previousWasWord && previous is not null && previous.Equals("END", StringComparison.OrdinalIgnoreCase);
+            previous = word.ToString();
+            if (word.Equals("END", StringComparison.OrdinalIgnoreCase))
+            {
+                if (--depth == 0) { found = start; return true; }
+            }
+            else if (word.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) && !StartsTransaction(NextWord(s, end)))
+                depth++;
+            else if (word.Equals("CASE", StringComparison.OrdinalIgnoreCase) && !afterEnd)
+                depth++;
+            return false;
+        });
+        return complete ? found : -1;
+    }
+
+    /// <summary>
+    /// The first statement in <paramref name="sql"/> that ends a transaction, <c>COMMIT</c> or
+    /// <c>ROLLBACK</c>, outside strings and comments; null when there is none. A partial
+    /// <c>ROLLBACK TO</c> a savepoint does not count. Text that quotes the standard way and the
+    /// MySQL way both count, so a word hidden only by one reading is still found.
+    /// </summary>
+    public static string? FindTransactionControl(string sql)
+    {
+        string? found = null;
+        foreach (var backslash in new[] { false, true })
+        {
+            Walk(sql, 0, backslash, out _, (start, end, _) =>
+            {
+                // Not a qualified name such as t.commit.
+                if (start > 0 && sql[start - 1] == '.') return false;
+                var word = sql.AsSpan(start, end - start);
+                bool commit = word.Equals("COMMIT", StringComparison.OrdinalIgnoreCase);
+                bool rollback = word.Equals("ROLLBACK", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(NextWord(sql, end), "TO", StringComparison.OrdinalIgnoreCase);
+                if (!commit && !rollback) return false;
+                found = commit ? "COMMIT" : "ROLLBACK";
+                return true;
+            });
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Calls <paramref name="onWord"/> for each word outside quotes and comments, with whether a
+    /// word came straight before it, until it returns true. False when quoting is unterminated.
+    /// Words straight after <c>@</c>, <c>#</c>, <c>&amp;</c> or <c>$</c> are names, not keywords.
+    /// </summary>
+    private static bool Walk(string s, int from, bool backslashEscapes, out bool looksBackslashEscaped,
+        Func<int, int, bool, bool> onWord)
+    {
+        looksBackslashEscaped = false;
+        bool previousWasWord = false;
+        int i = from;
         while (i < s.Length)
         {
             char c = s[i];
@@ -56,13 +112,14 @@ internal static class NativeBlockScanner
             if (char.IsWhiteSpace(c)) { i++; continue; }
             if (c == '-' && next == '-' || backslashEscapes && c == '#')
             {
-                i = SkipLine(s, i);
+                int newline = s.IndexOf('\n', i);
+                i = newline < 0 ? s.Length : newline + 1;
                 continue;
             }
             if (c == '/' && next == '*')
             {
                 int close = s.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                if (close < 0) return -1;
+                if (close < 0) return false;
                 i = close + 2;
                 continue;
             }
@@ -72,7 +129,6 @@ internal static class NativeBlockScanner
                 int wordEnd = i;
                 while (wordEnd < s.Length && (char.IsLetterOrDigit(s[wordEnd]) || s[wordEnd] == '_' || s[wordEnd] == '$')) wordEnd++;
                 var word = s.AsSpan(i, wordEnd - i);
-                bool keywordPosition = i == 0 || s[i - 1] is not ('@' or '#' or '&' or '$');
 
                 if (wordEnd < s.Length && s[wordEnd] == '\'')
                 {
@@ -81,52 +137,40 @@ internal static class NativeBlockScanner
                     if (word.Equals("E", StringComparison.OrdinalIgnoreCase))
                     {
                         i = SkipQuoted(s, wordEnd, backslash: true);
-                        if (i < 0) return -1;
-                        afterEnd = false;
+                        if (i < 0) return false;
+                        previousWasWord = false;
                         continue;
                     }
                     if (word.Equals("Q", StringComparison.OrdinalIgnoreCase) || word.Equals("NQ", StringComparison.OrdinalIgnoreCase))
                     {
                         i = SkipAlternativeQuote(s, wordEnd);
-                        if (i < 0) return -1;
-                        afterEnd = false;
+                        if (i < 0) return false;
+                        previousWasWord = false;
                         continue;
                     }
                 }
 
-                if (keywordPosition)
-                {
-                    if (word.Equals("END", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (--depth == 0) return i;
-                        i = wordEnd;
-                        afterEnd = true;
-                        continue;
-                    }
-                    if (word.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) && !StartsTransaction(NextWord(s, wordEnd)))
-                        depth++;
-                    else if (word.Equals("CASE", StringComparison.OrdinalIgnoreCase) && !afterEnd)
-                        depth++;
-                }
+                bool keywordPosition = i == 0 || s[i - 1] is not ('@' or '#' or '&' or '$');
+                if (keywordPosition && onWord(i, wordEnd, previousWasWord)) return true;
                 i = wordEnd;
-                afterEnd = false;
+                previousWasWord = keywordPosition;
                 continue;
             }
 
-            afterEnd = false;
+            previousWasWord = false;
             switch (c)
             {
                 case '\'':
                     {
                         int open = i;
                         i = SkipQuoted(s, i, backslashEscapes);
-                        if (i < 0) return -1;
+                        if (i < 0) return false;
                         if (!backslashEscapes && ReadsAsBackslashEscaped(s, open, i)) looksBackslashEscaped = true;
                         continue;
                     }
                 case '"' or '`':
                     i = SkipQuoted(s, i, backslash: false);
-                    if (i < 0) return -1;
+                    if (i < 0) return false;
                     continue;
                 case '[':
                     {
@@ -142,7 +186,7 @@ internal static class NativeBlockScanner
                         if (tagEnd < 0) { i++; continue; }
                         var tag = s.Substring(i, tagEnd - i);
                         int close = s.IndexOf(tag, tagEnd, StringComparison.Ordinal);
-                        if (close < 0) return -1;
+                        if (close < 0) return false;
                         i = close + tag.Length;
                         continue;
                     }
@@ -156,13 +200,7 @@ internal static class NativeBlockScanner
                     continue;
             }
         }
-        return -1;
-    }
-
-    private static int SkipLine(string s, int i)
-    {
-        int newline = s.IndexOf('\n', i);
-        return newline < 0 ? s.Length : newline + 1;
+        return true;
     }
 
     /// <summary>Past a string or identifier opened by s[open]; a doubled delimiter is an escape.</summary>

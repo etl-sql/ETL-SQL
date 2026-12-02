@@ -82,6 +82,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
             return;
         }
 
+        await NativeTransaction.JoinAsync(context, databaseSource, connectionName, sqlToExecute);
+
         var resultMap = new Dictionary<int, DataTable>();
         await foreach (var batch in databaseSource.ExecuteRawSql(sqlToExecute, parameters))
         {

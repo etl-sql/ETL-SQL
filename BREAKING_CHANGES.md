@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: native SQL joins an open ETL-SQL transaction
+- **What changed**: Inside `BEGIN TRANSACTION`, an `EXECUTE conn BEGIN ... END` block and `EXEC (...) AT conn` now join the transaction on their connection, so `ROLLBACK` undoes them. Before, they joined only when an earlier ETL-SQL write had enlisted the connection, and otherwise committed as they ran. A native `COMMIT` or `ROLLBACK` in such SQL is now an error while the transaction is open.
+- **Who is affected**: Scripts that run native SQL between `BEGIN TRANSACTION` and `ROLLBACK` and expect it to stay, and scripts whose native SQL commits or rolls back inside an ETL-SQL transaction.
+- **Migration**: Move native SQL that must persist regardless of the outcome before `BEGIN TRANSACTION` or after it ends. Remove native `COMMIT` / `ROLLBACK` from blocks inside an ETL-SQL transaction and end the transaction with the script's own `COMMIT` or `ROLLBACK`. Oracle connections are unchanged: they do not take part in ETL-SQL transactions.
+- **Diagnostic**: `The native SQL for <conn> runs COMMIT while an ETL-SQL transaction is open.` for native transaction control; N/A for the rollback change.
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: `INTO` from native SQL loads only the last rowset
 - **What changed**: `EXECUTE conn INTO #t BEGIN ... END` and `EXEC (...) AT conn INTO #t` load only the last result-producing rowset. Before, a SQLite block loaded its first rowset, an Oracle block loaded every statement's rows under the first statement's columns, and `EXEC ... AT ... INTO` loaded every rowset under the first rowset's columns.
 - **Who is affected**: Scripts whose native SQL returns more than one rowset into one `INTO` target.
