@@ -1,0 +1,3 @@
+order_id,customer_id,region,order_amount,month_anchor
+9,101,North,85.50,M-1
+10,102,South,55.00,M-1

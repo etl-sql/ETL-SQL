@@ -1,0 +1,22 @@
+SET INTERACTIVE_MODE ON;
+
+DECLARE @OrdersFile PATH INPUT = 'orders.csv';
+DECLARE @Minimum DECIMAL(10,2) INPUT = 70.00;
+DECLARE @Regions LIST INPUT = 'North,South';
+DECLARE @Start RELDATE INPUT = 'M-1';
+DECLARE @End RELDATE INPUT = 'M';
+
+CREATE CONNECTION incoming AS FLATFILE(@OrdersFile, HEADER = ON);
+
+WITH orders AS (
+    SELECT order_id, customer_id, region, order_amount,
+           CAST(RELDATE(month_anchor) AS DATE) AS order_date
+    FROM incoming.FILE
+)
+SELECT order_id, customer_id, region, order_date, order_amount
+FROM orders
+WHERE region IN @Regions
+  AND CAST(order_amount AS DECIMAL(10,2)) >= @Minimum
+  AND order_date >= @Start
+  AND order_date < @End
+ORDER BY order_id;
