@@ -30,7 +30,7 @@ namespace ETL_SQL.Portal.BrowserTests;
 /// </summary>
 [Trait("Category", "Browser")]
 [Collection(StudioAuthoringCollection.Name)]
-public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) : IDisposable
+public sealed partial class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) : IDisposable
 {
     private sealed record SeededProduct(string ProductName, string Category, decimal Price);
 
@@ -211,35 +211,26 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
                 + $"{Environment.NewLine}Route said: {why}"
                 + $"{Environment.NewLine}Script:{Environment.NewLine}{await page.EvaluateAsync<string>("() => window.__STUDIO__.state.editorInstance.getValue()")}", exception);
         }
-        var pdfPath = Path.Combine(Path.GetTempPath(), $"etlsql-paginated-{Guid.NewGuid():N}.pdf");
-        await download.SaveAsAsync(pdfPath);
-        try
-        {
-            var pdf = await File.ReadAllBytesAsync(pdfPath);
-            Assert.True(pdf.Length > 1024, $"The exported PDF is {pdf.Length} bytes, which is not a report.");
-            var pages = CountPdfPages(pdf);
-            Assert.True(pages > 1,
-                $"The exported PDF has {pages} page(s). A paginated report of 120 grouped rows with a "
-                + "page break after its details is not one page, so either the break or the pagination "
-                + "did not reach the renderer.");
+        var pdf = await DownloadBytesAsync(download);
+        Assert.True(pdf.Length > 1024, $"The exported PDF is {pdf.Length} bytes, which is not a report.");
+        var pages = CountPdfPages(pdf);
+        Assert.True(pages > 1,
+            $"The exported PDF has {pages} page(s). A paginated report of 120 grouped rows with a "
+            + "page break after its details is not one page, so either the break or the pagination "
+            + "did not reach the renderer.");
 
-            // The footer the helper wrote prints on every page, numbered, with nothing left in braces.
-            using var stream = new MemoryStream(pdf);
-            using var document = PdfSharp.Pdf.IO.PdfReader.Open(stream, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
-            for (var index = 0; index < document.PageCount; index++)
-            {
-                var text = PageText(document.Pages[index]);
-                Assert.Matches($@"Page ?{index + 1} ?of ?{document.PageCount}", text);
-                Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
-                // The built-in footer also says "Page N of M", so the band is told apart by what it
-                // replaces: the default "Generated:" line is gone, and the header's date is there.
-                Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
-                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
-            }
-        }
-        finally
+        // The footer the helper wrote prints on every page, numbered, with nothing left in braces.
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfSharp.Pdf.IO.PdfReader.Open(stream, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+        for (var index = 0; index < document.PageCount; index++)
         {
-            try { File.Delete(pdfPath); } catch (IOException) { }
+            var text = PageText(document.Pages[index]);
+            Assert.Matches($@"Page ?{index + 1} ?of ?{document.PageCount}", text);
+            Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
+            // The built-in footer also says "Page N of M", so the band is told apart by what it
+            // replaces: the default "Generated:" line is gone, and the header's date is there.
+            Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
+            Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
         }
 
         // ── Save, reload, certify ────────────────────────────────────────────
@@ -544,7 +535,7 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
         Assert.Empty(session.PageErrors);
     }
 
-    private static async Task<string> SeedR16ProductsDatabaseAsync(string dbPath)
+    private static async Task<string> SeedR16ProductsDatabaseAsync(string dbPath, SeededProduct[]? products = null)
     {
         await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString()))
         {
@@ -559,7 +550,7 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
                 """;
             await create.ExecuteNonQueryAsync();
 
-            foreach (var product in R16Products)
+            foreach (var product in products ?? R16Products)
             {
                 await using var insert = connection.CreateCommand();
                 insert.CommandText = "INSERT INTO Products (ProductName, Category, Price) VALUES ($name, $category, $price);";
@@ -573,7 +564,7 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
         return new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadOnly }.ToString();
     }
 
-    private static async Task AuthorR16PaginatedReportAsync(BrowserSession session, string alias)
+    private static async Task AuthorR16PaginatedReportAsync(BrowserSession session, string alias, int? expectedRows = null)
     {
         var page = session.Page;
 
@@ -585,7 +576,7 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
         await page.Locator("[data-table='Products']").ClickAsync();
         await page.WaitForFunctionAsync(
             "expected => window.__STUDIO__.state.documents[0].studioContext.snapshot?.rowCount === expected",
-            R16Products.Length,
+            expectedRows ?? R16Products.Length,
             new PageWaitForFunctionOptions { Timeout = 20_000 });
 
         // ── Step 2 · Define @category parameter bound to Category ────────────
@@ -768,6 +759,15 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
             ? decimal.Truncate(value).ToString(CultureInfo.InvariantCulture)
             : value.ToString("0.##", CultureInfo.InvariantCulture);
 
+    /// <summary>The downloaded file's bytes, read from the browser's download without a temp file.</summary>
+    private static async Task<byte[]> DownloadBytesAsync(IDownload download)
+    {
+        await using var source = await download.CreateReadStreamAsync();
+        using var bytes = new MemoryStream();
+        await source.CopyToAsync(bytes);
+        return bytes.ToArray();
+    }
+
     private static Task<string> ScriptAsync(IPage page) =>
         page.EvaluateAsync<string>("() => window.__STUDIO__.state.editorInstance.getValue()");
 
@@ -839,34 +839,25 @@ public sealed class StudioPaginatedJourneyTests(StudioAuthoringFixture fixture) 
                 exception);
         }
 
-        var pdfPath = Path.Combine(Path.GetTempPath(), $"etlsql-paginated-r15-{Guid.NewGuid():N}.pdf");
-        await download.SaveAsAsync(pdfPath);
-        try
+        var pdf = await DownloadBytesAsync(download);
+        Assert.True(pdf.Length > 1024, $"The exported PDF is {pdf.Length} bytes, which is not a report.");
+        var pages = CountPdfPages(pdf);
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfSharp.Pdf.IO.PdfReader.Open(stream, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+        var combined = new System.Text.StringBuilder();
+        for (var index = 0; index < document.PageCount; index++)
         {
-            var pdf = await File.ReadAllBytesAsync(pdfPath);
-            Assert.True(pdf.Length > 1024, $"The exported PDF is {pdf.Length} bytes, which is not a report.");
-            var pages = CountPdfPages(pdf);
-            using var stream = new MemoryStream(pdf);
-            using var document = PdfSharp.Pdf.IO.PdfReader.Open(stream, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
-            var combined = new System.Text.StringBuilder();
-            for (var index = 0; index < document.PageCount; index++)
+            var text = PageText(document.Pages[index]);
+            Assert.Matches($@"Page ?{index + 1} ?of ?{document.PageCount}", text);
+            Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
+            if (assertCustomHeaderFooter)
             {
-                var text = PageText(document.Pages[index]);
-                Assert.Matches($@"Page ?{index + 1} ?of ?{document.PageCount}", text);
-                Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
-                if (assertCustomHeaderFooter)
-                {
-                    Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
-                    Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
-                }
-                combined.AppendLine(text);
+                Assert.DoesNotContain("Generated:", text, StringComparison.Ordinal);
+                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d{4}- ?\d{2}- ?\d{2}"), $"Page {index + 1} has no header date: {text}");
             }
-            return (pages, combined.ToString());
+            combined.AppendLine(text);
         }
-        finally
-        {
-            try { File.Delete(pdfPath); } catch (IOException) { }
-        }
+        return (pages, combined.ToString());
     }
 
     private async Task GrantConnectionUseAsync(string alias, int userId)

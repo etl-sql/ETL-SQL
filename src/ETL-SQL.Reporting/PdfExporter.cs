@@ -253,7 +253,27 @@ namespace ETL_SQL.Reporting
                     await RenderVisualAsync(section, visual, manifest, tempFiles, cancellationToken);
             }
 
+            DropTrailingBreaks(document);
             return document;
+        }
+
+        /// <summary>
+        /// A break after a visual is an empty paragraph that starts a page. When it ends its section
+        /// nothing follows it there, and the next section starts its own page anyway, so it would
+        /// only print a page holding the header and footer bands. Studio's "break after details"
+        /// sets it on the detail table, which usually ends the report.
+        /// </summary>
+        private static void DropTrailingBreaks(Document document)
+        {
+            foreach (var section in document.Sections.OfType<Section>())
+            {
+                while (section.Elements.Count > 0
+                    && section.Elements.LastObject is Paragraph { Format.PageBreakBefore: true } paragraph
+                    && paragraph.Elements.Count == 0)
+                {
+                    section.Elements.RemoveObjectAt(section.Elements.Count - 1);
+                }
+            }
         }
 
         private static bool IsBand(VisualManifest visual) => visual.PrintLayout?.Band is not null;

@@ -243,6 +243,30 @@ public class PortalIntegrationTests : IClassFixture<PortalWebFactory>
             $"The sample connector's order table exported onto {pages} page(s), so pagination did not happen.");
     }
 
+    /// <summary>
+    /// The manifest's source is the name of the script, not the script. The Portal passed the text
+    /// itself, and a report without a title of its own is titled from its source's file name, so
+    /// every such Portal export opened with whatever followed the script's last slash or backslash —
+    /// in the ST61 journey, a run of its PRINT_LAYOUT clause. The desktop host names it preview.rptsql.
+    /// </summary>
+    [Fact]
+    public async Task DesignerPreview_NamesItsSourceRatherThanCarryingTheScript()
+    {
+        var token = await GetAdminTokenAsync();
+        const string script = """
+            CREATE CONNECTION demo AS MOCKDB();
+            -- Regions / totals
+            SELECT Region, Total INTO #orders FROM demo.Orders;
+            CREATE VISUAL order_detail AS TABLE (SOURCE = #orders);
+            """;
+
+        var res = await AuthPost(token, "/api/designer/preview", new { script, runEveryPage = true });
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var manifest = await res.Content.ReadFromJsonAsync<JsonObject>(_json);
+        Assert.Equal("preview.rptsql", manifest!["source"]?.GetValue<string>());
+    }
+
     [Fact]
     [Trait("Category", "Smoke.Portal")]
     public async Task DesignerPreviewPdf_UsesTheAnswersToTheReportsPrompts()

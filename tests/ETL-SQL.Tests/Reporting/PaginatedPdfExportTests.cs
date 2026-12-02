@@ -170,6 +170,31 @@ public sealed class PaginatedPdfExportTests
         Assert.Equal(2, withBreak);
     }
 
+    /// <summary>
+    /// A break after a visual starts a new page for what follows it. After the last visual nothing
+    /// follows, so it must not add a page: Studio's "break after details" sets it on the detail
+    /// table, which usually ends the report, and the PDF ended on a page holding only the header and
+    /// footer bands. Found by the ST61 print-layout journey.
+    /// </summary>
+    [Fact]
+    public async Task ABreakAfterTheLastVisual_AddsNoBlankPage()
+    {
+        static VisualManifest BreakingAfter(VisualManifest visual)
+        {
+            visual.PrintLayout = new PrintLayoutOverrideManifest { PageBreakAfter = true };
+            return visual;
+        }
+
+        var exporter = new ReportPdfExporter();
+        var betweenTables = PageCount(await exporter.ExportAsync(
+            PaginatedManifest([BreakingAfter(DetailTable("first", 3)), DetailTable("second", 3)]), PdfExportOptions.Static));
+        var afterTheLast = PageCount(await exporter.ExportAsync(
+            PaginatedManifest([DetailTable("first", 3), BreakingAfter(DetailTable("second", 3))]), PdfExportOptions.Static));
+
+        Assert.Equal(2, betweenTables);
+        Assert.Equal(1, afterTheLast);
+    }
+
     [Fact]
     public async Task AVisualExcludedFromPrint_DoesNotReachTheExport()
     {

@@ -29,6 +29,9 @@ public sealed class PortalDesignerPreviewService(
     private const int TimeoutSeconds = 30;
     private const int OperatorGrantMb = 128;
 
+    /// <summary>The name a preview's manifest carries as its source, the same as the desktop host's.</summary>
+    internal const string PreviewSourceName = "preview.rptsql";
+
     /// <param name="parameters">
     /// Answers to the report's <c>INPUT</c> prompts, applied the way <c>--var</c> applies them: the
     /// value is seeded before the script runs, and <c>DECLARE</c> prefers an injected value to its
@@ -86,8 +89,10 @@ public sealed class PortalDesignerPreviewService(
             ? null
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { page! };
 
+        // The source is the script's name, not its text: a report without a title of its own is
+        // titled from it, so the text put a fragment of the script at the top of every export.
         var manifest = await new ManifestBuilder(evaluator).BuildAsync(
-            scriptText, runPages: runPages, deferPaginatedPages: !runEveryPage);
+            PreviewSourceName, runPages: runPages, deferPaginatedPages: !runEveryPage);
 
         await audit.LogAsync(
             identity.EffectiveUserId,
