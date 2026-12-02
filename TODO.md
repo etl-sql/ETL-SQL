@@ -50,8 +50,14 @@ Publication requires the owner's explicit instruction.
   SQLite marker translation, quoted SQL in the shared translator, and
   SQLite interactive connection upserts. Cover provider binding and
   replacement against a local SQLite file, cached PostgreSQL, SQL Server
-  and MySQL fixtures, and an isolated VS Code source extension host. Run
-  final v0.24.0 artifact checks at candidate freeze.
+  and MySQL fixtures, and an isolated VS Code source extension host.
+  Build `345f9f133` passed 155 scoped tests, 53 isolated columnar tests,
+  12 canonical CLI checks and seven same-profile F5 runs. The strict docs
+  and syntax index audits passed. The full sandbox lane returned 7,364
+  passed, 13 skipped and 209 failures, including host process launch,
+  sandbox paths, resource limits and assertions. Rerun the full lane
+  in the supported release environment and test the exact candidate
+  CLI, sample package and installed VSIX at freeze.
   [Changelog fragment](changelog.d/native-parameters-sqlite-upsert.md)
   **Review:** pending — implemented by Codex in `9d9b4b776`.
 
