@@ -22,7 +22,12 @@ BEGIN
 END
 ```
 
-Parameters: `?` = sequential, `?1`/`?2` = indexed.
+With SQL connectors that support native parameter binding, Octocolee translates
+`?` in the order it appears and `?1`, `?2`, and higher markers by one-based
+position in the `WITH` list. Reuse or reorder an indexed marker to bind that
+value again. Marker text in quoted literals, quoted identifiers, and SQL
+comments stays part of the native SQL. Write the block in the selected
+database's dialect.
 
 ## Examples
 

@@ -67,12 +67,23 @@ public class CreateConnectionStatementHandler(
             options = new Dictionary<string, string>(existingDataSource.Options ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             target = existingDataSource.Path;
 
+            bool sqliteOptions = stmt.TargetExpression == null &&
+                string.Equals(connectionType, "SQLITE", StringComparison.OrdinalIgnoreCase);
+            if (sqliteOptions)
+            {
+                // SQLite's Path is a connector label. Resolve a new DATABASE like a fresh
+                // declaration, and preserve the effective target for option-only patches.
+                target = stmt.Options?.ContainsKey("DATABASE") != true &&
+                    existingDataSource is IDatabaseSource { ConnectorType: "SQLITE" } sqlite
+                    ? sqlite.ConnectionString : "";
+            }
+
             if (stmt.Options != null)
             {
                 foreach (var kvp in stmt.Options)
                 {
                     var val = StringifyOption(await context.EvaluateValue(kvp.Value, OptionRow(), decryptSensitive: true), kvp.Value);
-                    options[kvp.Key] = val;
+                    options[kvp.Key] = sqliteOptions ? Interpolate(val, context) : val;
                 }
             }
 

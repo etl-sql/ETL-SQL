@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 using Microsoft.Data.Sqlite;
@@ -538,16 +539,13 @@ namespace ETL_SQL.Connectors.Sqlite
 
                 if (parameters != null)
                 {
-                    // Must match the names in the SQL, which the query compiler emits as @p0, @p1…
-                    // Microsoft.Data.Sqlite accepts either prefix, but it binds by name: parameters
-                    // registered as $p0 against SQL saying @p0 simply never bind, and the provider
-                    // then rejects the command for a missing value. Any pushdown carrying a literal
-                    // — a WHERE with a constant is enough — failed on that mismatch.
+                    // Bind both native EXECUTE markers and QueryCompiler's @p0, @p1, ... names.
                     int idx = 0;
                     foreach (var val in parameters)
                     {
                         cmd.Parameters.Add(new SqliteParameter($"@p{idx++}", val ?? DBNull.Value));
                     }
+                    cmd.CommandText = ParameterUtility.ProcessParameters(cmd.CommandText, parameterCount: idx);
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(EffectiveCancellationToken(cancellationToken));

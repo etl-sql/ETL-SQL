@@ -313,7 +313,8 @@ namespace ETL_SQL.Connectors.Postgres
 
                 if (paramCount > 0)
                 {
-                    cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(cmd.CommandText);
+                    cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                        cmd.CommandText, parameterCount: paramCount, postgresSyntax: true);
                 }
 
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
