@@ -100,16 +100,14 @@ Each item still needs a second agent (a different model) to review it.
   - Tests: `ParameterMarkerTranslationTests`, `SqliteExecuteParameterTests`,
     `ExecuteParameterContractTests`.
   - Fragment: `changelog.d/execute-parameter-markers.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in dbd491fe7; needs a second agent (a
-    different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX02 · Interactive connection upsert keeps its declared target.** A re-run of
   `CREATE CONNECTION`, `CREATE OR ALTER CONNECTION` or `ALTER CONNECTION` used to rebuild the
   connection from a label such as `SQLITE`. It now uses the target the connection was declared with.
   A failed replacement keeps the earlier connection.
   - Tests: `ConnectionUpsertTests`, `ConnectionUpsertDatabaseTests`.
   - Fragment: `changelog.d/connection-upsert-declared-target.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in 8a3e1c156 and b24dc20a9; needs a second
-    agent (a different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX03 · INTO loads the last rowset that has columns (breaking for `EXEC ... AT`).**
   - Connector fixes:
     - SQLite now reads every rowset.
@@ -122,15 +120,13 @@ Each item still needs a second agent (a different model) to review it.
   - Tests: `SqliteExecuteCaptureTests`, `ExecuteCaptureContractTests`,
     `ExecuteIntoLastRowsetCompatTests`.
   - Fragment: `changelog.d/execute-into-last-rowset.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in f47a77e8d and 440b0067d; needs a second
-    agent (a different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX04 · SQLite binds a native block's whole numbers as INTEGER** (owner decision 2), through
   the optional `INativeParameterBinding`. This applies only to `EXECUTE` blocks and `EXEC ... AT`;
   compiled pushdown keeps its binding.
   - Tests: `SqliteExecuteParameterTests` (`LIMIT ?1`, dynamic EXEC, compiler pushdown unchanged).
   - Fragment: `changelog.d/sqlite-native-integer-binding.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in f66f4f634; needs a second agent (a
-    different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX05 · Native blocks read with the database's quoting** (owner decision 6).
   - When a body does not lex as ETL-SQL, or would end at a different `END`, it becomes one
     `NATIVE_TEXT` token that is sent as written.
@@ -140,8 +136,7 @@ Each item still needs a second agent (a different model) to review it.
   - Tests: `NativeBlockQuotingTests`, `NativeQuotingContractTests` (PostgreSQL, SQL Server, Oracle
     and MySQL quoting), and the child-script Theory over RUN SCRIPT and EXECUTE.
   - Fragment: `changelog.d/native-block-quoting.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in 347ab3167 and 030336273; needs a second
-    agent (a different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX06 · Native SQL joins an open ETL-SQL transaction (breaking)** (owner decision 5).
   - Blocks and `EXEC ... AT` enlist their connection.
   - A native `COMMIT` or `ROLLBACK` inside an open transaction is an error; `ROLLBACK TO` is allowed.
@@ -150,8 +145,7 @@ Each item still needs a second agent (a different model) to review it.
   - Tests: `SqliteExecuteTransactionTests` (CompatBreak; 7 of 12 fail without the fix) and
     `NativeTransactionContractTests` (PostgreSQL, SQL Server, MySQL and Oracle).
   - Fragment: `changelog.d/native-sql-transactions.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in fece06191; needs a second agent (a
-    different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 - [x] **EX07 · Remote stored procedures** (owner decision 4). `EXECUTE conn.schema.proc` calls the
   database's procedure on SQL Server, PostgreSQL, MySQL and Oracle.
   - Supports named and positional arguments, `OUTPUT` write-back and `INTO` (last rowset), and the
@@ -165,8 +159,7 @@ Each item still needs a second agent (a different model) to review it.
   - Tests: `RemoteProcedureContractTests` (all four databases), `RemoteProcedureDispatchTests`,
     `OracleStatementSplitTests`.
   - Fragment: `changelog.d/remote-stored-procedures.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in 9fe45734c; needs a second agent (a
-    different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, changes requested: `AstSerializer.FormatExecuteProcedure` (`src/ETL-SQL.Core/Formatting/AstSerializer.cs`) omits `s.IntoTable`, so `ToSql()` / canonical formatting silently drops `INTO #t` on `EXECUTE conn.schema.proc ... INTO #t;`. Add `INTO` serialization and a round-trip test.
 - [x] **EX08 · EXECUTE contract documentation.**
   - `execution-blocks.md` covers markers, INTO capture, native quoting, transaction scope and
     stored procedures per connector.
@@ -177,8 +170,7 @@ Each item still needs a second agent (a different model) to review it.
     (`EbnfConformanceTests`).
   - The slopwatch baseline moves six kept findings to their new lines (67c9dce97).
   - Fragment: `changelog.d/execute-contract-docs.md`.
-  - **Review:** pending — implemented by Claude Opus 5.5 in 69d4c7f4b; needs a second agent (a
-    different model) to review.
+  - **Review:** Antigravity (Gemini 4 Neon), 2026-12-02, accepted.
 
 ## Tier 2 — next
 
