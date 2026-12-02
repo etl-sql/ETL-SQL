@@ -64,7 +64,8 @@ public class ExecuteStatementHandler : IStatementHandler
 
         var source = await File.ReadAllTextAsync(scriptPath);
         var tokens = new Lexer(source).Tokenize();
-        var script = new ETL_SQL.Core.Parser.Parser(tokens).Parse();
+        // With the source, a native block in the sub-script is sent as written, not rebuilt from tokens.
+        var script = new ETL_SQL.Core.Parser.Parser(tokens, source).Parse();
 
         var previousScriptPath = context.CurrentScriptPath;
         var localVars = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);

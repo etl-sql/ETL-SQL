@@ -22,3 +22,6 @@
   the body was rebuilt from ETL-SQL tokens: comments were dropped and `[what?]` lost its
   brackets, so its `?` became a parameter (`RunScriptStatementHandler.cs`, `ConsoleEditor.cs`,
   `RefreshDatasetStatementHandler.cs`, and `ExecStatementHandler.cs`).
+- **`EXECUTE 'child.etlsql'` sends a child's native blocks as written**, as `RUN SCRIPT` already
+  does: it parsed the child without its source, so a block was rebuilt from ETL-SQL tokens
+  (`ExecuteStatementHandler.cs`).

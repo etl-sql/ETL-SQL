@@ -121,11 +121,13 @@ public sealed class SqliteExecuteParameterTests
         Assert.Equal("seven", row["a"]);
     });
 
-    [Fact]
-    public async Task RunScript_SendsTheBlockTextAsWritten() => await WithSqlite(async ev =>
+    [Theory]
+    [InlineData("RUN SCRIPT '{0}';")]
+    [InlineData("EXECUTE '{0}';")]
+    public async Task ChildScript_SendsTheBlockTextAsWritten(string call) => await WithSqlite(async ev =>
     {
-        // RUN SCRIPT parsed the child without its source, so the block was rebuilt from ETL-SQL
-        // tokens: [what?] lost its brackets and its ? became a parameter.
+        // RUN SCRIPT and EXECUTE 'file.etlsql' parsed the child without its source, so the block
+        // was rebuilt from ETL-SQL tokens: [what?] lost its brackets and its ? became a parameter.
         var child = Path.Combine(Path.GetTempPath(), "etlsql-exec-child-" + Guid.NewGuid().ToString("N") + ".etlsql");
         await File.WriteAllTextAsync(child, """
             EXECUTE db INTO #out WITH (5)
@@ -135,7 +137,7 @@ public sealed class SqliteExecuteParameterTests
             """);
         try
         {
-            var row = await Row(ev, $"RUN SCRIPT '{child.Replace('\\', '/')}';");
+            var row = await Row(ev, string.Format(call, child.Replace('\\', '/')));
             Assert.Equal("?", row["q"]);
             Assert.Equal(5L, Num(row["v"]));
             Assert.Equal(1L, Num(row["what?"]));
