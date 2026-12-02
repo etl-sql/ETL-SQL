@@ -284,7 +284,10 @@ export function createDesignerScriptSync(context: DesignerScriptSyncContext) {
         try {
             const r = await context.apiJson<DesignerParseResponse>('/api/designer/parse', 'POST', { script });
             if (sequence !== scriptApplySequence) return { applied: false, stale: true };
-            if (r?.designState?.pages?.length) {
+            // An error wins over any design state that came with it: both hosts send an empty
+            // design alongside a syntax error, and adopting it blanked the canvas the author was
+            // repairing. The canvas keeps its last valid design until the script parses again.
+            if (!r?.error && r?.designState?.pages?.length) {
                 context.setScriptDiagnosticBadge(null);
                 Object.assign(context.state, r.designState);
                 if (!context.state.datasets) context.state.datasets = [];

@@ -908,7 +908,7 @@ public sealed partial class StudioPaginatedJourneyTests(StudioAuthoringFixture f
         return userId;
     }
 
-    private async Task<int> CreateMinimalPaginatedReportAsync(IPage page, int authorId)
+    private async Task<int> CreateMinimalPaginatedReportAsync(IPage page, int authorId, string? scriptText = null)
     {
         var folderId = await CreateWritableFolderAsync(authorId);
         var report = await page.EvaluateAsync<JsonElement>(
@@ -922,7 +922,7 @@ public sealed partial class StudioPaginatedJourneyTests(StudioAuthoringFixture f
             {
                 folderId,
                 name = $"Paginated R15 {Guid.NewGuid():N}",
-                scriptText = """
+                scriptText = scriptText ?? """
                     CREATE PAGE [Main] AS PAGINATED (
                       LAYOUT (STRUCTURE = '.')
                     );

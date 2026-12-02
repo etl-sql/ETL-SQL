@@ -34,6 +34,32 @@ public sealed class DesignerScriptParsingService
     }
 
     /// <summary>
+    /// Design state a canvas may adopt, or the first syntax error and no design. The parser recovers
+    /// from a syntax error by skipping the broken statement, so a script mid-edit parses into a
+    /// design with that statement's visual missing; a canvas that adopted it dropped the visual the
+    /// author was typing in. The canvas keeps its last valid design when this reports an error.
+    /// </summary>
+    public (DesignerAuthoringState State, string? Error) ParseForCanvas(string? script)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+            return (EmptyState(), null);
+
+        try
+        {
+            var ast = new CoreParser(new Lexer(script).Tokenize(), script).Parse();
+            var error = ast.Diagnostics.FirstOrDefault(d => d.Severity == ETL_SQL.Core.Common.DiagnosticSeverity.Error);
+            return error is null
+                ? (ScriptToState(ast, script), null)
+                : (EmptyState(), error.Line > 0 ? $"Line {error.Line}, column {error.Column}: {error.Message}" : error.Message);
+        }
+        catch (Exception ex)
+        {
+            // A lexer or parser failure is reported to the author like a syntax error, never thrown.
+            return (EmptyState(), ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Reads design state from an AST the caller has already parsed. Hosts that need the diagnostics or
     /// enforce their own statement limits parse once and call this, rather than parsing a second time.
     /// </summary>

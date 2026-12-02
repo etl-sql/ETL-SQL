@@ -289,7 +289,11 @@ export function createStudioVisualStage(hostContext: StudioVisualStageContext) {
                     onScriptChange: (newScript) => {
                         if (hostContext.state.editorInstance && hostContext.state.editorInstance.getValue() !== newScript) {
                             hostContext.isSyncingFromDesigner = true;
-                            hostContext.state.editorInstance.setValue(newScript);
+                            // Only the span the canvas changed: replacing the whole buffer lost the
+                            // author's selection and scrolled the code back to the top (ST60).
+                            const editor = hostContext.state.editorInstance;
+                            if (editor.replaceAll) editor.replaceAll(newScript);
+                            else editor.setValue(newScript);
                             setTimeout(() => { hostContext.isSyncingFromDesigner = false; }, 100);
                         }
                         doc.content = newScript;

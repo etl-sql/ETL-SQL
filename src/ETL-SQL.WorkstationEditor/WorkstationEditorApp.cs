@@ -878,8 +878,10 @@ public static class WorkstationEditorApp
 
         app.MapPost("/api/designer/parse", (ParseDesignerAuthoringRequest request) =>
         {
-            var state = designerParsing.Parse(request.Script);
-            return Results.Json(new { designState = state, error = (string?)null }, JsonOptions);
+            // Same contract as the Portal's parse: a syntax error comes back as the error, with no
+            // design for the canvas to adopt, so the canvas keeps its last valid design.
+            var (state, error) = designerParsing.ParseForCanvas(request.Script);
+            return Results.Json(new { designState = state, error }, JsonOptions);
         });
 
         // The editable half of the pipeline canvas — same contract as the Portal's, so one shared

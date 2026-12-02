@@ -9,6 +9,40 @@ namespace ETL_SQL.Tests.Portal;
 
 public class DesignerScriptPatcherTests
 {
+    /// <summary>
+    /// A clause's span ran to the next comma or closing parenthesis, so when the edited clause was
+    /// the statement's last, the line break before <c>)</c> went with it: renaming a table on the
+    /// canvas turned <c>TITLE = 'Price list'\n);</c> into <c>TITLE = 'Product prices');</c>. Only
+    /// the value may change. Found by the ST60 failure-and-repair journey.
+    /// </summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void EditingTheLastClause_KeepsTheLineBreakBeforeTheClosingParenthesis(string lineEnding)
+    {
+        var script = string.Join(lineEnding,
+            "SELECT 'Widget' AS ProductName, 12.5 AS Price INTO #products;",
+            "",
+            "CREATE VISUAL price_list AS TABLE (",
+            "    SOURCE = #products,",
+            "    TITLE = 'Price list'",
+            ");",
+            "",
+            "CREATE PAGE [Main] AS DASHBOARD (",
+            "  LAYOUT (STRUCTURE = 'A', MAP ('A' = price_list))",
+            ");",
+            "");
+        var state = new ETL_SQL.Reporting.Authoring.DesignerScriptParsingService().Parse(script);
+        var page = state.Pages[0];
+        var renamed = state with
+        {
+            Pages = [page with { Visuals = [.. page.Visuals.Select(v => v.Name == "price_list" ? v with { Title = "Product prices" } : v)] }],
+        };
+
+        var patched = new ETL_SQL.Reporting.Authoring.DesignerScriptPatcher().Patch(script, renamed);
+
+        Assert.Equal(script.Replace("TITLE = 'Price list'", "TITLE = 'Product prices'", StringComparison.Ordinal), patched);
+    }
     private readonly DesignerScriptPatcher _patcher = new();
 
     [Fact]
