@@ -13,6 +13,12 @@
 - **A SQL Server or ODBC rowset of exactly 10,000 rows no longer absorbs the next rowset.** Its
   index advanced only when a final partial batch was sent, so the following rowset joined it.
 - **`EXEC (...) AT conn` counts rowsets, not 10,000-row batches.** `@@RESULTSETS` counted each
-  batch of a large rowset as a result set, and `LastResult` held only the final batch.
-  `EXEC ... AT ... INTO` still loads every rowset under the first one's columns
+  batch of a large rowset as a result set, and `LastResult` held only the final batch
   (`ExecStatementHandler.cs`).
+
+### Changed
+
+- **Breaking: `EXEC (...) AT conn INTO #t` loads only the last result-producing rowset**, the
+  same rule as an `EXECUTE` block. It used to load every rowset under the first rowset's
+  columns. Every form of `INTO` from native SQL now warns when earlier rowsets are left out
+  (`ResultCapture.cs`, `ExecuteIntoLastRowsetCompatTests`; see `BREAKING_CHANGES.md`).

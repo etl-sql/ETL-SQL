@@ -116,19 +116,4 @@ public sealed class SqliteExecuteCaptureTests
         cmd.CommandText = "SELECT COUNT(*) FROM side";
         Assert.Equal(1L, (long)(await cmd.ExecuteScalarAsync())!);
     });
-
-    [Fact]
-    public async Task DynamicExec_CountsRowsetsNotBatches_AndItsIntoStillConcatenates() => await WithSqlite(async (ev, _) =>
-    {
-        // EXEC (...) AT keeps its established INTO: every rowset, under the first one's columns.
-        // Changing it to the block's last-rowset rule is left to an owner decision.
-        await ev.Evaluate(Parse("""
-            DECLARE @sql VARCHAR(400) = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10001) SELECT i AS v FROM n; SELECT 0 AS v;';
-            EXEC (@sql) AT db INTO #d;
-            """));
-        Assert.Equal(2, ev.LastResultSets.Count);
-        Assert.Equal(10001, ev.LastResultSets[0].Rows.Count);
-        await ev.Evaluate(Parse("SELECT COUNT(*) AS n FROM #d;"));
-        Assert.Equal(10002L, Num(Assert.Single(ev.LastResult!.Rows)["n"]));
-    });
 }

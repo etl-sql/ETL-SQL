@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: `INTO` from native SQL loads only the last rowset
+- **What changed**: `EXECUTE conn INTO #t BEGIN ... END` and `EXEC (...) AT conn INTO #t` load only the last result-producing rowset. Before, a SQLite block loaded its first rowset, an Oracle block loaded every statement's rows under the first statement's columns, and `EXEC ... AT ... INTO` loaded every rowset under the first rowset's columns.
+- **Who is affected**: Scripts whose native SQL returns more than one rowset into one `INTO` target.
+- **Migration**: Run one result-producing statement per `INTO`, or combine the rows in native SQL (`UNION ALL`) before the last statement.
+- **Diagnostic**: A runtime warning, `INTO #t: the SQL returned N rowsets; only the last is loaded.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `gen-script` enforces the published specification shape
 - **What changed**: Generation rejects mixed single-dataset and multi-dataset fields, empty `datasets`, missing column `nullable`, explicit JSON nulls, invalid enum or empty rule values, and templates with syntax errors before writing script files.
 - **Who is affected**: Authors whose JSON passed weaker checks despite falling outside the documented specification contract.

@@ -106,11 +106,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
 
             if (stmt.IntoTable != null)
             {
-                // The last result-producing rowset wins, an empty one with columns included.
-                // A statement without a rowset (INSERT, DDL) never replaces it; some connectors
-                // still report one as a batch with no columns, which is skipped. Only when no
-                // statement returned columns does INTO keep the established row-count result.
-                var lastResult = allResultSets.LastOrDefault(r => r.ColumnNames.Count > 0) ?? allResultSets.Last();
+                var lastResult = ResultCapture.Select(allResultSets, stmt.IntoTable.TableName,
+                    message => _logger.WriteLine(message, ConsoleColor.Yellow));
 
                 await LoadIntoTable(stmt.IntoTable, new List<DataTable> { lastResult }, evaluator);
                 RecordLineage(stmt, new List<DataTable> { lastResult }, evaluator);

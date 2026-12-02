@@ -58,7 +58,7 @@ public class ExecStatementHandler : IStatementHandler
                 {
                     // One entry per rowset, not per batch: a rowset over 10,000 rows arrives in
                     // several batches, which @@RESULTSETS counted as separate result sets and
-                    // LastResult cut to the final batch. INTO below still loads every batch.
+                    // LastResult cut to the final batch.
                     var resultSets = await GroupByResultSet(results);
                     context.LastResult = resultSets[^1];
                     context.LastResultSets.Clear();
@@ -72,7 +72,11 @@ public class ExecStatementHandler : IStatementHandler
 
                     if (stmt.IntoTable != null)
                     {
-                        await LoadIntoTable(stmt.IntoTable, results, context);
+                        // The last result-producing rowset, as in an EXECUTE block; it used to load
+                        // every rowset under the first one's columns.
+                        var captured = ResultCapture.Select(resultSets, stmt.IntoTable.TableName,
+                            message => context.Log(message, ConsoleColor.Yellow));
+                        await LoadIntoTable(stmt.IntoTable, [captured], context);
                     }
                 }
             }
