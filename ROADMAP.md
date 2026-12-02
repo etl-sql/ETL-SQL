@@ -92,9 +92,8 @@ file-tree operations and database connector updates. v0.23.1 shipped screen-fit 
 external tool governance. [v0.23.0 release notes](docs/releases/v0.23.0.md) ·
 [v0.23.1 release notes](docs/releases/v0.23.1.md)
 
-Required-check enforcement and the remaining hosted proofs are in
-[release reliability](TODO.md#12-release-reliability-and-merge-gates) and the
-[PR regression lane](TODO.md#21-pr-regression-lane). Open VSX publishing and the installer
+The remaining hosted proofs are in
+[release reliability](TODO.md#12-release-reliability-and-merge-gates). Open VSX publishing and the installer
 isolation contingency remain deferred. [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
 
 ### Release Reliability — Build Every Shipped Artifact and Single-Source Toolchain Pins
