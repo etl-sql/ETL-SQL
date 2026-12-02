@@ -17,7 +17,6 @@ namespace ETL_SQL.Connectors.S3
 {
     public class S3Connector : IRemoteFileSystem, IDataSource, IConnector, IAsyncDisposable
     {
-        private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
         private IAmazonS3? _client;
 
@@ -37,13 +36,11 @@ namespace ETL_SQL.Connectors.S3
 
         public S3Connector()
         {
-            _logger = NullLogger.Instance;
         }
 
         public S3Connector(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null, IAmazonS3? client = null)
         {
             _context = context;
-            _logger = context.Logger;
             _bucketName = connectionString;
 
             if (options != null)

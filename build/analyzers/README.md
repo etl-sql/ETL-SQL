@@ -26,6 +26,11 @@ tests) are reported as unused, and an IDE0052 field can be a symptom (a setting 
 then ignored), so check what a member was for before deleting it, and run the tests of every
 project that could reflect on it.
 
+CA1812 is counted for `src/` only. It cannot see a type created by JSON deserialization or
+dependency injection, and test projects create almost all of their private types that way (response
+shapes, fixtures, test doubles registered with `AddSingleton`), so in `tests/` it reported 43 types
+of which 2 were unused.
+
 InspectCode also reports public members reached only by serialization, dependency injection, Razor
 or test frameworks, and code used only from the `ETL-SQL.Infrastructure.*` projects, which are not
 in `ETL-SQL.slnx`.

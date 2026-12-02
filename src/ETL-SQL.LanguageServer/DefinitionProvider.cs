@@ -17,12 +17,10 @@ namespace ETL_SQL.LSP
     /// </summary>
     public class DefinitionProvider : IDefinitionHandler
     {
-        private readonly ILogger<DefinitionProvider> _logger;
         private readonly DocumentStateStore _store;
 
-        public DefinitionProvider(ILogger<DefinitionProvider> logger, DocumentStateStore store)
+        public DefinitionProvider(DocumentStateStore store)
         {
-            _logger = logger;
             _store = store;
         }
 

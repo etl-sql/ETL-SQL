@@ -352,7 +352,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -418,7 +418,7 @@ namespace ETL_SQL.Tests.Hardening
             e.OperatorMemoryGrantMB = 1;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
             var window = new WindowClause(
                 new List<Expression> { new IdentifierExpression("Grp") },
@@ -472,7 +472,7 @@ namespace ETL_SQL.Tests.Hardening
             e.OperatorMemoryGrantMB = 1;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
             var window = new WindowClause(
                 new List<Expression> { new IdentifierExpression("Grp") },
@@ -512,7 +512,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var frame = new WindowFrame(
@@ -632,7 +632,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -706,7 +706,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -775,7 +775,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -844,7 +844,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(

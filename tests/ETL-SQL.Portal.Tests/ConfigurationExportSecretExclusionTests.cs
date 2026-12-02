@@ -13,7 +13,6 @@ namespace ETL_SQL.Portal.Tests;
 [Trait("Category", "Portal")]
 public sealed class ConfigurationExportSecretExclusionTests
 {
-    private const string SmtpCiphertextMarker = "SMTP-CIPHERTEXT-MARKER-9f3a";
     private const string PasswordHashMarker = "PASSWORD-HASH-MARKER-7c21";
     private const string RefreshTokenMarker = "REFRESH-TOKEN-MARKER-be40";
     private const string ShareTokenMarker = "SHARE-TOKEN-MARKER-13dd";
@@ -96,7 +95,7 @@ public sealed class ConfigurationExportSecretExclusionTests
                  })
             Assert.DoesNotContain(marker, script);
 
-        // SmtpCiphertextMarker is no longer among them: the catalog stores no credential to leak.
+        // SMTP credentials are no longer among them: the catalog stores no credential to leak.
         // The positive form of that guarantee — a reference is exported, never a value.
         Assert.Contains("PASSWORD = 'SECRET:", script);
 

@@ -10,7 +10,7 @@
 //   --log <file>                                 parse an existing build log instead of building
 //
 // Findings are keyed by rule, file and member, not line, so unrelated edits do not churn the
-// baseline. The build is --no-incremental: an up-to-date project would not report its warnings.
+// baseline. CA1812 is counted for src/ only (see parse below). The build is --no-incremental: an up-to-date project would not report its warnings.
 // Prepare browser assets first (node scripts/sync-assets.js), as for any build.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -48,6 +48,9 @@ function parse(output) {
     const [, file, rule, message] = match;
     const relative = path.relative(root, path.resolve(root, file)).split(path.sep).join('/');
     const member = /'([^']+)'/.exec(message)?.[1] ?? message;
+    // CA1812 cannot see a type created by JSON deserialization or dependency injection, which is
+    // how test projects create almost all of their private types, so it is counted for src/ only.
+    if (rule === 'CA1812' && !relative.startsWith('src/')) continue;
     const finding = { rule, file: relative, member };
     findings.set(`${rule}|${relative}|${member}`, finding);
   }

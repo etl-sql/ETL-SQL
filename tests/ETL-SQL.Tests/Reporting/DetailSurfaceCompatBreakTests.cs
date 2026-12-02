@@ -16,9 +16,6 @@ namespace ETL_SQL.Tests.Reporting
     [Trait("CompatBreak", "0.19")]
     public class DetailSurfaceCompatBreakTests
     {
-        private static LiteralExpression Lit(string value) =>
-            new(value, TokenType.STRING_LITERAL);
-
         private static CreateVisualStatement Visual(
             string name,
             TooltipDefinition? tooltip = null,

@@ -365,7 +365,6 @@ public class PortalConsumerUxTests : IClassFixture<PortalWebFactory>
             db,
             audit,
             new PortalConfig(),
-            TenantLineage(),
             new FolderPermissionService(db),
             null!,
             null!,
@@ -427,13 +426,6 @@ public class PortalConsumerUxTests : IClassFixture<PortalWebFactory>
         if (isAdmin)
             claims.Add(new Claim(ClaimTypes.Role, "Admin"));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
-    }
-
-    private static PortalTenantLineageCatalog TenantLineage()
-    {
-        var config = new PortalConfig();
-        return new PortalTenantLineageCatalog(
-            new EmptyLineageCatalogStore(), new DatasetTenantScope(config), config);
     }
 
     private sealed class EmptyLineageCatalogStore : ILineageCatalogStore

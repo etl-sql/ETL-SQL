@@ -47,7 +47,6 @@ namespace ETL_SQL.TUI.UI
     public class SidebarPanel : IUIComponent
     {
         private readonly EditorRenderer _renderer;
-        private readonly Evaluator _evaluator;
 
         public List<SidebarNode> RootNodes { get; } = new();
         public int SelectedIndex { get; set; } = 0;
@@ -57,10 +56,9 @@ namespace ETL_SQL.TUI.UI
         public List<SidebarNode> MetadataRoots { get; } = new();
         private MetadataManager? _metadata;
 
-        public SidebarPanel(EditorRenderer renderer, Evaluator evaluator)
+        public SidebarPanel(EditorRenderer renderer)
         {
             _renderer = renderer;
-            _evaluator = evaluator;
         }
 
         /// <summary>Supplies the metadata source for the schema-explorer mode (set once at startup).</summary>

@@ -18,7 +18,6 @@ namespace ETL_SQL.Connectors
     /// </summary>
     public class AzureBlobConnector : IRemoteFileSystem, IDataSource, IConnector
     {
-        private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
 
         public string Name => "AZURE_BLOB";
@@ -32,13 +31,11 @@ namespace ETL_SQL.Connectors
 
         public AzureBlobConnector()
         {
-            _logger = NullLogger.Instance;
             _containerName = "default";
         }
 
         public AzureBlobConnector(string connectionString, string containerName)
         {
-            _logger = NullLogger.Instance;
             _client = new BlobServiceClient(connectionString);
             _containerName = containerName;
         }
@@ -46,7 +43,6 @@ namespace ETL_SQL.Connectors
         public AzureBlobConnector(IExecutionContext context, string connectionString, string containerName)
         {
             _context = context;
-            _logger = context.Logger;
 
             // Security Hardening: egress control, before the SDK parses the connection string.
             var host = GetHostStatic(connectionString);

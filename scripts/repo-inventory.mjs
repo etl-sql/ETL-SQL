@@ -212,7 +212,8 @@ const analyzerBaselines = [
     const fullPath = path.join(root, 'build/analyzers', file);
     if (!fs.existsSync(fullPath)) return `${label}: no baseline`;
     const { total, counts } = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-    return `${label} ${total} (${Object.entries(counts).map(([rule, count]) => `${rule} ${count}`).join(', ')})`;
+    const parts = Object.entries(counts).map(([rule, count]) => `${rule} ${count}`);
+    return parts.length ? `${label} ${total} (${parts.join(', ')})` : `${label} ${total}`;
 }).join('; ');
 
 const ledger = `# Repository Hygiene Ledger

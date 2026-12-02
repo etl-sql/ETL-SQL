@@ -61,6 +61,42 @@ namespace ETL_SQL.LanguageServer.Tests
         }
 
         [Fact]
+        public async Task Formatter_WarnsAndStillFormats_WhenClientSettingsCannotBeRead()
+        {
+            var loggerMock = new Mock<ILogger<FormattingProvider>>();
+            var store = new DocumentStateStore();
+            var configMock = new Mock<ILanguageServerConfiguration>();
+            var myConfiguration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new System.Collections.Generic.Dictionary<string, string?>
+                {
+                    {"etlsql:format:keywordCasing", "lower"},
+                    {"etlsql:format:indentSize", "abc"}
+                })
+                .Build();
+            configMock.Setup(c => c.GetSection(It.IsAny<string>()))
+                .Returns((string key) => myConfiguration.GetSection(key));
+            var handler = new FormattingProvider(loggerMock.Object, store, configMock.Object);
+            var uri = DocumentUri.From("untitled:Untitled-2");
+            store.SetState(uri, "SELECT * FROM Users;", null!, null!);
+
+            var result = await handler.Handle(new DocumentFormattingParams
+            {
+                TextDocument = new TextDocumentIdentifier(uri),
+                Options = new FormattingOptions()
+            }, CancellationToken.None);
+
+            Assert.NotNull(result);
+            Assert.Single(result);
+            loggerMock.Verify(l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("etlsql.format settings could not be read")
+                    && state.ToString()!.Contains("indentSize")),
+                It.IsAny<System.Exception?>(),
+                It.IsAny<System.Func<It.IsAnyType, System.Exception?, string>>()), Times.Once);
+        }
+
+        [Fact]
         public void LoadFromWorkspace_Should_Find_Config_In_Parent_Directories()
         {
             // Arrange

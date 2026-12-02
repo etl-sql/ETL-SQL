@@ -63,7 +63,7 @@ export function stripSqlComments(text: string): string {
     return out;
 }
 
-export function lastOnOffSetting(text: string, settingName: string): boolean {
+function lastOnOffSetting(text: string, settingName: string): boolean {
     const cleaned = stripSqlComments(text);
     const pattern = new RegExp(`\\bSET\\s+${settingName}\\s*(?:=\\s*)?(ON|OFF)\\b`, 'gi');
     let enabled = false;

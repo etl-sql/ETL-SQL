@@ -15,14 +15,12 @@ namespace ETL_SQL.LSP
 {
     public class CompletionProvider : ICompletionHandler
     {
-        private readonly Microsoft.Extensions.Logging.ILogger<CompletionProvider> _logger;
         private readonly DocumentStateStore _store;
         private readonly ILanguageService _languageService;
         private readonly DatasetStore _datasets;
 
-        public CompletionProvider(Microsoft.Extensions.Logging.ILogger<CompletionProvider> logger, DocumentStateStore store, ILanguageService languageService, DatasetStore datasets)
+        public CompletionProvider(DocumentStateStore store, ILanguageService languageService, DatasetStore datasets)
         {
-            _logger = logger;
             _store = store;
             _languageService = languageService;
             _datasets = datasets;

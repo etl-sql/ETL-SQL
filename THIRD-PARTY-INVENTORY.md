@@ -139,12 +139,10 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | @vitest/coverage-v8 | ^4.1.12 | development | MIT | https://www.npmjs.com/package/@vitest/coverage-v8 | src/etl-sql-vscode/package.json |
 | @vscode/test-electron | ^3.1.0 | development | MIT | https://www.npmjs.com/package/@vscode/test-electron | src/etl-sql-vscode/package.json |
 | @vscode/vsce | 4.1.1 | development | MIT | https://www.npmjs.com/package/@vscode/vsce | scripts/vsix/package.json |
-| @vscode/webview-ui-toolkit | ^1.4.0 | runtime | MIT | https://www.npmjs.com/package/@vscode/webview-ui-toolkit | src/etl-sql-vscode/ui/package.json |
 | clsx | ^2.1.1 | runtime | MIT | https://www.npmjs.com/package/clsx | src/etl-sql-vscode/ui/package.json |
 | eslint | ^10.6.0; 10.15.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | eslint-plugin-react-hooks | ^7.0.1 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-hooks | src/etl-sql-vscode/ui/package.json |
 | eslint-plugin-react-refresh | ^0.5.3 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-refresh | src/etl-sql-vscode/ui/package.json |
-| framer-motion | ^12.42.0 | runtime | MIT | https://www.npmjs.com/package/framer-motion | src/etl-sql-vscode/ui/package.json |
 | glob | ^14.0.3 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/glob | src/etl-sql-vscode/package.json |
 | globals | ^17.7.0; 17.14.0 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | jsdom | ^29.0.2 | development | MIT | https://www.npmjs.com/package/jsdom | src/etl-sql-vscode/package.json |
@@ -152,7 +150,6 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | mocha | ^11.3.0 | development | MIT | https://www.npmjs.com/package/mocha | src/etl-sql-vscode/package.json |
 | react | ^19.2.4 | runtime | MIT | https://www.npmjs.com/package/react | src/etl-sql-vscode/ui/package.json |
 | react-dom | ^19.2.4 | runtime | MIT | https://www.npmjs.com/package/react-dom | src/etl-sql-vscode/ui/package.json |
-| tailwind-merge | ^3.5.0 | runtime | MIT | https://www.npmjs.com/package/tailwind-merge | src/etl-sql-vscode/ui/package.json |
 | tailwindcss | ^4.3.1 | runtime | MIT | https://www.npmjs.com/package/tailwindcss | src/etl-sql-vscode/ui/package.json |
 | typescript | ^6.0.3; ^5.7.3; 6.0.3 | development | Apache-2.0 | https://www.npmjs.com/package/typescript | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/typecheck/package.json |
 | typescript-eslint | ^8.62.0 | development | MIT | https://www.npmjs.com/package/typescript-eslint | src/etl-sql-vscode/ui/package.json |

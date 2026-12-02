@@ -85,8 +85,11 @@ namespace ETL_SQL.LSP
                         options = FormatterOptions.LoadFromFile(filePath);
                     }
                 }
-                catch
+                catch (InvalidOperationException ex)
                 {
+                    // A setting that does not convert (indentSize: "abc") makes every client setting
+                    // unusable; say so rather than silently formatting with other options.
+                    LogUnreadableClientSettings(ex);
                     // 3. Fall back to executable folder config or defaults
                     options = FormatterOptions.LoadFromFile(filePath);
                 }
@@ -103,6 +106,10 @@ namespace ETL_SQL.LSP
                 NewText = formatted
             }));
         }
+
+        private void LogUnreadableClientSettings(InvalidOperationException ex) =>
+            _logger.LogWarning("The etlsql.format settings could not be read ({Reason}); formatting with the "
+                + ".etlsqlformat.json beside the language server, or the defaults, instead.", ex.Message);
 
         public Task<TextEditContainer> Handle(DocumentRangeFormattingParams request, CancellationToken cancellationToken)
         {
@@ -154,8 +161,9 @@ namespace ETL_SQL.LSP
                         options = FormatterOptions.LoadFromFile(filePath);
                     }
                 }
-                catch
+                catch (InvalidOperationException ex)
                 {
+                    LogUnreadableClientSettings(ex);
                     options = FormatterOptions.LoadFromFile(filePath);
                 }
             }

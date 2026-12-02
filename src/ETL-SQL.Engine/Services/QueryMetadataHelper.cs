@@ -11,10 +11,8 @@ namespace ETL_SQL.Engine.Services;
 /// <summary>
 /// Helper service for preparing query metadata, such as expanding SELECT * into explicit columns.
 /// </summary>
-public class QueryMetadataHelper(ILogger logger)
+public class QueryMetadataHelper
 {
-    private readonly ILogger _logger = logger;
-
     public async Task<(List<SelectColumn> Columns, List<string> Names)> ExpandColumns(SelectStatement stmt, List<string> sourceColumns)
     {
         var final = new List<SelectColumn>();

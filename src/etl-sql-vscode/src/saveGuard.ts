@@ -12,7 +12,7 @@
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** Default time after which an unconsumed mark is dropped. */
-export const SAVE_GUARD_TTL_MS = 5000;
+const SAVE_GUARD_TTL_MS = 5000;
 
 /** Records that the next save of this document is one the policy triggered. */
 export function markPolicySave(documentKey: string, ttlMs: number = SAVE_GUARD_TTL_MS): void {

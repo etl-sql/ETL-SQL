@@ -20,7 +20,6 @@ namespace ETL_SQL.Connectors.Neo4j
         private readonly string _connectionString;
         private readonly string? _tableName;
         private readonly Dictionary<string, string>? _options;
-        private readonly ETL_SQL.Common.ILogger _logger;
         private readonly IExecutionContext? _context;
         private readonly string? _uriUser;
         private readonly string? _uriPassword;
@@ -42,7 +41,6 @@ namespace ETL_SQL.Connectors.Neo4j
             bool ownsTransaction = true)
         {
             _context = context;
-            _logger = context.Logger;
             _tableName = tableName;
             _options = options;
             _driver = driver;

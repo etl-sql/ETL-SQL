@@ -19,7 +19,6 @@ namespace ETL_SQL.Core.Execution;
 public class SqliteSessionMetadataStore : ISessionMetadataStore
 {
     private const int MaxSqliteParametersPerCommand = 900;
-    private readonly string _sessionId;
     private readonly string _dbPath;
     private readonly string _entropy;
     private readonly IKeyMaterialProvider? _keyProvider;
@@ -33,7 +32,6 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         IKeyMaterialProvider? keyProvider = null,
         string keyScope = "engine-host")
     {
-        _sessionId = sessionId;
         var resolvedRoot = Path.GetFullPath(sessionRoot);
         var candidatePath = Path.Combine(resolvedRoot, sessionId, "metadata.db");
         if (!SafePath.TryResolveWithinRoot(resolvedRoot, candidatePath, out _dbPath))

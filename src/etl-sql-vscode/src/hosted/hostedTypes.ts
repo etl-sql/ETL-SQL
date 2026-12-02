@@ -18,7 +18,7 @@ export interface AuthProvidersResponse {
     oidcLoginUrl?: string | null;
 }
 
-export interface NativeClientUserDto {
+interface NativeClientUserDto {
     id: number;
     username: string;
     email?: string | null;
@@ -74,7 +74,7 @@ export interface PipelineRunRefusalDto {
     currentVersion?: number | null;
 }
 
-export interface PipelineRunStatementDto {
+interface PipelineRunStatementDto {
     statement: string;
     durationMs: number;
     rowsProcessed: number;

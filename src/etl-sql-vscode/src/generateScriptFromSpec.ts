@@ -9,7 +9,7 @@ import { log } from './logger';
  * Spec file extensions the command accepts. A VS Code chat model takes text only, so binary
  * specs (PDF, Excel, Word) go through the manual path in docs/spec-import/spec-driven-development.md.
  */
-export const TEXT_SPEC_EXTENSIONS = ['csv', 'tsv', 'json', 'xml', 'txt', 'md'];
+const TEXT_SPEC_EXTENSIONS = ['csv', 'tsv', 'json', 'xml', 'txt', 'md'];
 
 /** True when the file is a text spec the command can send to a chat model. */
 export function isTextSpec(filePath: string): boolean {

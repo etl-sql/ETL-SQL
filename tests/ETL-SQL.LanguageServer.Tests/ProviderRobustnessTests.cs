@@ -34,7 +34,6 @@ public sealed class ProviderRobustnessTests
     }
 
     private static SignatureHelpProvider SignatureHelp(DocumentStateStore store) => new(
-        NullLogger<SignatureHelpProvider>.Instance,
         new MetadataManager(ETL_SQL.Common.NullLogger.Instance, new ETL_SQL.Data.ConnectorRegistry()),
         store);
 
@@ -84,7 +83,7 @@ public sealed class ProviderRobustnessTests
     public async Task Definition_ToleratesOutOfRangeCoordinates(int line, int character)
     {
         var store = StoreWith("DECLARE @x INT = 1;\nPRINT @x;");
-        var provider = new DefinitionProvider(NullLogger<DefinitionProvider>.Instance, store);
+        var provider = new DefinitionProvider(store);
         await provider.Handle(new DefinitionParams
         {
             TextDocument = new TextDocumentIdentifier(Uri),

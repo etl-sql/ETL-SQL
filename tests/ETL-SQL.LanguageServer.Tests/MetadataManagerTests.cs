@@ -284,17 +284,6 @@ namespace ETL_SQL.LanguageServer.Tests
             Assert.True(observedFetches >= 2, "A stale valid cache-hit should trigger another background refresh.");
         }
 
-        private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
-        {
-            await LoadAwareWait.UntilAsync(
-                "language-server metadata refresh condition",
-                _ => Task.FromResult(condition()),
-                observed => observed,
-                TimeSpan.FromMilliseconds(timeoutMs),
-                TimeSpan.FromMilliseconds(20),
-                observed => $"condition={observed}");
-        }
-
         [Fact]
         public async Task SchemaCache_WritesEncryptedDataToDisk_AndLoadsItSuccessfully()
         {

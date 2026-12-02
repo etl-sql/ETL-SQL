@@ -109,13 +109,10 @@ their licenses from the committed npm lockfiles before publishing the extension.
 | :--- | :--- | :--- |
 | @tanstack/react-table | MIT | Table state/modeling for React UI. |
 | @tailwindcss/vite | MIT | Tailwind CSS Vite integration. |
-| @vscode/webview-ui-toolkit | MIT | VS Code webview UI components. |
 | clsx | MIT | Conditional class name utility. |
-| framer-motion | MIT | UI animation. |
 | lucide-react | ISC | Icon components. |
 | react | MIT | UI framework. |
 | react-dom | MIT | React DOM rendering. |
-| tailwind-merge | MIT | Tailwind class merge helper. |
 | tailwindcss | MIT | CSS utility framework. |
 
 npm package details can be reviewed at:

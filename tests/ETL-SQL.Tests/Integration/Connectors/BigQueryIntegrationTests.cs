@@ -23,10 +23,7 @@ namespace ETL_SQL.Tests.Integration.Connectors
     [Trait("CertificationClass", "DockerRealIntegration")]
     public class BigQueryIntegrationTests
     {
-        private readonly BigQueryFixture _bq;
         private static SystemExecutionContext Ctx => SystemExecutionContext.Instance;
-
-        public BigQueryIntegrationTests(BigQueryFixture bq) => _bq = bq;
 
         private BigQueryDataSource MakeDs(string? query = null) =>
             new BigQueryDataSource(Ctx,

@@ -365,7 +365,7 @@ public class DirectoryOperationStatementHandler(
         // Security Hardening: Count this as a directory operation
         context.IncrementOperationCount(OperationType.FileSystem, path);
 
-        var fsService = new FileSystemService(_logger);
+        var fsService = new FileSystemService();
 
         try
         {

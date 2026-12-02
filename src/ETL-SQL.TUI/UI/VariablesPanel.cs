@@ -14,12 +14,10 @@ namespace ETL_SQL.TUI.UI
     public class VariablesPanel
     {
         private readonly Evaluator _evaluator;
-        private readonly EditorRenderer _renderer;
 
-        public VariablesPanel(Evaluator evaluator, EditorRenderer renderer)
+        public VariablesPanel(Evaluator evaluator)
         {
             _evaluator = evaluator;
-            _renderer = renderer;
         }
 
         public void Render(IConsoleInterface console, int x, int y, int width, int height, int scrollRow, bool focused)

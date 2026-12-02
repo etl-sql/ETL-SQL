@@ -21,7 +21,6 @@ namespace ETL_SQL.LSP
     /// </summary>
     public class SignatureHelpProvider : ISignatureHelpHandler
     {
-        private readonly ILogger<SignatureHelpProvider> _logger;
         private readonly IMetadataManager _metadata;
         private readonly DocumentStateStore _store;
 
@@ -193,9 +192,8 @@ namespace ETL_SQL.LSP
             { "PERCENTILE_DISC",  ("PERCENTILE_DISC(n)",            "Discrete percentile calculation.",                           new[] { "n" }) },
         };
 
-        public SignatureHelpProvider(ILogger<SignatureHelpProvider> logger, IMetadataManager metadata, DocumentStateStore store)
+        public SignatureHelpProvider(IMetadataManager metadata, DocumentStateStore store)
         {
-            _logger = logger;
             _metadata = metadata;
             _store = store;
         }

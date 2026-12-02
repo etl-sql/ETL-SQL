@@ -19,7 +19,6 @@ namespace ETL_SQL.Connectors.Email
     public class SmtpDataSource : IDataSource
     {
         private readonly Dictionary<string, string> _options;
-        private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
 
         /// <summary>Gets the SMTP host from the connection options.</summary>
@@ -40,7 +39,6 @@ namespace ETL_SQL.Connectors.Email
             ArgumentNullException.ThrowIfNull(context);
             _context = context;
             _options = options;
-            _logger = context.Logger;
 
             // Security Hardening: egress control
             if (_options.TryGetValue("HOST", out var host))

@@ -11,10 +11,8 @@ namespace ETL_SQL.Engine.Services;
 /// Centralized service for secure file and directory operations.
 /// Integrates security guardrails, operation counting, and recursion depth checks.
 /// </summary>
-public class FileSystemService(ILogger logger)
+public class FileSystemService
 {
-    private readonly ILogger _logger = logger;
-
     public async Task CopyDirectory(string sourceDir, string destinationDir, bool overwrite, IExecutionContext context)
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);

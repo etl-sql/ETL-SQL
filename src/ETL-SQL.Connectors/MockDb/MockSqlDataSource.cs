@@ -17,7 +17,6 @@ namespace ETL_SQL.Connectors.MockDb
         public string ConnectionString => _connectionString;
         private readonly string _dialect;
         private readonly Dictionary<string, DataTable> _mockTables = new(StringComparer.OrdinalIgnoreCase);
-        private readonly ILogger _logger;
         private readonly IExecutionContext _context;
         public string Path => "MOCK";
         private readonly Dictionary<string, string>? _options;
@@ -49,7 +48,6 @@ namespace ETL_SQL.Connectors.MockDb
             _connectionString = connectionString;
             _dialect = dialect;
             _options = options;
-            _logger = context.Logger;
             _seeder = seeder ?? new MockDataSeeder();
 
             // Schema discovery must not generate the million-row fixture.

@@ -147,7 +147,7 @@ public class PushdownEngine(ILogger logger)
 
         // Check for window functions and subqueries which must be handled locally
         var aggregateEngine = new AggregateEngine(context, _logger);
-        var windowEngine = new WindowEngine(context, aggregateEngine, _logger);
+        var windowEngine = new WindowEngine(context, aggregateEngine);
         var subqueryAnalyzer = new SubqueryAnalyzer();
 
         bool hasSubqueries = stmt.Columns.Any(c => HasSubqueries(c.Expression, subqueryAnalyzer)) ||

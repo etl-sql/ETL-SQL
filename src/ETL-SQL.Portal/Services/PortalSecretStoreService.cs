@@ -35,7 +35,6 @@ public sealed class PortalSecretStoreService
     private const string ProviderPrefix = "km1:";
     private readonly PortalDbContext db;
     private readonly IDataProtector protector;
-    private readonly PortalConfig? config;
     private readonly IKeyMaterialProvider? keyProvider;
     private readonly string tenantScope;
 
@@ -48,7 +47,6 @@ public sealed class PortalSecretStoreService
     {
         this.db = db;
         protector = dataProtection.CreateProtector("ETL_SQL.Portal.SecretStore.v1");
-        this.config = config;
         this.keyProvider = keyProvider;
         tenantScope = ResolveTenantScope(tenantContext, config);
     }

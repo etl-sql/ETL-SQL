@@ -10,13 +10,7 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class PrintStatementHandler : IStatementHandler
 {
-    private readonly ILogger _logger;
     public Type SupportedStatementType => typeof(PrintStatement);
-
-    public PrintStatementHandler(ILogger logger)
-    {
-        _logger = logger;
-    }
 
     /// <summary>Executes the PRINT statement, evaluating and concatenating all provided arguments.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)

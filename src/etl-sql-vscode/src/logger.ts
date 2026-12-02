@@ -33,12 +33,6 @@ export function logWebview(source: string, message: string, level: 'info' | 'war
     log(formattedMsg, level);
 }
 
-export function show() {
-    if (channel) {
-        channel.show();
-    }
-}
-
 export function getRecentLogs(): string[] {
     return [...logBuffer];
 }

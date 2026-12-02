@@ -224,7 +224,7 @@ export class TableItem extends TreeItem {
     }
 }
 
-export class VariableItem extends TreeItem {
+class VariableItem extends TreeItem {
     constructor(
         public readonly name: string,
         public readonly value: string,

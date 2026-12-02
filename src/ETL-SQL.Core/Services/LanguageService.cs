@@ -159,7 +159,12 @@ public class LanguageService : ILanguageService
         try
         {
             results.AddRange(LanguageMetadata.GetAllKeywords().Where(k => k.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(k => new Suggestion(k, SuggestionType.Keyword, Priority: 100)));
-            results.AddRange(LanguageMetadata.Functions.Where(f => f.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(f => new Suggestion(f, SuggestionType.Function, Priority: 110)));
+            // The static list misses functions registered at run time (IIF, DATEADD, NOW and others),
+            // so the host's registry adds its names; keywords such as LEFT stay keyword suggestions.
+            var functions = new HashSet<string>(LanguageMetadata.Functions, StringComparer.OrdinalIgnoreCase);
+            if (_functionRegistry != null)
+                functions.UnionWith(_functionRegistry.GetRegisteredNames().Where(n => !LanguageMetadata.IsKeyword(n)));
+            results.AddRange(functions.Where(f => f.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(f => new Suggestion(f, SuggestionType.Function, Priority: 110)));
             results.AddRange(LanguageMetadata.DataTypes.Where(d => d.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(d => new Suggestion(d, SuggestionType.Keyword, Priority: 120)));
         }
         catch (Exception ex)

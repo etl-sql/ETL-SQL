@@ -7,7 +7,7 @@ export interface PkcePair {
     challenge: string;
 }
 
-export interface LoopbackCallbackResult {
+interface LoopbackCallbackResult {
     code: string;
     state: string;
 }
@@ -19,7 +19,7 @@ export interface LoopbackCallbackListener {
     cancel(reason?: string): void;
 }
 
-export class LoopbackAuthError extends Error {
+class LoopbackAuthError extends Error {
     constructor(
         public readonly code: 'access_denied' | 'cancelled' | 'timeout' | 'invalid_callback',
         message: string
@@ -29,7 +29,7 @@ export class LoopbackAuthError extends Error {
     }
 }
 
-export function base64UrlEncode(buffer: Buffer): string {
+function base64UrlEncode(buffer: Buffer): string {
     return buffer
         .toString('base64')
         .replace(/=+$/g, '')

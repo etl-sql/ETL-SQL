@@ -40,12 +40,6 @@ namespace ETL_SQL.Tests.Coverage
         private static Evaluator Eval() =>
             DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
 
-        private static async Task Run(string sql)
-        {
-            var eval = Eval();
-            await eval.Evaluate(Parse(sql));
-        }
-
         private static async Task<Evaluator> RunAndGet(string sql)
         {
             var eval = Eval();

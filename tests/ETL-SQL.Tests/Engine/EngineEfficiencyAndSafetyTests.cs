@@ -152,7 +152,7 @@ SELECT * FROM #collision ORDER BY id;"));
                 new SetVariableStatementHandler(l),
                 new DeclareStatementHandler(l),
                 new WhileStatementHandler(l),
-                new PrintStatementHandler(l),
+                new PrintStatementHandler(),
                 new SetThresholdStatementHandler(),
                 new CreateTableStatementHandler(l),
                 new BlockStatementHandler()

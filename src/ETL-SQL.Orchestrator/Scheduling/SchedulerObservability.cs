@@ -38,7 +38,10 @@ internal static class SchedulerObservability
         Meter.CreateCounter<long>("etlsql.orchestrator.metering.outbox_dropped");
     // The gauge reports the delivery the host wired last; a host runs one scheduler, so one outbox.
     private static TenantMeteringDelivery? s_outboxOwner;
-    private static readonly ObservableGauge<long> MeteringOutboxPending =
+
+    // The Meter keeps the gauge it creates and calls it on each collection, so nothing here needs a
+    // reference to it; creating it once with the class is enough.
+    static SchedulerObservability() =>
         Meter.CreateObservableGauge("etlsql.orchestrator.metering.outbox_pending",
             () => Volatile.Read(ref s_outboxOwner)?.LastKnownPending ?? 0);
 

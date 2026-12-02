@@ -73,19 +73,6 @@ namespace ETL_SQL.Tests.Core
                 throw; // rethrow to fail the test run immediately and visibly
             }
         }
-
-        private static void PurgeOldLogs(string directory, int days)
-        {
-            if (days <= 0) return;
-            var cutoff = DateTime.Now.AddDays(-days);
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(directory, "*.log"))
-                    if (File.GetLastWriteTime(file) < cutoff)
-                        File.Delete(file);
-            }
-            catch { /* best-effort */ }
-        }
     }
 
     public static class TestExtensions

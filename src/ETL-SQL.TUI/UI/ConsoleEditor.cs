@@ -37,7 +37,6 @@ namespace ETL_SQL.TUI.UI
         internal readonly MetadataManager _metadata;
         internal readonly AutocompleteController _autocomplete;
         internal readonly InputHandler _input;
-        private readonly ILanguageService _languageService;
         private readonly Core.Functions.IFunctionRegistry? _functionRegistry;
         private readonly Core.Interfaces.ILanguageHelpRegistry? _helpRegistry;
         private readonly IServiceProvider? _serviceProvider;
@@ -144,7 +143,6 @@ namespace ETL_SQL.TUI.UI
             ILogger logger,
             Services.IClipboardService clipboard,
             Evaluator evaluator,
-            ILanguageService languageService,
             Core.Functions.IFunctionRegistry? functionRegistry = null,
             Core.Interfaces.ILanguageHelpRegistry? helpRegistry = null,
             IServiceProvider? serviceProvider = null)
@@ -165,7 +163,6 @@ namespace ETL_SQL.TUI.UI
             _renderer._sidebarPanel.SetMetadata(_metadata);
             _helpRegistry = helpRegistry;
             _functionRegistry = functionRegistry;
-            _languageService = languageService;
             _serviceProvider = serviceProvider;
             _linter = LinterFactory.CreateWithAllRules(_serviceProvider ?? Program.ServiceProvider);
             _autocomplete = new AutocompleteController(_buffer, _renderer, _metadata, _connections, _logger, helpRegistry);
@@ -192,7 +189,6 @@ namespace ETL_SQL.TUI.UI
                 Program.ServiceProvider.GetRequiredService<ILogger>(),
                 Program.ServiceProvider.GetRequiredService<Services.IClipboardService>(),
                 Program.ServiceProvider.GetRequiredService<Evaluator>(),
-                Program.ServiceProvider.GetRequiredService<ILanguageService>(),
                 Program.ServiceProvider.GetService<Core.Functions.IFunctionRegistry>(),
                 Program.ServiceProvider.GetService<Core.Interfaces.ILanguageHelpRegistry>(),
                 Program.ServiceProvider)

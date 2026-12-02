@@ -84,7 +84,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
             var hoverHandler = new HoverProvider(loggerFactory.CreateLogger<HoverProvider>(), store, functionRegistry, helpRegistry, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-1");
@@ -191,7 +191,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-2");
 
@@ -395,7 +395,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-5");
             var script = "DECLARE @val INT = 10;\r\nmy_label1:\r\nSET @val = 20;\r\nGOTO ";
@@ -431,7 +431,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-ConnImmediate");
 
@@ -476,7 +476,7 @@ SET @normal = 'still-visible';
             var metadata = new MetadataManager(ETL_SQL.Common.NullLogger.Instance, new ETL_SQL.Data.ConnectorRegistry());
             var help = new ETL_SQL.Core.Metadata.LanguageHelpRegistry();
             var store = new DocumentStateStore();
-            var provider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store,
+            var provider = new CompletionProvider(store,
                 new LanguageService(metadata, help), new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
             var uri = DocumentUri.From("untitled:advanced-chart-completion.rptsql");
             const string script = "CREATE VISUAL Native AS CUSTOM (SOURCE = #data, CHART (";

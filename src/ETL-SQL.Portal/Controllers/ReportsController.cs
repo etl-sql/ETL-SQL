@@ -29,7 +29,6 @@ public class ReportsController : ControllerBase
     private readonly PortalDbContext db;
     private readonly AuditService audit;
     private readonly PortalConfig portalConfig;
-    private readonly PortalTenantLineageCatalog lineageCatalog;
     private readonly FolderPermissionService folderPermissions;
     private readonly ReportScriptInspectionService scriptInspection;
     private readonly ReportScriptSaveService scriptSave;
@@ -44,13 +43,12 @@ public class ReportsController : ControllerBase
     private readonly PortalTenantCatalogScope catalogScope;
     private readonly RequestTenantContextAccessor? tenantAccessor;
 
-    public ReportsController(PortalDbContext db, AuditService audit, PortalConfig portalConfig, PortalTenantLineageCatalog lineageCatalog, FolderPermissionService folderPermissions, ReportScriptInspectionService scriptInspection, ReportScriptSaveService scriptSave, PortalScriptSourceControlService sourceControl, IDatasetRegistry datasetRegistry, ETL_SQL.Core.Storage.IArtifactStorage artifacts, ReportStructureService reportStructure, ReportDependencyService reportDependencies, LineageImpactService lineageImpact, ReportPublishingPolicyService publishingPolicy, DatasetTenantScope? datasetScope = null, PortalTenantCatalogScope? catalogScope = null, RequestTenantContextAccessor? tenantAccessor = null)
+    public ReportsController(PortalDbContext db, AuditService audit, PortalConfig portalConfig, FolderPermissionService folderPermissions, ReportScriptInspectionService scriptInspection, ReportScriptSaveService scriptSave, PortalScriptSourceControlService sourceControl, IDatasetRegistry datasetRegistry, ETL_SQL.Core.Storage.IArtifactStorage artifacts, ReportStructureService reportStructure, ReportDependencyService reportDependencies, LineageImpactService lineageImpact, ReportPublishingPolicyService publishingPolicy, DatasetTenantScope? datasetScope = null, PortalTenantCatalogScope? catalogScope = null, RequestTenantContextAccessor? tenantAccessor = null)
     {
         this.tenantAccessor = tenantAccessor;
         this.db = db;
         this.audit = audit;
         this.portalConfig = portalConfig;
-        this.lineageCatalog = lineageCatalog;
         this.folderPermissions = folderPermissions;
         this.scriptInspection = scriptInspection;
         this.scriptSave = scriptSave;

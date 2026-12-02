@@ -36,7 +36,7 @@ public class SelectExecutionEngine
         _logger = logger;
         _aggregateEngine = new AggregateEngine(context, logger);
         _joinEngine = new JoinEngine(context, logger);
-        _windowEngine = new WindowEngine(context, _aggregateEngine, logger);
+        _windowEngine = new WindowEngine(context, _aggregateEngine);
         _externalWindowEngine = new ExternalWindowEngine(context, _windowEngine, logger);
     }
 

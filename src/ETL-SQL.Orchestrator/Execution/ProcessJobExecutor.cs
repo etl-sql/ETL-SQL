@@ -1014,14 +1014,12 @@ namespace ETL_SQL.Orchestrator.Execution
         };
 
         private readonly Process _process;
-        private readonly ILogger _logger;
         private readonly StringBuilder _stderr = new();
         private bool _killed;
 
-        private WarmRunnerClient(Process process, ILogger logger, StringBuilder? stderr = null)
+        private WarmRunnerClient(Process process, StringBuilder? stderr = null)
         {
             _process = process;
-            _logger = logger;
             if (stderr != null)
                 _stderr.Append(stderr.ToString());
         }
@@ -1096,7 +1094,7 @@ namespace ETL_SQL.Orchestrator.Execution
                         string.Equals(type.GetString(), "ready", StringComparison.OrdinalIgnoreCase))
                     {
                         logger.LogInformation("Warm job runner PID={Pid} is ready.", process.Id);
-                        return new WarmRunnerClient(process, logger, stderr);
+                        return new WarmRunnerClient(process, stderr);
                     }
                 }
             }

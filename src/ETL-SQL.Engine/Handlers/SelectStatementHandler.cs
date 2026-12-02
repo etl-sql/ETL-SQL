@@ -244,8 +244,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     private async IAsyncEnumerable<DataTable> EvaluateSelectCore(SelectStatement stmt, IExecutionContext context)
     {
         var aggregateEngine = new AggregateEngine(context, _logger);
-        var windowEngine = new WindowEngine(context, aggregateEngine, _logger);
-        var metadataHelper = new QueryMetadataHelper(_logger);
+        var windowEngine = new WindowEngine(context, aggregateEngine);
+        var metadataHelper = new QueryMetadataHelper();
         var streamingEngine = new StreamingQueryEngine(context, _logger);
 
         // 1. Handle Remote Pushdown (delegate to PushdownEngine). ORDER BY ALL, GROUP BY ALL, and star modifiers

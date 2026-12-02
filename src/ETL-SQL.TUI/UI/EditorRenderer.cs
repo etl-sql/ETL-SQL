@@ -180,9 +180,9 @@ namespace ETL_SQL.TUI.UI
             _messageTreePanel = new MessageTreePanel(evaluator);
             _resultsPanel = new ResultsPanel(evaluator, this);
             _performancePanel = new PerformancePanel(evaluator, this);
-            _variablesPanel = new VariablesPanel(evaluator, this);
+            _variablesPanel = new VariablesPanel(evaluator);
             _reportPreviewPanel = new ReportPreviewPanel(this);
-            _sidebarPanel = new SidebarPanel(this, evaluator);
+            _sidebarPanel = new SidebarPanel(this);
         }
 
         private EditorLayout GetLayout(int totalWidth, int totalHeight, int bufferLineCount)

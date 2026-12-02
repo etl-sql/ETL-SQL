@@ -343,15 +343,6 @@ namespace ETL_SQL.FuzzTests
             };
         }
 
-        // Kept for parser-fidelity experiments; the strict execution lane avoids persistent report
-        // objects so long fuzz runs do not exhaust per-script object limits.
-        private string GenerateVisualAndPageStatement()
-        {
-            var visualName = $"visual_{_rng.Next(1, 1000)}";
-            return $"CREATE VISUAL {visualName} AS BAR (SOURCE = src.{GetExecutionTable()}, MAPPINGS (X = {GetExecutionColumn()}, Y = {GetExecutionColumn()})); " +
-                   $"CREATE PAGE page_{_rng.Next(1, 1000)} AS DASHBOARD (STRUCTURE = 'A', MAP ('A' = {visualName}));";
-        }
-
         // Every query below is valid by construction against the fuzz table, so an engine rejection
         // is a finding, not generator noise: grouped queries project only grouped columns and
         // aggregates, ORDER BY names a projected column (or any column when nothing is grouped or

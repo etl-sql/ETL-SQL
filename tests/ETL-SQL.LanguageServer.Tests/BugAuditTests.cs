@@ -28,7 +28,7 @@ public sealed class BugAuditTests
         var store = new DocumentStateStore();
         store.UpdateText(Uri, "SEL");
         var metadata = new MetadataManager(ETL_SQL.Common.NullLogger.Instance, new ETL_SQL.Data.ConnectorRegistry());
-        var provider = new CompletionProvider(NullLogger<CompletionProvider>.Instance, store,
+        var provider = new CompletionProvider(store,
             new LanguageService(metadata, new LanguageHelpRegistry()), new DatasetStore(NullLogger<DatasetStore>.Instance));
         var result = await provider.Handle(new CompletionParams
         {

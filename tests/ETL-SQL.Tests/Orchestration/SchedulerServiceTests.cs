@@ -264,6 +264,29 @@ namespace ETL_SQL.Tests.Orchestration
         }
 
         [Fact]
+        public void SchedulerObservability_PublishesOutboxPendingGauge()
+        {
+            // The gauge has no field of its own; the Meter must still publish it and call it.
+            var observed = new List<long>();
+            Assert.NotNull(SchedulerObservability.Meter); // loads the class, as the scheduler does
+            using var meterListener = new MeterListener
+            {
+                InstrumentPublished = (instrument, listener) =>
+                {
+                    if (instrument.Meter.Name == SchedulerObservability.MeterName
+                        && instrument.Name == "etlsql.orchestrator.metering.outbox_pending")
+                        listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            meterListener.SetMeasurementEventCallback<long>((_, value, _, _) => observed.Add(value));
+            meterListener.Start();
+
+            meterListener.RecordObservableInstruments();
+
+            Assert.Single(observed);
+        }
+
+        [Fact]
         public void SchedulerObservability_EmitsScheduledJobSpanAndMetrics()
         {
             var stoppedActivities = new List<Activity>();

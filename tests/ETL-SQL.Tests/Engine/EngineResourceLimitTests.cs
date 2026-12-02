@@ -193,7 +193,7 @@ INSERT INTO #Rows VALUES (1), (2), (3), (4), (5);");
                 new DeclareStatementHandler(l),
                 new WhileStatementHandler(l),
                 new ParallelStatementHandler(),
-                new PrintStatementHandler(l),
+                new PrintStatementHandler(),
                 new SetThresholdStatementHandler(),
                 new CreateTableStatementHandler(l),
                 new BlockStatementHandler()

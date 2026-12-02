@@ -71,7 +71,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// evaluator with an isolated budget instead of mutating <see cref="MemoryGrantArbiter.Shared"/>.
     /// </summary>
     public IMemoryGrantArbiter MemoryArbiter { get; set; } = MemoryGrantArbiter.Shared;
-    private readonly IEnumerable<IStatementHandler> _handlers;
     private readonly IServiceProvider _serviceProvider = null!;
     private readonly Core.Functions.IFunctionRegistry _functionRegistry;
     private readonly ILineageTracker? _lineageTracker;
@@ -106,7 +105,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     private readonly QueryCompiler _queryCompiler;
     private readonly ExecutionMetricsReporter _metricsReporter;
     private readonly DataSourceManager _dataSourceManager;
-    private readonly SchemaManager _schemaManager;
     private readonly ExpressionEvaluator _expressionEvaluator;
     private readonly ProcedureExecutor _procedureExecutor;
     private readonly DataConstraintValidator _constraintValidator;
@@ -582,7 +580,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         IReportContext? reportContext = null,
         EvaluatorOptions? options = null)
     {
-        _handlers = handlers;
         _serviceProvider = serviceProvider;
         _functionRegistry = functionRegistry;
         _lineageTracker = lineageTracker;
@@ -618,7 +615,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _expressionEvaluator = _registry.ExpressionEvaluator;
         _spillStore = _registry.SpillStore;
         _dataSourceManager = _registry.DataSourceManager;
-        _schemaManager = _registry.SchemaManager;
         _procedureExecutor = _registry.ProcedureExecutor;
         _constraintValidator = new DataConstraintValidator(_expressionEvaluator, _connections);
         _spillCoordinator = new EvaluatorSpillCoordinator(this, _logger);

@@ -1,4 +1,4 @@
-export type MessageLevel = 'info' | 'warn' | 'err' | 'sys';
+type MessageLevel = 'info' | 'warn' | 'err' | 'sys';
 
 export interface ExecutionNode {
     id: string;
@@ -45,19 +45,19 @@ export interface PerformanceMessage {
     metrics: PerformanceMetrics;
 }
 
-export interface ClearMessage {
+interface ClearMessage {
     type: 'clear';
     resetHistory?: boolean;
     scriptUri?: string;
 }
 
-export interface StatusMessage {
+interface StatusMessage {
     type: 'status';
     status: 'ready' | 'running' | 'finished' | 'error';
     buildId?: string;
 }
 
-export interface DoneMessage {
+interface DoneMessage {
     type: 'done';
     exitCode: number;
 }
@@ -75,18 +75,18 @@ export interface Variable {
     isScriptOnly?: boolean;
 }
 
-export interface ConnectionsMessage {
+interface ConnectionsMessage {
     type: 'connections';
     connections: Connection[];
 }
 
-export interface ScriptConnectionsMessage {
+interface ScriptConnectionsMessage {
     type: 'scriptConnections';
     uri: string;
     connections: Connection[];
 }
 
-export interface VariablesMessage {
+interface VariablesMessage {
     type: 'variables';
     variables?: Variable[];
     data?: Variable[]; // The engine's --json stream uses `data`; the extension sends `variables`.
@@ -98,7 +98,7 @@ export interface TablesResponse {
     tables: string[];
 }
 
-export interface ColumnDetail {
+interface ColumnDetail {
     name: string;
     /** Declared type, when the source can report one. */
     dataType?: string;
@@ -118,12 +118,12 @@ export interface TempTablesResponse {
     tables: string[];
 }
 
-export interface ActiveEditorChangedMessage {
+interface ActiveEditorChangedMessage {
     type: 'activeEditorChanged';
     uri: string;
 }
 
-export interface ScriptVariablesMessage {
+interface ScriptVariablesMessage {
     type: 'scriptVariables';
     uri: string;
     variables: Variable[];
@@ -157,7 +157,7 @@ export interface ReportAction {
 
 import type { ChartRenderPlan } from '../../../ETL-SQL.ReportRuntime/Resources/TypeScript/rt-chart-painter.ts';
 
-export interface ColumnMetaManifest {
+interface ColumnMetaManifest {
     format?: string;
     align?: string;
     dataBar?: boolean;
@@ -200,7 +200,7 @@ export interface VisualManifest {
     microCharts?: MicroChartManifest[];
 }
 
-export interface MicroChartManifest {
+interface MicroChartManifest {
     id: string;
     kind: string;
     role: string;
@@ -225,7 +225,7 @@ export interface InteractionManifest {
     highlight: string;
 }
 
-export interface DataLabelsManifest {
+interface DataLabelsManifest {
     show: boolean;
     position?: string;
     color?: string;
@@ -240,14 +240,14 @@ export interface DataLabelsManifest {
     leaderLineStyle?: string;
 }
 
-export interface SummaryItemData {
+interface SummaryItemData {
     column: string;
     aggregate: string;
     value: string;
     alias?: string;
 }
 
-export interface TableSummaryData {
+interface TableSummaryData {
     aggregates: SummaryItemData[];
     grandTotals?: Record<string, string>;
 }
@@ -263,7 +263,7 @@ export interface ContainerManifest {
     subtitle?: string;
 }
 
-export interface NavigationManifest {
+interface NavigationManifest {
     name: string;
     navType: string;
     orientation: string;

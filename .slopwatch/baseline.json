@@ -3443,15 +3443,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4786662+00:00"
     },
     {
-      "hash": "9527d0dcaf90a587",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.Tests/Core/CoreTestSetup.cs",
-      "lineNumber": 87,
-      "codeSnippet": "catch { /* best-effort */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4786677+00:00"
-    },
-    {
       "hash": "8779193c16270f21",
       "ruleId": "SW003",
       "filePath": "tests/ETL-SQL.Tests/Core/EnterpriseEnrollmentTests.cs",

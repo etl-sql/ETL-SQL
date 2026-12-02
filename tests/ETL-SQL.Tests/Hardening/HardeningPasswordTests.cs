@@ -27,7 +27,6 @@ namespace ETL_SQL.Tests.Hardening
         private readonly string _sourceFile;
         private readonly string _destFile;
         private readonly Mock<ILogger> _mockLogger;
-        private readonly Mock<IServiceProvider> _mockServiceProvider;
         private readonly Mock<IExecutionContext> _mockContext;
         private readonly SecurityService _securityService;
 
@@ -40,7 +39,6 @@ namespace ETL_SQL.Tests.Hardening
             File.WriteAllText(_sourceFile, "Confidential Content");
 
             _mockLogger = new Mock<ILogger> { CallBase = true };
-            _mockServiceProvider = new Mock<IServiceProvider>();
             _mockContext = new Mock<IExecutionContext>();
             _securityService = new SecurityService(_mockLogger.Object) { IsTestMode = true };
 
