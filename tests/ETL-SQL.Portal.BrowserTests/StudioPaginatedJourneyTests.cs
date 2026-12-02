@@ -730,11 +730,18 @@ public sealed partial class StudioPaginatedJourneyTests(StudioAuthoringFixture f
         Assert.NotNull(priceTotalKey);
         Assert.Equal(expectedGrandTotal, ParseDecimal(grandTotals.GetProperty(priceTotalKey!).GetString()!));
 
-        // ── Step 8 · Export PDF and verify rendered detail rows & grand total ─
-        // Note: MATRIX renders to PNG in static PDF export, so its group totals are verified
-        // from the live preview manifest above; TABLE detail rows and GRAND_TOTAL are PDF text.
+        // ── Step 8 · Export PDF and verify rendered group totals, detail rows & grand total ─
+        // The export helper also asserts "Page N of M" on every page (ST62). The group summary
+        // prints as a text table of the same pivot as the preview (ST65), so each group's total is
+        // read from the PDF itself: its category followed by its total on one row.
         var (_, pdfText) = await ExportAndReadPdfAsync(
             session, "@category", categoryAnswer, assertCustomHeaderFooter: false);
+        var pdfWords = System.Text.RegularExpressions.Regex.Replace(pdfText, @"\s+", " ");
+        foreach (var (category, total) in expectedGroups)
+        {
+            Assert.True(pdfWords.Contains($"{category} {FormatWholeOrDecimal(total)}", StringComparison.Ordinal),
+                $"The PDF for @category='{categoryAnswer}' has no '{category} {FormatWholeOrDecimal(total)}' group total row. Text: {pdfWords}");
+        }
 
         foreach (var expected in expectedProducts)
         {
