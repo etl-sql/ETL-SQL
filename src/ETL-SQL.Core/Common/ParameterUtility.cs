@@ -133,6 +133,58 @@ public static class ParameterUtility
         return output.ToString();
     }
 
+    /// <summary>
+    /// The scanner dialect for a connector's <c>Dialect</c> name (<c>MSSQL</c>, <c>POSTGRES</c>, ...).
+    /// A connector without its own lexical rules here scans as <see cref="SqlParameterDialect.Generic"/>.
+    /// </summary>
+    public static SqlParameterDialect DialectOf(string? connectorDialect) => connectorDialect?.ToUpperInvariant() switch
+    {
+        "MSSQL" or "SQLSERVER" => SqlParameterDialect.SqlServer,
+        "POSTGRES" or "POSTGRESQL" => SqlParameterDialect.Postgres,
+        "MYSQL" or "MARIADB" => SqlParameterDialect.MySql,
+        "ORACLE" => SqlParameterDialect.Oracle,
+        "SQLITE" => SqlParameterDialect.Sqlite,
+        _ => SqlParameterDialect.Generic,
+    };
+
+    /// <summary>
+    /// Removes the qualifier <paramref name="qualifier"/><c>.</c> (an ETL-SQL connection name, matched
+    /// case-insensitively) where it starts a name in SQL code, so <c>FROM ehr.dbo.T</c> becomes
+    /// <c>FROM dbo.T</c>. Text in strings, quoted identifiers and comments is unchanged, and so is a
+    /// name that only ends with the qualifier (<c>schema.ehr.t</c>, <c>myehr.t</c>).
+    /// </summary>
+    public static string StripQualifier(string sqlText, string qualifier, SqlParameterDialect dialect = SqlParameterDialect.Generic)
+    {
+        if (string.IsNullOrEmpty(sqlText) || string.IsNullOrEmpty(qualifier)) return sqlText;
+
+        var output = new StringBuilder(sqlText.Length);
+        int i = 0;
+        while (i < sqlText.Length)
+        {
+            int skipped = SkipNonCode(sqlText, i, dialect);
+            if (skipped > i)
+            {
+                output.Append(sqlText, i, skipped - i);
+                i = skipped;
+                continue;
+            }
+
+            int dot = i + qualifier.Length;
+            if (dot < sqlText.Length && sqlText[dot] == '.'
+                && (i == 0 || (sqlText[i - 1] != '.' && !IsIdentifierChar(sqlText[i - 1])))
+                && string.Compare(sqlText, i, qualifier, 0, qualifier.Length, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                i = dot + 1;
+                continue;
+            }
+
+            output.Append(sqlText[i]);
+            i++;
+        }
+
+        return output.ToString();
+    }
+
     private static void EnsureSupplied(string marker, int index, int? parameterCount)
     {
         if (parameterCount is not { } count || index < count) return;

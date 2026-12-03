@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
@@ -62,15 +62,12 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
 
         string sqlToExecute = stmt.SqlText;
 
-        // Strip the ETL-SQL connection prefix wherever it appears as a qualifier
-        // (e.g. "FROM m.dbo.Employee" → "FROM dbo.Employee"). Users sometimes write
-        // fully-qualified ETL-SQL names inside pushdown blocks for readability; the
-        // remote database does not know the ETL-SQL connection alias. Uses a word-boundary
-        // negative lookbehind to avoid corrupting SQL string literals that happen to
-        // contain the connection name followed by a dot.
-        string escapedName = Regex.Escape(connectionName);
-        var rewritten = Regex.Replace(sqlToExecute, $@"(?<![.\w]){escapedName}\.", "", RegexOptions.IgnoreCase);
-        if (!ReferenceEquals(rewritten, sqlToExecute) && rewritten != sqlToExecute)
+        // Strip the ETL-SQL connection prefix where it qualifies a name in SQL code
+        // (e.g. "FROM m.dbo.Employee" → "FROM dbo.Employee"): the remote database does not
+        // know the connection alias. Strings, quoted identifiers and comments are left as written.
+        var rewritten = ParameterUtility.StripQualifier(
+            sqlToExecute, connectionName, ParameterUtility.DialectOf(databaseSource.Dialect));
+        if (rewritten != sqlToExecute)
         {
             _logger.Debug("Pushdown SQL prefix stripped for connection {ConnectionName}.\nOriginal: {Original}\nRewritten: {Rewritten}", connectionName, sqlToExecute, rewritten);
             sqlToExecute = rewritten;
