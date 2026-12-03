@@ -240,6 +240,76 @@ and the later native-execution entries.
   - **Review:** pending — implemented by Claude Opus 5.5 in ba5b15962; needs a second agent (a
     different model) to review.
 
+### 1.7 Sprint pull-in from the roadmap (owner selection, 2026-12-02)
+
+Pulled from `ROADMAP.md` for the rest of the v0.24.0 sprint (8 working days), in this order. ETL-SQL
+Studio work waits for its own sprint. Sizes follow the roadmap: S is 1–2 days, M is 3–5, so this is a
+full sprint; if it runs long, RG05 moves back to the roadmap first.
+
+- [ ] **MX01 · MATRIX totals keep their digits.** `MatrixPivotBuilder` formats every aggregate with
+  `G6`, six significant digits, so a group or grand total of 1,234,567.50 shows as `1.23457E+06` in
+  the browser matrix and, since ST65, in the static PDF. Format with the precision the source value
+  carries, the way TABLE grand totals are formatted.
+  - Fixture: a pivot test with a seven-digit decimal total keeps every digit in the payload, the
+    preview and the exported PDF.
+  - Depends on: none. Environment: local. Size: S.
+- [ ] **MX02 · MATRIX row totals and subtotals in static PDF.** `MatrixPivotBuilder` emits only the
+  `rowTotalsEnabled` and `subtotalsEnabled` flags; the browser computes the row-total column and the
+  subtotal rows, so `PdfExporter.MatrixAsTable` leaves them out. Compute them in `MatrixPivotBuilder`
+  (or a shared helper) and render them in `MatrixAsTable`.
+  - Fixture: a static PDF export of a multi-column `MATRIX` with `ROW_TOTAL = ON` and
+    `SUBTOTALS = ON` prints the row-total column and the subtotal rows as text matching the browser
+    preview.
+  - Depends on: MX01 (same builder). Environment: local. Size: S.
+- [ ] **NM01 · `@@ROWCOUNT` after a native block.** Today it counts only rows loaded by `INTO`: it
+  reads 0 after a DML-only block, and 0 after `EXEC ... AT ... INTO`, whose load adds nothing to the
+  run telemetry. It becomes the rows loaded into the target when there is one, otherwise the
+  database's affected-row count, the same for blocks and `EXEC ... AT`. Row-count meaning differs by
+  database (SQL Server totals a batch unless `NOCOUNT` is set); document it, don't normalize it.
+  - Fixture: tests for DML-only, `SELECT ... INTO` and mixed blocks on SQLite and the four container
+    databases.
+  - Depends on: none. Environment: local plus the container databases. Size: S.
+- [x] **NP01 · Bare `?` in a named PostgreSQL block (decision).** Decided (owner took the
+  recommendation, 2026-12-02): in a block whose WITH list is all named, a bare `?` is not a marker. On
+  PostgreSQL it passes through as the jsonb operator, so `jsonb_exists` is not needed there; on
+  every other connection it is an error before any SQL is sent, as the named-list rule below says.
+  Positional blocks keep today's rule (a bare `?` is always a marker).
+- [ ] **NP02 · Named parameters for blocks and `EXEC ... AT`.** Named WITH entries on
+  `ExecutePushdownStatement` and `ExecStatement`, AST serializer, grammar, a scanner pass that
+  rewrites `?name` to indexed markers in the connection's dialect (`ParameterUtility.DialectOf`),
+  NP01's outcome, and the docs section in `execution-blocks.md`. Rules (owner design review,
+  2026-12-02):
+  - `?name`, starting with a letter or `_`, takes the WITH value of that name, any number of times,
+    in any statement of the block. Names match case-insensitively.
+  - A name given twice in WITH is a parse error. A `?name` with no WITH entry, or a WITH entry no
+    marker uses, is an error before any SQL is sent.
+  - A WITH list is all named or all positional. In a named list, `?n` and `@pN` are errors, and a
+    bare `?` follows NP01.
+  - `name = expr` is the only named form. `WITH (@x)` stays positional. `@x = expr` in WITH becomes
+    a parse error with a hint; today it parses as a comparison.
+  - `EXEC (@sql) AT conn WITH (name = expr)` follows the same rules, checked at run time.
+  - WHAT IF and logs show parameter names, never values.
+  - The engine resolves names to indexed markers, so connectors keep receiving an ordered value
+    list. Stored-procedure calls keep `@Param = value`. No `WITH (@name)` shorthand.
+  - Fixture: rule tests in `ParameterUtilityTests` and the parser tests; a block reusing a name
+    across two statements passes on SQLite, SQL Server, PostgreSQL, MySQL and Oracle; `ToSql`
+    round-trips the named list.
+  - Depends on: NP01 (done), EX10 (done), EX11 (scanner dialects done; Snowflake live run open).
+    Environment: local plus the container databases. Size: M.
+- [ ] **NP03 · Named-parameter tooling.** The linter flags unknown and unused names in a literal
+  block, the language server completes `?name` from the WITH list, and WHAT IF lists names.
+  - Fixture: one test per surface.
+  - Depends on: NP02. Environment: local. Size: S.
+- [ ] **RG05 · Docker image lane.** PR CI never builds the Portal, Orchestrator, sandbox-worker or
+  lean-worker Dockerfiles, so an image can go stale unseen. Add a `docker-images` lane to
+  `scripts/ci-impact.json` for changes to any Dockerfile, `scripts/typecheck`,
+  `scripts/sync-assets.js`, `scripts/lib/` or `src/`. On PRs, build each image's `browser-assets`
+  stage (`npm ci`, preparation, `sync-assets.js -Check`); the nightly workflow builds all four images
+  in full. No new build system; publishing and signing are out of scope.
+  - Fixture: a PR that breaks a Dockerfile's Node stage fails the lane, `test-ci-impact.mjs` covers
+    the routing, and a nightly run builds all four images.
+  - Depends on: RG01. Environment: GitHub Actions. Size: S.
+
 ## Tier 2 — next
 
 ### 2.7 Product communication and technical documentation — v0.24.0

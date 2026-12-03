@@ -96,38 +96,6 @@ The remaining hosted proofs are in
 [release reliability](TODO.md#12-release-reliability-and-merge-gates). Open VSX publishing and the installer
 isolation contingency remain deferred. [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
 
-### Release Reliability — Build Every Shipped Artifact and Single-Source Toolchain Pins
-
-**Status:** Accepted
-**Horizon:** Next
-**Authoritative design:** `scripts/ci-impact.json` (path-to-lane routing), `scripts/lib/node-toolchain.mjs`
-and the [release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md).
-
-**Problem:** Moving the toolchain to Node.js 26 (NODE26) showed three gaps in tracking
-impact beyond the automated tests:
-- PR CI never builds the Portal, Orchestrator, sandbox-worker or lean-worker Dockerfiles. Only
-  the manual Docker certification template and local scripts do, so an image can go stale unseen.
-- The Node.js version is copied into about 80 places with nothing keeping them in step. They were
-  found by grep.
-- Dependabot does not watch Dockerfiles, so `node:` and `mcr.microsoft.com/dotnet/sdk` base images
-  are never updated.
-
-**Outcome:** Every shipped container image is built when its inputs change. The Node.js version
-is stated once, and a check fails when any copy disagrees. Base images receive update PRs like
-every other dependency.
-
-**Why Next:** Each future toolchain or base-image change will hit the same gaps, and the RG01
-merge gate is the natural place to enforce them.
-
-**Boundaries:** No new build system. Extend `ci-impact.json`, the existing workflows and
-Dependabot. Container publishing and registry signing are out of scope.
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| RG05 | **Docker image lane.** Add a `docker-images` lane to `ci-impact.json` for changes to any Dockerfile, `scripts/typecheck`, `scripts/sync-assets.js`, `scripts/lib/` or `src/`. On PRs, build each image's `browser-assets` stage (`npm ci`, preparation, `sync-assets.js -Check`). The nightly workflow builds all four images in full. Finish line: a PR that breaks a Dockerfile's Node stage fails the lane, `test-ci-impact.mjs` covers the routing, and a nightly run builds all four images. | RG01 | S |
-
-**Acceptance evidence:** CI runs for RG05's failing and passing PRs.
-
 ### Repository Hygiene — Inventory, Removal and a Ratchet Gate
 
 **Status:** Accepted
@@ -222,61 +190,6 @@ indexes per connector, `EXECUTE conn.schema.proc ... INTO`).
 
 **Acceptance evidence:** the MR02 and MR03 integration runs on all five databases, and the
 `execution-blocks.md` section documenting the list form.
-
-### Native Execution — Named Parameters in WITH (...)
-
-**Status:** Accepted
-**Horizon:** Next
-**Authoritative design:** the marker contract in
-[Execution Blocks](docs/reference/statements/execution-blocks.md) and `ParameterUtility` (v0.24.0).
-The rules below come from the owner's design review on 2026-12-02.
-
-**Problem:** Native blocks and `EXEC (...) AT` take values only by position (`?`, `?1`, `@p0`). In a
-long block `?7` says nothing about what it holds, and adding a value renumbers the rest. `@name`,
-`:name` and `$name` all clash with a native dialect (T-SQL and MySQL variables, PostgreSQL `::` casts
-and Oracle `:=`, PostgreSQL dollar quoting).
-
-**Outcome:**
-
-```sql
-EXECUTE ehr INTO #patients
-WITH (patient_name = @name, patient_dob = @dob)
-BEGIN
-    SELECT * FROM dbo.Patients
-    WHERE full_name = ?patient_name AND dob = ?patient_dob;
-END
-```
-
-- `?name`, starting with a letter or `_`, takes the WITH value of that name. It can be used any
-  number of times, in any statement of the block.
-- Names match case-insensitively. A name given twice in WITH is a parse error. A `?name` with no
-  WITH entry, or a WITH entry no marker uses, is an error before any SQL is sent.
-- A WITH list is either all named or all positional. In a named list, `?`, `?n` and `@pN` markers
-  are errors.
-- `name = expr` is the only named form. `WITH (@x)` stays a positional value. `@x = expr` in WITH
-  becomes a parse error with a hint; today it parses as a comparison.
-- `EXEC (@sql) AT conn WITH (name = expr)` follows the same rules, checked at run time.
-- WHAT IF and logs show parameter names, never values.
-
-**Why Next:** It extends the v0.24.0 marker contract and needs no new connector work once EX10 and
-EX11 land. Today `?name` reaches the database as `@p0name`, which no database accepts, so no
-working script changes meaning.
-
-**Boundaries:** The engine resolves names to indexed markers, so connectors keep receiving an
-ordered value list and their interface does not change. No shorthand where `WITH (@name)` binds
-`?name`; it could be added later without breaking scripts. Stored-procedure calls keep
-`@Param = value`.
-
-**Dependencies:** EX10 (the connection's dialect visible to the engine) and EX11 (Snowflake and
-BigQuery translate markers), both in `TODO.md`.
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| NP01 | **Bare `?` in a named PostgreSQL block (decision).** Decide whether a bare `?` in a named-only PostgreSQL block passes through as the jsonb operator (recommended: it removes the `jsonb_exists` workaround there) or stays an error. Finish line: the decision recorded in this entry. | — | D |
-| NP02 | **Named parameters for blocks and `EXEC ... AT`.** Named WITH entries on `ExecutePushdownStatement` and `ExecStatement`, AST serializer, grammar, a scanner pass that rewrites `?name` to indexed markers in the connection's dialect, NP01's outcome, and the docs section. Finish line: rule tests in `ParameterUtilityTests` and the parser tests; a block reusing a name across two statements passes on SQLite, SQL Server, PostgreSQL, MySQL and Oracle; `ToSql` round-trips the named list. | NP01, EX10, EX11 | M |
-| NP03 | **Tooling.** The linter flags unknown and unused names in a literal block, the language server completes `?name` from the WITH list, and WHAT IF lists names. Finish line: one test per surface. | NP02 | S |
-
-**Acceptance evidence:** the NP02 runs on the five databases and the `execution-blocks.md` section.
 
 ### Native Execution — Capture One Row into Variables
 
@@ -579,27 +492,6 @@ v0.24.0 deprecates `PDF_MODE = AUTO | HOSTED | BROWSER`, `HOST` and `BROWSER_PAT
 in this release. Size: S. Finish line: the deprecated options fail with a clear message naming
 `PDF_MODE = STATIC`, and no browser-launch code remains.
 
-### Reporting & Presentation — MATRIX Totals Keep Their Digits
-
-**Status:** Proposed (found during ST65, 2026-12-01) · **Horizon:** Next
-
-`MatrixPivotBuilder` formats every aggregate with `G6`, six significant digits, so a group or grand
-total of 1,234,567.50 shows as `1.23457E+06` in the browser matrix and, since ST65, in the static
-PDF. Format with the precision the source value carries, the way TABLE grand totals are formatted.
-Size: S. Finish line: a pivot test with a seven-digit decimal total keeps every digit in the payload,
-the preview and the exported PDF.
-
-### Reporting & Presentation — MATRIX Row Totals and Subtotals in Static PDF
-
-**Status:** Proposed (found during ST65 review, 2026-12-01) · **Horizon:** Next
-
-`MatrixPivotBuilder` emits only boolean flags (`rowTotalsEnabled`, `subtotalsEnabled`) and the
-browser computes the row-total column and group subtotal rows client-side, so `PdfExporter.MatrixAsTable`
-omits them in static PDF export. Compute row totals and subtotals in `MatrixPivotBuilder` (or a
-shared helper) and render them in `MatrixAsTable`. Size: S. Finish line: a static PDF export of a
-multi-column `MATRIX` with `ROW_TOTAL = ON` and `SUBTOTALS = ON` prints both the row-total column
-and subtotal rows as text matching the browser preview.
-
 ### Reporting & Presentation — Client-Side 1:1 Chart Painter Coverage
 
 **Status:** Incremental
@@ -771,14 +663,11 @@ log, and each rowset carries the database's `RowsAffected`.
 
 **Problem:**
 - Oracle `DBMS_OUTPUT` and MySQL warnings are not read.
-- `@@ROWCOUNT` after a native block counts only rows loaded by `INTO`. It reads 0 for a DML-only
-  block, and 0 after `EXEC ... AT ... INTO`, whose load adds nothing to the run telemetry.
 - Snowflake query IDs and BigQuery job IDs and bytes processed are not recorded, so warehouse cost
   can't be traced to a statement.
 
-**Outcome:** Server messages appear in the run log on every connector that has them. `@@ROWCOUNT`
-has one documented meaning after a native block. Warehouse runs record their query identity and
-cost.
+**Outcome:** Server messages appear in the run log on every connector that has them. Warehouse
+runs record their query identity and cost. (`@@ROWCOUNT` after a native block is NM01 in `TODO.md`.)
 
 **Boundaries:** Messages can contain data, so they pass through log redaction and never reach Portal
 telemetry unredacted. Row-count meaning differs by database (SQL Server totals a batch unless
@@ -788,11 +677,10 @@ telemetry unredacted. Row-count meaning differs by database (SQL Server totals a
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| NM01 | **`@@ROWCOUNT` after a native block.** Rows loaded into the target when there is one, otherwise the database's affected-row count, the same for blocks and `EXEC ... AT`. Finish line: tests for DML-only, `SELECT ... INTO` and mixed blocks on SQLite and the four container databases. | — | S |
 | NM02 | **Oracle and MySQL messages.** Read `DBMS_OUTPUT` after the call when a connection option enables it, and log MySQL warnings. Finish line: container tests show both in the run log. | — | S |
 | NM03 | **Warehouse query identity and cost.** Log and record the Snowflake query ID, and the BigQuery job ID and bytes processed, in run telemetry. Finish line: a live run on each warehouse shows them. | EX11 | S |
 
-**Acceptance evidence:** the NM01 to NM03 tests and live runs.
+**Acceptance evidence:** the NM02 and NM03 tests and live runs. NM01 moved to `TODO.md` (2026-12-02).
 
 ### Native Execution — Local Key Sets in Remote Blocks
 
