@@ -25,6 +25,13 @@ namespace ETL_SQL.Tests.Core
                     "ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB",
                     Environment.GetEnvironmentVariable("ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB") ?? "1");
 
+                // Every service provider watches appsettings.json, and the suite builds hundreds it
+                // never disposes. On Linux each watcher holds an inotify instance, and the Docker
+                // integration lane ran out (limit 128). Polling watchers hold none.
+                Environment.SetEnvironmentVariable(
+                    "DOTNET_USE_POLLING_FILE_WATCHER",
+                    Environment.GetEnvironmentVariable("DOTNET_USE_POLLING_FILE_WATCHER") ?? "1");
+
                 // Sessions default to the user's %LocalAppData%\ETL-SQL\Sessions, where CLEAR SESSION
                 // ALL/STALE would delete a developer's real sessions. A test that sets Session:Root
                 // itself still wins: in-memory overrides are applied after environment variables.

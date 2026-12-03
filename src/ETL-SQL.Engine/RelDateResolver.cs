@@ -20,6 +20,19 @@ public static class RelDateResolver
     public static TimeZoneInfo FindTimeZone(string zoneName) => TimeZoneResolver.FindTimeZone(zoneName);
 
     /// <summary>
+    /// A variable declared <c>RELDATE</c> holds its expression (<c>'M-1'</c>), and every read of
+    /// its value gets the resolved date, the same as <c>RELDATE('M-1')</c>. Any other value is
+    /// returned unchanged. Reads that save and restore the stored expression use the variable
+    /// context directly.
+    /// </summary>
+    public static object? ResolveVariable(Core.IVariableContext variables, string name, object? value, DayOfWeek weekStart)
+        => value is string expression
+           && variables.TryGetVariableMetadata(name, out var metadata)
+           && "RELDATE".Equals(metadata.DataType, StringComparison.OrdinalIgnoreCase)
+            ? ResolveValue(expression, weekStart)
+            : value;
+
+    /// <summary>
     /// Resolves a RELDATE expression to a concrete DateTime.
     /// Backward-compatible wrapper calling ResolveToOffset.
     /// </summary>

@@ -24,11 +24,12 @@ public class ParameterUtilityTests
     [Fact]
     public void LeavesSqlStringsIdentifiersAndCommentsAlone()
     {
-        const string sql = """
+        // A Windows checkout gives the raw string CRLF line endings; the expected text is built for LF.
+        var sql = """
             SELECT 'it''s ?7 @p6', "?8""name", [name]]?9], `name?10`, ?
             /* comment ? ?2 @p5 */ -- escaped ?1
             WHERE v = ?2;
-            """;
+            """.ReplaceLineEndings("\n");
         Assert.Equal(sql.Replace(", ?\n", ", @p0\n").Replace("= ?2;", "= @p1;"),
             ParameterUtility.ProcessParameters(sql, dialect: SqlParameterDialect.Sqlite, parameterCount: 2));
     }

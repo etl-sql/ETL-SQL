@@ -72,7 +72,8 @@ public class ExpressionEvaluator
         {
             if (_context.VarContext.ContainsVariable(name))
             {
-                value = _context.VarContext.GetVariable(name);
+                value = RelDateResolver.ResolveVariable(
+                    _context.VarContext, name, _context.VarContext.GetVariable(name), _context.WeekStartDay);
                 return true;
             }
             value = null;
@@ -1032,14 +1033,8 @@ public class ExpressionEvaluator
         if (!_context.VarContext.ContainsVariable(v.Name))
             throw EvaluationUtils.UnknownVariable(v.Name);
 
-        var val = _context.VarContext.GetVariable(v.Name);
-
-        if (val is string reldateExpr &&
-            _context.VarContext.TryGetVariableMetadata(v.Name, out var relMeta) &&
-            "RELDATE".Equals(relMeta.DataType, StringComparison.OrdinalIgnoreCase))
-        {
-            return RelDateResolver.ResolveValue(reldateExpr, _context.WeekStartDay);
-        }
+        var val = RelDateResolver.ResolveVariable(
+            _context.VarContext, v.Name, _context.VarContext.GetVariable(v.Name), _context.WeekStartDay);
 
         if (decryptSensitive && val is string s && s.StartsWith("ENC:"))
         {
@@ -1072,7 +1067,8 @@ public class ExpressionEvaluator
 
             if (_context.VarContext.ContainsVariable(varName))
             {
-                var val = _context.VarContext.GetVariable(varName);
+                var val = RelDateResolver.ResolveVariable(
+                    _context.VarContext, varName, _context.VarContext.GetVariable(varName), _context.WeekStartDay);
                 if (val != null)
                 {
                     if (decryptSensitive && _context.VarContext.TryGetVariableMetadata(varName, out var meta) && meta.IsSensitive)

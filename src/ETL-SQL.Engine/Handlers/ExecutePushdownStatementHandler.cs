@@ -85,7 +85,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
         await NativeTransaction.JoinAsync(context, databaseSource, connectionName, sqlToExecute);
 
         var resultMap = new Dictionary<int, DataTable>();
-        await foreach (var batch in databaseSource.ExecuteRawSql(sqlToExecute, parameters))
+        await foreach (var batch in databaseSource.ExecuteRawSql(sqlToExecute, parameters, context.CancellationToken)
+                           .WithCancellation(context.CancellationToken))
         {
             if (!resultMap.TryGetValue(batch.ResultSetIndex, out var resultTable))
             {
@@ -190,7 +191,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                 await Task.CompletedTask;
             }
 
-            await targetSource.WriteBatches(GetBatches());
+            await targetSource.WriteBatches(GetBatches(), append: false, cancellationToken: context.CancellationToken);
 
             int totalRows = results.Sum(r => r.Rows.Count);
             _logger.WriteLine($"Loaded {totalRows} rows into {tableName}.", ConsoleColor.Green);
