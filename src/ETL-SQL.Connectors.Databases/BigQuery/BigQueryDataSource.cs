@@ -110,23 +110,18 @@ namespace ETL_SQL.Connectors.BigQuery
                 throw new ExecutionException("No table specified for BigQuery data source read.");
 
             var client = await CreateClientAsync();
-            BigQueryResults? results = null;
+            BigQueryResults results;
             try
             {
-                await ConnectorRetryPolicy.ForBigQuery(_logger)
-                    .ExecuteAsync(async ct =>
-                    {
-                        results = await client.ExecuteQueryAsync(
-                            $"SELECT * FROM {QuoteIdentifier(_tableName)}",
-                            null, BuildQueryOptions(), BuildResultsOptions(), ct);
-                    }, effectiveCancellationToken);
+                results = await RunQueryAsync(client, $"SELECT * FROM {QuoteIdentifier(_tableName)}", null,
+                    effectiveCancellationToken);
             }
             catch (Exception ex) when (IsProviderException(ex))
             {
                 throw ConnectorExceptionWrapper.Wrap("BigQuery", ex);
             }
 
-            var fieldNames = results!.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
+            var fieldNames = results.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
             var batch = new DataTable();
             batch.SetColumns(fieldNames);
 
@@ -224,21 +219,17 @@ namespace ETL_SQL.Connectors.BigQuery
             var (commandText, bqParams) = PrepareRawSql(sql, parameters);
             var client = await CreateClientAsync();
 
-            BigQueryResults? results = null;
+            BigQueryResults results;
             try
             {
-                await ConnectorRetryPolicy.ForBigQuery(_logger)
-                    .ExecuteAsync(async ct =>
-                    {
-                        results = await client.ExecuteQueryAsync(commandText, bqParams, BuildQueryOptions(), BuildResultsOptions(), ct);
-                    }, effectiveCancellationToken);
+                results = await RunQueryAsync(client, commandText, bqParams, effectiveCancellationToken);
             }
             catch (Exception ex) when (IsProviderException(ex))
             {
                 throw ConnectorExceptionWrapper.Wrap("BigQuery", ex);
             }
 
-            var fieldNames = results!.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
+            var fieldNames = results.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
             var batch = new DataTable { ResultSetIndex = 0 };
             batch.SetColumns(fieldNames);
 
@@ -405,6 +396,50 @@ namespace ETL_SQL.Connectors.BigQuery
             if (_location != null)
                 opts.JobLocation = _location;
             return opts;
+        }
+
+        /// <summary>
+        /// Runs a query as one job, retrying transient failures without submitting it twice. The job
+        /// ID is fixed before the first attempt: when a lost response hides that the job was created,
+        /// the retry gets 409 and reads the existing job instead of starting another one (a second
+        /// <c>MERGE</c> would change the rows again). Waiting for results reads the job and is safe to retry.
+        /// </summary>
+        private async Task<BigQueryResults> RunQueryAsync(
+            BigQueryClient client, string sql, IEnumerable<BigQueryParameter>? parameters, CancellationToken cancellationToken)
+        {
+            var options = BuildQueryOptions() ?? new QueryOptions();
+            options.JobId = "etlsql_" + Guid.NewGuid().ToString("N");
+            var resultsOptions = BuildResultsOptions();
+
+            BigQueryJob? job = null;
+            BigQueryResults? results = null;
+            await ConnectorRetryPolicy.ForBigQuery(_logger).ExecuteAsync(async ct =>
+            {
+                job ??= await CreateOrGetJobAsync(client, sql, parameters, options, ct);
+                results = await client.GetQueryResultsAsync(job.Reference, resultsOptions, ct);
+            }, cancellationToken);
+            return results!;
+        }
+
+        private async Task<BigQueryJob> CreateOrGetJobAsync(
+            BigQueryClient client, string sql, IEnumerable<BigQueryParameter>? parameters, QueryOptions options,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await client.CreateQueryJobAsync(sql, parameters, options, cancellationToken);
+            }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                // An earlier attempt created the job and its response was lost.
+                var reference = new Google.Apis.Bigquery.v2.Data.JobReference
+                {
+                    ProjectId = options.ProjectId ?? _projectId,
+                    JobId = options.JobId,
+                    Location = options.JobLocation,
+                };
+                return await client.GetJobAsync(reference, null, cancellationToken);
+            }
         }
 
         private GetQueryResultsOptions BuildResultsOptions() => new() { Timeout = TimeSpan.FromSeconds(_commandTimeout) };
