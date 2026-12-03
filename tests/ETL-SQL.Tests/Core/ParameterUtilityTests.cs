@@ -57,6 +57,40 @@ public class ParameterUtilityTests
             ParameterUtility.ProcessParameters("SELECT payload ? ?", dialect: SqlParameterDialect.Postgres, parameterCount: 2));
     }
 
+    [Fact]
+    public void AConnectorCanWriteItsOwnMarkerForm()
+    {
+        // Snowflake binds :1, :2 (one-based); every ETL-SQL form maps onto it.
+        Assert.Equal("SELECT :1, :1, :2, :2",
+            ParameterUtility.ProcessParameters("SELECT ?, ?1, @p1, ?", i => $":{i + 1}",
+                SqlParameterDialect.Snowflake, parameterCount: 2));
+    }
+
+    [Fact]
+    public void LeavesSnowflakeQuotingAlone()
+    {
+        var sql = """
+            SELECT 'it\'s ?2', "col?", $$ ? @p0 $$, $1 AS first_col, ? // line ?2
+            FROM t /* ?2 */ WHERE v = ?2;
+            """.ReplaceLineEndings("\n");
+        var expected = sql.Replace("first_col, ?", "first_col, :1").Replace("v = ?2;", "v = :2;");
+        Assert.Equal(expected,
+            ParameterUtility.ProcessParameters(sql, i => $":{i + 1}", SqlParameterDialect.Snowflake, parameterCount: 2));
+    }
+
+    [Fact]
+    public void LeavesBigQueryQuotingAlone()
+    {
+        var sql = """"
+            SELECT '''it's ?2''', """a "?" b""", r'\'?', b"?", "a\"?", `proj.ds.t?`, ? # comment ?2
+            FROM t -- ?2
+            WHERE v = ?2 AND w = @p0;
+            """".ReplaceLineEndings("\n");
+        var expected = sql.Replace("`proj.ds.t?`, ?", "`proj.ds.t?`, @p0").Replace("v = ?2", "v = @p1");
+        Assert.Equal(expected,
+            ParameterUtility.ProcessParameters(sql, "@", SqlParameterDialect.BigQuery, parameterCount: 2));
+    }
+
     [Theory]
     [InlineData("SELECT ?0", 2, "indexed markers start at ?1")]
     [InlineData("SELECT ?3", 2, "marker ?3 has no value")]

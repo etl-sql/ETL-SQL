@@ -87,7 +87,8 @@ public sealed class NativeBlockQualifierTests
     [InlineData("SQLITE", SqlParameterDialect.Sqlite)]
     [InlineData("sqlite", SqlParameterDialect.Sqlite)]
     [InlineData("ODBC", SqlParameterDialect.Generic)]
-    [InlineData("SNOWFLAKE", SqlParameterDialect.Generic)]
+    [InlineData("SNOWFLAKE", SqlParameterDialect.Snowflake)]
+    [InlineData("BIGQUERY", SqlParameterDialect.BigQuery)]
     public void ConnectorDialects_MapToTheirScanner(string connectorDialect, SqlParameterDialect expected)
         => Assert.Equal(expected, ParameterUtility.DialectOf(connectorDialect));
 }

@@ -181,6 +181,17 @@ and the later native-execution entries.
   reused `?1` and `@p0`.
   Depends on: none. Environment: a Snowflake account and a BigQuery project; record the access wait
   separately. Size: M (about three days).
+  - Status (Claude Opus 5.5): the local work is done; the live runs are not, so this stays open.
+    Snowflake and BigQuery scanner dialects, a marker-format overload of
+    `ParameterUtility.ProcessParameters`, and `PrepareRawSql` in both connectors: Snowflake sends
+    `:1`, `:2` with bindings named `"1"`, `"2"` (the documented one-based keys; the old `"0"` was
+    off by one for `?`), BigQuery sends `@p0`, `@p1`. `WarehouseMarkerContractTests` (3 of 5 failed
+    before the change) and the dialect tests in `ParameterUtilityTests` (2 failed) pass. The NULL
+    typing is documented in `execution-blocks.md`. Changelog:
+    `changelog.d/ex11-warehouse-parameter-markers.md`.
+  - Still to do: a live block on each warehouse with `?`, a reused `?1` and `@p0`. On Snowflake,
+    also check the bulk `INSERT` path, which still binds `:0`, `:1` as `"0"`, `"1"` and has not been
+    run against a real account.
 - [ ] **EX12 · BigQuery retries don't run a query twice.** `ConnectorRetryPolicy.ForBigQuery`
   retries all of `ExecuteQueryAsync` on HTTP 408, 429, 500 and 503 and on `TimeoutException`. A
   timeout while polling a job whose DML already ran submits the job again.

@@ -221,8 +221,8 @@ namespace ETL_SQL.Connectors.BigQuery
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (commandText, bqParams) = PrepareRawSql(sql, parameters);
             var client = await CreateClientAsync();
-            var bqParams = BuildParameters(parameters);
 
             BigQueryResults? results = null;
             try
@@ -230,7 +230,7 @@ namespace ETL_SQL.Connectors.BigQuery
                 await ConnectorRetryPolicy.ForBigQuery(_logger)
                     .ExecuteAsync(async ct =>
                     {
-                        results = await client.ExecuteQueryAsync(sql, bqParams, BuildQueryOptions(), BuildResultsOptions(), ct);
+                        results = await client.ExecuteQueryAsync(commandText, bqParams, BuildQueryOptions(), BuildResultsOptions(), ct);
                     }, effectiveCancellationToken);
             }
             catch (Exception ex) when (IsProviderException(ex))
@@ -415,17 +415,22 @@ namespace ETL_SQL.Connectors.BigQuery
             await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}", null, cancellationToken).WithCancellation(cancellationToken)) { }
         }
 
-        private static IEnumerable<BigQueryParameter>? BuildParameters(IEnumerable<object?>? parameters)
+        /// <summary>
+        /// Translates the ETL-SQL markers (<c>?</c>, <c>?n</c>, <c>@pN</c>) to the named <c>@p0</c>,
+        /// <c>@p1</c> that the values are bound as. Without values the text is sent as written.
+        /// </summary>
+        internal static (string Sql, List<BigQueryParameter>? Parameters) PrepareRawSql(
+            string sql, IEnumerable<object?>? parameters)
         {
-            if (parameters == null) return null;
-            var list = parameters.ToList();
-            return list.Count == 0
-                ? null
-                : list.Select((p, i) =>
-                {
-                    var (type, value) = InferParameter(p);
-                    return new BigQueryParameter($"p{i}", type, value);
-                });
+            var list = parameters?.ToList();
+            if (list == null || list.Count == 0) return (sql, null);
+            var translated = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                sql, "@", ETL_SQL.Core.Common.SqlParameterDialect.BigQuery, list.Count);
+            return (translated, list.Select((p, i) =>
+            {
+                var (type, value) = InferParameter(p);
+                return new BigQueryParameter($"p{i}", type, value);
+            }).ToList());
         }
 
         private static bool IsProviderException(Exception ex) =>

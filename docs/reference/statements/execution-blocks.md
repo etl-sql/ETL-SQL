@@ -37,10 +37,15 @@ natively by the connector, never pasted into the text.
 - A `?` inside a string literal, a quoted identifier (`"a?"`, `[a?]`, `` `a?` ``), a `--` or
   `/* */` comment, or a PostgreSQL dollar-quoted body (`$$ ? $$`) is text, not a marker.
   PostgreSQL's `?|`, `?&`, `@?`, `?-` and `?#` operators are left alone.
+- Each connection's own quoting counts too: `$$ ... $$` bodies and `//` comments on Snowflake;
+  `#` comments and backslash escapes on MySQL and BigQuery; triple-quoted strings
+  (`'''...'''`, `"""..."""`) on BigQuery.
 - Without `WITH`, the body is sent as written and no marker is translated.
 - `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
   with an error that names the marker. Values you do not use are allowed.
-- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE and ODBC.
+- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE, SNOWFLAKE, BIGQUERY and ODBC.
+- BigQuery types a `NULL` value as `STRING`. Where the column has another type, cast it:
+  `CAST(? AS INT64)`.
 
 > [!WARNING]
 > With `WITH` values, a bare `?` is always a marker. PostgreSQL's `jsonb ? 'key'` operator

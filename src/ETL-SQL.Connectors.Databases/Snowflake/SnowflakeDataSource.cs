@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 using Snowflake.Data.Client;
@@ -317,29 +319,43 @@ namespace ETL_SQL.Connectors.Snowflake
                 "Snowflake",
                 IsSnowflakeProviderException);
 
+        /// <summary>
+        /// Translates the ETL-SQL markers (<c>?</c>, <c>?n</c>, <c>@pN</c>) to Snowflake's one-based
+        /// <c>:1</c>, <c>:2</c> and names each binding to match. Without values the text is sent as written.
+        /// </summary>
+        internal static (string Sql, List<(string Name, object Value)> Bindings) PrepareRawSql(
+            string sql, IEnumerable<object?>? parameters)
+        {
+            var bindings = new List<(string Name, object Value)>();
+            foreach (var value in parameters ?? [])
+                bindings.Add(((bindings.Count + 1).ToString(CultureInfo.InvariantCulture), value ?? DBNull.Value));
+            if (bindings.Count == 0) return (sql, bindings);
+
+            var translated = ParameterUtility.ProcessParameters(
+                sql, index => $":{index + 1}", SqlParameterDialect.Snowflake, bindings.Count);
+            return (translated, bindings);
+        }
+
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (commandText, bindings) = PrepareRawSql(sql, parameters);
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
                 using var cmd = CreateCommand(conn);
-                cmd.CommandText = sql;
+                cmd.CommandText = commandText;
                 if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
 
-                int pIdx = 0;
-                if (parameters != null)
+                foreach (var (name, value) in bindings)
                 {
-                    foreach (var p in parameters)
-                    {
-                        var param = cmd.CreateParameter();
-                        param.ParameterName = pIdx++.ToString();
-                        param.Value = p ?? DBNull.Value;
-                        cmd.Parameters.Add(param);
-                    }
+                    var param = cmd.CreateParameter();
+                    param.ParameterName = name;
+                    param.Value = value;
+                    cmd.Parameters.Add(param);
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);

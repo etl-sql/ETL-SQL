@@ -21,6 +21,10 @@ public enum SqlParameterDialect
     Oracle,
     /// <summary>SQLite: <c>[identifiers]</c> and backtick identifiers.</summary>
     Sqlite,
+    /// <summary>Snowflake: <c>$$</c> bodies, backslash escapes and <c>//</c> comments.</summary>
+    Snowflake,
+    /// <summary>BigQuery: backtick identifiers, <c>#</c> comments, triple-quoted and escaped strings.</summary>
+    BigQuery,
 }
 
 /// <summary>
@@ -55,7 +59,20 @@ public static class ParameterUtility
         string parameterPrefix = "@",
         SqlParameterDialect dialect = SqlParameterDialect.Generic,
         int? parameterCount = null)
+        => ProcessParameters(sqlText, index => $"{parameterPrefix}p{index}", dialect, parameterCount);
+
+    /// <summary>
+    /// Processes the SQL text like <see cref="ProcessParameters(string, string, SqlParameterDialect, int?)"/>,
+    /// writing each marker with <paramref name="formatMarker"/>, which receives the zero-based value
+    /// index. For a connector whose native markers are not <c>{prefix}pN</c>, such as Snowflake's <c>:1</c>.
+    /// </summary>
+    public static string ProcessParameters(
+        string sqlText,
+        Func<int, string> formatMarker,
+        SqlParameterDialect dialect = SqlParameterDialect.Generic,
+        int? parameterCount = null)
     {
+        ArgumentNullException.ThrowIfNull(formatMarker);
         if (string.IsNullOrWhiteSpace(sqlText)) return sqlText;
 
         var output = new StringBuilder(sqlText.Length + 16);
@@ -103,7 +120,7 @@ public static class ParameterUtility
                 }
 
                 EnsureSupplied(marker, index, parameterCount);
-                output.Append(parameterPrefix).Append('p').Append(index);
+                output.Append(formatMarker(index));
                 i = digitsEnd;
                 continue;
             }
@@ -120,7 +137,7 @@ public static class ParameterUtility
                         throw new ExecutionException(
                             $"Parameter marker {marker} is not valid: the index is too large.");
                     EnsureSupplied(marker, zeroBased, parameterCount);
-                    output.Append(parameterPrefix).Append('p').Append(sqlText, i + 2, digitsEnd - (i + 2));
+                    output.Append(formatMarker(zeroBased));
                     i = digitsEnd;
                     continue;
                 }
@@ -144,6 +161,8 @@ public static class ParameterUtility
         "MYSQL" or "MARIADB" => SqlParameterDialect.MySql,
         "ORACLE" => SqlParameterDialect.Oracle,
         "SQLITE" => SqlParameterDialect.Sqlite,
+        "SNOWFLAKE" => SqlParameterDialect.Snowflake,
+        "BIGQUERY" => SqlParameterDialect.BigQuery,
         _ => SqlParameterDialect.Generic,
     };
 
@@ -204,19 +223,27 @@ public static class ParameterUtility
         char next = start + 1 < s.Length ? s[start + 1] : '\0';
 
         if (c == '-' && next == '-') return SkipLine(s, start + 2);
-        if (c == '#' && dialect == SqlParameterDialect.MySql) return SkipLine(s, start + 1);
+        if (c == '#' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery) return SkipLine(s, start + 1);
+        if (c == '/' && next == '/' && dialect == SqlParameterDialect.Snowflake) return SkipLine(s, start + 2);
         if (c == '/' && next == '*') return SkipBlockComment(s, start + 2, nested: dialect == SqlParameterDialect.Postgres);
+
+        // BigQuery strings may be triple-quoted. Its r'' and b'' prefixes change nothing here: a
+        // backslash keeps the next quote inside the string in a raw string too.
+        if (dialect == SqlParameterDialect.BigQuery && (c is '\'' or '"')
+            && next == c && start + 2 < s.Length && s[start + 2] == c)
+            return SkipTripleQuoted(s, start + 3, c);
 
         if (c == '\'')
         {
-            bool backslash = dialect == SqlParameterDialect.MySql
+            bool backslash = dialect is SqlParameterDialect.MySql or SqlParameterDialect.Snowflake or SqlParameterDialect.BigQuery
                 || (dialect == SqlParameterDialect.Postgres && start > 0 && (s[start - 1] == 'E' || s[start - 1] == 'e')
                     && (start == 1 || !IsIdentifierChar(s[start - 2])));
             return SkipQuoted(s, start + 1, '\'', backslash);
         }
-        if (c == '"') return SkipQuoted(s, start + 1, '"', backslash: dialect == SqlParameterDialect.MySql);
-        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite)
-            return SkipQuoted(s, start + 1, '`', backslash: false);
+        if (c == '"')
+            return SkipQuoted(s, start + 1, '"', backslash: dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery);
+        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite or SqlParameterDialect.BigQuery)
+            return SkipQuoted(s, start + 1, '`', backslash: dialect == SqlParameterDialect.BigQuery);
         if (c == '[' && dialect is SqlParameterDialect.SqlServer or SqlParameterDialect.Sqlite)
         {
             // ']]' inside brackets is an escaped ']'.
@@ -233,7 +260,26 @@ public static class ParameterUtility
         if (dialect == SqlParameterDialect.Postgres && c == '$')
             return SkipDollarQuote(s, start);
 
+        // Snowflake's $$...$$ body has no tag; $1 is a column reference.
+        if (dialect == SqlParameterDialect.Snowflake && c == '$' && next == '$')
+        {
+            int end = s.IndexOf("$$", start + 2, StringComparison.Ordinal);
+            return end < 0 ? s.Length : end + 2;
+        }
+
         return start;
+    }
+
+    private static int SkipTripleQuoted(string s, int from, char quote)
+    {
+        int i = from;
+        while (i < s.Length)
+        {
+            if (s[i] == '\\') { i += 2; continue; }
+            if (s[i] == quote && i + 2 < s.Length && s[i + 1] == quote && s[i + 2] == quote) return i + 3;
+            i++;
+        }
+        return s.Length;
     }
 
     private static int SkipLine(string s, int from)

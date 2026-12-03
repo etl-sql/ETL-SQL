@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using ETL_SQL.Connectors.BigQuery;
 using Google.Cloud.BigQuery.V2;
 using Xunit;
@@ -164,24 +163,21 @@ namespace ETL_SQL.Tests.Connectors
         }
 
         [Fact]
-        public void BuildParameters_InfersNativeBigQueryTypes()
+        public void PrepareRawSql_InfersNativeBigQueryTypes()
         {
-            var method = typeof(BigQueryDataSource).GetMethod("BuildParameters", BindingFlags.Static | BindingFlags.NonPublic)!;
-            var parameters = ((IEnumerable<BigQueryParameter>)method.Invoke(null, new object?[]
+            var (_, prepared) = BigQueryDataSource.PrepareRawSql("SELECT ?", new object?[]
             {
-                new object?[]
-                {
-                    1,
-                    2L,
-                    true,
-                    1.5d,
-                    12.34m,
-                    new DateTime(2026, 5, 25, 12, 0, 0, DateTimeKind.Utc),
-                    new DateTime(2026, 5, 25, 12, 0, 0, DateTimeKind.Unspecified),
-                    "text",
-                    null
-                }
-            })!).ToList();
+                1,
+                2L,
+                true,
+                1.5d,
+                12.34m,
+                new DateTime(2026, 5, 25, 12, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 5, 25, 12, 0, 0, DateTimeKind.Unspecified),
+                "text",
+                null
+            });
+            var parameters = prepared!;
 
             Assert.Equal(BigQueryDbType.Int64, parameters[0].Type);
             Assert.Equal(BigQueryDbType.Int64, parameters[1].Type);
