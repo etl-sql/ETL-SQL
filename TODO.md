@@ -181,17 +181,20 @@ and the later native-execution entries.
   reused `?1` and `@p0`.
   Depends on: none. Environment: a Snowflake account and a BigQuery project; record the access wait
   separately. Size: M (about three days).
-  - Status (Claude Opus 5.5): the local work is done; the live runs are not, so this stays open.
-    Snowflake and BigQuery scanner dialects, a marker-format overload of
-    `ParameterUtility.ProcessParameters`, and `PrepareRawSql` in both connectors: Snowflake sends
-    `:1`, `:2` with bindings named `"1"`, `"2"` (the documented one-based keys; the old `"0"` was
-    off by one for `?`), BigQuery sends `@p0`, `@p1`. `WarehouseMarkerContractTests` (3 of 5 failed
-    before the change) and the dialect tests in `ParameterUtilityTests` (2 failed) pass. The NULL
-    typing is documented in `execution-blocks.md`. Changelog:
-    `changelog.d/ex11-warehouse-parameter-markers.md`.
-  - Still to do: a live block on each warehouse with `?`, a reused `?1` and `@p0`. On Snowflake,
-    also check the bulk `INSERT` path, which still binds `:0`, `:1` as `"0"`, `"1"` and has not been
-    run against a real account.
+  - Status (Claude Opus 5.5): BigQuery is verified; Snowflake still needs a real account, so this
+    stays open. Snowflake and BigQuery scanner dialects, a marker-format overload of
+    `ParameterUtility.ProcessParameters`, and `PrepareRawSql` in both connectors. Snowflake sends
+    positional `?`, one binding per marker, named `"1"`, `"2"`, ... (the old `"0"` was off by one; a
+    reused `?1` binds its value again). BigQuery sends `@p0`, `@p1`.
+    `WarehouseMarkerContractTests` and the dialect tests in `ParameterUtilityTests` (5 failed
+    before the change) pass. `BigQueryIntegrationTests.ExecuteRawSql_BindsEachMarkerForm` passes on
+    the goccy/bigquery-emulator container. The NULL typing is documented in `execution-blocks.md`.
+    Changelog: `changelog.d/ex11-warehouse-parameter-markers.md`.
+  - Still to do: the Snowflake live block, with `?`, a reused `?1` and `@p0`, on a real account.
+    The nnnkkk7 Snowflake emulator cannot stand in: it ignores the bindings the .NET driver sends,
+    for `:1` and `?` alike (the SQL reaches DuckDB with the markers still in it; see the emulator's
+    open issue #59 on .NET driver compatibility). Also check the bulk `INSERT` path there, which
+    still binds `:0`, `:1` as `"0"`, `"1"`.
 - [ ] **EX12 · BigQuery retries don't run a query twice.** `ConnectorRetryPolicy.ForBigQuery`
   retries all of `ExecuteQueryAsync` on HTTP 408, 429, 500 and 503 and on `TimeoutException`. A
   timeout while polling a job whose DML already ran submits the job again.

@@ -17,15 +17,14 @@ namespace ETL_SQL.Tests.Connectors;
 public class WarehouseMarkerContractTests
 {
     [Fact]
-    public void Snowflake_TranslatesEveryMarkerToItsOneBasedBinding()
+    public void Snowflake_BindsOnePositionalValuePerMarker()
     {
         var (sql, bindings) = SnowflakeDataSource.PrepareRawSql(
             "SELECT ?, ?1, @p1 FROM t WHERE note = '?'", new object?[] { 7, null });
 
-        Assert.Equal("SELECT :1, :1, :2 FROM t WHERE note = '?'", sql);
-        Assert.Equal(new[] { "1", "2" }, bindings.Select(b => b.Name));
-        Assert.Equal(7, bindings[0].Value);
-        Assert.Equal(DBNull.Value, bindings[1].Value);
+        Assert.Equal("SELECT ?, ?, ? FROM t WHERE note = '?'", sql);
+        Assert.Equal(new[] { "1", "2", "3" }, bindings.Select(b => b.Name));
+        Assert.Equal(new object[] { 7, 7, DBNull.Value }, bindings.Select(b => b.Value));
     }
 
     [Fact]

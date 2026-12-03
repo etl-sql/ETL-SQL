@@ -320,19 +320,24 @@ namespace ETL_SQL.Connectors.Snowflake
                 IsSnowflakeProviderException);
 
         /// <summary>
-        /// Translates the ETL-SQL markers (<c>?</c>, <c>?n</c>, <c>@pN</c>) to Snowflake's one-based
-        /// <c>:1</c>, <c>:2</c> and names each binding to match. Without values the text is sent as written.
+        /// Translates the ETL-SQL markers (<c>?</c>, <c>?n</c>, <c>@pN</c>) to Snowflake's positional
+        /// <c>?</c>, with one binding per marker in text order, named <c>"1"</c>, <c>"2"</c>, ... as
+        /// Snowflake numbers them. A value used twice (<c>?1 ... ?1</c>) is bound twice. Positional
+        /// <c>?</c> is the form every Snowflake endpoint parses, including the emulator, which rejects
+        /// <c>:1</c>. Without values the text is sent as written.
         /// </summary>
         internal static (string Sql, List<(string Name, object Value)> Bindings) PrepareRawSql(
             string sql, IEnumerable<object?>? parameters)
         {
+            var values = parameters?.ToList() ?? [];
             var bindings = new List<(string Name, object Value)>();
-            foreach (var value in parameters ?? [])
-                bindings.Add(((bindings.Count + 1).ToString(CultureInfo.InvariantCulture), value ?? DBNull.Value));
-            if (bindings.Count == 0) return (sql, bindings);
+            if (values.Count == 0) return (sql, bindings);
 
-            var translated = ParameterUtility.ProcessParameters(
-                sql, index => $":{index + 1}", SqlParameterDialect.Snowflake, bindings.Count);
+            var translated = ParameterUtility.ProcessParameters(sql, index =>
+            {
+                bindings.Add(((bindings.Count + 1).ToString(CultureInfo.InvariantCulture), values[index] ?? DBNull.Value));
+                return "?";
+            }, SqlParameterDialect.Snowflake, values.Count);
             return (translated, bindings);
         }
 

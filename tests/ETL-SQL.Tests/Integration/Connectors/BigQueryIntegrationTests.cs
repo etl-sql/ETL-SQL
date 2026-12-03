@@ -58,6 +58,23 @@ namespace ETL_SQL.Tests.Integration.Connectors
         }
 
         [Fact]
+        public async Task ExecuteRawSql_BindsEachMarkerForm()
+        {
+            // EX11: ?, a reused ?1 and @p0 bind natively; a ? in a string is text.
+            var ds = MakeDs();
+
+            var batches = await ds.ExecuteRawSql(
+                "SELECT ? AS a, ?1 AS a_again, @p1 AS b, '?' AS q",
+                new object?[] { 7L, "x" }).ToListAsync();
+
+            var row = Assert.Single(batches.SelectMany(b => b.Rows));
+            Assert.Equal(7m, Convert.ToDecimal(row["a"]));
+            Assert.Equal(7m, Convert.ToDecimal(row["a_again"]));
+            Assert.Equal("x", row["b"]?.ToString());
+            Assert.Equal("?", row["q"]?.ToString());
+        }
+
+        [Fact]
         public async Task Smoke_GetTables_DoesNotThrow()
         {
             var ds = MakeDs();
