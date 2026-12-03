@@ -145,7 +145,7 @@ and the later native-execution entries.
     changes. Changelog: `changelog.d/ex09-native-block-cancellation.md`.
   - **Review:** pending — implemented by Claude Opus 5.5 in ba5b15962; needs a second agent (a
     different model) to review.
-- [ ] **EX10 · Connection-prefix stripping skips strings and comments.** The regex in
+- [x] **EX10 · Connection-prefix stripping skips strings and comments.** The regex in
   `ExecutePushdownStatementHandler` removes `conn.` everywhere except after `.` or a word character,
   so `'see ehr.notes'` reaches the database as `'see notes'`. Its comment says literals are
   protected, but they aren't.
@@ -156,6 +156,15 @@ and the later native-execution entries.
   - Fixture: `FROM ehr.dbo.T` is stripped. `'ehr.x'`, `-- ehr.x`, `/* ehr.x */`, `[ehr.x]` on
     SQL Server and `$$ehr.x$$` on PostgreSQL are unchanged.
   - Depends on: none. Environment: local. Size: S.
+  - Evidence: `NativeBlockQualifierTests` — a SQLite block selecting `'see db.notes'` returned
+    `see notes` before the fix and `see db.notes` after; unit theories cover code, strings,
+    comments and each dialect's quoting, plus the old `PushdownPrefixStripTests` cases (that file
+    tested a copy of the regex and is removed). Instead of a new `IDatabaseSource` property, the
+    scanner dialect comes from the connector's existing `Dialect` name via
+    `ParameterUtility.DialectOf` (unknown names scan as `Generic`); named parameters can use the
+    same mapping. Changelog: `changelog.d/ex10-native-block-qualifier-strings.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in 9439a123f; needs a second agent (a
+    different model) to review.
 - [ ] **EX11 · Snowflake and BigQuery follow the marker contract.**
   [Execution Blocks](docs/reference/statements/execution-blocks.md) documents `?`, `?n` and `@pN`
   for every connection, but these two connectors send the SQL without `ParameterUtility`:
