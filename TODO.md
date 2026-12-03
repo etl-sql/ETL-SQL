@@ -195,7 +195,7 @@ and the later native-execution entries.
     for `:1` and `?` alike (the SQL reaches DuckDB with the markers still in it; see the emulator's
     open issue #59 on .NET driver compatibility). Also check the bulk `INSERT` path there, which
     still binds `:0`, `:1` as `"0"`, `"1"`.
-- [ ] **EX12 · BigQuery retries don't run a query twice.** `ConnectorRetryPolicy.ForBigQuery`
+- [x] **EX12 · BigQuery retries don't run a query twice.** `ConnectorRetryPolicy.ForBigQuery`
   retries all of `ExecuteQueryAsync` on HTTP 408, 429, 500 and 503 and on `TimeoutException`. A
   timeout while polling a job whose DML already ran submits the job again.
   - Candidate fix: create one job ID per call and reuse it on every attempt. BigQuery answers 409
@@ -205,6 +205,14 @@ and the later native-execution entries.
     job submitted. A live run that retries a `MERGE` once and changes the rows once.
   - Depends on: none. Environment: local for the fake, a BigQuery project for the live run.
     Size: S.
+  - Evidence: `BigQueryJobRetryTests.ALostResponse_DoesNotSubmitTheQueryAgain` uses a fake client
+    that accepts every job and loses the first response. Before the fix it saw two jobs submitted;
+    after, one. `BigQueryDataSource.RunQueryAsync` fixes the job ID up front and reads the existing
+    job on 409; results polling retries without resubmitting. The SELECT read path uses it too. The
+    BigQuery emulator tests pass through the new job path. Not done: the live `MERGE` retry on a
+    BigQuery project. Changelog: `changelog.d/ex12-bigquery-retry-single-job.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in 475cf1764; needs a second agent (a
+    different model) to review.
 
 ### 1.6 RELDATE variable resolution
 
