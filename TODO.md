@@ -130,7 +130,7 @@ Defects found while reviewing the next native-execution features (owner selectio
 The features themselves are on the roadmap: named parameters, variable capture, per-block timeout,
 and the later native-execution entries.
 
-- [ ] **EX09 · Native blocks can be cancelled.** `ExecutePushdownStatementHandler` calls
+- [x] **EX09 · Native blocks can be cancelled.** `ExecutePushdownStatementHandler` calls
   `ExecuteRawSql(sql, parameters)` without `context.CancellationToken`, and its own `LoadIntoTable`
   writes without it, so cancelling a run does not stop an `EXECUTE conn BEGIN ... END` block.
   `EXEC (...) AT` already passes the token. Pass it to both calls.
@@ -138,6 +138,13 @@ and the later native-execution entries.
     with a cancellation and releases its connection. A SQL Server container block with
     `WAITFOR DELAY '00:01:00'` stops within seconds of cancelling.
   - Depends on: none. Environment: local, plus the SQL Server container. Size: S (under one day).
+  - Evidence: `NativeBlockCancellationTests` — a connector that honors only the token it is given
+    sent all 100 batches before the fix and 1 after; a SQLite block over a 5M-row recursive CTE
+    stops on cancel. The SQL Server `WAITFOR` container fixture was not run: the built-in
+    connectors already fall back to the run's token, so the fake connector is the case the fix
+    changes. Changelog: `changelog.d/ex09-native-block-cancellation.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in ba5b15962; needs a second agent (a
+    different model) to review.
 - [ ] **EX10 · Connection-prefix stripping skips strings and comments.** The regex in
   `ExecutePushdownStatementHandler` removes `conn.` everywhere except after `.` or a word character,
   so `'see ehr.notes'` reaches the database as `'see notes'`. Its comment says literals are
@@ -175,6 +182,32 @@ and the later native-execution entries.
     job submitted. A live run that retries a `MERGE` once and changes the rows once.
   - Depends on: none. Environment: local for the fake, a BigQuery project for the live run.
     Size: S.
+
+### 1.6 RELDATE variable resolution
+
+- [x] **RD01 · Resolve `RELDATE` variables in SQL pushdown and compiled queries.** `DECLARE @start RELDATE = 'M-1'`
+  auto-resolves in engine-context queries (`#temp` tables) via `ExpressionEvaluator.EvaluateVariable`,
+  but fails in pushed-down and compiled SQL (`SELECT`, `DELETE`, `UPDATE`, `INSERT`, `MERGE`,
+  `FOREACH`, `EXECUTE ... BEGIN`). `QueryCompiler.DeclaredVariable` calls `_evaluator.GetVariable(name)`
+  → `VarContext.GetVariable(name)`, bypassing `RelDateResolver.ResolveValue` and binding the raw
+  expression string (`'M-1'`) as `@p0`. On SQLite this silently returns 0 rows; on typed SQL
+  backends (SQL Server, PostgreSQL, Oracle) it fails with a date conversion error.
+  - Also audit and fix the other raw `VarContext.GetVariable` read paths that skip `RELDATE`
+    resolution (`ExpressionEvaluator.InterpolateStringVariables` for `'${@start}'` and
+    `ExpressionEvaluator.TryResolveIdentifier`), and update `docs/reference/functions/datetime/reldate.md`
+    so the `DECLARE RELDATE` example uses `@window` directly instead of `RELDATE(@window)`.
+  - Fixture: `DECLARE @start RELDATE = 'M-1'; SELECT id, date_order FROM db.Orders WHERE date_order >= @start;`
+    pushed down to SQLite (and compiled for MSSQL/Postgres/Oracle dialects via `QueryCompiler`) binds
+    the resolved `DateTime` / `DateTimeOffset` value, not `'M-1'`, and returns matching rows.
+    String interpolation `'${@start}'` resolves the date as well.
+  - Depends on: none. Environment: local. Size: S.
+  - Evidence: `RelDateVariableResolutionTests` (compiled MSSQL/Postgres/Oracle binding,
+    interpolation, `@start` equals `RELDATE('M-1')`, SQLite pushdown returns the rows) — 5 failed
+    before the fix, all pass after. Reads go through `RelDateResolver.ResolveVariable`; the stored
+    expression is unchanged for report backup/restore. `reldate.md` uses `@window` directly.
+    Changelog: `changelog.d/rd01-reldate-variable-resolution.md`.
+  - **Review:** pending — implemented by Claude Opus 5.5 in ba5b15962; needs a second agent (a
+    different model) to review.
 
 ## Tier 2 — next
 
