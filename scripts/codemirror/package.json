@@ -5,7 +5,7 @@
   "private": true,
   "description": "Pinned dependency manifest for the ETL-SQL designer CodeMirror bundle.",
   "dependencies": {
-    "@codemirror/autocomplete": "6.20.3",
+    "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.10.4",
     "@codemirror/language": "6.12.4",
     "@codemirror/lint": "6.9.7",
