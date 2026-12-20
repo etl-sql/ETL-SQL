@@ -91,7 +91,7 @@ jobs:
           "source_sha=$sha" >> $env:GITHUB_OUTPUT
 
       - name: Set up browser compiler runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
 
@@ -174,7 +174,7 @@ jobs:
         timeout-minutes: 6
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Require release evidence and approval for the candidate
@@ -347,7 +347,7 @@ jobs:
         timeout-minutes: 15
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Select exact-candidate DEB certification
@@ -394,7 +394,7 @@ jobs:
         timeout-minutes: 15
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Require DEB candidate and receipt IDs
@@ -449,7 +449,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Require retained Windows artifact ID
@@ -503,7 +503,7 @@ jobs:
         timeout-minutes: 6
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Require certified pre-tag macOS packages
@@ -548,7 +548,7 @@ jobs:
         timeout-minutes: 6
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Require certified pre-tag macOS packages
@@ -593,7 +593,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Require retained native artifact IDs
@@ -697,7 +697,7 @@ jobs:
             --pattern '*.dmg' --pattern '*.vsix' --pattern 'msi-certification-inputs.json' --pattern 'msi-certification.json' \
             --pattern 'deb-certification-inputs.json' --pattern 'deb-certification.json' \
             --pattern 'windows-package-inputs.json' --pattern 'osx-*-package-inputs.json'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Verify draft Windows packages against retained build
@@ -847,7 +847,7 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Recheck hosted evidence before publication

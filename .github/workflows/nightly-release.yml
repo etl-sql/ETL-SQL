@@ -53,7 +53,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Start Release Certification, MSI, DEB and native package runs
@@ -79,7 +79,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Wait up to 170 minutes
@@ -104,7 +104,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Wait up to 170 more minutes
@@ -128,7 +128,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Collect release evidence from tonight's runs
@@ -163,7 +163,7 @@ jobs:
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Draft, verify and delete a release of this candidate
