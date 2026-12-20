@@ -156,6 +156,18 @@ namespace ETL_SQL.Tests.Scale
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 File.WriteAllText(outputPath, json);
             }
+
+            // Replay only after capturing retained memory with the measured evaluator disposed.
+            await using var replay = NewEvaluator();
+            replay.Connections["#cert"] = StreamingRowSource.GrpVal(rows, 10);
+            replay.TempTableSpillThresholdRows = replay.BatchSize;
+            replay.Telemetry.Clear();
+            await replay.Evaluate(TestHelpers.Parse("SELECT grp, val INTO #result FROM #cert;"));
+            var replayBytes = replay.Telemetry.TotalSpilledBytes;
+            Assert.True(replayBytes > 0, "Value verification requires physical spill.");
+            var sum = await SpillValueCheck.VerifyAsync(replay, rows);
+            Assert.Equal((long)rows * (rows + 1L) / 2, sum);
+            output.WriteLine($"SPILL_VALUE_CHECK replay rows={rows} sum={sum} spillBytes={replayBytes}");
         }
 
         private static Evaluator NewEvaluator()

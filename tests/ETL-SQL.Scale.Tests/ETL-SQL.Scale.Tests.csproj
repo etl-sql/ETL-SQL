@@ -17,6 +17,7 @@
     <ProjectReference Include="$(CertificationRepositoryRoot)/src/ETL-SQL.App/ETL-SQL.App.csproj" />
     <Compile Include="ScaleCertificationTests.cs" />
     <Compile Include="ScaleTestHelpers.cs" />
+    <Compile Include="$(CertificationSupportRoot)/SpillValueCheck.cs" Link="SpillValueCheck.cs" />
     <Compile Include="$(CertificationSupportRoot)/ScenarioResourceSampler.cs" Link="ScenarioResourceSampler.cs" />
     <Compile Include="$(CertificationSupportRoot)/StreamingRowSource.cs" Link="StreamingRowSource.cs" />
   </ItemGroup>
