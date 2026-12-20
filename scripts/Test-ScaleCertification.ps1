@@ -100,7 +100,8 @@ $fixtureInputs = @($testProject,
     (Join-Path $fixtureDirectory 'ScaleCertificationTests.cs'),
     (Join-Path $fixtureDirectory 'ScaleTestHelpers.cs'),
     (Join-Path $supportDirectory 'ScenarioResourceSampler.cs'),
-    (Join-Path $supportDirectory 'StreamingRowSource.cs'))
+    (Join-Path $supportDirectory 'StreamingRowSource.cs'),
+    (Join-Path $supportDirectory 'SpillValueCheck.cs'))
 foreach ($inputFile in $fixtureInputs) {
     if (-not (Test-Path -LiteralPath $inputFile -PathType Leaf)) { throw "Missing scale fixture input: $inputFile" }
 }
