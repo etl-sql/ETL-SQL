@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Xunit;
 using ETL_SQL.Engine.Spill;
+using Xunit;
 
 namespace ETL_SQL.SqlLogicTests
 {
