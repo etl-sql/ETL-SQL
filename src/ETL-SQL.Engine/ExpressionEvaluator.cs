@@ -1202,6 +1202,10 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates a binary operation (arithmetic or logical).</summary>
+    private static readonly object BoxedTrue = true;
+    private static readonly object BoxedFalse = false;
+    private static object BoxBoolean(bool value) => value ? BoxedTrue : BoxedFalse;
+
     private async ValueTask<object?> EvaluateBinary(BinaryExpression bin, Row context, ProtectionScope scope)
     {
         if (bin.Operator == TokenType.AND)
@@ -1268,8 +1272,8 @@ public class ExpressionEvaluator
         return bin.Operator switch
         {
             // SQL 3VL: comparison with NULL operand yields NULL (UNKNOWN), not false.
-            TokenType.EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : (object?)(bool)IsSoftEqual(leftVal, rightVal),
-            TokenType.NOT_EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : (object?)(bool)!IsSoftEqual(leftVal, rightVal),
+            TokenType.EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : BoxBoolean(IsSoftEqual(leftVal, rightVal)),
+            TokenType.NOT_EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : BoxBoolean(!IsSoftEqual(leftVal, rightVal)),
             TokenType.GREATER_THAN => (leftVal.IsNull() || rightVal.IsNull()) ? null : (object?)(bool)(CompareConstants(leftVal, rightVal) > 0),
             TokenType.LESS_THAN => (leftVal.IsNull() || rightVal.IsNull()) ? null : (object?)(bool)(CompareConstants(leftVal, rightVal) < 0),
             TokenType.GREATER_EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : (object?)(bool)(CompareConstants(leftVal, rightVal) >= 0),

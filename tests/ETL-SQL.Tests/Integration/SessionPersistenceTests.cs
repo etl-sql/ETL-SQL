@@ -36,6 +36,8 @@ namespace ETL_SQL.Tests.Integration.Integration
             }
         }
 
+        private string? _dockerConnection;
+
         async Task<(Evaluator, int)> RunSessionStep(string sql)
         {
             var security = new SecurityService(NullLogger.Instance);
@@ -58,6 +60,14 @@ namespace ETL_SQL.Tests.Integration.Integration
             if (state != null)
             {
                 await evaluator.LoadSessionState(state);
+                // Credential-bearing connections are withheld from the saved session.
+                // The fixture supplies the live Docker binding for this run only.
+                if (_dockerConnection is not null)
+                {
+                    evaluator.Variables["@conn"] = _dockerConnection;
+                    if (state.Connections.Exists(c => c.Name == "m" && c.Withheld))
+                        sql = "CREATE CONNECTION m AS MSSQL(@conn);\n" + sql;
+                }
             }
 
             // 2. Run Script
@@ -70,6 +80,8 @@ namespace ETL_SQL.Tests.Integration.Integration
                 await evaluator.Evaluate(script);
 
                 // 3. Save Session
+                if (evaluator.GetVariable("@conn") is string binding)
+                    _dockerConnection = binding;
                 await sessionManager.SaveSession(_sessionId, evaluator, sql);
                 return (evaluator, 0);
             }

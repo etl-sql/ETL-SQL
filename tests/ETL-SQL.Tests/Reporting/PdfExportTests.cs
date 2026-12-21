@@ -287,6 +287,8 @@ namespace ETL_SQL.Tests
             var path = Path.Combine(FindRepoRoot(), "samples", "08_Reporting", "custom_statistical_financial_layers.rptsql");
             var manifest = await BuildManifestAsync(path);
 
+            // Fix the available height so the two charts cannot share a page.
+            manifest.Pages[0].PrintLayout = new() { PageSize = "Letter", Orientation = "Landscape" };
             var pdf = await new PdfExporter().ExportAsync(manifest);
             var pages = PdfText.Pages(pdf);
             var imagesPerPage = PdfText.ImagesPerPage(pdf);

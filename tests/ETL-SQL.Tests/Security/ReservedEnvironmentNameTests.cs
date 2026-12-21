@@ -290,6 +290,7 @@ public sealed class ReservedEnvironmentNameTests : IDisposable
             "ETL-SQL.Core/Governance/EnterprisePolicyRuntime.cs|(StandaloneOverrideEnvironmentVariable)",
             // Set only by the Orchestrator in a sandbox child's server-owned environment; it can only make retries stricter.
             "ETL-SQL.Core/Execution/Effects/HostedExecution.cs|(HostedRunEnvironmentName)",
+            "ETL-SQL.Core/Governance/LegacyWorkerRetirementGate.cs|(EnvironmentVariableName)",
             // Method groups behind a constant name or host-owned bindings.
             "ETL-SQL.Core/Common/WorkerConfigurationBoundary.cs|",
             "ETL-SQL.Core/Security/KeyMaterialContract.cs|",

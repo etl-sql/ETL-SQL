@@ -41,6 +41,12 @@ public sealed class DockerSandboxScriptJobSupportTests(ITestOutputHelper output)
         return Task.CompletedTask;
     }
 
+    // A Windows drive path is relative to the Linux container. A Unix host
+    // path is absolute and must be refused before the existence check.
+    private static string HostPathRefusal => OperatingSystem.IsWindows()
+        ? "Script file not found: /workspace/input/"
+        : "Access is only permitted within an Approved Safe Zone";
+
     private string HostTarget => Path.Combine(_root, "scripts", "target.etlsql");
 
     [DockerStandardSandboxFact]
@@ -52,7 +58,7 @@ public sealed class DockerSandboxScriptJobSupportTests(ITestOutputHelper output)
     }
 
     [DockerStandardSandboxFact]
-    public Task AScriptJobNamingAHostPath() => DoesNotRunAsync($"RUN SCRIPT '{HostTarget}';", "Script file not found: /workspace/input/");
+    public Task AScriptJobNamingAHostPath() => DoesNotRunAsync($"RUN SCRIPT '{HostTarget}';", HostPathRefusal);
 
     [DockerStandardSandboxFact]
     public Task AScriptJobNamingAPosixPath() =>
@@ -69,7 +75,7 @@ public sealed class DockerSandboxScriptJobSupportTests(ITestOutputHelper output)
 
     [DockerStandardSandboxFact]
     public Task AnInlineBodyIncludingAHostScript() =>
-        DoesNotRunAsync($"PRINT 'outer';\nRUN SCRIPT '{HostTarget}';", "Script file not found: /workspace/input/");
+        DoesNotRunAsync($"PRINT 'outer';\nRUN SCRIPT '{HostTarget}';", HostPathRefusal);
 
     private async Task DoesNotRunAsync(string body, string reason)
     {

@@ -87,13 +87,21 @@ namespace ETL_SQL.App
                 throw new FileNotFoundException("Runner script file not found.", request.ScriptFile);
 
             var configuration = services.GetService<IConfiguration>();
+            var bytes = await File.ReadAllBytesAsync(request.ScriptFile, System.Threading.CancellationToken.None);
+            ETL_SQL.Core.Multitenancy.TenantStorageCapability? storage = null;
             var executionIdentity = await ProcessCallerIdentityLoader.ReadAndConsumeAsync(
                 request.ScriptFile,
                 request.IdentityEnvelopeFile,
                 request.JobName,
-                request.IdentityKey);
+                request.IdentityKey,
+                scriptBytes: bytes,
+                acceptStorage: capability => storage = capability,
+                resume: request.Resume);
 
-            var scriptText = await File.ReadAllTextAsync(request.ScriptFile);
+            if (!string.IsNullOrWhiteSpace(executionIdentity?.TenantId) && storage is null)
+                throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
+
+            var scriptText = EngineRunner.DecodeScriptText(bytes);
             var process = Process.GetCurrentProcess();
             var startCpu = process.TotalProcessorTime.TotalSeconds;
 
@@ -111,7 +119,7 @@ namespace ETL_SQL.App
             };
 
             var logger = services.GetRequiredService<ILogger>();
-            await using var session = new ExecutionSession(services, ctx, logger);
+            await using var session = new ExecutionSession(services, ctx, logger, storage);
             var execution = await session.ExecuteAsync(
                 scriptText,
                 jobName: request.JobName,

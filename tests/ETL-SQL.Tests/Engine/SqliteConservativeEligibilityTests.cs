@@ -519,11 +519,14 @@ public sealed class SqliteConservativeEligibilityTests
     {
         Assert.Equal(new[] { "2" }, await Query(ev, "SELECT id FROM db.t WHERE id = 2;"));
         await ev.Evaluate(Parse("BEGIN TRANSACTION;\nSELECT id INTO #early FROM db.t WHERE id = 2;\n"
-            + "INSERT INTO db.dst VALUES (5);\nSELECT id INTO #late FROM db.t WHERE id = 2;\nROLLBACK;"));
+            + "INSERT INTO db.dst VALUES (5);\nSELECT id INTO #late FROM db.t WHERE id = 2;\n"
+            + "SELECT id FROM #early UNION ALL SELECT id FROM #late;"));
         Assert.False(RanNatively(ev, "select.sql-pushdown"));
         Assert.False(RanNatively(ev, "select-into.sql-pushdown"));
-        Assert.Equal(new[] { "2" }, await Query(ev, "SELECT id FROM #early;"));
-        Assert.Equal(new[] { "2" }, await Query(ev, "SELECT id FROM #late;"));
+        Assert.Equal(new[] { "2", "2" }, Ids(ev));
+        await ev.Evaluate(Parse("ROLLBACK;"));
+        Assert.Empty(await Query(ev, "SELECT id FROM #early;"));
+        Assert.Empty(await Query(ev, "SELECT id FROM #late;"));
     });
 
     [Fact]

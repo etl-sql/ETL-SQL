@@ -48,8 +48,8 @@ namespace ETL_SQL.Tests.Statements
             // 50% of 10 = ceiling(5.0) = 5 rows
             var r = await Q(ev, "SELECT TOP 50 PERCENT id FROM #t ORDER BY id;");
             Assert.Equal(5, r.Rows.Count);
-            Assert.Equal(1, r.Rows[0]["id"]);
-            Assert.Equal(5, r.Rows[4]["id"]);
+            Assert.Equal(1m, Convert.ToDecimal(r.Rows[0]["id"]));
+            Assert.Equal(5m, Convert.ToDecimal(r.Rows[4]["id"]));
         }
 
         [Fact]

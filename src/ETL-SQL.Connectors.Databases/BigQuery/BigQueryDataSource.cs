@@ -367,12 +367,14 @@ namespace ETL_SQL.Connectors.BigQuery
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
+        private readonly string? _emulatorHost = Environment.GetEnvironmentVariable("BIGQUERY_EMULATOR_HOST");
+
         private async Task<BigQueryClient> CreateClientAsync()
         {
             if (_client is not null) return _client;
             try
             {
-                var emulatorHost = Environment.GetEnvironmentVariable("BIGQUERY_EMULATOR_HOST");
+                var emulatorHost = _emulatorHost;
                 if (emulatorHost is not null)
                 {
                     var baseUri = emulatorHost.StartsWith("http", StringComparison.OrdinalIgnoreCase)
@@ -435,7 +437,10 @@ namespace ETL_SQL.Connectors.BigQuery
             options.JobConfigurationModifier = cfg =>
             {
                 existingModifier?.Invoke(cfg);
-                cfg.JobTimeoutMs = effectiveTimeoutSeconds * 1000L;
+                // The local emulator rejects the SDK's numeric jobTimeoutMs. Keep the
+                // client deadline and cancellation for both transports.
+                if (_emulatorHost is null)
+                    cfg.JobTimeoutMs = effectiveTimeoutSeconds * 1000L;
             };
             var resultsOptions = BuildResultsOptions(effectiveTimeoutSeconds);
 

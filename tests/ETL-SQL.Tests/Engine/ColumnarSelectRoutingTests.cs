@@ -1012,13 +1012,15 @@ public sealed class ColumnarSelectRoutingTests
         var handler = new SelectStatementHandler(NullLogger.Instance);
 
         await handler.Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
-        Assert.Equal(3, destination.EstimatedRowCount);
+        Assert.Equal(3, published.EstimatedRowCount);
         Assert.Equal(0, source.RowReadAttempts);
         Assert.Equal(3L, evaluator.Variables["@@ROWCOUNT"]);
         var lineage = evaluator.LineageTracker.GetLineage("#dest").ToList();
         Assert.Contains(lineage, entry => entry.Operation == "SELECT INTO" && entry.SourceTables.Contains("col"));
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var ids = Assert.Single(batches).GetColumn<int>("Id");
@@ -1047,11 +1049,13 @@ public sealed class ColumnarSelectRoutingTests
         var statement = ParseSelect("SELECT * INTO #dest FROM col WHERE Id > 1;");
 
         await new SelectStatementHandler(NullLogger.Instance).Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
-        Assert.Equal(1, destination.EstimatedRowCount);
+        Assert.Equal(1, published.EstimatedRowCount);
         Assert.Equal(0, source.RowReadAttempts);
         Assert.Equal(1L, evaluator.Variables["@@ROWCOUNT"]);
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var batch = Assert.Single(batches);
@@ -1079,9 +1083,11 @@ public sealed class ColumnarSelectRoutingTests
         var statement = ParseSelect("SELECT Name AS Label, Id AS ResultId INTO #dest FROM col WHERE Id > 1;");
 
         await new SelectStatementHandler(NullLogger.Instance).Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
         Assert.Equal(0, source.RowReadAttempts);
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var batch = Assert.Single(batches);
@@ -1111,14 +1117,16 @@ public sealed class ColumnarSelectRoutingTests
             "SELECT Id * 2 AS Doubled, 10 - Id AS Remaining INTO #dest FROM col WHERE Id IS NOT NULL;");
 
         await new SelectStatementHandler(NullLogger.Instance).Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
         Assert.Equal(0, source.RowReadAttempts);
-        Assert.Equal(2, destination.EstimatedRowCount);
+        Assert.Equal(2, published.EstimatedRowCount);
         Assert.Equal(2L, evaluator.Variables["@@ROWCOUNT"]);
         var lineage = evaluator.LineageTracker.GetLineage("#dest").ToList();
         AssertDerivedColumnLineage("Doubled");
         AssertDerivedColumnLineage("Remaining");
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var batch = Assert.Single(batches);

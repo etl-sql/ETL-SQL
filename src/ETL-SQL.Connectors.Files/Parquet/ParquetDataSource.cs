@@ -535,10 +535,11 @@ namespace ETL_SQL.Connectors.Parquet
                     $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale})) exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
             }
 
-            int lo = unchecked((int)(uint)(abs & 0xFFFFFFFF));
-            int mid = unchecked((int)(uint)((abs >> 32) & 0xFFFFFFFF));
-            int hi = unchecked((int)(uint)((abs >> 64) & 0xFFFFFFFF));
-            return new decimal(lo, mid, hi, isNegative, (byte)scale);
+            // The range check above guarantees an exact, unscaled 96-bit value.
+            // Extract its words without allocating shifted BigIntegers per row.
+            Span<int> bits = stackalloc int[4];
+            decimal.GetBits((decimal)abs, bits);
+            return new decimal(bits[0], bits[1], bits[2], isNegative, (byte)scale);
         }
 
         /// <summary>

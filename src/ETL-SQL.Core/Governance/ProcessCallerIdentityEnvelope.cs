@@ -73,7 +73,8 @@ public static class ProcessCallerIdentityEnvelope
         string scriptHash,
         string signingSecret,
         TimeSpan? lifetime = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        string? privateRunDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(identity);
         OrchestratorIdentityAssertion.ValidateSecret(signingSecret);
@@ -99,7 +100,10 @@ public static class ProcessCallerIdentityEnvelope
             issuedAt.Add(effectiveLifetime).ToUnixTimeSeconds(),
             string.IsNullOrWhiteSpace(jobId) ? null : jobId.Trim(),
             scriptHash,
-            normalizedTenant is null ? identity with { TenantId = null } : identity with { TenantId = normalizedTenant });
+            normalizedTenant is null ? identity with { TenantId = null } : identity with { TenantId = normalizedTenant },
+            normalizedTenant is not null && privateRunDirectory is not null
+                ? new RunStorage(1, Guid.NewGuid().ToString("N"), DirectoryBinding(privateRunDirectory))
+                : null);
 
         var encodedPayload = OrchestratorIdentityAssertion.Base64UrlEncode(
             JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions));
@@ -120,7 +124,9 @@ public static class ProcessCallerIdentityEnvelope
         string? expectedJobId = null,
         DateTimeOffset? now = null,
         ProcessCallerNonceReplayGuard? replayGuard = null,
-        bool exactJobBinding = false)
+        bool exactJobBinding = false,
+        string? stagedDirectory = null,
+        Action<string>? acceptStorageRun = null)
     {
         if (string.IsNullOrWhiteSpace(signedEnvelope))
             throw new UnauthorizedAccessException("Required caller identity envelope is missing or empty.");
@@ -218,8 +224,24 @@ public static class ProcessCallerIdentityEnvelope
         if (!guard.TryConsume(payload.Nonce, payload.ExpiresAt, observedAt))
             throw new UnauthorizedAccessException("Caller identity envelope has already been consumed.");
 
+        if (payload.Storage is { } grant)
+        {
+            if (grant.Version != 1 || string.IsNullOrWhiteSpace(identity.TenantId)
+                || !Guid.TryParseExact(grant.RunId, "N", out _)
+                || stagedDirectory is null || grant.DirectoryHash != DirectoryBinding(stagedDirectory)
+                || acceptStorageRun is null)
+                throw new UnauthorizedAccessException("Invalid worker storage grant.");
+            acceptStorageRun(grant.RunId);
+        }
         return identity;
     }
+
+    private static string DirectoryBinding(string directory) =>
+        ComputeScriptHash(System.Text.Encoding.UTF8.GetBytes(
+            global::ETL_SQL.Services.SecurityService.ResolvePathSymlinks(Path.GetFullPath(directory))));
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record RunStorage(int Version, string RunId, string DirectoryHash);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record EnvelopePayload(
@@ -231,7 +253,8 @@ public static class ProcessCallerIdentityEnvelope
         long ExpiresAt,
         string? JobId,
         string ScriptHash,
-        ExecutionIdentity Identity);
+        ExecutionIdentity Identity,
+        RunStorage? Storage);
 }
 
 public sealed class ProcessCallerNonceReplayGuard

@@ -290,7 +290,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     {
                         var scriptHash = ProcessCallerIdentityEnvelope.ComputeScriptHash(scriptBytes);
                         var signedEnvelope = ProcessCallerIdentityEnvelope.Create(
-                            executionIdentity, jobName, scriptHash, prepared.IdentityKey!);
+                            executionIdentity, jobName, scriptHash, prepared.IdentityKey!, privateRunDirectory: runDir);
                         var path = Path.Combine(runDir, "caller.tok");
                         await File.WriteAllTextAsync(path, signedEnvelope, Encoding.UTF8, ct);
                         protector.ProtectFile(

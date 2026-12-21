@@ -184,7 +184,7 @@ namespace ETL_SQL.Tests.Engine
         public async Task Help_SpecificFunction_PrintsTopic()
         {
             var output = await Output("HELP FUNCTION CONCAT;");
-            Assert.Contains("Concatenates multiple strings", output);
+            Assert.Contains("Concatenates two or more strings", output);
         }
 
         [Fact]
@@ -215,7 +215,7 @@ namespace ETL_SQL.Tests.Engine
         public async Task Help_Snippets_UnknownTrigger_PrintsTopic()
         {
             var output = await Output("HELP SNIPPETS nonexistent;");
-            Assert.Contains("Snippet '$nonexistent' not found.", output);
+            Assert.Contains("No help topic matched 'SNIPPETS nonexistent'.", output);
         }
 
         // ── eng.version ───────────────────────────────────────────────────────

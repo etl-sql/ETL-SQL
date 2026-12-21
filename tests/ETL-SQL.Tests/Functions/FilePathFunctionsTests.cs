@@ -88,21 +88,21 @@ public sealed class FilePathFunctionsTests : IDisposable
     [Fact]
     public async Task PathIsAbsolute_DistinguishesFullyQualifiedFromRelativeAndNull()
     {
-        Assert.Equal(0m, await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('relative/orders.csv');"));
-        Assert.Equal(0m, await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('orders.csv');"));
-        Assert.Equal(0m, await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('');"));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('relative/orders.csv');"))));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('orders.csv');"))));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('');"))));
         Assert.Null(await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE(NULL);"));
 
         if (OperatingSystem.IsWindows())
         {
-            Assert.Equal(1m, await EvalScalarAsync(@"DECLARE @res INT = PATH_IS_ABSOLUTE('C:\Data\orders.csv');"));
-            Assert.Equal(1m, await EvalScalarAsync(@"DECLARE @res INT = PATH_IS_ABSOLUTE('\\server\share\orders.csv');"));
-            Assert.Equal(0m, await EvalScalarAsync(@"DECLARE @res INT = PATH_IS_ABSOLUTE('\drive-relative\orders.csv');"));
-            Assert.Equal(0m, await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('C:drive-relative.csv');"));
+            Assert.Equal(1m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync(@"DECLARE @res INT = PATH_IS_ABSOLUTE('C:\Data\orders.csv');"))));
+            Assert.Equal(1m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync(@"DECLARE @res INT = PATH_IS_ABSOLUTE('\\server\share\orders.csv');"))));
+            Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync(@"DECLARE @res INT = PATH_IS_ABSOLUTE('\drive-relative\orders.csv');"))));
+            Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('C:drive-relative.csv');"))));
         }
         else
         {
-            Assert.Equal(1m, await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('/var/data/orders.csv');"));
+            Assert.Equal(1m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = PATH_IS_ABSOLUTE('/var/data/orders.csv');"))));
         }
     }
 
@@ -140,12 +140,12 @@ public sealed class FilePathFunctionsTests : IDisposable
         try
         {
             var writableFlag = await EvalScalarAsync($"DECLARE @res INT = FILE_READONLY('{Esc(path)}');");
-            Assert.Equal(0m, writableFlag);
+            Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(writableFlag)));
 
             File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
 
             var readOnlyFlag = await EvalScalarAsync($"DECLARE @res INT = FILE_READONLY('{Esc(path)}');");
-            Assert.Equal(1m, readOnlyFlag);
+            Assert.Equal(1m, Convert.ToDecimal(Assert.IsType<int>(readOnlyFlag)));
 
             var dirDs = new ETL_SQL.Connectors.Directory.DirectoryDataSource(SystemExecutionContext.Instance, _dir);
             var rows = new List<Row>();
@@ -204,12 +204,12 @@ public sealed class FilePathFunctionsTests : IDisposable
         Assert.Equal(35m, await EvalScalarAsync($"DECLARE @res DECIMAL = DIRECTORY_SIZE('{Esc(root)}', FALSE);"));
         Assert.Equal(75m, await EvalScalarAsync($"DECLARE @res DECIMAL = DIRECTORY_SIZE('{Esc(root)}', TRUE);"));
 
-        Assert.Equal(2m, await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(root)}');"));
-        Assert.Equal(2m, await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(root)}', FALSE);"));
-        Assert.Equal(3m, await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(root)}', TRUE);"));
+        Assert.Equal(2m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(root)}');"))));
+        Assert.Equal(2m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(root)}', FALSE);"))));
+        Assert.Equal(3m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(root)}', TRUE);"))));
 
         Assert.Equal(0m, await EvalScalarAsync($"DECLARE @res DECIMAL = DIRECTORY_SIZE('{Esc(emptyDir)}');"));
-        Assert.Equal(0m, await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(emptyDir)}');"));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(emptyDir)}');"))));
 
         Assert.Null(await EvalScalarAsync($"DECLARE @res DECIMAL = DIRECTORY_SIZE('{Esc(PathFor("no_such_dir"))}');"));
         Assert.Null(await EvalScalarAsync($"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(PathFor("no_such_dir"))}');"));
@@ -244,7 +244,7 @@ public sealed class FilePathFunctionsTests : IDisposable
         allowDepthEvaluator.AllowDeepRecursion = true;
         var allowDepthCount = await EvalScalarAsync(
             $"DECLARE @res INT = DIRECTORY_FILE_COUNT('{Esc(deepRoot)}', TRUE);", allowDepthEvaluator);
-        Assert.Equal(1m, allowDepthCount);
+        Assert.Equal(1m, Convert.ToDecimal(Assert.IsType<int>(allowDepthCount)));
 
         var manyDir = PathFor("dir_many");
         Directory.CreateDirectory(manyDir);
@@ -270,25 +270,25 @@ public sealed class FilePathFunctionsTests : IDisposable
     {
         var empty = PathFor("empty.txt");
         await File.WriteAllBytesAsync(empty, Array.Empty<byte>());
-        Assert.Equal(0m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(empty)}');"));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(empty)}');"))));
 
         var lfTrailing = PathFor("lf_trailing.txt");
         await File.WriteAllTextAsync(lfTrailing, "h1,h2\n1,a\n2,b\n");
-        Assert.Equal(3m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(lfTrailing)}');"));
-        Assert.Equal(2m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(lfTrailing)}', 1);"));
-        Assert.Equal(0m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(lfTrailing)}', 10);"));
+        Assert.Equal(3m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(lfTrailing)}');"))));
+        Assert.Equal(2m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(lfTrailing)}', 1);"))));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(lfTrailing)}', 10);"))));
 
         var crlfNoTrailing = PathFor("crlf_no_trailing.txt");
         await File.WriteAllTextAsync(crlfNoTrailing, "a\r\nb\r\nc");
-        Assert.Equal(3m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(crlfNoTrailing)}');"));
+        Assert.Equal(3m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(crlfNoTrailing)}');"))));
 
         var crOnly = PathFor("cr_only.txt");
         await File.WriteAllTextAsync(crOnly, "x\ry\rz\r");
-        Assert.Equal(3m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(crOnly)}');"));
+        Assert.Equal(3m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(crOnly)}');"))));
 
         var withBlank = PathFor("with_blank.txt");
         await File.WriteAllTextAsync(withBlank, "a\n\nb\n");
-        Assert.Equal(3m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(withBlank)}');"));
+        Assert.Equal(3m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(withBlank)}');"))));
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public sealed class FilePathFunctionsTests : IDisposable
         bytes[65538] = (byte)'\n';
         await File.WriteAllBytesAsync(splitFile, bytes);
 
-        Assert.Equal(2m, await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(splitFile)}');"));
+        Assert.Equal(2m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync($"DECLARE @res INT = FILE_LINE_COUNT('{Esc(splitFile)}');"))));
     }
 
     [Fact]
@@ -369,9 +369,9 @@ public sealed class FilePathFunctionsTests : IDisposable
         Assert.Null(await EvalScalarAsync("DECLARE @res DECIMAL = REMOTE_FILE_SIZE('REM', 'inbox/missing.csv');", evaluator));
         Assert.Null(await EvalScalarAsync("DECLARE @res DATETIME = REMOTE_FILE_MODIFIED('REM', 'inbox/missing.csv');", evaluator));
 
-        Assert.Equal(1m, await EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('REM', 'inbox');", evaluator));
-        Assert.Equal(0m, await EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('REM', 'inbox/orders.csv');", evaluator));
-        Assert.Equal(0m, await EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('REM', 'nope');", evaluator));
+        Assert.Equal(1m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('REM', 'inbox');", evaluator))));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('REM', 'inbox/orders.csv');", evaluator))));
+        Assert.Equal(0m, Convert.ToDecimal(Assert.IsType<int>(await EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('REM', 'nope');", evaluator))));
 
         await Assert.ThrowsAsync<ExecutionException>(() =>
             EvalScalarAsync("DECLARE @res INT = REMOTE_DIRECTORY_EXISTS('UNKNOWN_CONN', 'inbox');", evaluator));

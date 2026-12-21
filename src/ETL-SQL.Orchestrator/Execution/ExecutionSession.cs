@@ -41,8 +41,12 @@ namespace ETL_SQL.Orchestrator.Execution
         /// </summary>
         public Action<string>? OnTreeNodeAdded { get; set; }
 
-        public ExecutionSession(IServiceProvider serviceProvider, CliContext ctx, ILogger logger)
+        private readonly ETL_SQL.Core.Multitenancy.TenantStorageCapability? _workerStorage;
+
+        public ExecutionSession(IServiceProvider serviceProvider, CliContext ctx, ILogger logger,
+            ETL_SQL.Core.Multitenancy.TenantStorageCapability? workerStorage = null)
         {
+            _workerStorage = workerStorage;
             _serviceProvider = serviceProvider;
             _ctx = ctx;
             _logger = logger;
@@ -132,7 +136,7 @@ namespace ETL_SQL.Orchestrator.Execution
                 evaluator.CheckpointKeyScope = string.IsNullOrWhiteSpace(_ctx.SaasTenantId)
                     ? null
                     : ETL_SQL.Core.Multitenancy.TenantId.FromTrustedSource(_ctx.SaasTenantId).Value;
-                var storageAuthority = _serviceProvider
+                var storageAuthority = _workerStorage is not null ? null : _serviceProvider
                     .GetService<ETL_SQL.Core.Multitenancy.ITenantStorageHostAuthorityProvider>()
                     ?.GetAuthority();
                 if (evaluator.SecurityService.ProtectionMode == ETL_SQL.Services.PathProtectionMode.Unrestricted &&
@@ -143,7 +147,7 @@ namespace ETL_SQL.Orchestrator.Execution
                          executionIdentity, DateTimeOffset.UtcNow).IsEligible))
                     throw new UnauthorizedAccessException("Security:PathProtectionMode is not eligible for this session.");
 
-                var tenant = storageAuthority?.Tenant.Tenant.Value;
+                var tenant = _workerStorage?.Tenant.Tenant.Value ?? storageAuthority?.Tenant.Tenant.Value;
                 void RequireAuthority(string? requested)
                 {
                     if (!string.IsNullOrWhiteSpace(requested) &&
@@ -153,7 +157,15 @@ namespace ETL_SQL.Orchestrator.Execution
                 }
                 RequireAuthority(_ctx.SaasTenantId);
                 RequireAuthority(executionIdentity?.TenantId);
-                if (storageAuthority is not null)
+                if (_workerStorage is not null)
+                {
+                    if (!_ctx.IsOrchestratorWorker || resume || string.IsNullOrWhiteSpace(executionIdentity?.TenantId))
+                        throw new UnauthorizedAccessException("Invalid worker storage context.");
+                    evaluator.StorageCapability = _workerStorage;
+                    evaluator.SessionRoot = _workerStorage.GetGrantRoot("checkpoint", ETL_SQL.Core.Multitenancy.TenantStorageAccess.All);
+                    evaluator.CheckpointKeyScope = tenant;
+                }
+                else if (storageAuthority is not null)
                 {
                     var storageRunId = string.IsNullOrWhiteSpace(_ctx.SessionId)
                         ? $"run-{Guid.NewGuid():N}"

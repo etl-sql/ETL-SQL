@@ -357,6 +357,26 @@ public sealed class ProcessCallerIdentityTests : IDisposable
     }
 
     [Fact]
+    public void StorageGrantRejectsRedirectedAncestor()
+    {
+        var original = Directory.CreateDirectory(Path.Combine(_tempDir, "original")).FullName;
+        var other = Directory.CreateDirectory(Path.Combine(_tempDir, "other")).FullName;
+        Directory.CreateDirectory(Path.Combine(original, "run"));
+        Directory.CreateDirectory(Path.Combine(other, "run"));
+        var alias = Path.Combine(_tempDir, "alias");
+        ETL_SQL.Tests.Core.FileSystemPolicyAuthorizerTests.CreateDirectoryLink(alias, original);
+        var staged = Path.Combine(alias, "run");
+        var hash = ProcessCallerIdentityEnvelope.ComputeScriptHash("SELECT 1;"u8.ToArray());
+        var envelope = ProcessCallerIdentityEnvelope.Create(AliceIdentity(), "Job", hash, TestSigningSecret,
+            privateRunDirectory: staged);
+        Directory.Delete(alias);
+        ETL_SQL.Tests.Core.FileSystemPolicyAuthorizerTests.CreateDirectoryLink(alias, other);
+        Assert.Throws<UnauthorizedAccessException>(() => ProcessCallerIdentityEnvelope.ValidateAndConsume(
+            envelope, TestSigningSecret, hash, "Job", stagedDirectory: staged,
+            acceptStorageRun: _ => Assert.Fail("Redirected storage must not be admitted.")));
+    }
+
+    [Fact]
     public async Task CI02_WarmRunner_ExecutesAsSignedCallerAndRejectsForgedOrExpiredEnvelope()
     {
         var dbPath = Path.Combine(_tempDir, "orch-warm.db");
@@ -391,6 +411,22 @@ public sealed class ProcessCallerIdentityTests : IDisposable
         await File.WriteAllTextAsync(
             envPath,
             ProcessCallerIdentityEnvelope.Create(AliceIdentity(), "WarmJob", scriptHash, TestSigningSecret));
+        var ungranted = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => WarmJobRunner.ExecuteRequestAsync(sp, new ETL_SQL.App.WarmRunnerRequest(
+            "missing", scriptPath, "warm-sess-1", "WarmJob", 0, 10000, IdentityEnvelopeFile: envPath, IdentityKey: TestSigningSecret)));
+        Assert.Contains("storage authority", ungranted.Message);
+        Assert.True((await store.GetJobAsync("tenant-a", "WarmAliceJob"))!.IsEnabled);
+        var other = Directory.CreateDirectory(Path.Combine(_tempDir, "other")).FullName;
+        var request = new ETL_SQL.App.WarmRunnerRequest(
+            "denied", scriptPath, "warm-sess-1", "WarmJob", 0, 10000, IdentityEnvelopeFile: envPath, IdentityKey: TestSigningSecret);
+        await File.WriteAllTextAsync(envPath, ProcessCallerIdentityEnvelope.Create(
+            AliceIdentity(), "WarmJob", scriptHash, TestSigningSecret, privateRunDirectory: other));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => WarmJobRunner.ExecuteRequestAsync(sp, request));
+        await File.WriteAllTextAsync(envPath, ProcessCallerIdentityEnvelope.Create(
+            AliceIdentity(), "WarmJob", scriptHash, TestSigningSecret, privateRunDirectory: _tempDir));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => WarmJobRunner.ExecuteRequestAsync(sp, request with { Resume = true }));
+        Assert.True((await store.GetJobAsync("tenant-a", "WarmAliceJob"))!.IsEnabled);
+        await File.WriteAllTextAsync(envPath, ProcessCallerIdentityEnvelope.Create(
+            AliceIdentity(), "WarmJob", scriptHash, TestSigningSecret, privateRunDirectory: _tempDir));
 
         var ok = await WarmJobRunner.ExecuteRequestAsync(sp, new ETL_SQL.App.WarmRunnerRequest(
             "req-1", scriptPath, "warm-sess-1", "WarmJob", 0, 10000, IdentityEnvelopeFile: envPath, IdentityKey: TestSigningSecret));
@@ -424,7 +460,7 @@ public sealed class ProcessCallerIdentityTests : IDisposable
         await File.WriteAllTextAsync(
             denyEnv,
             ProcessCallerIdentityEnvelope.Create(
-                AliceIdentity(), "WarmDeny", ProcessCallerIdentityEnvelope.ComputeScriptHash(denyBytes), TestSigningSecret));
+                AliceIdentity(), "WarmDeny", ProcessCallerIdentityEnvelope.ComputeScriptHash(denyBytes), TestSigningSecret, privateRunDirectory: _tempDir));
         var denied = await WarmJobRunner.ExecuteRequestAsync(sp, new ETL_SQL.App.WarmRunnerRequest(
             "req-4", denyScript, "warm-sess-4", "WarmDeny", 0, 10000, IdentityEnvelopeFile: denyEnv, IdentityKey: TestSigningSecret));
         Assert.False(denied.Success);

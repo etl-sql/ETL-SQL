@@ -788,7 +788,9 @@ public class JoinEngine
     private async Task DeclareEmptyRightAsync(JoinClause join, OuterJoinShape shape, IDataSource rightSource)
     {
         var table = join.Table;
-        if (shape.RightKnown || !IsLeftOuter(join.JoinType)) return;
+        // An empty derived batch can carry just the first input's schema. Expand
+        // the projection across all inputs before null-extending a joined star.
+        if (!IsLeftOuter(join.JoinType) || (shape.RightKnown && table.Subquery is null)) return;
 
         if (table.FunctionCall != null && table.TableOperators.Count == 0)
         {

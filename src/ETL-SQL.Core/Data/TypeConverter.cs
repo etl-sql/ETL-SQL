@@ -119,7 +119,8 @@ public static class TypeConverter
     public static object? Cast(object value, string? typeName)
     {
         if (string.IsNullOrEmpty(typeName)) return value;
-        var baseType = typeName.Split('(')[0].ToUpperInvariant();
+        var parameterStart = typeName.IndexOf('(');
+        var baseType = parameterStart < 0 ? typeName : typeName[..parameterStart].ToUpperInvariant();
         if (_converters.TryGetValue(baseType, out var converter))
         {
             try

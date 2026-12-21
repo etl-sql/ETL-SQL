@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core.Governance;
+using ETL_SQL.Core.Multitenancy;
 
 namespace ETL_SQL.App;
 
@@ -31,7 +32,10 @@ internal static class ProcessCallerIdentityLoader
         string? envelopeFileOverride,
         string? expectedJobId,
         string? identityKey,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        byte[]? scriptBytes = null,
+        Action<TenantStorageCapability>? acceptStorage = null,
+        bool resume = false)
     {
         var required = Environment.GetEnvironmentVariable(ProcessCallerIdentityEnvelope.EnvRequired);
         var envFile = Environment.GetEnvironmentVariable(ProcessCallerIdentityEnvelope.EnvFile);
@@ -69,18 +73,54 @@ internal static class ProcessCallerIdentityLoader
                 if ((file.Attributes & FileAttributes.ReparsePoint) == 0 && File.Exists(file.FullName))
                     File.Delete(file.FullName);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Best effort; nonces are also tracked in memory for the lifetime of the child process.
+                throw new UnauthorizedAccessException("Unable to retire the caller identity envelope.");
             }
         }
 
-        var scriptHash = await ProcessCallerIdentityEnvelope.ComputeScriptHashAsync(scriptPath, cancellationToken)
-            .ConfigureAwait(false);
-        return ProcessCallerIdentityEnvelope.ValidateAndConsume(
+        scriptBytes ??= await File.ReadAllBytesAsync(scriptPath, cancellationToken).ConfigureAwait(false);
+        var scriptHash = ProcessCallerIdentityEnvelope.ComputeScriptHash(scriptBytes);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(scriptPath))!;
+        var parent = ETL_SQL.Services.SecurityService.ResolvePathSymlinks(directory);
+        string? storageId = null;
+        var identity = ProcessCallerIdentityEnvelope.ValidateAndConsume(
             signedEnvelope,
             identityKey ?? string.Empty,
             scriptHash,
-            expectedJobId);
+            expectedJobId,
+            stagedDirectory: parent,
+            acceptStorageRun: id => storageId = id);
+        if (storageId is not null)
+        {
+            if (resume || acceptStorage is null || !string.Equals(file.DirectoryName, directory, StringComparison.Ordinal)
+                || (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException("Invalid worker storage directory.");
+
+            var root = Path.Combine(parent, storageId);
+            // The private parent is outside both writable grants. Claim the run
+            // once across processes, including two children racing the same token.
+            try
+            {
+                await using var claim = new FileStream(root + ".claimed", FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None, 1, FileOptions.Asynchronous);
+            }
+            catch (IOException)
+            {
+                throw new UnauthorizedAccessException("Worker storage claim refused.");
+            }
+            if (Path.Exists(root))
+                throw new UnauthorizedAccessException("Worker storage has already been allocated.");
+            Directory.CreateDirectory(root);
+            var authority = TenantStorageHostAuthority.FromServerContext(
+                TenantContext.FromVerifiedCredential(identity.TenantId!),
+                Path.Combine(root, "checkpoints"), Path.Combine(root, "scratch"), []);
+            var capability = authority.CreateRunCapability(storageId);
+            foreach (var grant in capability.Grants)
+                if (!grant.CanonicalRoot.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    throw new UnauthorizedAccessException("Invalid worker storage root.");
+            acceptStorage(capability);
+        }
+        return identity;
     }
 }

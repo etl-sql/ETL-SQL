@@ -86,11 +86,13 @@ public sealed class SqliteExecuteTransactionTests
             BEGIN
                 SELECT COUNT(*) AS n FROM t;
             END
-            ROLLBACK;
+            SELECT * FROM #n;
             """));
+        Assert.Equal(2m, Convert.ToDecimal(Assert.Single(ev.LastResult!.Rows)["n"]));
+        await ev.Evaluate(Parse("ROLLBACK;"));
         Assert.Equal(0L, await committed());
         await ev.Evaluate(Parse("SELECT * FROM #n;"));
-        Assert.Equal(2L, Convert.ToInt64(Assert.Single(ev.LastResult!.Rows)["n"]));
+        Assert.Empty(ev.LastResult!.Rows);
     });
 
     // sends inside a transaction are cleared by its confirmed rollback and

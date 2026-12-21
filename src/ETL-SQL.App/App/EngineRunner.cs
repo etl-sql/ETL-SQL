@@ -307,9 +307,8 @@ namespace ETL_SQL.App
                 }
 
                 // A protocol worker executes the bytes it verified; the file is never reopened.
-                string source = ctx.VerifiedScriptBytes is { } verifiedBytes
-                    ? DecodeScriptText(verifiedBytes)
-                    : File.ReadAllText(ctx.ScriptFile.FullName);
+                var sourceBytes = ctx.VerifiedScriptBytes ?? await File.ReadAllBytesAsync(ctx.ScriptFile.FullName, CancellationToken.None);
+                string source = DecodeScriptText(sourceBytes);
 
                 var workspacePolicyPath = WorkspacePolicyLoader.Find(ctx.ScriptFile.DirectoryName ?? Environment.CurrentDirectory);
                 if (workspacePolicyPath != null)
@@ -476,6 +475,7 @@ namespace ETL_SQL.App
                     ctx.CallerIdentityKey = null;
                     // A protocol worker verified its identity during admission, against the bytes it
                     // executes; no environment or file loader runs for it.
+                    ETL_SQL.Core.Multitenancy.TenantStorageCapability? workerStorage = null;
                     evaluator.ExecutionIdentity = ctx.VerifiedScriptBytes is not null
                         ? ctx.VerifiedExecutionIdentity
                         : await SandboxWorkerIdentityLoader.ReadAsync(
@@ -485,7 +485,8 @@ namespace ETL_SQL.App
                             envelopeFileOverride: null,
                             Environment.GetEnvironmentVariable(ETL_SQL.Core.Governance.ProcessCallerIdentityEnvelope.EnvJobId) ?? ctx.JobName,
                             callerIdentityKey,
-                            CancellationToken.None);
+                            CancellationToken.None, sourceBytes,
+                            capability => workerStorage = capability, ctx.Resume);
 
                     if (evaluator.ExecutionIdentity is { } callerIdentity && !string.IsNullOrWhiteSpace(callerIdentity.TenantId))
                     {
@@ -505,10 +506,14 @@ namespace ETL_SQL.App
                          ETL_SQL.Core.Governance.EnterprisePolicyRuntime.Current.IsEnrolled))
                         throw new UnauthorizedAccessException("Security:PathProtectionMode is not eligible for this run.");
 
-                    // This worker has no host-issued storage capability transport yet.
                     if (!string.IsNullOrWhiteSpace(ctx.SaasTenantId))
                     {
-                        throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
+                        if (workerStorage is null || ctx.Resume ||
+                            !string.Equals(workerStorage.Tenant.Tenant.Value, ctx.SaasTenantId, StringComparison.Ordinal))
+                            throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
+                        evaluator.StorageCapability = workerStorage;
+                        evaluator.SessionRoot = workerStorage.GetGrantRoot("checkpoint", ETL_SQL.Core.Multitenancy.TenantStorageAccess.All);
+                        evaluator.SealScriptOnFirstRun = false;
                     }
 
                     evaluator.Telemetry.QueueWaitMs = ctx.QueueWaitMs;
@@ -516,10 +521,10 @@ namespace ETL_SQL.App
                     // Seal plaintext secrets and literal USE PASSWORD on disk on first run before hashing/running.
                     // Not in a protocol worker: it must execute the verified bytes unchanged and
                     // never write the parent's script.
-                    if (ctx.VerifiedScriptBytes is null)
+                    if (ctx.VerifiedScriptBytes is null && workerStorage is null)
                         await evaluator.SealCurrentScriptIfNeededAsync(CancellationToken.None);
 
-                    if (ctx.VerifiedScriptBytes is { } runBytes)
+                    if ((ctx.VerifiedScriptBytes ?? (workerStorage is null ? null : sourceBytes)) is { } runBytes)
                     {
                         runTimeHash = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(runBytes)).ToLowerInvariant();
                     }
@@ -593,7 +598,7 @@ namespace ETL_SQL.App
                         return 1;
                     }
 
-                    if (!string.IsNullOrEmpty(ctx.SessionId))
+                    if (workerStorage is null && !string.IsNullOrEmpty(ctx.SessionId))
                     {
                         evaluator.IsPersistentSession = true;
                         evaluator.SessionId = ctx.SessionId;
@@ -619,7 +624,8 @@ namespace ETL_SQL.App
 
                     // Periodic reaping of stale sessions
                     var sessionRetentionDays = int.TryParse(Program.ServiceProvider.GetRequiredService<IConfiguration>()["Session:StaleSessionRetentionDays"], out var srd) ? srd : 7;
-                    sessionManager.ReapStaleSessions(TimeSpan.FromDays(sessionRetentionDays));
+                    if (workerStorage is null)
+                        sessionManager.ReapStaleSessions(TimeSpan.FromDays(sessionRetentionDays));
 
 
                     if (ctx.IsJsonMode)
@@ -767,7 +773,7 @@ namespace ETL_SQL.App
                         }
                     }
 
-                    if (!string.IsNullOrEmpty(ctx.SessionId) && evaluator.IsPersistentSession)
+                    if (workerStorage is null && !string.IsNullOrEmpty(ctx.SessionId) && evaluator.IsPersistentSession)
                     {
                         logger.WriteLine($"Saving session {ctx.SessionId}...", ConsoleColor.Cyan);
                         await sessionManager.SaveSession(ctx.SessionId, evaluator, source);
