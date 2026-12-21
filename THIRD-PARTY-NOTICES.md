@@ -83,6 +83,7 @@ projects. License values are taken from local package metadata when available.
 | Serilog and Serilog.* | Apache-2.0 | Structured logging. |
 | Snappier | BSD-3-Clause | Snappy compression support. |
 | Snowflake.Data | Apache-2.0 | Snowflake connector support. |
+| [nnnkkk7/snowflake-emulator](https://github.com/nnnkkk7/snowflake-emulator/releases/tag/v0.0.10) | MIT | Optional Docker binding tests only. The local image includes the upstream license. |
 | Spectre.Console | MIT | Terminal UI rendering. |
 | SSH.NET | MIT | SFTP/SSH connector support. |
 | Swashbuckle.AspNetCore | MIT | OpenAPI/Swagger support. |

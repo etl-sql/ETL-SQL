@@ -1,4 +1,4 @@
-﻿# Connector Certification Matrix
+# Connector Certification Matrix
 
 **ETL-SQL 0.8.0 — Last reviewed: 2026-05-29**
 
@@ -60,6 +60,7 @@ These connectors implement `IDatabaseSource` with `SupportsSqlPushdown = true`.
 
 ### Snowflake Notes
 - Docker-backed emulator coverage uses the MIT-licensed `ghcr.io/nnnkkk7/snowflake-emulator` image for local official-driver connectivity, Snowflake SQL function execution, and sanitized failure wrapping.
+- Run `./scripts/Test-SnowflakeBindings.ps1` with GitHub CLI, tar and Linux amd64 Docker after normal build preparation. It checks the 0.0.10 release archive against a pinned SHA-256 and builds a local test image. The official driver returns the bound values for `?`, repeated `?1` and `@p0`. A separate read confirms both inserted columns even though the driver reports a write error. This verifies binding only. Live execution and successful write completion remain unverified.
 - The emulator does not validate Snowflake cloud authentication, authorization, warehouse behavior, or all DDL/DML result metadata. Full provider auth remains an external sign-off item.
 
 ### BigQuery Notes
