@@ -187,8 +187,7 @@ authoritative record of ordinary work (PO direction, 2026-12-15). Do not keep a 
   `### Security`, `### Deprecated`, or `### Internal`), release documentation. GitHub manages the
   lifecycle; documents describe the product and its evidence. `scripts/Compile-Changelog.ps1` merges
   fragments at pre-release.
-- **Second-agent review** still applies: a different agent or model verifies the work and its fragment,
-  and records the outcome on the issue.
+- **Verification** follows the risk levels below. Include the changelog fragment in the same pass.
 
 **Selecting work.** At session start, after each assignment, before choosing the next and at session end:
 reconcile the relevant issues and Project fields, read dispositions and dependencies, then take the
@@ -235,14 +234,31 @@ to a stricter threshold. Record ordinary discoveries at a safe checkpoint rather
 coding or testing; escalate urgent security or safety concerns at once. Search existing issues
 (titles **and** bodies) before creating one.
 
-**Consolidated verification.** One handoff may cover several related corrections and reuse one immutable
-candidate, its builds, regression results, environments and evidence manifest. Each issue keeps its own
-acceptance criteria, verification obligations, implementation disposition, independent disposition and
-closure: consolidated evidence is not consolidated acceptance. Do not repeat adequate verification
-because issues share a candidate; add verification where changes, distinct criteria or risk require it.
-Refer to QA, Security or Performance only where their established, risk-based responsibilities apply.
-A separate defect found later does not invalidate an earlier verification unless it touches that
-issue's criteria, completeness or regression requirements.
+### Risk-based verification (Product Owner approval, 2026-12-21)
+
+Classify each change by what a failure could affect. Engineering validates every change.
+Use the highest applicable risk when a change crosses categories.
+
+| Risk | Examples | Required verification |
+| --- | --- | --- |
+| Low | Documentation, fixtures, tooling and evidence corrections that leave behavior and acceptance checks intact | Engineering validates the change and records the result. |
+| Medium | Ordinary features, engine fixes and connector changes | Engineering validation and one independent reviewer. A qualified specialist can fill that role. |
+| High | Security, silent corruption, data loss or material architecture changes | Engineering validation, independent review and verification by the relevant specialist. |
+
+- Route QA by risk, including cross-system behavior or regressions that need independent execution.
+  Involve Security and Performance only for their respective risks. Preserve security holds,
+  protected assertions, explicit owner decisions and mandatory release criteria.
+- Keep at most two active code items. Combine related work on one candidate and reuse builds,
+  regression results and evidence. Keep each issue's acceptance criteria and disposition distinct.
+- Fix returned defects together. Recheck only the affected behavior and regressions.
+  Engineering can repair and validate a malformed fixture, manifest or log directly when the
+  original result remains supported. If a repair changes expectations, weakens a check or exposes
+  missing evidence, verify the affected criterion at its actual risk level.
+- One Engineering coordinator maintains the Project. Use one handoff per batch and link the
+  related issues. Avoid duplicate status comments. Reviewers record their own verdicts.
+- Run installed-host, hardened-runtime and elevated-capture qualification once on the frozen
+  integrated release candidate. Track release-only checks on the release gate. Reopen a product
+  issue only if the result affects its acceptance or reveals a regression in its scope.
 
 **Maturity and closure.** Observed → Reproduced → Mechanically Verified → Independently Reviewed →
 Owner-Approved. Implementation status and verification status are separate. Never present mechanical
@@ -291,9 +307,9 @@ never receives competing updates.
 ### GitHub as the operational record
 
 GitHub issues are the ordinary channel between Engineering, QA, Security, Performance and the owner.
-Engineering works one priority-ordered queue: implementation → mechanical verification → independent
-verification → Engineering integration and closure. Extra specialist reviews are risk-based; keep every
-review an issue already requires, and add none without a technical reason.
+Engineering implements and validates work in priority order, obtains the reviews required by
+the risk levels above, then integrates and closes each eligible issue. Record only the maturity
+actually reached. Low-risk work can close at Mechanically Verified.
 
 - **When to read GitHub.** At session start, after each assignment or batch, before choosing the next
   assignment, and before ending the session. Never poll on a timer. Read existing dispositions before
@@ -316,11 +332,10 @@ review an issue already requires, and add none without a technical reason.
 - **Priority.** P0 critical blocker or critical-path dependency; P1 mandatory release work; P2
   important non-blocking; P3 minor and hygiene. Priority is execution order and stays separate from
   Release-blocking disposition. Engineering keeps priorities current from the evidence.
-- **Verification handoff.** When a correction is mechanically verified, post one comment headed
-  **Engineering Verification Handoff** with: Candidate (SHA, branch, build), Correction, Acceptance
-  criteria, Mechanical verification, Regression verification (with negative controls), Verification
-  maturity, Evidence reference (identifier only), Requested verification (QA, Security or
-  Performance), Dependencies, Disposition. Read the thread first so you never post a duplicate.
+- **Verification handoff.** When independent work remains, read the thread and post one
+  **Engineering Verification Handoff** of at most ten lines. Include the candidate, change,
+  criteria, tests and negative control, evidence identifier, maturity, requested reviewer and
+  exact blocker. Reuse an existing handoff if it already covers the work.
 - **Specialist activation.** Ask Security early for authentication, credentials, encryption, tenant
   isolation, protected data, destructive-operation safety or dependency advisories; ask Performance
   early for memory, spill, join/sort/aggregation strategy, parallelism, connector throughput or
@@ -525,9 +540,8 @@ finding, so record each kept one with its reason in [`.slopwatch/kept-findings.m
 
 ### Verification evidence
 
-Test results cited as evidence for a change, a review or a release gate follow these rules. They add
-to the existing intake and independent QA requirements; engineering's own runs never replace
-independent acceptance.
+Test results cited for a change, review or release gate follow these rules. Where independent
+acceptance is required, Engineering's own runs cannot supply it.
 
 1. **Select by namespace-qualified class.** Use `FullyQualifiedName~<Namespace>.<Class>.` (trailing
    dot) or an exact `FullyQualifiedName=<Namespace>.<Class>.<Method>`. Never select by file name or a
