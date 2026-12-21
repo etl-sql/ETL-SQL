@@ -51,7 +51,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
         var manifest = await provider.GetQuarantineReplayManifestAsync(
             CatalogStatementSupport.ActingTenant(context),
             context.JobName!,
-            stmt.QuarantineTable.TableName,
+            stmt.QuarantineTable.FullyQualifiedName,
             context.CancellationToken);
         if (manifest == null)
             throw new ExecutionException(

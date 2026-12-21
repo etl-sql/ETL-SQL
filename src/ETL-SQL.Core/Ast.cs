@@ -491,7 +491,10 @@ public sealed record FailureActionClause(
     FailAction Action,
     string? Target,
     RetentionInterval? Retention,
-    QuarantineHandling Handling = QuarantineHandling.Steward) : AstNode;
+    QuarantineHandling Handling = QuarantineHandling.Steward) : AstNode
+{
+    public TableReference? TargetTable { get; init; }
+}
 
 public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT }
 

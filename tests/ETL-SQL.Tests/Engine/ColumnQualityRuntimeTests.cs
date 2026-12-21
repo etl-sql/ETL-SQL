@@ -294,6 +294,62 @@ namespace ETL_SQL.Tests.Engine
         }
 
         [Fact]
+        public async Task MissingLocalQuarantineRequiresProvisioning()
+        {
+            var eval = NewEvaluator();
+            await Seed(eval, "(NULL, 'divert')");
+            var error = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval, @"
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name INTO #clean FROM #src
+                ON FAILURE QUARANTINE TO missing_local;"));
+            Assert.Contains("connection.table", error.Message);
+            Assert.False(eval.Connections.ContainsKey("missing_local"));
+        }
+
+        [Fact]
+        [Trait("Category", "Integration")]
+        [Trait("Connector", "POSTGRES")]
+        public async Task PostgresQuarantineCapturesAndReplays()
+        {
+            await using var postgres = new Testcontainers.PostgreSql.PostgreSqlBuilder("postgres:16-alpine").Build();
+            await postgres.StartAsync();
+            await using var db = new Npgsql.NpgsqlConnection(postgres.GetConnectionString());
+            await db.OpenAsync();
+            await using var command = db.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE intake_quarantine (
+                    id numeric, email text, __dq_rule text, __dq_column text, __dq_value text,
+                    __dq_reason text, __dq_ts timestamptz, __dq_run_id text, __dq_capture_scope text,
+                    __dq_status text, __dq_row_id text, __dq_origin_row_id text)
+                """;
+            await command.ExecuteNonQueryAsync();
+            var eval = NewEvaluator();
+            eval.Connections["pg"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(eval, postgres.GetConnectionString());
+            eval.JobName = "nightly_import";
+            eval.JobMetrics = new CapturingMetricsProvider();
+            await Run(eval, "SELECT 1 AS id, 'bad-email' AS email INTO #src;");
+            await Run(eval, """
+                import_rows:
+                SELECT id, email EXPECT MATCHES '^[^@]+@[^@]+$' ON FAILURE QUARANTINE
+                INTO #clean FROM #src ON FAILURE QUARANTINE TO pg.intake_quarantine;
+                """);
+            await using (var transaction = await db.BeginTransactionAsync())
+            {
+                command.CommandText = """
+                    UPDATE intake_quarantine SET email = 'valid@example.org', __dq_status = 'released'
+                    WHERE email = 'bad-email' AND __dq_status = 'quarantined' AND __dq_column = 'email'
+                    """;
+                Assert.Equal(1, await command.ExecuteNonQueryAsync());
+                await transaction.CommitAsync();
+            }
+            await Run(eval, "REPLAY QUARANTINE pg.intake_quarantine;");
+            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["Status"]);
+            command.CommandText = "SELECT __dq_status FROM intake_quarantine";
+            Assert.Equal("replayed", await command.ExecuteScalarAsync());
+            await Run(eval, "SELECT * FROM #clean;");
+            Assert.Equal("valid@example.org", Assert.Single(eval.LastResult!.Rows)["email"]);
+        }
+
+        [Fact]
         public async Task ReplayQuarantine_ReplaysReleasedRowsFromManifest()
         {
             var provider = new CapturingMetricsProvider();
