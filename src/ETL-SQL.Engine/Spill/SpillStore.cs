@@ -575,6 +575,7 @@ public partial class SpillStore : ISpillStore
             try
             {
                 await Inner.DisposeAsync();
+                SpillObservation.Current?.RecordChunk(ChunkName, BytesWritten, Inner is SecureSpillWriter);
             }
             finally
             {

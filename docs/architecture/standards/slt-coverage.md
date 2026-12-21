@@ -36,12 +36,29 @@ To reproduce the prior false pass, run the AdjacentIntegersRemainDistinct test
 from SltAssuranceTests against the runner from 6819220ef. Both values format as
 9007199254740992 there. With the correction, the second formats as 9007199254740993.
 Run `dotnet test tests/ETL-SQL.SqlLogicTests --filter Category!=SLT` for controls.
- The [type map](../../../tests/slt_data/SLT-D-COVERAGE.md) covers
+The [type map](../../../tests/slt_data/SLT-D-COVERAGE.md) covers
 binary, canonical UUID and same-type temporal suites.
 
-Default runs use normal memory thresholds. The spill lane lowers thresholds and checks
-aggregate activity. Arrow eligibility does not prove a specific operator spilled.
-JSON and multi-pass certification remain open in #240.
+## Strategy runs
+
+Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
+Each lane checks the same expected results. The script checks equal query counts and zero
+spilled queries at normal thresholds. Both low-threshold lanes require their selected writer
+and more than one sort merge pass. Certification and Extended require evidence from all
+five operators. Extended also requires at least 35% of checked queries to spill.
+
+| Tier | Scope | Local memory / Arrow / JSON elapsed seconds |
+| --- | --- | --- |
+| PR | 140-row descending sort, two rows per spill chunk | 3.2 / 1.6 / 1.6 |
+| Certification | Top-level suites, 506 checked queries at measurement | 1.9 / 2.8 / 2.8 |
+| Extended | All eligible suites including upstream, 9,557 checked queries before exact_numeric was added | 37 / 251 / 248 |
+
+PR and Certification measurements include test process startup on Windows Release builds.
+Extended timings are Debug test durations. These samples guide planning, not thresholds.
+Each invocation writes per-lane run.json under TestResults/slt-strategies. Operator counts
+classify completed nonempty chunks by internal naming convention. Other chunks still count
+toward format totals. The pass count is the maximum for any single sort, including the final
+merge. Eligibility in the inventory does not establish that a particular query spilled.
 
 ## Provenance
 
@@ -62,42 +79,43 @@ history. Review coordinated file and manifest edits together. Run
 | File | Statements | Queries | Result codes | Execution | Spill format | Origin |
 | --- | ---: | ---: | --- | --- | --- | --- |
 <!-- generated suite rows -->
-| aggregate_distinct.test | 4 | 7 | IRT | Default and spill | Arrow eligible | Local |
-| aggregates.test | 10 | 13 | IT | Default and spill | Arrow eligible | Local |
-| alter_table.test | 14 | 4 | IT | Default and spill | Arrow eligible | Local |
-| asof_join.test | 21 | 12 | IRT | Default and spill | Arrow eligible | Local |
-| basic.test | 3 | 2 | I | Default and spill | Arrow eligible | Local |
-| binary_column_batch_join_regression.test | 4 | 1 | IT | Default and spill | Arrow eligible | Local |
-| binary_logical_type.test | 4 | 17 | IT | Default and spill | Arrow eligible | Local |
-| case.test | 2 | 8 | IT | Default and spill | Arrow eligible | Local |
-| convert_function_187.test | 2 | 7 | IRT | Default and spill | Arrow eligible | Local |
-| corpus/select1.test | 31 | 1000 | I | Default and spill | Arrow eligible | Mirror |
-| corpus/select2.test | 31 | 1000 | I | Default and spill | Arrow eligible | Mirror |
-| corpus/select3.test | 31 | 3320 | I | Default and spill | Arrow eligible | Mirror |
-| corpus/select4.test | 1025 | 2832 | IT | Default and spill | Arrow eligible | Mirror |
-| corpus/select5.test | 704 | 732 | T | Default and spill | Arrow eligible | Mirror |
-| cte.test | 4 | 8 | IT | Default and spill | Arrow eligible | Local |
-| cte_scope.test | 9 | 15 | I | Default and spill | Arrow eligible | Local |
-| date_functions.test | 2 | 9 | IT | Default and spill | Arrow eligible | Local |
-| distinct.test | 4 | 8 | IT | Default and spill | Arrow eligible | Local |
-| distinct_from.test | 6 | 12 | IT | Default and spill | Arrow eligible | Local |
-| dml.test | 19 | 16 | IT | Default and spill | Arrow eligible | Local |
-| dml_output_cte.test | 10 | 10 | I | Default and spill | Arrow eligible | Local |
-| evidence/in1.test | 29 | 187 | I | Default and spill | Arrow eligible | Mirror |
-| evidence/in2.test | 9 | 45 | I | Default and spill | Arrow eligible | Mirror |
+| aggregate_distinct.test | 4 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| aggregates.test | 10 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| alter_table.test | 14 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| asof_join.test | 21 | 12 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| basic.test | 3 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
+| binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| case.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| convert_function_187.test | 2 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| corpus/select1.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select2.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select3.test | 31 | 3320 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select4.test | 1025 | 2832 | IT | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select5.test | 704 | 732 | T | Memory and spill | Arrow and JSON eligible | Mirror |
+| cte.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
+| date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| distinct_from.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| dml.test | 19 | 16 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| dml_output_cte.test | 10 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
+| evidence/in1.test | 29 | 187 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/in2.test | 9 | 45 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/slt_lang_aggfunc.test | 13 | 67 | IRT | Excluded | — | Mirror |
-| evidence/slt_lang_createview.test | 23 | 2 | I | Default and spill | Arrow eligible | Mirror |
-| evidence/slt_lang_dropindex.test | 8 | 0 | — | Default and spill | Arrow eligible | Mirror |
-| evidence/slt_lang_droptable.test | 12 | 0 | — | Default and spill | Arrow eligible | Mirror |
-| evidence/slt_lang_dropview.test | 11 | 2 | I | Default and spill | Arrow eligible | Mirror |
-| evidence/slt_lang_reindex.test | 7 | 0 | — | Default and spill | Arrow eligible | Mirror |
-| evidence/slt_lang_replace.test | 8 | 6 | IT | Default and spill | Arrow eligible | Adapted |
-| evidence/slt_lang_update.test | 18 | 9 | I | Default and spill | Arrow eligible | Mirror |
-| expressions.test | 2 | 5 | IT | Default and spill | Arrow eligible | Local |
-| functions.test | 2 | 9 | IRT | Default and spill | Arrow eligible | Local |
-| fuzzy_logic.test | 2 | 8 | IT | Default and spill | Arrow eligible | Local |
-| generators.test | 4 | 7 | IT | Default and spill | Arrow eligible | Local |
-| groupby.test | 2 | 5 | IT | Default and spill | Arrow eligible | Local |
+| evidence/slt_lang_createview.test | 23 | 2 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_dropindex.test | 8 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_droptable.test | 12 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_dropview.test | 11 | 2 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_reindex.test | 7 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_replace.test | 8 | 6 | IT | Memory and spill | Arrow and JSON eligible | Adapted |
+| evidence/slt_lang_update.test | 18 | 9 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| exact_numeric.test | 2 | 2 | DI | Memory and spill | Arrow and JSON eligible | Local |
+| expressions.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| functions.test | 2 | 9 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| generators.test | 4 | 7 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| groupby.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | index/between/1/slt_good_0.test | 22 | 10000 | I | Excluded | — | Mirror |
 | index/between/10/slt_good_0.test | 33 | 10000 | I | Excluded | — | Mirror |
 | index/between/10/slt_good_1.test | 29 | 10000 | I | Excluded | — | Mirror |
@@ -312,28 +330,29 @@ history. Review coordinated file and manifest edits together. Run
 | index/view/100/slt_good_5.test | 4440 | 3962 | I | Excluded | — | Mirror |
 | index/view/1000/slt_good_0.test | 4501 | 3192 | I | Excluded | — | Mirror |
 | index/view/10000/slt_good_0.test | 10380 | 332 | I | Excluded | — | Mirror |
-| insert.test | 14 | 10 | IT | Default and spill | Arrow eligible | Local |
-| join.test | 18 | 8 | IT | Default and spill | Arrow eligible | Local |
-| json_xml.test | 6 | 12 | IT | Default and spill | Arrow eligible | Local |
-| language_extensions.test | 9 | 31 | IRT | Default and spill | Arrow eligible | Local |
-| lateral.test | 5 | 12 | IT | Default and spill | Arrow eligible | Local |
-| match_recognize.test | 8 | 4 | IT | Default and spill | Arrow eligible | Local |
-| merge.test | 27 | 13 | IT | Default and spill | Arrow eligible | Local |
-| mini_select1.test | 31 | 2 | I | Default and spill | Arrow eligible | Local excerpt |
-| named_window.test | 4 | 5 | IT | Default and spill | Arrow eligible | Local |
-| null_edge_cases.test | 4 | 13 | IT | Default and spill | Arrow eligible | Local |
-| null_semantics_regressions.test | 10 | 16 | IRT | Default and spill | Arrow eligible | Local |
-| nulls.test | 2 | 8 | I | Default and spill | Arrow eligible | Local |
-| obscure_features.test | 13 | 20 | IT | Default and spill | Arrow eligible | Local |
-| pivot_unpivot.test | 4 | 2 | IT | Default and spill | Arrow eligible | Local |
-| set_operations.test | 14 | 16 | I | Default and spill | Arrow eligible | Local |
-| standard_library_boundaries.test | 2 | 21 | IRT | Default and spill | Arrow eligible | Local |
-| string_functions.test | 2 | 15 | IT | Default and spill | Arrow eligible | Local |
-| subquery.test | 7 | 9 | IT | Default and spill | Arrow eligible | Local |
-| temp_table_window_regression.test | 2 | 2 | I | Default and spill | Arrow eligible | Local |
-| temporal_same_type.test | 4 | 12 | IT | Default and spill | Arrow eligible | Local |
-| transform.test | 96 | 33 | IRT | Default and spill | Arrow eligible | Local |
-| type_coercion.test | 2 | 21 | IRT | Default and spill | Arrow eligible | Local |
-| uuid_logical_type.test | 7 | 15 | IT | Default and spill | Arrow eligible | Local |
-| window.test | 4 | 10 | IT | Default and spill | Arrow eligible | Local |
-| with_in_query_expression.test | 3 | 10 | I | Default and spill | Arrow eligible | Local |
+| insert.test | 14 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| join.test | 18 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| json_xml.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| language_extensions.test | 9 | 31 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| lateral.test | 5 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| match_recognize.test | 8 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| merge.test | 27 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| mini_select1.test | 31 | 2 | I | Memory and spill | Arrow and JSON eligible | Local excerpt |
+| multi_pass_sort.test | 0 | 1 | I | Memory and spill | Arrow and JSON eligible | Local |
+| named_window.test | 4 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| null_edge_cases.test | 4 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| null_semantics_regressions.test | 10 | 16 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| nulls.test | 2 | 8 | I | Memory and spill | Arrow and JSON eligible | Local |
+| obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| set_operations.test | 14 | 16 | I | Memory and spill | Arrow and JSON eligible | Local |
+| standard_library_boundaries.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| string_functions.test | 2 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| subquery.test | 7 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| temp_table_window_regression.test | 2 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
+| temporal_same_type.test | 4 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| window.test | 4 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| with_in_query_expression.test | 3 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |

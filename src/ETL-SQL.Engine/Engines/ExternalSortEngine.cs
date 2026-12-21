@@ -332,6 +332,7 @@ public class ExternalSortEngine
             }
 
             MergePassCount++;
+            SpillObservation.Current?.RecordSort(passNo + 1);
             await foreach (var entry in MergeChunksAsync(chunkPaths, readKeyColumnNames, null, orderBy, stripKeys: false).WithCancellation(effectiveCancellationToken))
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -777,6 +778,7 @@ public class ExternalSortEngine
 
             // Final pass: merge the remaining (<= MaxMergeFanIn) chunks and strip sentinel keys if any were stamped.
             MergePassCount++;
+            SpillObservation.Current?.RecordSort(passNo + 1);
             bool stripSentinels = sentinelColumnNames is { Length: > 0 };
             await foreach (var entry in MergeChunksAsync(chunkPaths, readKeyColumnNames!, sentinelColumnNames, orderBy, stripKeys: stripSentinels).WithCancellation(effectiveCancellationToken))
             {

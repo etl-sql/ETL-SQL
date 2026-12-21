@@ -1,0 +1,22 @@
+diff --git a/src/ETL-SQL.Engine/Handlers/SelectStatementHandler.cs b/src/ETL-SQL.Engine/Handlers/SelectStatementHandler.cs
+index b83efa891..e925d6d2e 100644
+--- a/src/ETL-SQL.Engine/Handlers/SelectStatementHandler.cs
++++ b/src/ETL-SQL.Engine/Handlers/SelectStatementHandler.cs
+@@ -1208,5 +1208,4 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
+             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
+             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+             && !HasLateralColumnAlias(stmt.Columns)
+-            && !HasWindowFunction(stmt)
+             && !HasDataQualityRules(stmt);
+@@ -1218,5 +1217,4 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
+             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
+             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
+             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+-            && !HasWindowFunction(stmt)
+             && !HasDataQualityRules(stmt);
+@@ -1228,5 +1226,4 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
+             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
+             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
+             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+-            && !HasWindowFunction(stmt)
+             && !HasDataQualityRules(stmt);

@@ -2,8 +2,7 @@
 # Covers content equality, inequality, NULL 3VL, IS [NOT] DISTINCT FROM, empty binary vs NULL,
 # unsigned byte lexicographic ordering, DISTINCT, GROUP BY, JOIN, set operations, and WINDOW PARTITION BY.
 # Uses existing T formatting (lowercase hex for byte[], NULL for SQL NULL).
-# Excluded paths (Q4): Uses regular tables (bin_a, bin_b) rather than #temp tables because #temp
-# VARBINARY joins currently fail under referred product defect SLT-D-DEFECT-1 (ColumnBatchJoin.cs:127).
+# ETL-SQL original. The companion binary_column_batch_join_regression suite covers #temp joins.
 # Runner limitation (Q1): Empty byte[] formats as "", which cannot be expressed as a standalone line in
 # an SLT result block, so empty-binary equality/ordering/grouping are verified via row IDs and counts.
 
@@ -118,6 +117,7 @@ SELECT COUNT(*) FROM (SELECT b, COUNT(*) AS c FROM bin_a GROUP BY b) g;
 ----
 6
 
+# expect-clr-types: Byte[]?, Any
 query TI rowsort
 SELECT b, COUNT(*) FROM bin_a WHERE b IS NULL OR b <> CAST('0x' AS VARBINARY) GROUP BY b;
 ----
