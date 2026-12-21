@@ -731,7 +731,7 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
         };
         foreach (var value in new[]
                  {
-                     typeof(DatasetWriteIntegrityContract).Assembly.Location,
+                     Path.Combine(AppContext.BaseDirectory, "ETL-SQL.Portal.Tests.dll"),
                      GetType().Name, _root, _connection, _shared.ToString(), operation, argument
                  })
             info.ArgumentList.Add(value);

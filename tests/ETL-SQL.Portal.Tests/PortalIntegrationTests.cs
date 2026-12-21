@@ -1106,11 +1106,19 @@ public class PortalIntegrationTests : IClassFixture<PortalWebFactory>
 
         var scriptPath = Path.Combine(_factory.TempDir, "scripts", "golden_workflow.rptsql");
         var exportPath = Path.Combine(_factory.TempDir, "scripts", "golden_orders_export.csv");
-        // This workflow tests cached access. Bind its file destinations explicitly so the
+        var goldenSourcePath = GetGoldenWorkflowPath();
+        var targetsSourcePath = Path.Combine(Path.GetDirectoryName(goldenSourcePath)!, "data", "region_targets.csv");
+        var targetsPath = Path.Combine(_factory.TempDir, "scripts", "region_targets.csv");
+        if (File.Exists(targetsSourcePath))
+            File.Copy(targetsSourcePath, targetsPath, overwrite: true);
+        // This workflow tests cached access. Bind its file input and destinations explicitly so the
         // snapshot dependency scan does not have to guess a connection from runtime parameters.
-        var goldenSource = await File.ReadAllTextAsync(GetGoldenWorkflowPath());
-        await File.WriteAllTextAsync(scriptPath, goldenSource.Replace(
-            "FLATFILE(@ExportPath,", $"FLATFILE('{exportPath.Replace("'", "''")}',", StringComparison.Ordinal));
+        var goldenSource = await File.ReadAllTextAsync(goldenSourcePath);
+        await File.WriteAllTextAsync(scriptPath, goldenSource
+            .Replace("FLATFILE('samples/golden_workflow/data/region_targets.csv',",
+                $"FLATFILE('{targetsPath.Replace("'", "''")}',", StringComparison.Ordinal)
+            .Replace("FLATFILE(@ExportPath,",
+                $"FLATFILE('{exportPath.Replace("'", "''")}',", StringComparison.Ordinal));
 
         var publishRes = await AuthPost(token, "/api/reports", new
         {

@@ -244,11 +244,13 @@ if isinstance(portal_orch, dict) and not (portal_orch.get("DatabasePath") or "")
     portal_orch["DatabasePath"] = "/var/lib/etl-sql/.local/share/etlsql-data/etlsql.db"
     changed = True
 sec = data.get("Security")
-# The install folder must be a safe zone; zones the operator added stay.
-zones = sec.get("ApprovedSafeZones") if isinstance(sec, dict) else None
-if isinstance(sec, dict) and "/usr/lib/etl-sql/bin" not in (zones if isinstance(zones, list) else []):
-    sec["ApprovedSafeZones"] = (zones if isinstance(zones, list) else []) + ["/usr/lib/etl-sql/bin"]
-    changed = True
+# Remove the legacy installer-added /usr/lib/etl-sql/bin entry on upgrade; /usr outside /usr/local
+# is rejected as a safe zone. Preserve every operator-defined zone.
+if isinstance(sec, dict) and isinstance(sec.get("ApprovedSafeZones"), list):
+    filtered = [z for z in sec["ApprovedSafeZones"] if z != "/usr/lib/etl-sql/bin"]
+    if filtered != sec["ApprovedSafeZones"]:
+        sec["ApprovedSafeZones"] = filtered
+        changed = True
 # Move every generated secret out of the shared file, leaving its empty default behind.
 # Preserve operator-owned protected settings without copying them into the shared document.
 secrets = installed_secrets

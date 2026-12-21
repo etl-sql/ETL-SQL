@@ -13,7 +13,7 @@ BEGIN TRY
 
     PRINT 'Force generating PGP Key Pair...';
     CREATE PGP_KEY_PAIR @keyDir 
-        WITH(BITS=2048, IDENTITY='ETL-SQL Test User <test@etl-sql.local>', PASSPHRASE='StrongPassphrase123!');
+        WITH(BITS=4096, IDENTITY='ETL-SQL Test User <test@etl-sql.local>', PASSPHRASE='StrongPassphrase123!');
 
 
     -- 3. Create dummy data

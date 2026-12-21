@@ -9,7 +9,7 @@ DECLARE @end   RELDATE INPUT = 'D';
 CREATE CONNECTION audit_src AS FLATFILE(
     PATH = 'c:\Users\chuck\scratch\ETL-SQL\samples\paginated\audit_logs.csv',
     FORMAT = 'CSV',
-    HAS_HEADER = TRUE
+    HEADER = ON
 );
 
 -- Extract and prepare base data
