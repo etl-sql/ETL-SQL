@@ -108,6 +108,42 @@ namespace ETL_SQL.Tests.Analysis
             Assert.Equal("finance", eval.LineageTracker.GlobalMetadata["domain"]);
         }
 
+        [Fact]
+        public async Task MergeTracksResolvedInputsAndAllColumnOwners()
+        {
+            await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+            var eval = services.GetRequiredService<Evaluator>();
+            await TestHelpers.Execute(eval, """
+                DECLARE @counter INT = 1;
+                SELECT 1 AS id /* @owner: 'Team A'; */, 'x' AS label /* @owner: 'Team B'; @domain: sales; */ INTO #src_t;
+                CREATE TABLE #tgt_t (id INT, label VARCHAR(20));
+                BEGIN TRANSACTION;
+                MERGE INTO #tgt_t AS tgt USING #src_t AS src ON tgt.id = src.id
+                WHEN MATCHED THEN UPDATE SET tgt.label = src.label
+                WHEN NOT MATCHED THEN INSERT (id, label) VALUES (src.id, src.label);
+                ROLLBACK;
+                """);
+
+            var entries = eval.LineageTracker.GetFullLineage().ToList();
+            Assert.Single(entries, e => e.TargetTable == "#src_t" && e.TargetColumn == "label");
+            var actions = entries.Where(e => e.Operation is "MERGE INSERT" or "MERGE UPDATE").ToList();
+            Assert.Equal(3, actions.Count);
+            foreach (var action in actions)
+            {
+                Assert.Equal("#src_t", Assert.Single(action.SourceTables));
+                Assert.Equal(action.TargetColumn == "id" ? "Team A" : "Team B", action.Metadata["owner"]);
+                if (action.TargetColumn == "label") Assert.Equal("sales", action.Metadata["domain"]);
+            }
+
+            var json = OpenLineageExporter.BuildRunEvent(eval.LineageTracker, "test", "merge");
+            using var doc = JsonDocument.Parse(json);
+            var outputs = doc.RootElement.GetProperty("outputs").EnumerateArray().ToList();
+            Assert.DoesNotContain(outputs, o => o.GetProperty("name").GetString() == "VARIABLE");
+            var target = outputs.Single(o => o.GetProperty("name").GetString() == "#tgt_t");
+            var tags = target.GetProperty("facets").GetProperty("tags").GetProperty("tags");
+            Assert.Equal(3, tags.GetArrayLength());
+        }
+
         // ── exports ──────────────────────────────────────────────────────────
 
         [Fact]

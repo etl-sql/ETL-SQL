@@ -69,8 +69,8 @@ public class LineageManager(ILineageTracker tracker)
                     sourceColumns: sourceCols,
                     metadata: recordedMetadata,
                     derivedFromDescriptions: col.DerivedFromDescriptions,
-                    line: select.Line,
-                    column: select.Column);
+                    line: col.Line,
+                    column: col.Column);
             }
         }
         else if (statement is SetOperationStatement setOp)

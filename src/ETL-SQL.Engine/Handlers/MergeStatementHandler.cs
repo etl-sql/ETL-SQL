@@ -33,7 +33,7 @@ public class MergeStatementHandler : IStatementHandler
         _logger.Debug("Merging into {TargetConnName}", targetConnName);
         if (context.VarContext.TryGetView(targetConnName, out _))
             throw new ExecutionException($"View {targetConnName} is read-only and cannot be used as a MERGE target.");
-        context.LineageTracker.Record(targetConnName, stmt.GetSourceTables(), "MERGE", line: stmt.Line, column: stmt.Column);
+        context.LineageTracker.Record(stmt.TargetTable.FullyQualifiedName, stmt.GetSourceTables(), "MERGE", line: stmt.Line, column: stmt.Column);
 
         var targetSource = await context.ResolveDataSourceAsync(stmt.TargetTable);
         var sourceSource = await context.ResolveReadSourceAsync(stmt.SourceTable);
@@ -43,19 +43,18 @@ public class MergeStatementHandler : IStatementHandler
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await targetSource.GetColumnsAsync(context.CancellationToken));
 
         // Record column-level lineage for MERGE actions
-        var sTable = stmt.SourceTable.Alias ?? stmt.SourceTable.TableName;
         foreach (var clause in stmt.MatchedClauses)
         {
             if (clause.ActionType == MergeActionType.UPDATE)
             {
                 foreach (var a in clause.UpdateAssignments!)
                 {
-                    var srcTables = a.Value.GetSourceTables().Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(stmt.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : s).ToList();
+                    var srcTables = a.Value.GetSourceTables().Select(stmt.ResolveLineageTable).ToList();
                     var srcCols = a.Value.GetSourceColumns();
                     var inherited = context.LineageTracker.InheritMetadata(srcTables, srcCols, out var derived);
 
                     context.LineageTracker.Record(
-                        targetConnName,
+                        stmt.TargetTable.FullyQualifiedName,
                         srcTables,
                         "MERGE UPDATE",
                         targetColumn: a.ColumnName,
@@ -76,12 +75,12 @@ public class MergeStatementHandler : IStatementHandler
                 for (int i = 0; i < colNames.Count && i < clause.InsertValues!.Count; i++)
                 {
                     var val = clause.InsertValues[i];
-                    var srcTables = val.GetSourceTables().Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(stmt.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : s).ToList();
+                    var srcTables = val.GetSourceTables().Select(stmt.ResolveLineageTable).ToList();
                     var srcCols = val.GetSourceColumns();
                     var inherited = context.LineageTracker.InheritMetadata(srcTables, srcCols, out var derived);
 
                     context.LineageTracker.Record(
-                        targetConnName,
+                        stmt.TargetTable.FullyQualifiedName,
                         srcTables,
                         "MERGE INSERT",
                         targetColumn: colNames[i],
