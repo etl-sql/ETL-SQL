@@ -5,6 +5,12 @@
 DECLARE @Topic    STRING INPUT;
 DECLARE @FilePath PATH   INPUT;
 
+IF @Topic IS NULL OR @FilePath IS NULL
+BEGIN
+    PRINT 'Run import_main.etlsql to supply the topic and input file.';
+    RETURN;
+END
+
 PRINT 'Ingesting ' + @Topic + ' into System B...';
 
 -- 1. Connect to the CSV file

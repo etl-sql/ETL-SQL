@@ -1115,7 +1115,7 @@ public class PortalIntegrationTests : IClassFixture<PortalWebFactory>
         // snapshot dependency scan does not have to guess a connection from runtime parameters.
         var goldenSource = await File.ReadAllTextAsync(goldenSourcePath);
         await File.WriteAllTextAsync(scriptPath, goldenSource
-            .Replace("FLATFILE('samples/golden_workflow/data/region_targets.csv',",
+            .Replace("FLATFILE('data/region_targets.csv',",
                 $"FLATFILE('{targetsPath.Replace("'", "''")}',", StringComparison.Ordinal)
             .Replace("FLATFILE(@ExportPath,",
                 $"FLATFILE('{exportPath.Replace("'", "''")}',", StringComparison.Ordinal));

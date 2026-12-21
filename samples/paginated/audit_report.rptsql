@@ -7,7 +7,7 @@ DECLARE @end   RELDATE INPUT = 'D';
 
 -- 2. Data Ingestion
 CREATE CONNECTION audit_src AS FLATFILE(
-    PATH = 'c:\Users\chuck\scratch\ETL-SQL\samples\paginated\audit_logs.csv',
+    PATH = 'audit_logs.csv',
     FORMAT = 'CSV',
     HEADER = ON
 );

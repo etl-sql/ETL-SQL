@@ -277,12 +277,16 @@ internal sealed class PolicyFenceCoordinator : IAsyncDisposable
 
         if (cts is not null)
         {
-            await cts.CancelAsync().ConfigureAwait(false);
-            if (task is not null)
+            try
             {
-                try { await task.ConfigureAwait(false); } catch { }
+                await cts.CancelAsync().ConfigureAwait(false);
+                if (task is not null)
+                    await task.ConfigureAwait(false);
             }
-            cts.Dispose();
+            finally
+            {
+                cts.Dispose();
+            }
         }
     }
 }

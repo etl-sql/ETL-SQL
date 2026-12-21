@@ -32,12 +32,14 @@ trap 'rm -rf -- "$VALIDATOR_STATE_ROOT"' EXIT
 # Run a copy of the samples, never the repository files: the first run of a script with a literal
 # USE PASSWORD or plaintext secret seals it on disk (USE PASSWORD PROMPT, ENC:...). Every pass runs
 # the same copy with ETL_SQL_MASTER_PASSWORD set, so a later pass proves a sealed script runs
-# unattended. Paths inside samples resolve against the working directory (the repository root), so
-# the copy reads and writes the same data files. samples/output is generated and not copied.
+# unattended. Stage script-relative inputs alongside the copy. samples/output is generated.
 # Mirrors Test-AllSamples.ps1.
 SAMPLE_COPY_ROOT="$VALIDATOR_STATE_ROOT/samples"
 SAMPLE_SEAL_PASSWORD="etlsql-sample-gate"
-mkdir -p "$SAMPLE_COPY_ROOT"
+mkdir -p "$SAMPLE_COPY_ROOT" "$VALIDATOR_STATE_ROOT/testdata"
+for fixture in test_source.csv test_sales.csv test_large_1M.csv test_stress_SmallTable.csv; do
+    cp "$ROOT/testdata/$fixture" "$VALIDATOR_STATE_ROOT/testdata/"
+done
 tar -C "$SAMPLES_DIR" --exclude=./output -cf - . | tar -C "$SAMPLE_COPY_ROOT" -xf -
 
 # Check port availability (returns 0=open, 1=closed)

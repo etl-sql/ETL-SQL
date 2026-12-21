@@ -1055,7 +1055,7 @@ public sealed class DatasetAtRestKeyRotationRecoveryTests : IDisposable
         }
         finally
         {
-            try { File.Delete(plain); } catch { }
+            File.Delete(plain);
         }
     }
 

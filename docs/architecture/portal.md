@@ -45,6 +45,7 @@ PortalUser ──< UserGroup >── Group ──< FolderAcl >── Folder ─�
                                                                          ├──< Subscription ──> PortalUser
                                                                          ├──< ReportFavorite ──> PortalUser
                                                                          ├──< ReportAcl ──> PortalUser / Group
+                                                                         ├──< ReportRefreshTrigger
                                                                          ├──< ReportShareLink
                                                                          ├──< ReportEmbedToken
                                                                          ├──< SavedReportView

@@ -488,3 +488,40 @@ kept kind above:
   `OPTION (TIMEOUT_SECONDS)`; `Statements/NativeBlockRetryTests.cs:286` opens the window in which
   SQL Server picks the deadlock victim.
 
+
+## SW004 — process and service waits (2026-12-20)
+
+- `DatasetAtRestKeyRotationRecoveryTests.cs` lines 648, 696, 738 and 778 poll for orphan removal with a deadline. Line 691 holds the staging directory offline through a retry.
+- `DatasetWriteIntegrityTests.cs` line 754 parks a child at a known write boundary until its parent terminates it.
+- `DockerSandboxLifecycleTestsBase.cs` line 303 keeps the container paused across the termination window. Line 617 polls Docker for lifecycle changes.
+- `ColdJobDispatcherTests.AdHoc.cs` line 92 polls for the attempt. Line 118 spans a lease renewal. The three detections at line 123 cover one cancellation wait with a five-second deadline.
+- `DispatchAuthorityConformanceTests.PolicyCoordination.cs` lines 159 and 239 wait for the retry queue to drain with a deadline.
+- `ColdJobDispatcherTests.cs` line 444 polls for a worker state change with a deadline.
+
+## SW003 — reviewed cleanup and fallback paths (2026-12-20)
+
+Locations below identify the reviewed handlers. The baseline stores their structural hashes.
+
+### Runtime
+
+- `MongodbDataSource.cs` 654 keeps a string when optional BSON array parsing fails.
+- `SftpConnector.cs` 509 preserves the upload error if temporary file cleanup fails. Line 546 leaves a restricted or busy staging file alone. Line 549 permits write-only publication when staging enumeration is unavailable.
+- `DataSources.cs` 478 and 489 tolerate disposal of the buffer manager during unregister and register on shutdown. Lines 1440 and 1448 preserve the initial spill error while draining pending work and disposing the extent writer.
+- `CreateDatasetStatementHandler.cs` 240 preserves the write error. Startup reconciliation handles any unfinished dataset.
+- `FileOperationStatementHandler.cs` 701 falls back to a staged copy when the connector lacks server-side copy.
+- `ColdWorkerLauncher.cs` 320 reports launch failure even when termination of an unassigned process races its exit. Line 404 keeps the observed process result if the retirement callback fails. A retained registration remains subject to recovery.
+- `ConnectionServiceOperations.cs` 111 denies access for an unreadable grant and propagates cancellation.
+- `ColdWorkerLivenessRegistry.cs` 140 preserves the registration failure if temporary file removal fails. Line 286 uses the machine name if the platform identifier is unavailable.
+- `PolicyFenceCoordinator.cs` 257 ends the retry loop on its own cancellation token.
+- `SchedulerService.cs` 1952 uses the default timeout for free-form options that are not JSON.
+- `DatasetFileMaintenanceService.cs` 23 accepts cancellation requested by the host.
+- `DatasetAtRestRotationRecoveryHostedService.cs` 175 accepts host cancellation. Line 201 falls back to storage enumeration. Line 222 skips an unreadable directory. Line 228 keeps tenants already discovered in the database. All discovery paths propagate cancellation.
+- `DatasetFileVersions.cs` 41 accepts an existing marker after a concurrent create.
+- `DatasetAtRestRotationJournal.cs` 91 removes the in-process lock entry even when stream disposal fails. The file lock still governs subsequent acquisition.
+
+### Tests
+
+- Temporary directory teardown must preserve the assertion when a file is still open. This covers `DatasetAtRestKeyVerificationServiceTests.cs` 24, `DatasetAtRestKeyRotationRecoveryTests.cs` 32, `DatasetWriteIntegrityTests.cs` 95, `DockerSandboxProtocolV2Tests.cs` 31 and 424, and `SandboxCpuBudgetTests.cs` 22.
+- The same teardown rule covers `ColdCutoverMigrationTests.cs` 96, `ColdAuthorityTransitionConformanceTests.cs` 131 and 190, `ColdWorkerLivenessRegistryTests.cs` 27, `ColdAuthorityTransitionTests.cs` 33, `ColdCutoverRuntimeTests.cs` 40, `ReportJobEmptyScriptTests.cs` 30 and `LegacyWorkerRetirementGateTests.cs` 96.
+- Child termination can race process exit in `DatasetAtRestKeyRotationRecoveryTests.cs` 471, `ColdWorkerLivenessRegistryTests.cs` 78 and `ColdCutoverRuntimeTests.cs` 269 and 630. Teardown preserves the test result.
+- `DockerSandboxProtocolV2Tests.cs` 198 and `AuditRecoverySoleOwnerTests.cs` 302 tolerate platforms that disallow symlink creation. Their creation flags control the link-specific checks.

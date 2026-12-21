@@ -90,6 +90,7 @@ service_runs_installed_binary() {
     local service=$1 expected=$2 pid exe
     if ! systemctl is-active --quiet "$service"; then
         echo "$service is not active"
+        journalctl -u "$service" --no-pager -n 80 > "$OUT/${service%.service}-$(date +%s)-journal.txt" 2>&1
         return 1
     fi
     if ! pid=$(systemctl show -p MainPID --value "$service") || [[ ! "$pid" =~ ^[1-9][0-9]*$ ]]; then

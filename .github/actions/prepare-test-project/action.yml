@@ -32,6 +32,17 @@ runs:
         TEST_PROJECT: ${{ inputs.project }}
         TEST_EVIDENCE: ${{ inputs.evidence }}
       run: ./scripts/Invoke-CertificationProcess.ps1 -Command dotnet -CommandArguments @('restore', $env:TEST_PROJECT) -EvidenceDirectory "$env:TEST_EVIDENCE/restore" -TimeoutSeconds 600
+    - name: Restrict the Windows test installation to the runner
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TEST_PROJECT: ${{ inputs.project }}
+      run: |
+        $bin = Join-Path (Split-Path -Parent $env:TEST_PROJECT) 'bin'
+        New-Item -ItemType Directory -Path $bin -Force | Out-Null
+        $runner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $bin /inheritance:r /grant:r "*${runner}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+        if ($LASTEXITCODE) { throw 'Could not secure test installation' }
     - name: Build focused test project
       shell: pwsh
       env:

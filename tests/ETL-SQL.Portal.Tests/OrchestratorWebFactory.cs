@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
+using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Orchestrator.Scheduling;
 using ETL_SQL.Orchestrator.Service;
 using ETL_SQL.Orchestrator.Storage;
@@ -19,6 +20,17 @@ namespace ETL_SQL.Portal.Tests;
 
 public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
 {
+    private sealed class TestStorageHost(string tenant, string root) : ITenantStorageHostAuthorityProvider
+    {
+        private readonly TenantStorageHostAuthority authority = TenantStorageHostAuthority.FromServerConfiguration(
+            TenantContext.FromHostConfiguration(tenant),
+            Path.Combine(root, "checkpoints", tenant),
+            Path.Combine(root, "scratch", tenant),
+            []);
+
+        public TenantStorageHostAuthority GetAuthority(TenantContext? persistedContext = null) => authority;
+    }
+
     protected virtual bool EnableApplicationFileLogging => false;
     public const string IdentitySecret = "test-only-federated-orchestrator-identity-secret";
     public string TempDir { get; }
@@ -94,6 +106,9 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
 
         builder.ConfigureServices(services =>
         {
+            if (requireFederatedIdentity && inProcessTenant is not null)
+                services.AddSingleton<ITenantStorageHostAuthorityProvider>(new TestStorageHost(inProcessTenant, TempDir));
+
             if (!EnableApplicationFileLogging)
             {
                 // ClearProviders only affects host logging. Engine jobs resolve LoggerService

@@ -63,13 +63,17 @@ public sealed class DatasetAtRestRotationRecoveryHostedService(
     {
         if (_retryCts is not null)
         {
-            await _retryCts.CancelAsync();
-            if (_retryTask is not null)
+            try
             {
-                try { await _retryTask.WaitAsync(cancellationToken); } catch { }
+                await _retryCts.CancelAsync();
+                if (_retryTask is not null)
+                    await _retryTask.WaitAsync(cancellationToken);
             }
-            _retryCts.Dispose();
-            _retryCts = null;
+            finally
+            {
+                _retryCts.Dispose();
+                _retryCts = null;
+            }
         }
     }
 

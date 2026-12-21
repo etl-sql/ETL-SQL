@@ -13,7 +13,7 @@ DECLARE @ExportPath STRING INPUT = 'samples/golden_workflow/output/orders_stage.
 -- Extract: operational source rows come from MOCKDB, and target thresholds
 -- come from a small flat-file lookup committed beside this sample.
 CREATE CONNECTION source_db AS MOCKDB();
-CREATE CONNECTION region_targets AS FLATFILE('samples/golden_workflow/data/region_targets.csv', HEADER=ON);
+CREATE CONNECTION region_targets AS FLATFILE('data/region_targets.csv', HEADER=ON);
 
 SELECT *
 INTO #orders_raw

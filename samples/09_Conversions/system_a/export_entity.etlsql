@@ -48,4 +48,6 @@ BEGIN
 END
 
 DECLARE @rc = @@ROWCOUNT;
+-- Each entity has its own source schema.
+DROP TABLE #Raw;
 PRINT 'Extracted ' + CAST(@rc AS STRING) + ' rows for ' + @Topic;

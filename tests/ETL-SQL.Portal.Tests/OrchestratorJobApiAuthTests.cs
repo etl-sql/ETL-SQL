@@ -160,7 +160,7 @@ public class OrchestratorJobApiAuthTests : IDisposable
         const string tenant = "tenant-a";
         const string name = "approved-native-workflow";
         const string alias = "scheduled_tool";
-        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true);
+        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true, inProcessTenant: "tenant-a");
         var catalog = new LocalToolCatalogProvider(Path.Combine(factory.TempDir, "scheduled-tools"),
             ToolCatalogOwnershipMode.PersonalWorkstation, validateOwnership: false, requireUseGrants: true);
         var image = "alpine@sha256:" + new string('d', 64);
@@ -266,7 +266,7 @@ public class OrchestratorJobApiAuthTests : IDisposable
     [Fact]
     public async Task Federated_ToolUseFollowsSignedGroupAndCurrentCatalogGrant()
     {
-        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true);
+        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true, inProcessTenant: "tenant-a");
         var catalog = new LocalToolCatalogProvider(
             Path.Combine(factory.TempDir, "tools"), ToolCatalogOwnershipMode.PersonalWorkstation,
             validateOwnership: false, requireUseGrants: true);
