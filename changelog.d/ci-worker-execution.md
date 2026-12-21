@@ -15,3 +15,5 @@
 - Run engine coverage and spill checks in smaller test processes and stop the hosted jobs fixture before clearing its shared outbox.
 - Grant the in-process subscription test tenant read access to its fixture scripts.
 - Wait for the scheduler to release each job before testing the next tool approval state.
+- Bind sandbox storage to the verified script and assignment. Keep input read-only and checkpoints on temporary storage.
+- Allow slow PostgreSQL workers to complete the required rotations and budget for eight coverage processes per group.

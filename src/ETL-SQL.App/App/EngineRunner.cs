@@ -479,7 +479,7 @@ namespace ETL_SQL.App
                     evaluator.ExecutionIdentity = ctx.VerifiedScriptBytes is not null
                         ? ctx.VerifiedExecutionIdentity
                         : await SandboxWorkerIdentityLoader.ReadAsync(
-                            ctx.ScriptFile.FullName, CancellationToken.None)
+                            ctx.ScriptFile.FullName, sourceBytes, capability => workerStorage = capability, CancellationToken.None)
                         ?? await ProcessCallerIdentityLoader.ReadAndConsumeAsync(
                             ctx.ScriptFile.FullName,
                             envelopeFileOverride: null,

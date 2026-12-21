@@ -1,3 +1,6 @@
+using System;
+using System.IO;
+using ETL_SQL.App;
 using ETL_SQL.Core.Governance;
 using Xunit;
 
@@ -7,6 +10,23 @@ public sealed class SandboxIdentityEnvelopeTests
 {
     private static SandboxIdentityEnvelope Envelope() => new(1, "tenant-a", "run-a", "attempt-a", "sha256:" + new string('a', 64),
         new ExecutionIdentity { EffectiveUser = "learner", RealUser = "user:learner", TenantId = "tenant-a", IsAdmin = false });
+
+    [Fact]
+    public void AssignmentStorageSeparatesScriptFilesFromWorkerState()
+    {
+        var storage = SandboxWorkerIdentityLoader.CreateStorage(Envelope());
+        foreach (var path in new[] { "/workspace/scratch/security-events.db", "/workspace/scratch/logs/app", "/workspace/scratch/.cache", "/var/lib/etl-sql/sessions" })
+        {
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() => storage.RequirePath(Path.GetFullPath(path), false));
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() => storage.RequirePath(Path.GetFullPath(path), true));
+        }
+
+        var input = Path.GetFullPath("/workspace/input/job.etlsql");
+        Assert.Equal(input, storage.RequirePath(input, false));
+        Assert.Throws<ETL_SQL.Services.SecurityException>(() => storage.RequirePath(input, true));
+        foreach (var path in new[] { "/workspace/scratch/work/data", "/workspace/scratch/checkpoints/run", "/workspace/output/data" })
+            Assert.Equal(Path.GetFullPath(path), storage.RequirePath(Path.GetFullPath(path), true));
+    }
 
     [Fact]
     public void MatchingTrustedAssignmentPreservesTheNonAdminIdentity()

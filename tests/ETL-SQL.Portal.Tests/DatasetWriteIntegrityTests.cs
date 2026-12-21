@@ -782,7 +782,9 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
                 }
                 return 0;
             case "rotate-loop":
-                for (var i = 0; DateTime.UtcNow < until; i++)
+                // Slower databases still need four completed rotations to exercise the contract.
+                var deadline = until.AddSeconds(20);
+                for (var i = 0; DateTime.UtcNow < until || (i < 4 && DateTime.UtcNow < deadline); i++)
                 {
                     await world.RotateAsync(target: i % 2 == 0 ? "v2" : "v1");
                     await output.WriteLineAsync("DONE rotate");
