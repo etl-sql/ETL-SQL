@@ -503,6 +503,7 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
     // Four strings, each under the engine's own 100 MB string guard, held at once in variables so
     // nothing can spill to disk: together far above the 256 MB ceiling, far below the 2 GB control.
+    // They are cleared before the end so end-of-run processing never sees them.
     protected const string MemoryExceedingScript = """
         DECLARE @A VARCHAR(MAX);
         DECLARE @B VARCHAR(MAX);
@@ -512,7 +513,13 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         SET @B = REPLICATE('b', 90000000);
         SET @C = REPLICATE('c', 90000000);
         SET @D = REPLICATE('d', 90000000);
-        PRINT LEN(@A) + LEN(@B) + LEN(@C) + LEN(@D);
+        DECLARE @Total BIGINT;
+        SET @Total = LEN(@A) + LEN(@B) + LEN(@C) + LEN(@D);
+        SET @A = '';
+        SET @B = '';
+        SET @C = '';
+        SET @D = '';
+        PRINT @Total;
         """;
 
     /// <summary>
