@@ -10,6 +10,12 @@ release. Package licenses can change between versions, and some packages may
 have commercial, redistribution, export, trademark, or service-specific terms
 outside the package license.
 
+## SQL logic test data
+
+[SQLite sqllogictest](https://www.sqlite.org/sqllogictest) by D. Richard Hipp is public domain.
+Tests include retained files, local adaptations and a select1 excerpt.
+See the [source manifest](tests/slt_data/upstream/PROVENANCE.json) for mirror revision, paths and changes.
+
 ## Prominent Runtime Credits
 
 These projects are visible parts of the ETL-SQL user experience and are good

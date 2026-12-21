@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { inspect } from '../slt-provenance.js';
+
+for (const scenario of ['modified', 'substituted', 'renamed', 'missing', 'unexpected']) {
+  test('SLT import rejects ' + scenario + ' data', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slt-import-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(root, 'corpus'));
+    const file = path.join(root, 'corpus/a.test');
+    const other = path.join(root, 'corpus/b.test');
+    fs.writeFileSync(file, 'query I\r\n');
+    const sha256 = createHash('sha256').update('query I\n').digest('hex');
+    const data = { files: [{ path: 'corpus/a.test', source: 'test/a.test', sha256, upstreamSha256: sha256 }] };
+    assert.match(inspect(root, data), /Mirror/);
+    switch (scenario) {
+      case 'modified': fs.appendFileSync(file, 'extra'); break;
+      case 'substituted': fs.writeFileSync(file, 'query T\n'); break;
+      case 'renamed': fs.renameSync(file, other); break;
+      case 'missing': fs.unlinkSync(file); break;
+      case 'unexpected': fs.copyFileSync(file, other); break;
+    }
+    assert.throws(() => inspect(root, data), /Changed|Missing|Unexpected/);
+  });
+}
