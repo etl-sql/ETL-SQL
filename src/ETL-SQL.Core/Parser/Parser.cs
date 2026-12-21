@@ -882,15 +882,25 @@ public class Parser : IParser
             }
 
             string? target = null;
+            TableReference? targetTable = null;
             if (Current.Type == TokenType.TO)
             {
                 if (action == ETL_SQL.Core.Quality.FailAction.Throw)
                     throw new SyntaxException("ON FAILURE THROW does not take a TO target",
                         Current.Line, Current.Column);
                 Advance();
-                target = ConsumeIdentifier("Expected target table after ON FAILURE ... TO").Value;
+                var first = ConsumeIdentifier("Expected target table after ON FAILURE ... TO");
+                var parts = new List<string> { first.Value };
                 while (Match(TokenType.DOT))
-                    target += "." + ConsumeIdentifier("Expected name after '.' in ON FAILURE target").Value;
+                    parts.Add(ConsumeIdentifier("Expected name after '.' in ON FAILURE target").Value);
+                targetTable = parts.Count switch
+                {
+                    1 => new TableReference(parts[0]),
+                    2 => new TableReference(parts[1], connectionName: parts[0]),
+                    3 => new TableReference(parts[2], parts[1], connectionName: parts[0]),
+                    _ => throw new SyntaxException("Expected [connection.[schema.]]table for ON FAILURE", first.Line, first.Column)
+                };
+                target = targetTable.FullyQualifiedName;
             }
             else if (action == ETL_SQL.Core.Quality.FailAction.Quarantine)
             {
@@ -960,6 +970,7 @@ public class Parser : IParser
                     "at most one routing clause per action", clauseToken.Line, clauseToken.Column);
             clauses.Add(new FailureActionClause(action, target, retention, handling)
             {
+                TargetTable = targetTable,
                 Line = clauseToken.Line,
                 Column = clauseToken.Column,
                 EndLine = LastTokenEndLine,

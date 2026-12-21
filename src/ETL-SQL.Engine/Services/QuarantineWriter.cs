@@ -24,10 +24,11 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 internal sealed class QuarantineWriter(
     IExecutionContext context,
-    string target,
+    FailureActionClause clause,
     string status,
     bool includeTargetWritten)
 {
+    private readonly string target = clause.Target!;
     private const int BatchSize = 500;
 
     private readonly List<Row> _pending = [];
@@ -165,10 +166,13 @@ internal sealed class QuarantineWriter(
     private async Task<IDataSource> ResolveTargetAsync()
     {
         // #temp targets auto-create on first write, matching INSERT INTO #name behavior.
-        if (target.StartsWith('#') && !context.Connections.ContainsKey(target))
+        var table = clause.TargetTable ?? new TableReference(target);
+        if (table.ConnectionName == null && !target.StartsWith('#') && !context.Connections.ContainsKey(target))
+            throw new ExecutionException($"Unknown data-quality target '{target}'. Create it first or use connection.table or #temp.", line: clause.Line, column: clause.Column);
+        if (table.ConnectionName == null && target.StartsWith('#') && !context.Connections.ContainsKey(target))
             context.Connections[target] = new InMemoryDataSource();
 
-        var destination = await context.ResolveDataSourceAsync(new TableReference(target));
+        var destination = await context.ResolveDataSourceAsync(table);
         return destination
             ?? throw new ExecutionException($"Data-quality target '{target}' could not be resolved.");
     }

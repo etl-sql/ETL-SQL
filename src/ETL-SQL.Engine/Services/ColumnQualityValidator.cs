@@ -979,7 +979,7 @@ public sealed class ColumnQualityValidator
     {
         var clause = _routing[FailAction.Quarantine];
         var captureInput = input.DataQualityReplayProvenance?.SourceRow ?? input;
-        _quarantineWriter ??= new QuarantineWriter(_context, clause.Target!, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
+        _quarantineWriter ??= new QuarantineWriter(_context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
         await RecordQuarantineManifestAsync(clause.Target!, input, cancellationToken);
         await _quarantineWriter.WriteAsync(captureInput, failure, cancellationToken);
         _context.DataQuality.RecordRowQuarantined();
@@ -1104,7 +1104,7 @@ public sealed class ColumnQualityValidator
         // aggregated end-of-stream diagnostic still fires.
         if (!_routing.TryGetValue(FailAction.Warn, out var clause) || clause.Target == null) return;
 
-        _warnWriter ??= new QuarantineWriter(_context, clause.Target, DataQualityColumns.WarnedStatus, includeTargetWritten: true);
+        _warnWriter ??= new QuarantineWriter(_context, clause, DataQualityColumns.WarnedStatus, includeTargetWritten: true);
         await _warnWriter.WriteAsync(input, failure, cancellationToken);
     }
 
@@ -1125,7 +1125,7 @@ public sealed class ColumnQualityValidator
         if (clause.Target is not { } target || !target.StartsWith('#')) return;
         if (_context.Connections.ContainsKey(target)) return;
 
-        _quarantineWriter = new QuarantineWriter(_context, target, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
+        _quarantineWriter = new QuarantineWriter(_context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
         await _quarantineWriter.CreateEmptyAsync(inputColumns, cancellationToken);
     }
 

@@ -39,6 +39,8 @@ Data stewards can triage the captured rows, correct root causes, and reprocess t
 
 ## The Quarantine Capture Schema
 
+Use `TO #quarantine` for an automatically created session table. Create a local table such as `quarantine_customers` before using its bare name. For durable capture, provision the table on the named connection first. Use the same qualified name for capture (`ON FAILURE QUARANTINE TO pg.intake_quarantine`) and replay (`REPLAY QUARANTINE pg.intake_quarantine;`). The engine writes the evidence columns when a rule fails. Do not seed them with manual inserts.
+
 Quarantine tables capture the source row **as it was read** (including unselected source columns) along with engine-generated diagnostic columns:
 
 | Column | Type | Description |
@@ -49,6 +51,9 @@ Quarantine tables capture the source row **as it was read** (including unselecte
 | `__dq_value` | `VARCHAR` | Offending value as a string representation. |
 | `__dq_status` | `VARCHAR` | Lifecycle state: `'quarantined'`, `'released'`, `'replaying'`, or `'replayed'`. |
 | `__dq_ts` | `DATETIME`| Timestamp when the row was quarantined. |
+| `__dq_run_id` | `VARCHAR` | Run that captured the row. |
+| `__dq_capture_scope` | `VARCHAR` | Capture scope for the failing statement. |
+| `__dq_origin_row_id` | `VARCHAR` | Original row identifier when available. |
 | `__dq_row_id` | `VARCHAR` | Stable unique identifier for the captured row. |
 
 ---
