@@ -105,6 +105,8 @@ jobs:
         timeout-minutes: 5
         run: |
           npm ci --prefix scripts/knip
+          npm ci --prefix src/etl-sql-vscode
+          npm ci --prefix src/etl-sql-vscode/ui
           node scripts/Measure-Knip.mjs --check
       - name: Upload preflight logs
         if: always()
