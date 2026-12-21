@@ -292,6 +292,16 @@ never receives competing updates.
   Engineering proposes the list; the owner decides. Unfinished work moves to the next milestone only
   with the owner's word. The *Release Readiness* view (milestone, not Done) is the sprint board. The
   Project's *Iteration* field is not used.
+- **Initiatives, epics and issues** (owner, 2026-12-20). Three levels, kept apart:
+  - *Initiative*: a strategic theme from `ROADMAP.md` that spans releases. Label `initiative`, title
+    `[Initiative] …`, no issue type, no Status. It authorizes nothing; its work lives in sub-issues.
+  - *Epic*: a bounded deliverable whose sub-issues finish it, usually within one or two releases.
+    Label `epic`, title `[Epic] …`, no issue type. It carries Status and milestone like any work and
+    closes when its sub-issues are done.
+  - *Issue*: the actual work, with issue type `Bug`, `Feature` or `Task`, placed under its epic or
+    initiative as a sub-issue where one applies.
+  The *Product Backlog* view excludes `label:initiative`; the *Initiatives* view lists them with
+  sub-issue progress. *Deferred* means only parked work, never a parent.
 - **Release blockers carry the milestone.** A release-candidate failure or other issue marked
   *Blocker* for a release must carry that release's milestone, or the *Release Readiness* view
   misses it. Ask the owner to set it when it is missing.
