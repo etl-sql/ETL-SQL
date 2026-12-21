@@ -23,7 +23,7 @@ Downloaded for workflow validation only; not redistributed with the application.
 | CodeMirror @codemirror/commands 6.10.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/language 6.12.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/lint 6.9.7 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/search 6.7.1 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/search 6.7.3 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/state 6.7.1 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/view 6.43.6 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | Lezer @lezer/highlight 1.2.3 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://lezer.codemirror.net/ |
