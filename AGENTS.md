@@ -281,6 +281,19 @@ never receives competing updates.
 - **What to keep current.** Status, Verification maturity, Priority, Workstream and Product area,
   Release Scope and milestone, parent/sub-issue links, and blockers. Use only the existing fields and
   their existing values. Do not create fields, status values or labels without owner approval.
+- **Three fields, three questions** (owner, 2026-12-20). *Status* says where the work is in its
+  lifecycle. *Milestone* says which release it ships in, and only the owner sets or changes it.
+  *Iteration* says which two-week sprint it is committed to. Never reset Status to fit a sprint.
+  Open, unstarted work stays in *Backlog* (*Triage* until assessed; *Deferred* for parked features
+  and initiatives) whether or not it has a milestone.
+- **Sprints.** Every item that is In Progress, in review, verification, Final Build Check or Awaiting
+  Owner Acceptance carries the current Iteration. At sprint planning the owner chooses what the next
+  Iteration commits to (release blockers first, then the mandatory security program, then the rest);
+  Engineering proposes the list and sets the field. Unfinished items carry over to the next
+  Iteration unchanged. The *Sprint Planning* view (`iteration:@current`) is the sprint board.
+- **Release blockers carry the milestone.** A release-candidate failure or other issue marked
+  *Blocker* for a release must carry that release's milestone, or the *Release Readiness* view
+  misses it. Ask the owner to set it when it is missing.
 - **Limits.** Routine field updates and short progress comments are authorized. They do not
   authorize pushing source (pushing still needs the owner's word), changing a release gate, raising
   verification maturity without supporting evidence, downgrading a release blocker, or changing a
