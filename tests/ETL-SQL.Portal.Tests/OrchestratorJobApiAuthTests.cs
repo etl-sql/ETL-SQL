@@ -224,8 +224,14 @@ public class OrchestratorJobApiAuthTests : IDisposable
                 var run = (await store.GetHistoryAsync(job.Id, 1)).FirstOrDefault();
                 var current = await store.GetJobByIdAsync(job.Id);
                 if (run is not null && run.Id != baseline && run.EndTime is not null
-                    && current?.NextRun > DateTime.Now)
+                    && current?.NextRun > DateTime.Now
+                    // History can finish before the scheduler writes the final next-run time.
+                    // Wait for its lease so that write cannot overwrite the next test occurrence.
+                    && await store.TryAcquireJobLeaseAsync(job.Id, "schedule-test", TimeSpan.FromSeconds(10)))
+                {
+                    await store.ReleaseJobLeaseAsync(job.Id, "schedule-test");
                     return run;
+                }
 
                 await Task.Delay(50, timeout.Token);
             }

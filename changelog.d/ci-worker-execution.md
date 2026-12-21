@@ -14,3 +14,4 @@
 - Remove an unused key provider field and worker test helper found by the C# analyzer.
 - Run engine coverage and spill checks in smaller test processes and stop the hosted jobs fixture before clearing its shared outbox.
 - Grant the in-process subscription test tenant read access to its fixture scripts.
+- Wait for the scheduler to release each job before testing the next tool approval state.
