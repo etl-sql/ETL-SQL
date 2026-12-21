@@ -50,10 +50,15 @@ export function restoredAssetsPath(project, artifactsPath) {
 export function assertRuntimePacks({ assetsPath, name, runtimeIdentifier, policyPath = defaultPolicyPath }) {
     const context = `Runtime pack check failed for ${name} (${runtimeIdentifier})`;
     const policy = loadPolicy(policyPath, context);
-    if (!fs.existsSync(assetsPath) || !fs.statSync(assetsPath).isFile()) throw new Refusal(`${context}: restore wrote no project.assets.json.`);
     const resolved = [];
     try {
-        const text = fs.readFileSync(assetsPath, 'utf8');
+        let text;
+        try {
+            text = fs.readFileSync(assetsPath, 'utf8');
+        } catch (error) {
+            if (error.code === 'ENOENT' || error.code === 'EISDIR') throw new Refusal(`${context}: restore wrote no project.assets.json.`);
+            throw error;
+        }
         if (!text.trim()) throw new Error('the file is empty');
         const assets = JSON.parse(text);
         if (!isObject(assets)) throw new Error('the file is not a JSON object');
