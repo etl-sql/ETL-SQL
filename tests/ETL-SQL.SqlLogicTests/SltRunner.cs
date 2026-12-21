@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -305,6 +306,8 @@ SET TELEMETRY = OFF;";
 
         private void VerifyResults(SltRecord record, DataTable? actual)
         {
+            if (record.ExpectedClrTypes != null)
+                SltRuntimeTypes.Verify(record.ExpectedClrTypes, actual, record.LineNumber);
             var expectedTrimmed = (record.ExpectedResult ?? "").Trim('\r', '\n');
 
             if (actual == null)
@@ -387,11 +390,17 @@ SET TELEMETRY = OFF;";
         /// </summary>
         internal static string FormatSltValue(object? value, char typeChar)
         {
+            // Numeric binary rejection, case folding and unknown-code rejection were approved
+            // by the Product Owner on 2026-12-14 in #238.
+            typeChar = char.ToUpperInvariant(typeChar);
+            if (!"IRDT".Contains(typeChar) || (value is byte[] && typeChar != 'T'))
+                throw new FormatException($"Unsupported value or result code '{typeChar}'.");
             if (value == null || value == DBNull.Value) return "NULL";
             if (value is byte[] bytes)
                 return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
 
-            if (typeChar is 'I' or 'R')
+            if (typeChar is 'I' or 'D') return FormatExact(value, typeChar);
+            if (typeChar == 'R')
             {
                 double d = value switch
                 {
@@ -409,9 +418,7 @@ SET TELEMETRY = OFF;";
                 if (double.IsNaN(d)) return "NaN";
                 if (double.IsPositiveInfinity(d)) return "Inf";
                 if (double.IsNegativeInfinity(d)) return "-Inf";
-                return typeChar == 'I'
-                    ? ((long)Math.Truncate(d)).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : d.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+                return d.ToString("F3", CultureInfo.InvariantCulture);
             }
 
             if (value is bool bv) return bv ? "1" : "0";
@@ -421,6 +428,42 @@ SET TELEMETRY = OFF;";
                 return ((long)wd).ToString(System.Globalization.CultureInfo.InvariantCulture);
             // The engine's invariant text, so a raw date or number reads the same on every host.
             return ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? "NULL";
+        }
+
+        private static string FormatExact(object value, char code)
+        {
+            var culture = CultureInfo.InvariantCulture;
+            if (value is double or float)
+            {
+                var number = Convert.ToDouble(value, culture);
+                if (double.IsNaN(number)) return "NaN";
+                if (double.IsInfinity(number)) return number < 0 ? "-Inf" : "Inf";
+                if (number == 0) return "0";
+                if (code == 'D') return ((IFormattable)value).ToString("R", culture);
+                return new System.Numerics.BigInteger(number).ToString(culture);
+            }
+            if (value is bool flag) return flag ? "1" : "0";
+            if (value is decimal dec)
+                return (code == 'I' ? decimal.Truncate(dec) : dec).ToString(culture);
+            if (value is byte or sbyte or short or ushort or int or uint or long or ulong)
+                return ((IFormattable)value).ToString(null, culture);
+
+            var text = ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? "";
+            if (text is "NaN" or "Inf" or "-Inf") return text;
+            // Check scale and mantissa before parsing. Decimal.TryParse alone may round.
+            var match = Regex.Match(text, @"\A[+-]?(?<whole>[0-9]*)(?:\.(?<fraction>[0-9]*))?(?:[eE](?<exponent>[+-]?[0-9]+))?\z",
+                RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+            var fraction = match.Groups["fraction"].Value;
+            var digits = match.Groups["whole"].Value + fraction;
+            var exponent = match.Groups["exponent"];
+            int power = 0;
+            if (!match.Success || digits.Length == 0 ||
+                (exponent.Success && !int.TryParse(exponent.Value, NumberStyles.AllowLeadingSign, culture, out power)) ||
+                (long)fraction.Length - power > 28 ||
+                !decimal.TryParse(digits, NumberStyles.None, culture, out _) ||
+                !decimal.TryParse(text, NumberStyles.Float, culture, out decimal parsed))
+                throw new FormatException($"Column type '{code}' received a non-numeric value '{text}' or inexact decimal.");
+            return (code == 'I' ? decimal.Truncate(parsed) : parsed).ToString(culture);
         }
 
         private static double ParseNumber(object value, char typeChar)

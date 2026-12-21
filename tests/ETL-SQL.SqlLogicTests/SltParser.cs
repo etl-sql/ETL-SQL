@@ -24,6 +24,7 @@ namespace ETL_SQL.SqlLogicTests
         /// </summary>
         public string? ExpectedError { get; set; }
         public string? ExpectedResult { get; set; }
+        internal string[]? ExpectedClrTypes { get; set; }
         public string? ColumnTypes { get; set; }
         public string? Label { get; set; }
         public SltSortMode SortMode { get; set; }
@@ -47,10 +48,25 @@ namespace ETL_SQL.SqlLogicTests
             using var reader = new StreamReader(path);
             var buffer = new LineBuffer(reader);
             var pending = new List<SltCondition>();
+            string[]? expectedTypes = null;
 
             while (buffer.TryPeek(out var line))
             {
                 var trimmed = line!.Trim();
+                if (expectedTypes != null && !trimmed.StartsWith("query ", StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException($"Line {buffer.LineNumber}: CLR assertion must immediately precede a query.");
+
+                const string directive = "# expect-clr-types:";
+                if (trimmed.StartsWith(directive, StringComparison.OrdinalIgnoreCase))
+                {
+                    expectedTypes = SltRuntimeTypes.Parse(trimmed[directive.Length..]);
+                    buffer.Consume();
+                    continue;
+                }
+                if (trimmed.StartsWith('#') && System.Text.RegularExpressions.Regex.IsMatch(
+                    trimmed, @"^#+\s*expect[-_ ]+(clr[-_ ]+)?types?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    throw new FormatException($"Line {buffer.LineNumber}: malformed CLR assertion.");
+
                 if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith("#"))
                 {
                     buffer.Consume();
@@ -79,7 +95,11 @@ namespace ETL_SQL.SqlLogicTests
                 else if (cmd == "query")
                 {
                     record = new SltRecord { Type = SltRecordType.Query, LineNumber = buffer.LineNumber };
-                    if (parts.Length > 1) record.ColumnTypes = parts[1];
+                    record.ExpectedClrTypes = expectedTypes;
+                    expectedTypes = null;
+                    if (parts.Length > 1) record.ColumnTypes = parts[1].ToUpperInvariant();
+                    if (record.ColumnTypes?.Any(c => !"IRDT".Contains(c)) == true)
+                        throw new FormatException($"Line {buffer.LineNumber}: unknown result code.");
                     int labelIdx = 2;
                     if (parts.Length > 2)
                     {
@@ -112,8 +132,11 @@ namespace ETL_SQL.SqlLogicTests
 
                 record.Conditions.AddRange(pending);
                 pending.Clear();
+                if (record.ExpectedClrTypes != null && string.IsNullOrWhiteSpace(record.Sql))
+                    throw new FormatException($"Line {record.LineNumber}: CLR assertion has no query SQL.");
                 yield return record;
             }
+            if (expectedTypes != null) throw new FormatException("Detached CLR assertion at end of file.");
         }
         private static string ReadSql(LineBuffer buffer)
         {

@@ -12,9 +12,31 @@ onlyif or an applicable halt reduces execution. The runner omits empty files, th
 aggregate suite and index files that require regular-table indexes.
 
 Result codes indicate formatting exposure. They do not certify declared logical types.
-I truncates via double and can miss differences above 2^53. R rounds to three fractional
-digits. D currently falls through to T (invariant text). Exact decimal and runtime checks
-are proposed in #238. The [type map](../../../tests/slt_data/SLT-D-COVERAGE.md) covers
+I truncates toward zero without converting integers or decimals to double.
+D preserves decimal scale. Text for either must fit a decimal exactly, including a
+maximum fractional scale of 28 even for trailing zeros. Leading signs, decimal points
+and exponents are allowed. Group separators and trailing signs fail. Floating inputs
+already carry their own rounding. D uses their round-trip representation. NaN, Inf
+and -Inf are explicit tokens. R keeps historical double conversion and three decimal
+places. T uses invariant text or hexadecimal for binary. Earlier I passes above 2^53
+and R passes below the rounding threshold cannot establish exact equality.
+
+Numeric codes reject binary values, lowercase codes are accepted and unknown codes
+fail, as approved by the Product Owner on 2026-12-14 in #238.
+
+Place `# expect-clr-types: Decimal, String?` immediately before a query header
+to check runtime representations. Each concrete column must contain a non-null
+value and all such values must match. A question mark permits additional nulls.
+Null requires rows containing only nulls. Any opts a column out. A missing table
+or incorrect width fails. Accepted concrete names are Boolean, Byte, SByte, Int16,
+UInt16, Int32, UInt32, Int64, UInt64, Single, Double, Decimal, String, Byte[],
+Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly and TimeOnly.
+
+To reproduce the prior false pass, run the AdjacentIntegersRemainDistinct test
+from SltAssuranceTests against the runner from 6819220ef. Both values format as
+9007199254740992 there. With the correction, the second formats as 9007199254740993.
+Run `dotnet test tests/ETL-SQL.SqlLogicTests --filter Category!=SLT` for controls.
+ The [type map](../../../tests/slt_data/SLT-D-COVERAGE.md) covers
 binary, canonical UUID and same-type temporal suites.
 
 Default runs use normal memory thresholds. The spill lane lowers thresholds and checks
