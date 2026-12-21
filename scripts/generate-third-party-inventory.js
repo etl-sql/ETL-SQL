@@ -317,6 +317,7 @@ function md(value) {
 }
 
 function render() {
+  const slt = require('./slt-provenance.js').validate(repoRoot);
   const nuget = parsePackageReferences();
   const npm = parseNpmPackages();
   return `# Third-Party Dependency Inventory
@@ -357,6 +358,12 @@ ${nuget.map(pkg => `| ${md(pkg.name)} | ${md(pkg.version)} | ${md(usageText(pkg.
 | Package | Version ranges | Usage | License | Project URL | Source manifests |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 ${npm.map(pkg => `| ${md(pkg.name)} | ${md([...pkg.versions].join('; '))} | ${md(usageText(pkg.usage))} | ${md(pkg.license)} | ${md(pkg.projectUrl)} | ${md(pkg.sources.join('; '))} |`).join('\n')}
+
+## SQL logic test sources
+
+[SQLite sqllogictest](${slt.origin}) · ${slt.license} · test data only.
+[Mirror revision](${slt.mirror}/tree/${slt.revision}) · ${slt.files.length} retained files,
+${slt.files.filter(f => f.adaptation).length} adapted. See [file hashes](tests/slt_data/upstream/PROVENANCE.json).
 
 ## Review Notes
 
