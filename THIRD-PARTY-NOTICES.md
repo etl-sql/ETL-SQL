@@ -151,7 +151,7 @@ The same build-only toolchain pins transitive `qs` to 6.16.1 (BSD-3-Clause), whi
 Copyright (c) 2014, Nathan LaFreniere and other contributors. Its complete BSD license remains
 in the installed package. The project is maintained at https://github.com/ljharb/qs.
 
-The extension and UI use Vitest 4.1.12 and Vite 8.3.5 (MIT). The extension's security overrides also use patched
+The extension and UI use Vitest 4.1.12 and Vite (MIT). The npm lockfiles record the exact Vite versions. The extension's security overrides also use patched
 brace-expansion, Undici and js-yaml releases, all under MIT, and serialize-javascript 7.1.4
 (BSD-3-Clause). Vite's transitive Lightning CSS is MPL-2.0. The webview's single-file build uses
 the existing Vite plugin API in repository code; vite-plugin-singlefile and its micromatch/braces
