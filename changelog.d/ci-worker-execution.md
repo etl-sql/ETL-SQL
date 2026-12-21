@@ -18,3 +18,4 @@
 - Bind sandbox storage to the verified script and assignment. Keep input read-only and checkpoints on temporary storage.
 - Allow slow PostgreSQL workers to complete the required rotations and budget for eight coverage processes per group.
 - Report a missing input expression for SUM, AVG, MIN and MAX instead of failing with an index error.
+- Retry failed GitHub metadata requests up to twice when locating the shared Windows payload.

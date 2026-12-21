@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { windowsHosts, createWindowsPayload, verifyWindowsPayload, copyWindowsPayload } from '../windows-payload.mjs';
-import { selectWindowsPayload, waitForWindowsPayload, downloadWindowsPayload } from '../collect-windows-payload.mjs';
+import { queryWindowsMetadata, selectWindowsPayload, waitForWindowsPayload, downloadWindowsPayload } from '../collect-windows-payload.mjs';
 import { checkWindowsPackageOrigin } from '../check-windows-package-origin.mjs';
 
 const sha = 'a'.repeat(40), version = '0.22.0';
@@ -124,6 +124,23 @@ try {
     let clock = now;
     await assert.rejects(waitForWindowsPayload(context, { query: async () => page('workflow_runs', []), registrationMs: 2,
         clock: () => clock, sleep: async () => { clock++; }, intervalMs: 1, report: () => {} }), /No matching/);
+
+    const waits = [];
+    let requests = 0;
+    const endpoint = 'repos/example/project/actions/runs';
+    assert.deepEqual(await queryWindowsMetadata(endpoint, args => {
+        assert.deepEqual(args, ['api', '--paginate', '--slurp', endpoint]);
+        if (++requests < 3) throw new Error('connection reset');
+        return '[{"id":42}]';
+    }, ms => waits.push(ms)), [{ id: 42 }]);
+    assert.deepEqual(waits, [2000, 4000]);
+    requests = 0;
+    await assert.rejects(queryWindowsMetadata(endpoint, () => {
+        requests++;
+        throw new Error('request failed');
+    }, () => {}), /request failed/);
+    assert.equal(requests, 3);
+    await assert.rejects(queryWindowsMetadata(endpoint, () => 'invalid json', () => assert.fail('invalid JSON retried')), SyntaxError);
 
     const prManifestHash = await createWindowsPayload(bundle, sha, version, '10.0.100', false);
     await verifyWindowsPayload(bundle, sha, version, prManifestHash, false);
