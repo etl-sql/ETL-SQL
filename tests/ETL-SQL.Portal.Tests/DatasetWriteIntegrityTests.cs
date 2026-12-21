@@ -667,10 +667,17 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
     {
         await CreateAsync(1);
         await SetSourceAsync(2);
-        var stopped = StartWorker(operation, point);
+        // Keep an idle catalog reader attached while the writer is killed. On Windows
+        // this keeps SQLite's WAL mapping alive until the writer's handles are gone.
+        await using var observer = Db();
+        await observer.Database.OpenConnectionAsync();
+        await observer.Datasets.AsNoTracking().SingleAsync();
+        using var stopped = StartWorker(operation, point);
         Assert.Equal("AT " + point, await stopped.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(60)));
         stopped.Kill(entireProcessTree: true);
         await stopped.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        // Reopen from scratch for every post-crash assertion.
+        await observer.Database.CloseConnectionAsync();
 
         await AssertGenerationAsync(operation == "refresh" && stored ? 2 : 1);
         Assert.Equal(operation == "rotate" && stored ? "v2" : "v1", (await RowAsync()).AtRestKeyVersion);
@@ -696,7 +703,11 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
     {
         _shared = shared;
         await CreateAsync(1);
-        var start = (await RowAsync()).Version;
+        // Open before the writers start so lock contention on connection setup cannot
+        // consume the entire observation window. Every query still reads a fresh snapshot.
+        await using var observer = Db();
+        await observer.Database.OpenConnectionAsync();
+        var start = (await observer.Datasets.AsNoTracking().SingleAsync()).Version;
         var workers = new[] { StartWorker("refresh-loop", "v1"), StartWorker("refresh-loop", "v2"), StartWorker("rotate-loop", "-") };
         var output = workers.Select(w => w.StandardOutput.ReadToEndAsync()).ToArray();
 
@@ -704,7 +715,7 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
         var seen = start;
         while (workers.Any(w => !w.HasExited))
         {
-            var row = await RowAsync();
+            var row = await observer.Datasets.AsNoTracking().SingleAsync();
             Assert.True(row.Version >= seen, "The catalog went back to an earlier version.");
             seen = row.Version;
             await AssertFileAsync(row, row.RowCount);

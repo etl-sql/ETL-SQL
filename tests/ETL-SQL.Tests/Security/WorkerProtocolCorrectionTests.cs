@@ -851,21 +851,7 @@ public sealed class WorkerProtocolCorrectionTests : IDisposable
     private string InstallationCopy(string name)
     {
         var root = Path.Combine(_dir, name);
-        if (OperatingSystem.IsWindows())
-        {
-            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            var acl = new System.Security.AccessControl.DirectorySecurity();
-            acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
-                identity.User!, System.Security.AccessControl.FileSystemRights.FullControl,
-                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
-                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-            new DirectoryInfo(root).Create(acl);
-        }
-        else
-        {
-            Directory.CreateDirectory(root);
-        }
+        WorkerTestInstallation.CreateDirectory(root);
         File.Copy(Path.Combine(Bin, WorkerExecutableSelection.ApphostFileName), Path.Combine(root, WorkerExecutableSelection.ApphostFileName));
         File.Copy(Path.Combine(Bin, WorkerExecutableSelection.AssemblyFileName), Path.Combine(root, WorkerExecutableSelection.AssemblyFileName));
         return root;
@@ -1027,6 +1013,28 @@ public sealed class WorkerProtocolCorrectionTests : IDisposable
         else
         {
             File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.OtherWrite);
+        }
+    }
+}
+
+internal static class WorkerTestInstallation
+{
+    internal static void CreateDirectory(string root)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var acl = new System.Security.AccessControl.DirectorySecurity();
+            acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                identity.User!, System.Security.AccessControl.FileSystemRights.FullControl,
+                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            new DirectoryInfo(root).Create(acl);
+        }
+        else
+        {
+            Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
 }

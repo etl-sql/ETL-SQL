@@ -58,7 +58,10 @@ public sealed class CardMappingExportTests : IDisposable
             Assert.Contains("Label B", text);
             Assert.Contains("1,202.3000", text);
             Assert.DoesNotContain("col_a", text);
-            Assert.DoesNotContain("101", text);
+            // The export includes the report path, whose temporary directory can contain 101.
+            var content = text.Replace(_dir, "", StringComparison.Ordinal)
+                .Replace(_dir.Replace('\\', '/'), "", StringComparison.Ordinal);
+            Assert.DoesNotContain("101", content);
         }
     }
 

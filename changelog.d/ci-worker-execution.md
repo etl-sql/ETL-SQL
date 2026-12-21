@@ -19,3 +19,6 @@
 - Allow slow PostgreSQL workers to complete the required rotations and budget for eight coverage processes per group.
 - Report a missing input expression for SUM, AVG, MIN and MAX instead of failing with an index error.
 - Retry failed GitHub metadata requests up to twice when locating the shared Windows payload.
+- Launch process tests from the CLI build so worker shutdown cannot truncate the test host coverage files.
+- Keep a catalog reader connected during dataset worker tests and stop both hosts before removing the shared outbox.
+- Isolate the missing-worker permission check and exclude the temporary report directory from card value assertions.

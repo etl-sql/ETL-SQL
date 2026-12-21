@@ -48,12 +48,19 @@ public sealed class OrchestratorGrantAdministrationFixture : IAsyncLifetime
         ViewerToken = await LoginAsync(Client, "orch_viewer", ViewerPassword);
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
         Client?.Dispose();
-        Portal?.Dispose();
-        Orchestrator.Dispose();
-        return Task.CompletedTask;
+        try
+        {
+            // Both hosts use the outbox under the Portal fixture directory.
+            await Orchestrator.DisposeAsync();
+        }
+        finally
+        {
+            if (Portal is not null)
+                await Portal.DisposeAsync();
+        }
     }
 
     /// <summary>

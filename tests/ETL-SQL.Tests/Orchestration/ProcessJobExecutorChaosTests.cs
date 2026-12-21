@@ -434,12 +434,8 @@ public class ProcessJobExecutorChaosTests
 
     internal static string FindAppHost()
     {
-        // Only accept a host whose directory also carries the App's runtime dependencies.
-        // Since the App declares <RuntimeIdentifiers>, a `dotnet test --runtime <rid>` build
-        // (used by the enterprise-hardening lane) emits the full App under net10.0/<rid>/, and
-        // the apphost copied next to the test assembly is a framework-dependent stub missing
-        // transitive deps (e.g. Microsoft.Extensions.DependencyInjection.Abstractions). Spawning
-        // that stub crashes the child at startup, so skip incomplete deployments.
+        // Prefer the App build. Killing a worker launched from the instrumented test
+        // directory can leave the test host's Coverlet hit files incomplete.
         // Only this platform's apphost name. Trying both names meant that on Windows, a linux-x64
         // publish left by the release lane offered an extensionless `ETL-SQL` that exists, carries
         // its dependencies, and is not a Windows executable — Process.Start then failed with
@@ -471,9 +467,12 @@ public class ProcessJobExecutorChaosTests
         return false;
     }
 
-    // A spawnable apphost must have its transitive framework deps sitting beside it.
+    // A framework-dependent CLI resolves Microsoft.Extensions from the shared runtime.
     private static bool HasRuntimeDependencies(string dir) =>
-        File.Exists(Path.Combine(dir, "Microsoft.Extensions.DependencyInjection.Abstractions.dll"));
+        File.Exists(Path.Combine(dir, "ETL-SQL.runtimeconfig.json")) &&
+        File.Exists(Path.Combine(dir, "ETL-SQL.deps.json")) &&
+        File.Exists(Path.Combine(dir, "ETL-SQL.dll")) &&
+        File.Exists(Path.Combine(dir, "ETL-SQL.Engine.dll"));
 
     private static IEnumerable<string> CandidateAppHostDirectories()
     {
@@ -483,9 +482,6 @@ public class ProcessJobExecutorChaosTests
         //   artifacts:    <root>/bin/ETL-SQL.Tests/<cfg>/     -> <root>/bin/ETL-SQL.App/<cfg>/
         //   conventional: <root>/tests/ETL-SQL.Tests/bin/<Cfg>/net10.0[/<rid>]/
         //                 -> <root>/src/ETL-SQL.App/bin/<Cfg>/net10.0[/<rid>]/
-        // (The apphost copied beside the test assembly is a stub whose transitive deps land under
-        // refs/, not beside the exe, so spawning it crashes the child — HasRuntimeDependencies and
-        // these App-output candidates steer FindAppHost to a complete deployment instead.)
         var testDir = AppContext.BaseDirectory.Replace('\\', '/').TrimEnd('/');
         var appDir = testDir.Replace("ETL-SQL.Tests", "ETL-SQL.App");
         yield return appDir.Replace("/tests/", "/src/");

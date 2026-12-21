@@ -698,8 +698,10 @@ public sealed class WorkerProcessProtocolTests : IDisposable
     public void Launcher_MissingExecutableIsRefusedAtSelection()
     {
         // No free path reaches the launcher: an installation root without the worker selects nothing.
+        var empty = Path.Combine(_dir, "empty");
+        WorkerTestInstallation.CreateDirectory(empty);
         Assert.Equal(WorkerExecutableRefusals.Missing,
-            Assert.Throws<WorkerExecutableRefusedException>(() => WorkerExecutableSelection.Resolve(_dir)).Reason);
+            Assert.Throws<WorkerExecutableRefusedException>(() => WorkerExecutableSelection.Resolve(empty)).Reason);
     }
 
     [Fact]
