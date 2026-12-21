@@ -501,13 +501,18 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
     // ── Hardened-runtime qualification (HR-3 to HR-7) ────────────────────────────────────────
 
-    // One allocation far above any limit these checks set: a single string cannot spill to disk,
-    // so the only way the job continues is if the memory ceiling is not enforced.
+    // Four strings, each under the engine's own 100 MB string guard, held at once in variables so
+    // nothing can spill to disk: together far above the 256 MB ceiling, far below the 2 GB control.
     protected const string MemoryExceedingScript = """
-        DECLARE @Big VARCHAR(MAX);
-        SET @Big = REPLICATE('x', 400000000);
-        PRINT LEN(@Big);
-        PRINT 'memory limit was not enforced';
+        DECLARE @A VARCHAR(MAX);
+        DECLARE @B VARCHAR(MAX);
+        DECLARE @C VARCHAR(MAX);
+        DECLARE @D VARCHAR(MAX);
+        SET @A = REPLICATE('a', 90000000);
+        SET @B = REPLICATE('b', 90000000);
+        SET @C = REPLICATE('c', 90000000);
+        SET @D = REPLICATE('d', 90000000);
+        PRINT LEN(@A) + LEN(@B) + LEN(@C) + LEN(@D);
         """;
 
     /// <summary>
@@ -539,8 +544,12 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         WriteQualificationEvidence("hr3-kernel", $"runtime={ExpectedRuntime} host={host} workload={inside.StandardOutput.Trim()}");
     }
 
-    /// <summary>HR-4: a real job completes through the worker-protocol v2 gate on this runtime.</summary>
-    protected async Task VerifyProtocolV2GatedRunCompletesARealJob()
+    /// <summary>
+    /// HR-4 for v0.24.0: worker protocol v2 is not active (the image withholds the v2 label until
+    /// worker-side parity), so the v2 gate must fail closed on the shipped image: refused before any
+    /// container exists, never downgraded to the older path.
+    /// </summary>
+    protected async Task VerifyProtocolV2GateRefusesTheShippedImageBeforeCreate()
     {
         var artifacts = ArtifactStore();
         var artifact = await artifacts.PutScriptAsync(HarmlessScript);
@@ -548,21 +557,14 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         var provider = new DockerSandboxExecutionProvider(
             Options() with { RequireWorkerProtocolV2 = true }, _docker, artifacts);
 
-        var attempt = await provider.PrepareAsync(
-            Request(artifact, "tenant-a") with { AdmissionId = "live-v2" }, workspace, default);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.PrepareAsync(
+            Request(artifact, "tenant-a") with { AdmissionId = "live-v2" }, workspace, default));
         var container = TrackContainer(workspace.AssignmentId);
-        var host = (await InspectAsync(container)).GetProperty("HostConfig");
-        Assert.Equal(ExpectedRuntime, host.GetProperty("Runtime").GetString());
-        Assert.Equal(Tier, attempt.Evidence.IsolationTier);
 
-        var outcome = await attempt.RunAsync(default);
-
-        AssertSucceeded(outcome);
-        Assert.True(File.Exists(Path.Combine(workspace.OutputPath, "result.csv")));
-        await attempt.DestroyAsync(default);
-        Assert.False(await ContainerExistsAsync(container));
+        Assert.Contains("worker-protocol=2", refused.Message, StringComparison.Ordinal);
+        Assert.False(await ContainerExistsAsync(container), "A refused v2 gate must not create a container.");
         await workspace.DestroyAsync();
-        WriteQualificationEvidence("hr4-v2", $"runtime={ExpectedRuntime} status={outcome.Status} exit={outcome.ExitCode}");
+        WriteQualificationEvidence("hr4-v2-gate", $"runtime={ExpectedRuntime} v2=inactive gate=refused-before-create");
     }
 
     /// <summary>HR-5 (time): the server-owned duration limit stops a job that runs past it.</summary>
@@ -579,65 +581,103 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         WriteQualificationEvidence("hr5-time", $"limit={limit.TotalSeconds}s elapsed={elapsed.TotalSeconds:F1}s status={outcome.Status}");
     }
 
-    /// <summary>HR-5 (memory): the memory ceiling stops a job whose allocation exceeds it.</summary>
+    /// <summary>
+    /// HR-5 (memory): the container ceiling, not the engine's own guards, stops a job whose working
+    /// set exceeds it; the identical job completes under a ceiling large enough to hold it.
+    /// </summary>
     protected async Task VerifyMemoryLimitStopsAJobThatExceedsIt()
     {
         const long limit = 256L * 1024 * 1024;
+        const long control = 2048L * 1024 * 1024;
         var (outcome, container, _) = await RunWithLimitsAsync(
             MemoryExceedingScript, "live-memory", limits => limits with { MaxMemoryBytes = limit });
+        var (controlOutcome, _, _) = await RunWithLimitsAsync(
+            MemoryExceedingScript, "live-memory-control", limits => limits with { MaxMemoryBytes = control });
 
+        var error = outcome.Result?.ErrorMessage ?? "";
         Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
-        Assert.NotEqual(0, outcome.ExitCode);
+        Assert.DoesNotContain("Guardrail", error, StringComparison.OrdinalIgnoreCase);
+        Assert.True(
+            outcome.ExitCode == 137 || error.Contains("out-of-memory", StringComparison.OrdinalIgnoreCase),
+            $"The job was not stopped by the memory ceiling: exit={outcome.ExitCode}, error={error}");
+        AssertSucceeded(controlOutcome);
         Assert.False(await ContainerExistsAsync(container));
         WriteQualificationEvidence("hr5-memory",
-            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={outcome.Result?.ErrorMessage}");
+            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={error} control={control}:{controlOutcome.Status}");
     }
 
     /// <summary>
-    /// HR-5 (processes): a task ceiling below what the engine needs to run stops the job; the same
-    /// job passes at the profile's ordinary ceiling in the other lifecycle checks.
+    /// HR-5 (processes): ETL-SQL scripts cannot create processes, so the task ceiling bounds the
+    /// sandbox as a whole. A ceiling below what the runtime and engine need is enforced, not ignored:
+    /// the job never starts and writes nothing. At the profile ceiling the same job runs (see the
+    /// lifecycle checks).
     /// </summary>
-    protected async Task VerifyProcessLimitStopsAJobThatExceedsIt()
+    protected async Task VerifyProcessLimitIsEnforcedOnTheSandbox()
     {
         const int limit = 4;
+        var wroteOutput = true;
         var (outcome, container, _) = await RunWithLimitsAsync(
-            HarmlessScript, "live-pids", limits => limits with { MaxProcesses = limit });
+            HarmlessScript, "live-pids", limits => limits with { MaxProcesses = limit },
+            inspectHostConfig: host => Assert.Equal(limit, host.GetProperty("PidsLimit").GetInt64()),
+            afterRun: workspace => wroteOutput = File.Exists(Path.Combine(workspace.OutputPath, "result.csv")));
 
         Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.False(wroteOutput, "A job refused by its process ceiling must not write output.");
         Assert.False(await ContainerExistsAsync(container));
         WriteQualificationEvidence("hr5-pids",
             $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={outcome.Result?.ErrorMessage}");
     }
 
     /// <summary>
-    /// HR-5 (CPU) and HR-6: CPU is a rate ceiling, so it throttles rather than stops. The runtime must
-    /// receive it, and the host's metering must stay within it; when the runtime hides the counters,
-    /// the provider charges the unread time at the profile limits (fail-closed), and the evidence says which.
+    /// HR-5 (CPU) and HR-6. CPU is a rate ceiling: it throttles rather than stops, so the check is that
+    /// the runtime receives it. Metering must take one of the two documented forms. Measured: the
+    /// host read the job's own counters, within its ceilings. Hidden: the runtime exposes no counters,
+    /// so a run longer than the grace period is charged at the profile limits (fail-closed), and a run
+    /// inside the grace period records nothing. The evidence states which form this runtime gives.
     /// </summary>
     protected async Task VerifyCpuCeilingIsAppliedAndMeteringIsRecorded()
     {
         const double cores = 1;
-        var started = DateTime.UtcNow;
-        var (outcome, container, elapsed) = await RunWithLimitsAsync(
+        const long memory = 512L * 1024 * 1024;
+        var grace = Options().HostCounterGracePeriod;
+
+        var (shortRun, _, shortWall) = await RunWithLimitsAsync(
             HarmlessScript, "live-cpu", limits => limits with { MaxCpuCores = cores }, inspectHostConfig: host =>
                 Assert.Equal(1_000_000_000L, host.GetProperty("NanoCpus").GetInt64()));
+        AssertSucceeded(shortRun);
 
-        AssertSucceeded(outcome);
-        var result = outcome.Result!;
-        var chargedAtLimits = result.PeakMemoryBytes >= 512L * 1024 * 1024;
-        Assert.True(result.CpuTimeSeconds > 0, "No CPU time was metered for a completed job.");
-        Assert.True(result.PeakMemoryBytes > 0, "No peak memory was metered for a completed job.");
-        if (!chargedAtLimits)
+        var longLimit = grace + TimeSpan.FromSeconds(8);
+        var (longRun, container, longWall) = await RunWithLimitsAsync(
+            LongRunningScript, "live-cpu-long", limits => limits with { MaxCpuCores = cores, MaxDuration = longLimit });
+        Assert.Equal(SandboxTerminalStatus.Failed, longRun.Status);
+
+        var s = shortRun.Result!;
+        var l = longRun.Result!;
+        var measured = l.PeakMemoryBytes is > 0 and < memory;
+        if (measured)
         {
-            // Measured, not charged: the host's own counters must respect the ceiling it enforced.
-            Assert.True(result.CpuTimeSeconds <= cores * elapsed.TotalSeconds + 1,
-                $"Metered {result.CpuTimeSeconds:F2} CPU-s in {elapsed.TotalSeconds:F1} s at {cores} core(s).");
+            Assert.True(s.CpuTimeSeconds > 0 && s.PeakMemoryBytes is > 0 and <= memory,
+                $"Counters were readable for the long run but not the short one: cpu={s.CpuTimeSeconds} peak={s.PeakMemoryBytes}.");
+            Assert.True(l.CpuTimeSeconds <= cores * longWall.TotalSeconds + 1,
+                $"Metered {l.CpuTimeSeconds:F2} CPU-s in {longWall.TotalSeconds:F1} s at {cores} core(s).");
+        }
+        else
+        {
+            // Hidden counters: the run past the grace period is charged at the limits for its unread
+            // tail; anything less would let usage the host cannot see go unbilled.
+            Assert.Equal(memory, l.PeakMemoryBytes);
+            var unreadFloor = (longWall - grace).TotalSeconds * cores;
+            Assert.True(l.CpuTimeSeconds >= unreadFloor - 1,
+                $"Charged {l.CpuTimeSeconds:F2} CPU-s; the unread tail beyond the grace period is {unreadFloor:F2} CPU-s.");
+            Assert.True(s.CpuTimeSeconds == 0 && s.PeakMemoryBytes == 0 || shortWall > grace,
+                $"A run inside the grace period with hidden counters recorded cpu={s.CpuTimeSeconds} peak={s.PeakMemoryBytes}.");
         }
 
         Assert.False(await ContainerExistsAsync(container));
         WriteQualificationEvidence("hr6-metering",
-            $"runtime={ExpectedRuntime} cpuSeconds={result.CpuTimeSeconds:F3} peakMemoryBytes={result.PeakMemoryBytes} " +
-            $"wall={elapsed.TotalSeconds:F1}s mode={(chargedAtLimits ? "charged-at-limits" : "measured")} startedUtc={started:O}");
+            $"runtime={ExpectedRuntime} mode={(measured ? "measured" : "hidden-charged-at-limits")} grace={grace.TotalSeconds}s " +
+            $"short: wall={shortWall.TotalSeconds:F1}s cpu={s.CpuTimeSeconds:F3} peak={s.PeakMemoryBytes} " +
+            $"long: wall={longWall.TotalSeconds:F1}s cpu={l.CpuTimeSeconds:F3} peak={l.PeakMemoryBytes}");
     }
 
     /// <summary>HR-7: runc, a tag-only image and an unregistered runtime are each refused, with no fallback.</summary>
@@ -675,7 +715,8 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         string script,
         string admissionId,
         Func<SandboxResourceLimits, SandboxResourceLimits> limits,
-        Action<JsonElement>? inspectHostConfig = null)
+        Action<JsonElement>? inspectHostConfig = null,
+        Action<SandboxWorkspaceAssignment>? afterRun = null)
     {
         var artifacts = ArtifactStore();
         var artifact = await artifacts.PutScriptAsync(script);
@@ -690,6 +731,7 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var outcome = await attempt.RunAsync(default);
         clock.Stop();
+        afterRun?.Invoke(workspace);
         await attempt.DestroyAsync(default);
         await workspace.DestroyAsync();
         return (outcome, container, clock.Elapsed);

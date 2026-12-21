@@ -71,8 +71,8 @@ public sealed class DockerHardenedSandboxLifecycleTests : DockerSandboxLifecycle
         VerifyWorkloadKernelIsNotTheHostKernel();
 
     [DockerHardenedSandboxFact]
-    public Task HardenedProtocolV2GatedRunCompletesARealJob() =>
-        VerifyProtocolV2GatedRunCompletesARealJob();
+    public Task HardenedProtocolV2GateRefusesTheShippedImageBeforeCreate() =>
+        VerifyProtocolV2GateRefusesTheShippedImageBeforeCreate();
 
     [DockerHardenedSandboxFact]
     public Task HardenedDurationLimitStopsAJobThatExceedsIt() =>
@@ -83,8 +83,8 @@ public sealed class DockerHardenedSandboxLifecycleTests : DockerSandboxLifecycle
         VerifyMemoryLimitStopsAJobThatExceedsIt();
 
     [DockerHardenedSandboxFact]
-    public Task HardenedProcessLimitStopsAJobThatExceedsIt() =>
-        VerifyProcessLimitStopsAJobThatExceedsIt();
+    public Task HardenedProcessLimitIsEnforcedOnTheSandbox() =>
+        VerifyProcessLimitIsEnforcedOnTheSandbox();
 
     [DockerHardenedSandboxFact]
     public Task HardenedCpuCeilingIsAppliedAndMeteringIsRecorded() =>
