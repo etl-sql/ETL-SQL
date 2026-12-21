@@ -312,7 +312,7 @@ const pipelineTaskGroups = Object.freeze([
                 id: 'deletedirectory',
                 label: 'Delete folder',
                 glyph: '\u2326',
-                hint: 'Delete a directory and everything in it.',
+                hint: 'Delete an empty directory. Use Empty folder first if it has files.',
             }),
         ]),
     }),

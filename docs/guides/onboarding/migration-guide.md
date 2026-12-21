@@ -110,6 +110,8 @@ the backup have to be entered or run again.
 
 ### Connections, files and keys
 
+- **`DELETE DIRECTORY` refuses a non-empty local directory.** Add `WITH (RECURSIVE = ON)` where the script
+  means to delete the contents too. `RECURSIVE = OFF` used to be ignored.
 - **Reading a missing file is an error.** Guard an optional source with `IF FILE_EXISTS('<path>') BEGIN … END`.
   Create a file with `INSERT` or `SELECT … INTO` before you update it. An empty file keeps its columns, and
   naming a column it doesn't have can fail.

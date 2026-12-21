@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
@@ -342,7 +343,9 @@ public class DirectoryOperationStatementHandler(
             }
         }
 
-        bool recursive = true; // Default to true for backward compatibility
+        // COMPAT_BREAK: 0.24. A local DELETE DIRECTORY takes a non-empty directory only with RECURSIVE = ON,
+        // like a remote one. DELETE DIRECTORY_CONTENTS still defaults to ON.
+        bool recursive = stmt.Type != DirectoryOpType.Delete;
         if (stmt.Recursive != null)
         {
             var recVal = await context.EvaluateOperand(stmt.Recursive, new Row());
@@ -353,10 +356,22 @@ public class DirectoryOperationStatementHandler(
                 else if (string.Equals(recVal.ToString(), "OFF", StringComparison.OrdinalIgnoreCase)) recursive = false;
                 else if (string.Equals(recVal.ToString(), "TRUE", StringComparison.OrdinalIgnoreCase)) recursive = true;
                 else if (string.Equals(recVal.ToString(), "FALSE", StringComparison.OrdinalIgnoreCase)) recursive = false;
+                else if (recVal.ToString() == "1") recursive = true;
+                else if (recVal.ToString() == "0") recursive = false;
             }
         }
 
         _logger.Debug("Directory Operation: {OperationType} on {Path}{Dest}", stmt.Type, path, dest != null ? $" -> {dest}" : "");
+
+        // Checked before the preview, so WHAT_IF fails where the run would. Directory.Delete refuses a
+        // non-empty directory itself if a file arrives after this.
+        if (stmt.Type == DirectoryOpType.Delete && !recursive && Directory.Exists(path)
+            && Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            throw new ExecutionException(
+                $"Directory '{pathVal}' is not empty. Specify WITH (RECURSIVE = ON) to delete a non-empty directory.",
+                null, stmt.Line, stmt.Column);
+        }
 
         if (context.IsWhatIf)
         {
@@ -387,7 +402,7 @@ public class DirectoryOperationStatementHandler(
                     // Security Hardening: Block deleting directories containing scripts (or with script extensions)
                     context.SecurityService.ValidateWriteAccess(deletePath.CanonicalPath);
 
-                    if (MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedDirectory(context, deletePath, recursive: true, stmt.IfExists)))
+                    if (MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedDirectory(context, deletePath, recursive, stmt.IfExists)))
                     {
                         path = deletePath.CanonicalPath;
                         _logger.WriteLine($"Directory deleted: {path}", ConsoleColor.Green);
