@@ -502,11 +502,12 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
     // ── Hardened-runtime qualification (HR-3 to HR-7) ────────────────────────────────────────
 
     // One string under the engine's own 100 MB string guard, held in a variable so nothing can spill
-    // to disk. Building it peaks near 500 MB of managed memory: far above the 256 MB ceiling, far
-    // below the 2 GB control. It is cleared before the end so end-of-run processing never sees it.
+    // to disk. As a single object it is about 120 MB, more than a 128 MB container leaves the managed
+    // heap, so its allocation cannot succeed; under the 2 GB control it completes. It is cleared
+    // before the end so end-of-run processing never sees it.
     protected const string MemoryExceedingScript = """
         DECLARE @A VARCHAR(MAX);
-        SET @A = REPLICATE('a', 30000000);
+        SET @A = REPLICATE('a', 60000000);
         DECLARE @Total BIGINT;
         SET @Total = LEN(@A);
         SET @A = '';
@@ -585,12 +586,14 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
     /// </summary>
     protected async Task VerifyMemoryLimitStopsAJobThatExceedsIt()
     {
-        const long limit = 256L * 1024 * 1024;
+        const long limit = 128L * 1024 * 1024;
         const long control = 2048L * 1024 * 1024;
+        // A stall under memory pressure would otherwise end only at the profile's five minutes.
+        var cap = TimeSpan.FromSeconds(90);
         var (outcome, container, _) = await RunWithLimitsAsync(
-            MemoryExceedingScript, "live-memory", limits => limits with { MaxMemoryBytes = limit });
+            MemoryExceedingScript, "live-memory", limits => limits with { MaxMemoryBytes = limit, MaxDuration = cap });
         var (controlOutcome, _, _) = await RunWithLimitsAsync(
-            MemoryExceedingScript, "live-memory-control", limits => limits with { MaxMemoryBytes = control });
+            MemoryExceedingScript, "live-memory-control", limits => limits with { MaxMemoryBytes = control, MaxDuration = cap });
 
         var error = outcome.Result?.ErrorMessage ?? "";
         WriteQualificationEvidence("hr5-memory",
@@ -602,6 +605,7 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         // ceiling, not the job itself, is the cause; the engine's own guards are ruled out by name.
         Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
         Assert.DoesNotContain("Guardrail", error, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("duration limit", error, StringComparison.Ordinal);
         Assert.True(
             outcome.ExitCode == 137
             || error.Contains("out-of-memory", StringComparison.OrdinalIgnoreCase)
