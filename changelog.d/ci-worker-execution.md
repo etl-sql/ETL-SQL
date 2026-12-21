@@ -13,3 +13,4 @@
 - Exercise session credential withholding, transaction rollback, integer boundaries and published columnar results in regression tests.
 - Remove an unused key provider field and worker test helper found by the C# analyzer.
 - Run engine coverage and spill checks in smaller test processes and stop the hosted jobs fixture before clearing its shared outbox.
+- Grant the in-process subscription test tenant read access to its fixture scripts.

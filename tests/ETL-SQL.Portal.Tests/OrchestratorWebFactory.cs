@@ -26,7 +26,7 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
             TenantContext.FromHostConfiguration(tenant),
             Path.Combine(root, "checkpoints", tenant),
             Path.Combine(root, "scratch", tenant),
-            []);
+            [("scripts", Path.Combine(root, "scripts"), TenantStorageAccess.Read)]);
 
         public TenantStorageHostAuthority GetAuthority(TenantContext? persistedContext = null) => authority;
     }
