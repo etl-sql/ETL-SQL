@@ -548,6 +548,14 @@ public class AggregateEngine
         }
     }
 
+    private static string AggregateName(FunctionCallExpression function)
+    {
+        var name = function.FunctionName.ToUpperInvariant();
+        if (function.Arguments.Count == 0 && name is "SUM" or "AVG" or "MIN" or "MAX")
+            throw new ExecutionException($"{name} requires an input expression.");
+        return name;
+    }
+
     public async Task<object?> EvaluateAggregate(Expression expr, List<Row> rows)
     {
         var scope = new ProtectionScope();
@@ -559,7 +567,7 @@ public class AggregateEngine
     {
         if (expr is FunctionCallExpression f)
         {
-            var name = f.FunctionName.ToUpperInvariant();
+            var name = AggregateName(f);
             if (f.Filter != null)
             {
                 var filteredRows = new List<Row>();
@@ -889,7 +897,7 @@ public class AggregateEngine
 
     private AggregateState CreateState(FunctionCallExpression f)
     {
-        var name = f.FunctionName.ToUpperInvariant();
+        var name = AggregateName(f);
         return name switch
         {
             "SUM" => new SumState(f.IsDistinct),
