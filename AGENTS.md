@@ -21,7 +21,7 @@ Applies to chat responses, commit messages, docs, and code comments.
 - No corporate buzzwords: "leverage", "seamless", "robust", "delve", "testament", "beacon", "foster".
 - No structural clichés: "harnessing the power of", "in today's digital landscape", "at the intersection of".
 - Avoid the "X rather than Y" closing sentence structure.
-- User-facing docs refer to **release versions**, never internal phase or slice names (those belong in `TODO.md`, `ROADMAP.md`, and design docs).
+- User-facing docs refer to **release versions**, never internal phase or slice names (those belong in GitHub issues, `ROADMAP.md`, and design docs).
 
 ---
 
@@ -155,41 +155,180 @@ documents when a canonical reference already owns them.
 | Cut a release | [Release Checklist](docs/releases/release-checklist.md) |
 
 Architecture documentation must match the live source. Grammar documentation must match parser-tested
-syntax. Check `TODO.md` and `ROADMAP.md` before describing unfinished work as shipped.
+syntax. Check the GitHub issues and `ROADMAP.md` before describing unfinished work as shipped.
 
 
 ---
 
 ## 7. Documentation Stewardship Rules
 
-### Work item lifecycle — ROADMAP, TODO, CHANGELOG
+### Work management — GitHub Issues and the Project
 
-Every work item moves through these files in order. Each item lives in exactly one of them at a time,
-so nothing stays on the roadmap after its work has started.
+**GitHub Issues** and the **ETL-SQL Product Development** GitHub Project (Project 1) are the
+authoritative record of ordinary work (PO direction, 2026-12-15). Do not keep a parallel backlog anywhere else.
 
-1. **ROADMAP.md — not started.** Add new work here, sized and shaped as its authoring contract requires.
-2. **TODO.md — selected.** When the owner selects a roadmap task, *move* it: add it to `TODO.md` with
-   its fixture, dependencies, environment and estimate, and delete it from `ROADMAP.md` in the same
-   change. If only part of an entry is selected, rewrite the roadmap entry to the part that remains.
-   Do not leave "scheduled in TODO" pointers behind.
-3. **Checked — done by one agent.** The implementing agent checks the item `[x]`, records the evidence
-   on the item, writes its changelog entry as a `changelog.d/<item>.md` fragment (`### Added`,
-   `### Changed`, `### Fixed`, `### Security`, `### Deprecated`, or `### Internal` for work with no
-   user-facing change), and adds `**Review:** pending — implemented by <agent> in <commit>`.
-   Use a fragment rather than editing `CHANGELOG.md`, so concurrent agents never collide;
-   `scripts/Compile-Changelog.ps1` merges the fragments into `## [Unreleased]` during pre-release.
-   Never delete or move a `TODO.md` item when you finish it.
-4. **Reviewed — checked by a second agent.** A different agent verifies the work and the changelog
-   fragment and replaces the review line with `**Review:** <agent>, <date>, <outcome>` (`accepted` or
-   `changes requested` with findings). Findings that are new work go to `ROADMAP.md`, unless the
-   owner puts them straight into `TODO.md`.
-5. **Removed — once the review is accepted.** An item whose latest review reads `accepted` leaves
-   `TODO.md` without waiting for the owner: the agent doing the TODO cleanup removes it, removes any
-   `ROADMAP.md` entry that lingered (step 2 should already have deleted it), confirms its changelog
-   fragment exists, and drops a section heading left with no items. Rewrite any pointer that sent
-   readers to the item in `TODO.md`. After that, the work exists only in its changelog entry (a
-   fragment until pre-release compiles it into `CHANGELOG.md`) and git history. An item with
-   `changes requested` stays until a later review accepts it.
+- **Issues** hold defects and regressions, enhancements, technical debt, credible open investigations,
+  architecture initiatives and assignments, acceptance criteria, dependencies, implementation and
+  verification obligations, deferred work, issue-specific decisions and closure.
+- **The Project** holds priority, workstream, product area, release targeting, release-blocking
+  disposition, implementation status, verification maturity, backlog and blocked work. Use its
+  existing fields and values only (see *GitHub Project maintenance* below).
+- **`TODO.md` is retired.** Never add work to it. It keeps only a redirect and a record of the
+  one-time reconciliation.
+- **`ROADMAP.md` is strategic communication**: product direction, major initiatives, long-term
+  capabilities, release themes. Reference the authoritative issue or parent initiative. It is not
+  an implementation backlog and never records implementation status.
+- **Restricted security work** stays in restricted custody: records, evidence and the
+  security work tracking map. GitHub carries only disclosure-safe tracking: the generic
+  `[Security] v0.24.0 restricted work item` issues and generic progress notes. Never expose
+  restricted detail to satisfy issue tracking.
+- **Technical records stay required**: architecture and design documents, implementation and
+  evidence records, `changelog.d/<item>.md` fragments (`### Added`, `### Changed`, `### Fixed`,
+  `### Security`, `### Deprecated`, or `### Internal`), release documentation. GitHub manages the
+  lifecycle; documents describe the product and its evidence. `scripts/Compile-Changelog.ps1` merges
+  fragments at pre-release.
+- **Second-agent review** still applies: a different agent or model verifies the work and its fragment,
+  and records the outcome on the issue.
+
+**Selecting work.** At session start, after each assignment, before choosing the next and at session end:
+reconcile the relevant issues and Project fields, read dispositions and dependencies, then take the
+highest-priority eligible work. While the PO's mandatory v0.24.0 security completion program is the
+primary assignment, it comes first. That program covers security hardening, durable dispatch,
+policy/credential/host alignment, and approved follow-on scope. Do not pick P2/P3 backlog items just
+because they are actionable. When an assignment blocks, take the next eligible mandatory one; if all are
+blocked, report the blockers and alternatives.
+
+### Persistent development storage
+
+Treat %TEMP%, %TMP%, agent scratchpads, and ephemeral session directories
+as purgeable at any time. Use them only for disposable, reproducible material. Keep worktrees,
+standalone candidates, unique source edits, required verification artifacts and durable evidence
+on persistent storage from creation. Keep Engineering worktrees and clones under the configured
+worktrees directory, ordinary artifacts in the owning workspace, and restricted evidence in the
+separate custody repository. Confirm recovery coverage before retirement. Session isolation does
+not provide preservation.
+
+### Session Completion Protocol
+
+Continue while eligible work can proceed safely. End with **CAUGHT UP**, **BLOCKED**,
+**DECISION REQUIRED** or **RESOURCE LIMIT** and state what prevents further eligible work.
+For **RESOURCE LIMIT**, identify the resource and provide evidence, including the applicable
+limit and observed consumption where measurable. A commit, test batch, completed assignment,
+session length or opportunity to compact context alone never justifies stopping.
+
+**Classifying a discovery.** Track defects individually when they matter independently, fix them
+together when it makes engineering sense, and verify them together when the evidence supports it.
+
+| Kind | Handling |
+|---|---|
+| **A. Part of the original defect**: another symptom, an incomplete correction, an affected path inside the acceptance scope, or a regression from the current change | Fix it under the existing assignment and widen its acceptance and verification. No new issue |
+| **B. Separate but related confirmed defect** with its own behaviour or criteria | Its own issue, linked. You may fix it in the current assignment when it is close in code, bounded, inside authorized architecture and scope, keeps security and verification requirements, and does not divert higher-priority work |
+| **C. Unrelated confirmed defect** | Record and prioritize it; continue the assignment unless it needs escalation or containment, blocks the assignment, or outranks it |
+| **D. Observation, not yet confirmed** | Investigate proportionately. If it resolves, no issue. If a credible concern remains, open an investigation issue with what was observed, the evidence, the expected contract, what is unknown and a recommended next step. Do not speculate |
+| **E. Enhancement or technical debt** (acceptable behaviour that could be better) | Record it as such; do not fold it into the current assignment |
+
+Prefer one issue per root cause over one per symptom, statement, connector or test. Never open an
+issue per commit, step, negative control or internal correction. A related correction that grows into
+an architectural change, a new security contract or a material scope increase is reassessed, and PO
+decision requirements still apply. During the security-focused period, hold discretionary related work
+to a stricter threshold. Record ordinary discoveries at a safe checkpoint rather than interrupting
+coding or testing; escalate urgent security or safety concerns at once. Search existing issues
+(titles **and** bodies) before creating one.
+
+**Consolidated verification.** One handoff may cover several related corrections and reuse one immutable
+candidate, its builds, regression results, environments and evidence manifest. Each issue keeps its own
+acceptance criteria, verification obligations, implementation disposition, independent disposition and
+closure: consolidated evidence is not consolidated acceptance. Do not repeat adequate verification
+because issues share a candidate; add verification where changes, distinct criteria or risk require it.
+Refer to QA, Security or Performance only where their established, risk-based responsibilities apply.
+A separate defect found later does not invalidate an earlier verification unless it touches that
+issue's criteria, completeness or regression requirements.
+
+**Maturity and closure.** Observed → Reproduced → Mechanically Verified → Independently Reviewed →
+Owner-Approved. Implementation status and verification status are separate. Never present mechanical
+completion as independent acceptance, and never close an issue before its acceptance and verification
+obligations are met. Routine closure stays with Engineering. Explicit PO acceptance still applies where
+it has been established.
+
+### GitHub Project maintenance
+
+The **ETL-SQL Product Development** GitHub Project must show where each issue actually stands, so
+the owner never has to reconstruct status from agent conversations. The regular Engineering
+coordination session owns this as a standing duty. Reviewers and isolated implementation sessions
+that may not update GitHub themselves report their checkpoint changes to it instead, so the Project
+never receives competing updates.
+
+- **When to update.** At each meaningful checkpoint: an assignment begins; a design waits for owner
+  decisions; implementation begins or reaches its review checkpoint; independent review begins,
+  requires changes or is accepted; QA verification begins or completes; a dependency blocks the work;
+  the owner accepts it; or the work is integrated or completed.
+- **What to keep current.** Status, Verification maturity, Priority, Workstream and Product area,
+  Release Scope and milestone, parent/sub-issue links, and blockers. Use only the existing fields and
+  their existing values. Do not create fields, status values or labels without owner approval.
+- **Limits.** Routine field updates and short progress comments are authorized. They do not
+  authorize pushing source (pushing still needs the owner's word), changing a release gate, raising
+  verification maturity without supporting evidence, downgrading a release blocker, or changing a
+  milestone without the owner. Public text never carries restricted evidence, local paths,
+  security-sensitive detail or private agent records.
+- **Reconciliation.** At each GitHub read, compare open repository issues with the Project. Add any
+  missing issue with a status and priority based on its evidence and the approved product direction.
+  Do not assign a backlog enhancement to a release because it is being added. Keep existing release
+  assignments, dependencies and holds. Move closed issues whose status is not Done, and keep
+  *Blocked* only for a real, recorded dependency or gate, stated on the issue. This is lightweight: it
+  never starts tests or interrupts prioritized implementation.
+- **After a verification disposition.** Reconcile the status as soon as a disposition is consumed:
+  a pass with all required independent verification done goes to *Engineering Review*, or straight to
+  *Done* (issue closed) when every individual acceptance and integration requirement is met; a fail
+  returns to the correction state; when further mandatory independent verification is outstanding it
+  stays in *Awaiting Independent Verification* with the remaining verification owner named on the issue.
+  A completed verification never waits in that lane for Engineering's own review or administrative
+  closure. Engineering owns the Project lifecycle; independent assurance workspaces own their verdicts.
+  Before closing on a verdict, read the complete disposition (a GitHub comment can be truncated; the
+  assurance workspace's sealed record is authoritative) and match each of the issue's acceptance
+  criteria to verified evidence. An unmet criterion reopens, splits or goes to the Product Owner.
+- **Reporting.** Each Engineering checkpoint report includes a short summary of the Project changes made.
+
+### GitHub as the operational record
+
+GitHub issues are the ordinary channel between Engineering, QA, Security, Performance and the owner.
+Engineering works one priority-ordered queue: implementation → mechanical verification → independent
+verification → Engineering integration and closure. Extra specialist reviews are risk-based; keep every
+review an issue already requires, and add none without a technical reason.
+
+- **When to read GitHub.** At session start, after each assignment or batch, before choosing the next
+  assignment, and before ending the session. Never poll on a timer. Read existing dispositions before
+  asking for more verification; do not repeat adequate verification because it predates this model.
+- **Consuming a disposition.** *Pass*: reconcile what remains, integrate, close. *Pass with
+  limitations*: decide whether a limitation touches a mandatory criterion; never waive one silently.
+  *Fail*: the correction goes back on the queue. *Blocked*: resolve the dependency or take other work.
+  A pass on one candidate does not carry to a later build that changes the verified code; ask for
+  bounded reverification instead. Never edit or reinterpret another workspace's verdict.
+- **Closure.** Engineering closes a routine correction once its acceptance criteria and mandatory
+  verification are met and it is integrated, without a further owner acknowledgment. The owner's
+  approval is still required for security-sensitive acceptance, release blockers that name owner
+  approval, material architecture or behaviour contracts, acceptance exceptions, release-scope changes
+  and the final release. Closing one issue is not release certification.
+- **Separate findings.** A new defect found during verification gets its own issue. It blocks the
+  original only if the original defect, its criteria, its completeness or a regression is involved.
+  Propose it as a release blocker only with a one-line reason the release would be unacceptable
+  without it (security exposure, silent corruption, data loss, material regression, failed mandatory
+  function or criterion); everything else is future-sprint work.
+- **Priority.** P0 critical blocker or critical-path dependency; P1 mandatory release work; P2
+  important non-blocking; P3 minor and hygiene. Priority is execution order and stays separate from
+  Release-blocking disposition. Engineering keeps priorities current from the evidence.
+- **Verification handoff.** When a correction is mechanically verified, post one comment headed
+  **Engineering Verification Handoff** with: Candidate (SHA, branch, build), Correction, Acceptance
+  criteria, Mechanical verification, Regression verification (with negative controls), Verification
+  maturity, Evidence reference (identifier only), Requested verification (QA, Security or
+  Performance), Dependencies, Disposition. Read the thread first so you never post a duplicate.
+- **Specialist activation.** Ask Security early for authentication, credentials, encryption, tenant
+  isolation, protected data, destructive-operation safety or dependency advisories; ask Performance
+  early for memory, spill, join/sort/aggregation strategy, parallelism, connector throughput or
+  execution architecture. Name the candidate, scope, criteria and what it blocks, and list the request
+  in the checkpoint report: a comment does not start another workspace.
+- **Scope freeze.** Before the freeze, bounded P2/P3 work fills time while higher work waits on
+  verification or decisions. After it, only release-blocking corrections continue; unfinished
+  non-blocking work is deferred. A slipped release does not reopen scope.
 
 
 When you create or modify any documentation, follow these standards:
@@ -326,9 +465,9 @@ dotnet build ETL-SQL.slnx
 # the randomized fuzzer (non-deterministic, own lane), and the Playwright browser lane
 dotnet test ETL-SQL.slnx --filter "Category!=Integration&Category!=Performance&Category!=SLT&Category!=Fuzz&Category!=Browser"
 
-# Single class / single method
-dotnet test ETL-SQL.slnx --filter "FullyQualifiedName=ETL_SQL.Tests.AliasTests"
-dotnet test ETL-SQL.slnx --filter "FullyQualifiedName=ETL_SQL.Tests.AliasTests.TestFileAlias"
+# Single class (namespace-qualified, trailing dot) / single method (exact)
+dotnet test ETL-SQL.slnx --filter "FullyQualifiedName~ETL_SQL.Tests.Operations.AliasTests."
+dotnet test ETL-SQL.slnx --filter "FullyQualifiedName=ETL_SQL.Tests.Operations.AliasTests.TestFileAlias"
 
 # Coverage (requires the dotnet-reportgenerator local tool)
 dotnet test ETL-SQL.slnx --collect:"XPlat Code Coverage" --results-directory ./coverage
@@ -383,6 +522,58 @@ dotnet slopwatch analyze --exclude "scratch/**,release-validation/**,artifacts/*
 Fix a finding instead of baselining it. Update the baseline (`--update-baseline`, same `--exclude`) only
 for a justified exception, and say why in the commit message. Slopwatch 0.5.0 cannot suppress a single
 finding, so record each kept one with its reason in [`.slopwatch/kept-findings.md`](.slopwatch/kept-findings.md).
+
+### Verification evidence
+
+Test results cited as evidence for a change, a review or a release gate follow these rules. They add
+to the existing intake and independent QA requirements; engineering's own runs never replace
+independent acceptance.
+
+1. **Select by namespace-qualified class.** Use `FullyQualifiedName~<Namespace>.<Class>.` (trailing
+   dot) or an exact `FullyQualifiedName=<Namespace>.<Class>.<Method>`. Never select by file name or a
+   bare substring. `dotnet test` exits 0 when a filter matches nothing ("No test matches the given
+   testcase filter"), so a wrong name looks like a pass.
+2. **State expected discovery first.** Before the run, record each selected class and its expected
+   test-case count (theory cases counted individually), taken from source or from a listing of the
+   same build.
+3. **Zero, short or aborted runs fail.** A selected class that executed zero tests or fewer than
+   expected, a run whose summary says "Test Run Aborted", or a run ended by a hang, crash or shell
+   timeout is reported as **incomplete**, never as passed. Rerun it in smaller batches.
+4. **Keep machine-readable results.** Every batch writes a TRX file
+   (`--logger "trx;LogFileName=<batch>.trx"`) and its full console output to a file, run with
+   `--blame-hang --blame-hang-timeout 5m --blame-crash`. Record with them the commit, host, SDK, exact
+   filter, duration and, for long batches, test-host memory samples. Do not pipe live output through
+   `grep`/`head`; read the files afterwards.
+5. **Report skipped and incomplete tests by name.** List each skipped test with its skip reason, and
+   each incomplete batch with the test running when it stopped. Expected must equal passed + failed +
+   skipped for every class.
+6. **Security assertion changes need independent review.** Rewriting, weakening or deleting an
+   assertion in a security test needs a written rationale, the before and after, a negative control
+   showing the new assertion fails against deliberately broken behaviour, and review by an agent or
+   person other than the author before the change is accepted.
+7. **Report from evidence files.** Results in a report, handoff or commit message cite the TRX and
+   log they came from, never a remembered or summarised figure.
+
+### Development continuity
+
+Engineering owns product development and keeps working on authorized design, implementation, testing,
+defect and verification assignments while the development environment works. Backup owns backup
+operations, recovery, storage protection, migration planning and infrastructure maintenance.
+
+1. **Infrastructure is not a development prerequisite.** Backup currency or coverage, restricted
+   backup milestones, pending recovery exercises, storage migration and worktree or cleanup backlogs do
+   not suspend ordinary development. Do not start backup or infrastructure readiness reviews as a step
+   before development work. Report an actual operational problem to Backup and keep working.
+2. **A blocked assignment blocks only itself.** Record its specific blocker, preserve its candidate and
+   evidence, name the party or decision it waits for, and move to the next authorized independent
+   assignment. Never put the whole workspace on standby for one blocked item. While work waits for
+   independent review, prefer productive implementation on other authorized items.
+3. **Safeguards stay.** This does not relax security or correctness requirements, independent
+   verification and release gates, architecture approval, owner-modified files, candidate and
+   evidence identity, the resource admission thresholds of a workload, or the controls on destructive
+   maintenance. Cleanup that deletes data still needs its own authorization. If an actual resource
+   limit stops a workload, pick another eligible assignment. Honour a source-quiescence window when
+   Backup coordinates one.
 
 ### Running the application
 
@@ -728,6 +919,15 @@ All agents, contributors, and maintainers must strictly adhere to this core engi
   - A wrong answer / silent data corruption is silently consumed: written to destination databases, incorporated into reports, and acted upon by downstream business logic without warning.
 - **Never trade a wrong answer for a crash.** Correct-but-crashing (e.g. silently declining a spill path and causing out-of-memory crashes on large datasets) is not a fix; it is merely substituting one defect for another.
 - **Reproduction & Regressions:** When filing or fixing a data correctness bug, always create a deterministic reproducer that asserts directly on *behavior and output correctness*, not internal plan selection or memory thresholds.
+
+### 18.1 Execution Recovery — Manual Recovery First
+
+Automatic recovery is an earned capability, not an assumed one. The same rule as above applies: an uncertain effect reported as "failed, nothing happened" is a wrong answer.
+
+- **Interrupted means uncertain** unless its outcome can be positively established. Stop automatic progression, keep the evidence, report the interruption, and do not repeat uncertain effects automatically.
+- **Burden of proof is on recovery.** Retry, resend or resume automatically only when affirmative evidence shows it is safe and authorized, within the configured retry policy and attempt limits. Absence of evidence that an effect happened is not evidence that it did not. A previously completed step does not make re-running the whole job safe.
+- **Manual recovery is a normal outcome**, not a defect to engineer away. Give authorized users disclosure-safe facts: attempt identity, the interrupted statement, confirmed, rolled-back and uncertain effects, what was never attempted, correlation identifiers, and why automatic recovery was withheld. Keep facts and unknowns visibly separate. Reuse the effect register and attempt records; do not build a separate recovery framework.
+- **Refuse execution only for execution-safety reasons**: authorization, isolation, governance, or effect accounting that cannot be established. "Automatic recovery is not available" is never enough on its own to refuse a statement, connector or route. Do not make automatic recovery a prerequisite for supporting a connector.
 
 ---
 

@@ -31,32 +31,36 @@ public sealed class DatabaseTransactionRegressionTests
     }
 
     [Theory]
-    [InlineData("UPDATE transaction_db.items SET amount = id;", "SELECT amount FROM items WHERE id = 1", false, 10L)]
-    [InlineData("UPDATE transaction_db.items SET amount = id;", "SELECT amount FROM items WHERE id = 1", true, 1L)]
-    [InlineData("DELETE FROM transaction_db.items WHERE id = 1;", "SELECT COUNT(*) FROM items", false, 1L)]
-    [InlineData("DELETE FROM transaction_db.items WHERE id = 1;", "SELECT COUNT(*) FROM items", true, 0L)]
-    public async Task FirstMutation_EnlistsBeforeExecuting(string mutation, string check, bool commit, long expected)
+    [InlineData(false, 1L)]
+    [InlineData(true, 2L)]
+    public async Task FirstWrite_EnlistsBeforeExecuting(bool commit, long expected)
     {
         await WithDatabase(async (evaluator, connectionString) =>
         {
-            await evaluator.Evaluate(Parse($"BEGIN TRANSACTION; {mutation} {(commit ? "COMMIT;" : "ROLLBACK;")}"));
-            Assert.Equal(expected, await Scalar(connectionString, check));
+            await evaluator.Evaluate(Parse($"BEGIN TRANSACTION; INSERT INTO transaction_db.items (id, amount) VALUES (3, 30); {(commit ? "COMMIT;" : "ROLLBACK;")}"));
+            Assert.Equal(expected, await Scalar(connectionString, "SELECT COUNT(*) FROM items"));
+        });
+    }
+
+    // #188 amendment 11: SQLite takes no UPDATE or DELETE from ETL-SQL; inside a transaction the
+    // refusal leaves the table as it was. (Amendment 10 ran these natively.)
+    [Theory]
+    [InlineData("UPDATE transaction_db.items SET amount = id;")]
+    [InlineData("DELETE FROM transaction_db.items WHERE id = 1;")]
+    [InlineData("UPDATE transaction_db.items SET amount = 20 WHERE id = 1;")]
+    [InlineData("UPDATE transaction_db.items SET id = 1, amount = 66 WHERE id = 1 AND amount NOT IN (2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13);")]
+    public async Task SqliteMutation_InATransaction_IsRefused_AndChangesNothing(string mutation)
+    {
+        await WithDatabase(async (evaluator, connectionString) =>
+        {
+            var error = await Record.ExceptionAsync(() => evaluator.Evaluate(Parse($"BEGIN TRANSACTION; {mutation} COMMIT;")));
+            Assert.Contains("ETLSQL-SQLITE-PROFILE-Mutation", error?.Message);
+            Assert.Equal(10L, await Scalar(connectionString, "SELECT amount FROM items WHERE id = 1"));
+            Assert.Equal(1L, await Scalar(connectionString, "SELECT COUNT(*) FROM items"));
         });
     }
 
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize()).Parse();
-
-    [Theory]
-    [InlineData("UPDATE transaction_db.items SET amount = 20 WHERE id = 1;", 20L)]
-    [InlineData("UPDATE transaction_db.items SET id = 1, amount = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 WHERE id = 1;", 66L)]
-    public async Task Update_BindsDistinctParametersAcrossAssignmentsAndPredicate(string update, long expected)
-    {
-        await WithDatabase(async (evaluator, connectionString) =>
-        {
-            await evaluator.Evaluate(Parse($"BEGIN TRANSACTION; {update} COMMIT;"));
-            Assert.Equal(expected, await Scalar(connectionString, "SELECT amount FROM items WHERE id = 1"));
-        });
-    }
 
     private static async Task WithDatabase(Func<Evaluator, string, Task> test)
     {
@@ -70,7 +74,7 @@ public sealed class DatabaseTransactionRegressionTests
             {
                 await connection.OpenAsync();
                 using var command = connection.CreateCommand();
-                command.CommandText = "CREATE TABLE items(id INTEGER, amount INTEGER); INSERT INTO items VALUES(1, 10);";
+                command.CommandText = "CREATE TABLE items(id INTEGER, amount INTEGER) STRICT; INSERT INTO items VALUES(1, 10);";
                 await command.ExecuteNonQueryAsync();
             }
             var provider = DependencyInjectionSetup.BuildServiceProvider();

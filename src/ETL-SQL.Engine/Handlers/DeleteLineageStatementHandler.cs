@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -18,7 +19,7 @@ public class DeleteLineageStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (DeleteLineageStatement)statement;
-        var table = Stringify(await context.EvaluateValue(stmt.TableName, new Row()));
+        var table = Stringify(await context.EvaluateOperand(stmt.TableName, new Row()));
         if (string.IsNullOrWhiteSpace(table))
             throw new ExecutionException("DELETE LINEAGE: the target table name evaluated to null or empty.");
 

@@ -2,6 +2,7 @@ using ETL_SQL.App;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Parser;
+using ETL_SQL.Core.Planning;
 using ETL_SQL.Engine;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -192,10 +193,13 @@ public sealed class SqliteExecuteParameterTests
     });
 
     [Fact]
-    public async Task CompilerPushdown_KeepsItsDecimalBinding() => await WithSqlite(async ev =>
+    public async Task CompiledQuery_RunsInTheEngine_NotWithSqlitesDivision() => await WithSqlite(async ev =>
     {
         await ev.Evaluate(Parse("EXECUTE db\nBEGIN\n    CREATE TABLE d(id INTEGER); INSERT INTO d VALUES (3);\nEND"));
         await ev.Evaluate(Parse("SELECT id / 2 AS half FROM db.d;"));
-        Assert.Equal(1.5m, Convert.ToDecimal(Assert.Single(ev.LastResult!.Rows)["half"]));
+        // #188: SQLite once divided by the bound text '2.0' and returned 1.5. Since amendment 11 no
+        // compiled query runs on SQLite: the engine divides two integers, truncating to 1.
+        Assert.Equal(1m, Convert.ToDecimal(Assert.Single(ev.LastResult!.Rows)["half"]));
+        Assert.DoesNotContain(ev.Telemetry.PlanDecisions, d => d.CandidatePath == "SqlPushdown" && d.Outcome == PlanDecisionOutcome.Accepted);
     });
 }

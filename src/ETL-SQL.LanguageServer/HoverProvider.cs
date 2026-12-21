@@ -69,8 +69,11 @@ namespace ETL_SQL.LSP
                 }
             }
 
-            string? functionHelp = word != null ? _functionRegistry.GetHelp(word) : null;
-            string? keywordHelp = (word != null && functionHelp == null) ? _languageHelp.GetHelp(word) : null;
+            var resolvedHelp = word != null
+                ? ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ResolveToken(word, _languageHelp, _functionRegistry)
+                : null;
+            string? functionHelp = resolvedHelp?.Kind == "function" ? resolvedHelp.Content : null;
+            string? keywordHelp = resolvedHelp is not null && resolvedHelp.Kind != "function" ? resolvedHelp.Content : null;
 
             // Dataset hover: word starts with & — look up in portal registry
             DatasetStore.DatasetEntry? datasetEntry = null;
@@ -162,13 +165,13 @@ namespace ETL_SQL.LSP
             if (functionHelp != null)
             {
                 if (md.Count > 0) md.Add("---");
-                md.Add(ScaleDownHeaders(functionHelp));
+                md.Add(ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ScaleDownHeaders(functionHelp));
             }
 
             if (keywordHelp != null)
             {
                 if (md.Count > 0) md.Add("---");
-                md.Add(ScaleDownHeaders(keywordHelp));
+                md.Add(ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ScaleDownHeaders(keywordHelp));
             }
 
             var content = new MarkedStringsOrMarkupContent(new MarkupContent
@@ -178,32 +181,6 @@ namespace ETL_SQL.LSP
             });
 
             return Task.FromResult<Hover?>(new Hover { Contents = content });
-        }
-
-        private string ScaleDownHeaders(string markdown)
-        {
-            if (string.IsNullOrEmpty(markdown)) return markdown;
-
-            var lines = markdown.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
-            for (int i = 0; i < lines.Length; i++)
-            {
-                var line = lines[i];
-                if (line.StartsWith("#"))
-                {
-                    int hashCount = 0;
-                    while (hashCount < line.Length && line[hashCount] == '#')
-                    {
-                        hashCount++;
-                    }
-
-                    if (hashCount > 0 && hashCount < line.Length && line[hashCount] == ' ')
-                    {
-                        int newHashCount = Math.Min(6, hashCount + 3);
-                        lines[i] = new string('#', newHashCount) + line.Substring(hashCount);
-                    }
-                }
-            }
-            return string.Join("\n", lines);
         }
 
         private static int Offset(string text, int line, int character)

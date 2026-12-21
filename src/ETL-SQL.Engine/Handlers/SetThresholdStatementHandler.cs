@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
@@ -30,7 +31,7 @@ public class SetThresholdStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var s = (SetThresholdStatement)statement;
-        var val = await context.EvaluateValue(s.Value, new Row());
+        var val = await context.EvaluateOperand(s.Value, new Row());
 
         if (val == null) return;
 

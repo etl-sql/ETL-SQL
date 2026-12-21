@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "description": "Single source of the self-contained runtime-pack policy (#201). Read by scripts/ReleasePublish.Helpers.ps1 (Assert-ReleaseRuntimePacks) and scripts/runtime-pack-gate.mjs. A runtime line missing from minimums is refused, so a new framework line needs a deliberate entry. 10.0.16 fixes GHSA-47j5-f64q-w7xc (ASP.NET Core runtime packs) and GHSA-jhxf-6qff-p2jg (.NET runtime packs).",
+  "minimums": { "10.0": "10.0.16" },
+  "packNamePattern": "^Microsoft\\.(NETCore|AspNetCore|WindowsDesktop)\\.App\\.Runtime\\.",
+  "exactVersionPattern": "^\\[(\\d+)\\.(\\d+)\\.(\\d+)\\s*,\\s*(\\d+\\.\\d+\\.\\d+)\\]$",
+  "alwaysRequired": ["Microsoft.NETCore.App"],
+  "requiredWhenReferenced": ["Microsoft.AspNetCore.App", "Microsoft.WindowsDesktop.App"]
+}

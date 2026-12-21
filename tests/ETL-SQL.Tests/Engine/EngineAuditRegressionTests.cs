@@ -101,7 +101,7 @@ public sealed class EngineAuditRegressionTests
 
         parent.Merge(fork);
 
-        Assert.Equal("s3cr3t", parent.GetVariable("@secret"));
+        Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect("s3cr3t"), parent.GetVariable("@secret"));
         Assert.True(parent.TryGetVariableMetadata("@secret", out var meta) && meta.IsSecret);
     }
 

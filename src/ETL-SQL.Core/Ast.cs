@@ -52,6 +52,7 @@ public sealed record Script : AstNode
     public List<Statement> Statements { get; init; } = new();
     public List<ETL_SQL.Core.Common.Diagnostic> Diagnostics { get; init; } = new();
     public Dictionary<string, string> Metadata { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? SourceText { get; init; }
 }
 
 public sealed record NoOpStatement : Statement
@@ -81,6 +82,8 @@ public sealed record CreateSshKeyPairStatement(Expression path, Expression? bits
     public Expression? Algorithm { get; } = algorithm;
     public Expression? Passphrase { get; } = passphrase;
     public Expression? Comment { get; } = comment;
+    /// <summary>ON replaces an existing key pair; otherwise an existing key is an error (TODO CR03).</summary>
+    public Expression? Overwrite { get; init; }
 }
 
 public sealed record CreatePgpKeyPairStatement(Expression path, Expression? bits = null, Expression? identity = null, Expression? passphrase = null) : Statement
@@ -89,6 +92,8 @@ public sealed record CreatePgpKeyPairStatement(Expression path, Expression? bits
     public Expression? Bits { get; } = bits;
     public Expression? Identity { get; } = identity;
     public Expression? Passphrase { get; } = passphrase;
+    /// <summary>ON replaces an existing key pair; otherwise an existing key is an error (TODO CR03).</summary>
+    public Expression? Overwrite { get; init; }
 }
 
 
@@ -519,19 +524,35 @@ public sealed record SetOperationStatement : Statement
     }
 }
 
+public sealed record NamedNativeParameter(string Name, Expression Value);
+
+public sealed record NativeExecutionOptions(
+    Expression? TimeoutSeconds = null,
+    Expression? RetryCount = null);
+
 public sealed record ExecStatement : Statement
 {
     public Expression SqlExpression { get; }
     public Expression? ConnectionName { get; set; }
     public TableReference? IntoTable { get; set; }
     public List<Expression> Parameters { get; } = new();
+    public List<NamedNativeParameter> NamedParameters { get; } = new();
+    public NativeExecutionOptions? Options { get; }
 
-    public ExecStatement(Expression sqlExpression, Expression? connectionName = null, TableReference? intoTable = null, List<Expression>? parameters = null)
+    public ExecStatement(
+        Expression sqlExpression,
+        Expression? connectionName = null,
+        TableReference? intoTable = null,
+        List<Expression>? parameters = null,
+        List<NamedNativeParameter>? namedParameters = null,
+        NativeExecutionOptions? options = null)
     {
         SqlExpression = sqlExpression;
         ConnectionName = connectionName;
         IntoTable = intoTable;
         if (parameters != null) Parameters.AddRange(parameters);
+        if (namedParameters != null) NamedParameters.AddRange(namedParameters);
+        Options = options;
     }
 }
 
@@ -564,14 +585,24 @@ public sealed record ExecutePushdownStatement : Statement
     public string SqlText { get; }
     public TableReference? IntoTable { get; }
     public List<Expression> Parameters { get; } = new();
+    public List<NamedNativeParameter> NamedParameters { get; } = new();
+    public NativeExecutionOptions? Options { get; }
     public bool HasUnbalancedBlocks { get; set; }
 
-    public ExecutePushdownStatement(Expression connectionName, string sqlText, TableReference? intoTable = null, List<Expression>? parameters = null)
+    public ExecutePushdownStatement(
+        Expression connectionName,
+        string sqlText,
+        TableReference? intoTable = null,
+        List<Expression>? parameters = null,
+        List<NamedNativeParameter>? namedParameters = null,
+        NativeExecutionOptions? options = null)
     {
         ConnectionName = connectionName;
         SqlText = sqlText;
         IntoTable = intoTable;
         if (parameters != null) Parameters.AddRange(parameters);
+        if (namedParameters != null) NamedParameters.AddRange(namedParameters);
+        Options = options;
     }
 
     public override IEnumerable<string> GetSourceTables()
@@ -1283,6 +1314,20 @@ public sealed record DeclareStatement : Statement
     public Dictionary<string, string> Metadata { get; }
     public string? Description => Metadata.TryGetValue("d", out var d) ? d : null;
 
+    /// <summary>
+    /// A protected declaration: type <c>ENCRYPTED</c> (or its aliases <c>SECRET</c> and <c>SENSITIVE</c>)
+    /// or the <c>PASSWORD</c> modifier. The parser sets <see cref="IsSensitive"/> for all of them; the
+    /// type is checked too so a declaration built in code is protected the same way.
+    /// </summary>
+    public bool IsProtected => IsSensitive || IsSecret || IsProtectedTypeName(DataType);
+
+    /// <summary>True for <c>ENCRYPTED</c>, <c>SECRET</c> and <c>SENSITIVE</c>, in any case.</summary>
+    public static bool IsProtectedTypeName(string? type) =>
+        type is not null
+        && (type.Equals("ENCRYPTED", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("SECRET", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("SENSITIVE", StringComparison.OrdinalIgnoreCase));
+
     public DeclareStatement(string name, string type, Expression? initialValue = null, Dictionary<string, string>? metadata = null)
     {
         VariableName = name;
@@ -1467,6 +1512,11 @@ public sealed record FileOperationStatement : Statement
     public Expression? Format { get; init; }
     /// <summary>DECOMPRESS: wildcard/glob pattern selecting archive entries to extract.</summary>
     public Expression? Pattern { get; init; }
+    /// <summary>
+    /// ENCRYPT, DECRYPT and SIGN with PGP_KEY: the PGP_* WITH options (TODO CR01), keyed by option name.
+    /// Null when none were given.
+    /// </summary>
+    public IReadOnlyDictionary<string, Expression>? PgpOptions { get; init; }
     public Expression? DateSuffix { get; }
     public Expression? SuffixSeparator { get; }
     public bool DestinationIsDirectory { get; }
@@ -2811,7 +2861,10 @@ public sealed record UsePasswordStatement : Statement
     public UsePasswordStatement(string password) { Password = password; }
     public UsePasswordStatement(bool prompt) { Prompt = prompt; }
 
-    public string ToSql(bool mask) => Prompt
+    /// <summary>The protected variable that holds the password: <c>USE PASSWORD @pw</c>.</summary>
+    public string? VariableName { get; init; }
+
+    public string ToSql(bool mask) => VariableName != null ? $"USE PASSWORD {VariableName};" : Prompt
         ? "USE PASSWORD PROMPT;"
         : $"USE PASSWORD = '{(mask ? "********" : (Password ?? "").Replace("'", "''"))}';";
     public override string ToSql() => AstSerializer.Format(this); // Always masked in serialization
@@ -2842,9 +2895,25 @@ public sealed record ShowBundleDependenciesStatement(string BundleName, int Vers
     public string? At { get; set; }
 }
 
-/// <summary>SET SHOW_SECRETS ON/OFF (alias: SET SHOW_PASSWORD)</summary>
-public sealed record SetShowPasswordStatement(bool Enabled) : Statement
+/// <summary>
+/// <c>SET SHOW_SECRETS OFF</c> (alias <c>SET SHOW_PASSWORD OFF</c>): a deprecated no-op kept so
+/// existing scripts still parse during v0.24.x. The statement carries no flag on purpose: nothing
+/// can express <c>ON</c>, so no host, serialized AST or runtime option can turn the removed display
+/// override back on. <c>ON</c> is rejected by the parser.
+/// </summary>
+// COMPAT_BREAK: 0.24 — SET SHOW_SECRETS / SET SHOW_PASSWORD no longer reveal protected values.
+public sealed record SetShowPasswordStatement : Statement
 {
+    /// <summary>Raised for <c>ON</c>. Names no value; it only says what to do instead.</summary>
+    public const string RemovedMessage =
+        "SET SHOW_SECRETS ON (and its alias SET SHOW_PASSWORD ON) was removed in v0.24.0: protected " +
+        "values can no longer be revealed in script output. Remove the statement; protected values " +
+        "are still used by connections and credentials.";
+
+    /// <summary>Logged for <c>OFF</c>, which still runs and does nothing.</summary>
+    public const string DeprecatedOffMessage =
+        "Warning: SET SHOW_SECRETS OFF (and SET SHOW_PASSWORD OFF) is deprecated and has no effect: " +
+        "protected values are always masked. Remove the statement; it will be rejected from v0.25.0.";
 }
 
 /// <summary>SET ALLOW_PLAINTEXT_SECRETS ON/OFF</summary>

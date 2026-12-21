@@ -144,6 +144,12 @@ public sealed record DockerSandboxExecutionOptions
     public TimeSpan HostCounterGracePeriod { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// When true, container preparation refuses images whose <c>etl-sql.sandbox.worker-protocol</c>
+    /// label is not exactly <c>2</c>. Remains <c>false</c> while the framed Docker transport is dormant.
+    /// </summary>
+    public bool RequireWorkerProtocolV2 { get; init; }
+
+    /// <summary>
     /// The host group the sandbox shares its writable mounts through. It is the orchestrator's own
     /// effective group; it is settable only so tests can exercise both shapes on any host.
     /// </summary>
@@ -157,6 +163,7 @@ public sealed record DockerSandboxExecutionOptions
 /// </summary>
 public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
 {
+    private const string CapabilityMount = "/var/lib/etl-sql/capabilities";
     internal const string AdmissionLabel = "com.etlsql.sandbox.admission";
     internal const string TenantLabel = "com.etlsql.sandbox.tenant";
     internal const string AssignmentLabel = "com.etlsql.sandbox.assignment";
@@ -206,6 +213,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             throw new InvalidOperationException("The hardened Docker provider accepts only Hardened or Dedicated work.");
         if (request.RequiredIsolationTier >= SandboxIsolationTier.Hardened && _options.Mode == DockerSandboxMode.Standard)
             throw new InvalidOperationException("The Standard Docker provider accepts only Standard work.");
+        SandboxCpuBudget.Validate(request.Limits);
         if (request.Limits.MaxIops is not null && string.IsNullOrWhiteSpace(_options.IopsThrottleDevice))
             throw new InvalidOperationException(
                 "This sandbox host declares no block device for I/O throttling and cannot enforce the " +
@@ -251,6 +259,11 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         RequireDockerMountSource(machineKeyPath);
 
         var image = await InspectImageAsync(cancellationToken);
+        if (_options.RequireWorkerProtocolV2)
+        {
+            await DockerSandboxProtocolV2.InspectWorkerProtocolAsync(
+                _commands, _options.DockerExecutable, _options.Image, cancellationToken);
+        }
         if (request.ExecutionIdentity is not null)
         {
             var identityVersion = await RequireSuccessAsync(
@@ -385,22 +398,16 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         var args = new List<string>
         {
             "create", "--name", containerName,
-            "--runtime", _options.Runtime,
-            "--network", "none",
-            "--read-only",
-            "--user", _options.User,
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges",
-            "--pids-limit", request.Limits.MaxProcesses.ToString(CultureInfo.InvariantCulture),
-            "--cpus", request.Limits.MaxCpuCores.ToString("0.###", CultureInfo.InvariantCulture),
-            "--memory", request.Limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture),
-            "--memory-swap", request.Limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture),
-            "--tmpfs", $"/workspace/scratch:rw,noexec,nosuid,nodev,size={request.Limits.MaxScratchBytes}",
+        };
+        DockerSandboxProtocolV2.AppendHardeningAndResourceLimits(args, _options.Runtime, _options.User, request.Limits);
+        args.AddRange(
+        [
             "--mount", $"type=bind,source={workspace.InputPath},target=/workspace/input,readonly",
             "--mount", $"type=bind,source={workspace.OutputPath},target=/workspace/output",
             "--mount", $"type=bind,source={sessionPath},target=/var/lib/etl-sql/sessions",
             "--mount", $"type=bind,source={machineKeyPath},target=/run/secrets/etlsql-machine-key,readonly",
             "--env", "Session__Root=/var/lib/etl-sql/sessions",
+            "--env", ETL_SQL.Core.Execution.Effects.HostedExecution.HostedRunEnvironmentName + "=1",
             // Without this, the job directories the sandbox uid creates under the session mount are
             // 0755 and this account can never remove them. With a shared group the mask keeps them
             // owner-and-group only; see SandboxFilePermissions.
@@ -435,7 +442,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             // --log also selects the script log directory, which otherwise defaults to a path under
             // the read-only working directory.
             "run", "/workspace/input/job.etlsql", "--json", "--log", "/workspace/scratch/logs/scripts"
-        };
+        ]);
         // The writable mounts are 2770 in this process's group; the sandbox reaches them through it.
         if (_options.SharedGroupId is { } sharedGroup)
             args.InsertRange(args.IndexOf("--user") + 2,
@@ -444,9 +451,9 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         {
             args.InsertRange(args.IndexOf("--workdir"),
             [
-                "--mount", $"type=bind,source={capabilityPath},target=/run/secrets/capabilities,readonly",
-                "--env", "ETLSQL_CAPABILITY_ROOT=/run/secrets/capabilities",
-                "--env", "Security__ApprovedSafeZones__2=/run/secrets/capabilities"
+                "--mount", $"type=bind,source={capabilityPath},target={CapabilityMount},readonly",
+                "--env", $"ETLSQL_CAPABILITY_ROOT={CapabilityMount}",
+                "--env", $"Security__ApprovedSafeZones__2={CapabilityMount}"
             ]);
         }
         if (identityPath is not null)
@@ -703,7 +710,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 }
 
                 var parsed = ProcessJobExecutor.ParseResult(
-                    result.ExitCode, result.StandardOutput, result.StandardError, 0, 0);
+                    result.ExitCode, result.StandardOutput, result.StandardError, 0, 0, out var envelopeRead);
                 if (!parsed.CountersAvailable)
                 {
                     parsed = await EnrichMissingEnvelopeFailureAsync(parsed, result.ExitCode);
@@ -719,7 +726,10 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                     parsed.Success && result.ExitCode == 0 ? SandboxTerminalStatus.Succeeded : SandboxTerminalStatus.Failed,
                     result.ExitCode,
                     parsed.ErrorMessage,
-                    parsed);
+                    parsed)
+                {
+                    EnvelopeRead = envelopeRead,
+                };
             }
             catch (OperationCanceledException)
             {

@@ -524,6 +524,7 @@ public partial class SpillStore : ISpillStore
                 // Timed whether or not adaptive execution is on: the profile reports spill write cost.
                 var before = Inner.BytesWritten;
                 var started = Stopwatch.GetTimestamp();
+                ProtectionBoundary.ForSpill(row, row.ColumnCount);
                 await Inner.WriteRowAsync(row);
                 var delta = Inner.BytesWritten - before;
                 Context.AdaptiveMetrics.ReportSpillWrite(
@@ -551,6 +552,7 @@ public partial class SpillStore : ISpillStore
                 foreach (var row in rows)
                 {
                     var rowBefore = Inner.BytesWritten;
+                    ProtectionBoundary.ForSpill(row, row.ColumnCount);
                     await Inner.WriteRowAsync(row);
                     Store.TrackBytesWrittenAndCheckReserve(Inner.BytesWritten - rowBefore);
                 }
@@ -1947,11 +1949,7 @@ public partial class SpillStore : ISpillStore
                                 idxBuilder.AppendNull();
                                 continue;
                             }
-                            string text = v is string s
-                                ? s
-                                : v is DateOnly dateOnly
-                                    ? DateOnlyPrefix + dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                                    : JsonPrefix + JsonSerializer.Serialize(v);
+                            string text = EncodeRowArrowString(v);
                             if (!dict.TryGetValue(text, out var dictIndex))
                             {
                                 dictIndex = dict.Count;
@@ -1970,14 +1968,22 @@ public partial class SpillStore : ISpillStore
                         {
                             var v = rows[i][columnIndex];
                             if (v is null or DBNull) b.AppendNull();
-                            else if (v is DateOnly dateOnly) b.Append(DateOnlyPrefix + dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
-                            else if (v is string s) b.Append(s);
-                            else b.Append(JsonPrefix + JsonSerializer.Serialize(v));
+                            else b.Append(EncodeRowArrowString(v));
                         }
                         return b.Build();
                     }
             }
         }
+
+        private static string EncodeRowArrowString(object value) => value switch
+        {
+            string s => s,
+            DateOnly dateOnly => DateOnlyPrefix + dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset dto => dto.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            Guid guid => guid.ToString("D"),
+            TimeSpan ts => ts.ToString("c", System.Globalization.CultureInfo.InvariantCulture),
+            _ => JsonPrefix + JsonSerializer.Serialize(value)
+        };
 
         private static DateTime CoerceSpillDateTime(object value) => value switch
         {
@@ -2474,7 +2480,7 @@ public partial class SpillStore : ISpillStore
                     i => ParseDateTimeOffsetString(values.GetString(i)!)),
             StringArray values when IsGuidLogicalType(logicalType)
                 => CopyFixed<Guid>(count, values.IsNull,
-                    i => Guid.Parse(values.GetString(i)!)),
+                    i => ParseGuidString(values.GetString(i)!)),
             StringArray values when IsTimeLogicalType(logicalType)
                 => CopyFixed<TimeSpan>(count, values.IsNull,
                     i => ParseTimeSpanString(values.GetString(i)!)),
@@ -2496,6 +2502,9 @@ public partial class SpillStore : ISpillStore
                 values.Values,
                 values.NullBitmapBuffer.Span,
                 values.Offset),
+            DictionaryArray values when values.Dictionary is StringArray dictValues && values.Indices is Int32Array indices && IsGuidLogicalType(logicalType)
+                => CopyFixed<Guid>(count, values.IsNull,
+                    i => ParseGuidString(dictValues.GetString(indices.GetValue(i)!.Value)!)),
             DictionaryArray values when values.Dictionary is StringArray dictValues && values.Indices is Int32Array indices
                 => ConvertDictionaryStrings(dictValues, indices, count),
             BinaryArray values when values.Offset == 0
@@ -2618,7 +2627,7 @@ public partial class SpillStore : ISpillStore
                 StringArray a when IsDateTimeOffsetLogicalType(logicalType)
                     => ParseDateTimeOffsetString(a.GetString(index)!),
                 StringArray a when IsGuidLogicalType(logicalType)
-                    => Guid.Parse(a.GetString(index)!),
+                    => ParseGuidString(a.GetString(index)!),
                 StringArray a when IsTimeLogicalType(logicalType)
                     => ParseTimeSpanString(a.GetString(index)!),
                 StringArray a => (object?)DecodeArrowString(a.GetString(index), logicalType, _logger),
@@ -2671,7 +2680,7 @@ public partial class SpillStore : ISpillStore
                 StringArray a when IsDateTimeOffsetLogicalType(logicalType)
                     => SortKey.FromDateTime(ParseDateTimeOffsetString(a.GetString(index)!).DateTime),
                 StringArray a when IsGuidLogicalType(logicalType)
-                    => SortKey.FromOther(Guid.Parse(a.GetString(index)!)),
+                    => SortKey.FromOther(ParseGuidString(a.GetString(index)!)),
                 StringArray a when IsTimeLogicalType(logicalType)
                     => SortKey.FromOther(ParseTimeSpanString(a.GetString(index)!)),
                 StringArray a => SortKey.FromValue(DecodeArrowString(a.GetString(index), logicalType, _logger)),
@@ -2704,6 +2713,8 @@ public partial class SpillStore : ISpillStore
                 return ParseDateOnlyString(s);
             if (IsDateTimeOffsetLogicalType(logicalType))
                 return ParseDateTimeOffsetString(s);
+            if (IsGuidLogicalType(logicalType))
+                return ParseGuidString(s);
             if (IsTimeLogicalType(logicalType))
                 return ParseTimeSpanString(s);
             if (s.StartsWith(JsonPrefix, StringComparison.Ordinal))
@@ -2747,6 +2758,16 @@ public partial class SpillStore : ISpillStore
         private static bool IsTimeLogicalType(string? logicalType)
             => logicalType?.Equals("TIME", StringComparison.OrdinalIgnoreCase) == true
                 || logicalType?.Equals("TimeSpan", StringComparison.OrdinalIgnoreCase) == true;
+
+        private static Guid ParseGuidString(string value)
+        {
+            var payload = value.StartsWith(JsonPrefix, StringComparison.Ordinal)
+                ? value[JsonPrefix.Length..]
+                : value;
+            if (payload.Length >= 2 && payload[0] == '"' && payload[^1] == '"')
+                payload = JsonSerializer.Deserialize<string>(payload) ?? payload;
+            return Guid.Parse(payload);
+        }
 
         private static TimeSpan ParseTimeSpanString(string value)
         {

@@ -35,6 +35,17 @@ internal sealed class RowPacker : IDisposable
     private const byte TJson = 6;
     private const byte TDateOnly = 7;
     private const byte TBinary = 8;
+    // FND-024 (#235): a TIME value used to fall through to JSON and come back as text, so a build
+    // row's '-02:00:00' no longer equalled the probe row's duration once text stopped equalling one.
+    private const byte TTimeSpan = 9;
+    // A protected value: the packed inner value, sealed so the slab and its copies never hold it in the clear.
+    private const byte TSealed = 10;
+
+    private const int SealNonceBytes = 12;
+    private const int SealTagBytes = 16;
+
+    // Rows are packed and unpacked by the same process, so the key never leaves it.
+    private static readonly byte[] s_sealKey = RandomNumberGenerator.GetBytes(32);
 
     private const int InitialScratchBytes = 256;
 
@@ -273,6 +284,14 @@ internal sealed class RowPacker : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void WriteTimeSpan(TimeSpan value)
+    {
+        EnsureCapacity(9);
+        _buffer[_position++] = TTimeSpan;
+        BinaryPrimitives.WriteInt64LittleEndian(_buffer.AsSpan(_position, 8), value.Ticks);
+        _position += 8;
+    }
+
     private void WriteDateOnly(DateOnly value)
     {
         EnsureCapacity(5);
@@ -614,6 +633,9 @@ internal sealed class RowPacker : IDisposable
             case DateOnly dOnly:
                 WriteDateOnly(dOnly);
                 break;
+            case TimeSpan span:
+                WriteTimeSpan(span);
+                break;
             case string s:
                 WriteString(s);
                 break;
@@ -624,11 +646,47 @@ internal sealed class RowPacker : IDisposable
                 // Integral types box as decimal on the common runtime path; store losslessly as decimal.
                 WriteDecimal(Convert.ToDecimal(value));
                 break;
+            case ProtectedValue:
+                WriteSealed(value);
+                break;
             default:
                 // Arrays / nested JSON objects / anything unexpected: round-trip through JSON.
                 WriteJson(JsonSerializer.Serialize(value));
                 break;
         }
+    }
+
+    private void WriteSealed(object value)
+    {
+        var start = _position;
+        WriteValue(ProtectedValue.Reveal(value, RevealCapability.SealedPersistence));
+        var plain = _buffer.AsSpan(start, _position - start).ToArray();
+        CryptographicOperations.ZeroMemory(_buffer.AsSpan(start, plain.Length));
+        _position = start;
+
+        var length = SealNonceBytes + SealTagBytes + plain.Length;
+        EnsureCapacity(1 + 5 + length);
+        _buffer[_position++] = TSealed;
+        Write7BitEncodedInt(length);
+        var sealedBytes = _buffer.AsSpan(_position, length);
+        RandomNumberGenerator.Fill(sealedBytes[..SealNonceBytes]);
+        using (var aes = new AesGcm(s_sealKey, SealTagBytes))
+            aes.Encrypt(sealedBytes[..SealNonceBytes], plain, sealedBytes[(SealNonceBytes + SealTagBytes)..],
+                sealedBytes.Slice(SealNonceBytes, SealTagBytes));
+        CryptographicOperations.ZeroMemory(plain);
+        _position += length;
+    }
+
+    private static object? ReadSealed(ReadOnlySpan<byte> sealedBytes)
+    {
+        var plain = new byte[sealedBytes.Length - SealNonceBytes - SealTagBytes];
+        using (var aes = new AesGcm(s_sealKey, SealTagBytes))
+            aes.Decrypt(sealedBytes[..SealNonceBytes], sealedBytes[(SealNonceBytes + SealTagBytes)..],
+                sealedBytes.Slice(SealNonceBytes, SealTagBytes), plain);
+        var pos = 0;
+        var value = ProtectedValue.Protect(ReadValue(plain, ref pos));
+        CryptographicOperations.ZeroMemory(plain);
+        return value;
     }
 
     private static object? ReadValue(ReadOnlySpan<byte> data, ref int pos)
@@ -662,6 +720,12 @@ internal sealed class RowPacker : IDisposable
                     pos += 9;
                     return new DateTime(ticks, kind);
                 }
+            case TTimeSpan:
+                {
+                    long ticks = BinaryPrimitives.ReadInt64LittleEndian(data.Slice(pos, 8));
+                    pos += 8;
+                    return TimeSpan.FromTicks(ticks);
+                }
             case TDateOnly:
                 {
                     var dayNumber = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4));
@@ -683,6 +747,13 @@ internal sealed class RowPacker : IDisposable
                     var bytes = data.Slice(pos, len).ToArray();
                     pos += len;
                     return bytes;
+                }
+            case TSealed:
+                {
+                    int len = Read7BitEncodedInt(data, ref pos);
+                    var value = ReadSealed(data.Slice(pos, len));
+                    pos += len;
+                    return value;
                 }
             case TJson:
                 {

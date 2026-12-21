@@ -35,6 +35,9 @@ public sealed class SchedulerEvidencePersistenceTests
     {
         var executor = new Mock<IScriptExecutor>();
         var store = new Mock<IJobHistoryStore>();
+        // The job is still due when the scheduler re-reads it under the lease (RG10).
+        store.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+            .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
         store.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>())).ReturnsAsync(1L);
         store.Setup(s => s.AcquireJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(1L);
         store.Setup(s => s.TryRenewJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(true);

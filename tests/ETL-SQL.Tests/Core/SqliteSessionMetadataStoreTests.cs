@@ -104,6 +104,54 @@ public sealed class SqliteSessionMetadataStoreTests
     }
 
     [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task CheckpointWithoutKeyProvider_DoesNotSaveProtectedVariableValues()
+    {
+        // Old: with no key-material provider every variable was stored as plain JSON, so an
+        // ENCRYPTED/SECRET/SENSITIVE value sat in metadata.db in plaintext.
+        var root = Path.Combine(Path.GetTempPath(), "etlsql-session-protected-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var store = StoreFactory.Create("session-a", root, "test-entropy"))
+            {
+                await store.InitializeAsync();
+                await store.SaveVariablesAsync(
+                    new Dictionary<string, object?>
+                    {
+                        ["@encrypted"] = "synthetic-checkpoint-e",
+                        ["@secret"] = "synthetic-checkpoint-s",
+                        ["@plain"] = "synthetic-checkpoint-p"
+                    },
+                    new Dictionary<string, VariableMetadata>
+                    {
+                        ["@encrypted"] = new() { IsSensitive = true },
+                        ["@secret"] = new() { IsSensitive = true, IsSecret = true },
+                        ["@plain"] = new()
+                    });
+
+                var (variables, metadata) = await store.LoadVariablesAsync();
+                Assert.Same(WithheldValue.Instance, variables["@encrypted"]);
+                Assert.Same(WithheldValue.Instance, variables["@secret"]);
+                Assert.Equal("synthetic-checkpoint-p", variables["@plain"]);
+                Assert.True(metadata["@encrypted"].IsSensitive);
+            }
+
+            var databaseText = System.Text.Encoding.UTF8.GetString(
+                await File.ReadAllBytesAsync(Path.Combine(root, "session-a", "metadata.db")));
+            Assert.DoesNotContain("synthetic-checkpoint-e", databaseText, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-checkpoint-s", databaseText, StringComparison.Ordinal);
+            Assert.Contains("synthetic-checkpoint-p", databaseText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            // A pooled SQLite handle can hold metadata.db briefly on Windows; a leftover temp folder
+            // is not a test failure, so report it rather than fail.
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+            catch (IOException ex) { Console.Error.WriteLine($"Temp cleanup skipped for {root}: {ex.Message}"); }
+        }
+    }
+
+    [Fact]
     public void Constructor_RejectsSessionIdTraversal()
     {
         var root = Path.Combine(Path.GetTempPath(), "etlsql-session-root-" + Guid.NewGuid().ToString("N"));

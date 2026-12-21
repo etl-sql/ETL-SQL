@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Storage
@@ -14,7 +15,7 @@ namespace ETL_SQL.Engine.Storage
     /// Eliminates the need for JSON_VALUE gymnastics on the Metadata column of the LINEAGE table.
     /// Columns: TargetTable, TargetColumn, Operation, TagName, TagValue, Scope, Line, SourceFile.
     /// </summary>
-    public class LineageTagsDataSource : IDataSource
+    public class LineageTagsDataSource : IDataSource, IEngineLocalDataSource
     {
         private readonly ILineageTracker _tracker;
         private readonly List<string> _columns = new()

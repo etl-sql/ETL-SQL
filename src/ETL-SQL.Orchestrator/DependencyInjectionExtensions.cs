@@ -1,4 +1,5 @@
 using ETL_SQL.Common;
+using ETL_SQL.Common.WorkerConfiguration;
 using ETL_SQL.Connectors;
 using ETL_SQL.Connectors.Avro;
 using ETL_SQL.Connectors.BigQuery;
@@ -54,9 +55,27 @@ namespace ETL_SQL.Orchestrator
         public static SecretProviderOptions BuildSecretProviderOptions(IConfiguration configuration) =>
             SecretProviderOptions.FromConfiguration(key => configuration[key]);
 
-        /// <summary>Maps the Governance:ConnectionCatalog configuration section to catalog options.</summary>
+        /// <summary>
+        /// Maps the Governance:ConnectionCatalog configuration section to catalog options. In a job
+        /// worker the catalog also carries the run's admission for entries without an access list,
+        /// which the parent derives; a worker without a readable decision admits none of them.
+        /// </summary>
         public static ConnectionCatalogOptions BuildConnectionCatalogOptions(IConfiguration configuration) =>
-            ConnectionCatalogOptions.FromConfiguration(key => configuration[key]);
+            BuildConnectionCatalogOptions(configuration, getEnvironmentVariable: null);
+
+        internal static ConnectionCatalogOptions BuildConnectionCatalogOptions(
+            IConfiguration configuration, Func<string, string?>? getEnvironmentVariable)
+        {
+            var options = ConnectionCatalogOptions.FromConfiguration(key => configuration[key]);
+            if (IsJobWorker(configuration, getEnvironmentVariable))
+                options.LegacyAdmission = LegacyCatalogAdmission.Parse(configuration[LegacyCatalogAdmission.ConfigurationPath]);
+            return options;
+        }
+
+        /// <summary>An Orchestrator worker process or a protocol worker's contract configuration.</summary>
+        internal static bool IsJobWorker(IConfiguration configuration, Func<string, string?>? getEnvironmentVariable = null) =>
+            WorkerContractConfiguration.IsContractRoot(configuration)
+            || WorkerConfigurationBoundary.IsOrchestratorWorker(getEnvironmentVariable);
 
         public static ToolCatalogOptions BuildToolCatalogOptions(IConfiguration configuration)
         {
@@ -78,6 +97,16 @@ namespace ETL_SQL.Orchestrator
             };
         }
 
+        /// <summary>
+        /// Reads the host's default connector settings, or nothing in a job worker (an Orchestrator
+        /// worker process or a protocol worker's contract configuration).
+        /// </summary>
+        internal static Func<string, string?> HostDefaultConnectorSettings(
+            IConfiguration configuration, Func<string, string?>? getEnvironmentVariable = null)
+        {
+            return IsJobWorker(configuration, getEnvironmentVariable) ? static _ => null : key => configuration[key];
+        }
+
         public static IServiceCollection AddEtlSqlEngine(this IServiceCollection services, IConfiguration configuration,
             bool requireToolUseGrants = false)
         {
@@ -89,9 +118,15 @@ namespace ETL_SQL.Orchestrator
             services.AddSingleton<ISecurityEventOutboxFactory, SqliteSecurityEventOutboxFactory>();
             services.AddSingleton<IGovernancePolicyRegistry>(_ => GovernancePolicyRegistry.CreateDefault());
             services.AddHostedService<EnterprisePolicyRefreshService>();
-            services.AddSingleton<ISecretProvider>(_ =>
-                new SecretProviderFactory(PolicyBoundHttp.CreateClient())
-                    .Create(BuildSecretProviderOptions(configuration)));
+            // A job worker's contract configuration names a provider explicitly or has none: the
+            // environment-wide default is never implied, and the alternate Secrets:* root is absent.
+            if (!WorkerContractConfiguration.IsContractRoot(configuration)
+                || !string.IsNullOrWhiteSpace(configuration["Governance:Secrets:Provider"]))
+            {
+                services.AddSingleton<ISecretProvider>(_ =>
+                    new SecretProviderFactory(PolicyBoundHttp.CreateClient())
+                        .Create(BuildSecretProviderOptions(configuration)));
+            }
 
             // Organization-designated sensitive connection metadata (design §6): the listed fields
             // become SECRET:-resolvable and masked in display/diagnostic surfaces process-wide.
@@ -181,19 +216,24 @@ namespace ETL_SQL.Orchestrator
             ETL_SQL.Connectors.Shared.ConnectorRetryPolicy.Initialize(
                 ETL_SQL.Connectors.Shared.ConnectorRetryPolicy.OptionsFrom(configuration));
 
+            // A job worker never holds the host's default connector credentials: a hosted job uses a
+            // granted catalog connection, which carries its own. The prototypes stay registered so
+            // the connector types resolve; every connection is built from its own options.
+            var hostDefaults = HostDefaultConnectorSettings(configuration);
+
             services.AddSingleton<IConnector>(sp => new FtpConnector(
-                configuration["Connectors:Ftp:Host"] ?? "localhost",
-                configuration["Connectors:Ftp:Username"] ?? "anonymous",
-                configuration["Connectors:Ftp:Password"] ?? ""));
+                hostDefaults("Connectors:Ftp:Host") ?? "localhost",
+                hostDefaults("Connectors:Ftp:Username") ?? "anonymous",
+                hostDefaults("Connectors:Ftp:Password") ?? ""));
 
             services.AddSingleton<IConnector>(sp => new SftpConnector(
-                configuration["Connectors:Sftp:Host"] ?? "localhost",
-                configuration["Connectors:Sftp:Username"] ?? "user",
-                configuration["Connectors:Sftp:Password"] ?? "pass"));
+                hostDefaults("Connectors:Sftp:Host") ?? "localhost",
+                hostDefaults("Connectors:Sftp:Username") ?? "user",
+                hostDefaults("Connectors:Sftp:Password") ?? "pass"));
 
             services.AddSingleton<IConnector>(sp => new AzureBlobConnector(
-                configuration["Connectors:AzureBlob:ConnectionString"] ?? "UseDevelopmentStorage=true",
-                configuration["Connectors:AzureBlob:Container"] ?? "test"));
+                hostDefaults("Connectors:AzureBlob:ConnectionString") ?? "UseDevelopmentStorage=true",
+                hostDefaults("Connectors:AzureBlob:Container") ?? "test"));
 
             services.AddSingleton<IConnectorRegistry, ConnectorRegistry>();
             services.AddSingleton<ConnectionDiagnosticEngine>();

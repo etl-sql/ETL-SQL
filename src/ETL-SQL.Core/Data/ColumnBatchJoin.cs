@@ -124,7 +124,10 @@ public static class ColumnBatchJoinKernels
         if (leftColumn.ElementType == typeof(DateTimeOffset)) return Join<DateTimeOffset>(left, leftKeyColumns[0], right, rightKeyColumns[0], joinKind, memoryArbiter, leftSelection, rightSelection, cancellationToken);
         if (leftColumn.ElementType == typeof(TimeSpan)) return Join<TimeSpan>(left, leftKeyColumns[0], right, rightKeyColumns[0], joinKind, memoryArbiter, leftSelection, rightSelection, cancellationToken);
         if (leftColumn.ElementType == typeof(Guid)) return Join<Guid>(left, leftKeyColumns[0], right, rightKeyColumns[0], joinKind, memoryArbiter, leftSelection, rightSelection, cancellationToken);
-        throw new NotSupportedException($"Physical join key type '{leftColumn.ElementType.Name}' is not supported.");
+        // #256: a key type with no typed kernel (VARBINARY's byte[]) joins on boxed keys, as a composite
+        // key does: CompoundKey compares binary values by content, the way the row join does.
+        return JoinComposite(left, leftKeyColumns, right, rightKeyColumns, joinKind,
+            memoryArbiter, leftSelection, rightSelection, cancellationToken);
     }
 
     public static ColumnBatch ProjectPayloads(

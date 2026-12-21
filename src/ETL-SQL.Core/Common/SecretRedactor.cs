@@ -112,6 +112,20 @@ public static partial class SecretRedactor
     }
 
     /// <summary>
+    /// Redacts only registered runtime secret values from trusted static documentation text,
+    /// leaving static option descriptions (such as <c>PASSWORD: ...</c>) readable.
+    /// </summary>
+    public static string? RedactRuntimeSecrets(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+
+        var redacted = text;
+        foreach (var secret in RegisteredRuntimeSecrets())
+            redacted = redacted.Replace(secret, Mask, StringComparison.Ordinal);
+        return redacted;
+    }
+
+    /// <summary>
     /// Registers a concrete secret value that was resolved inside this process so later log,
     /// diagnostic, audit, and exception redaction also catches provider errors that echo the bare
     /// value without a sensitive key shape.
@@ -155,27 +169,35 @@ public static partial class SecretRedactor
 
     /// <summary>
     /// Display text for a script variable leaving the engine (IDE variable explorers, JSON run
-    /// events): SECRET and SENSITIVE variables are masked, every other value is redacted.
+    /// events, TUI panels): protected variables and unclassified runtime inputs are masked, and
+    /// every other value is redacted.
     /// </summary>
     public static string VariableDisplayValue(object? value, ETL_SQL.Data.VariableMetadata? metadata, string nullText)
     {
         if (value is null) return nullText;
-        if (metadata is { IsSecret: true } or { IsSensitive: true }) return Mask;
+        if (metadata is { ShouldMaskDisplay: true }) return Mask;
         return Redact(value.ToString()) ?? nullText;
     }
 
-    public static Exception? RedactException(Exception? exception)
+    public static Exception? RedactException(Exception? exception) =>
+        RedactException(exception, text => Redact(text) ?? string.Empty);
+
+    /// <summary>Copies an exception chain for logging, passing each message and stack trace through <paramref name="redact"/>.</summary>
+    public static Exception? RedactException(Exception? exception, Func<string, string> redact)
     {
         if (exception is null) return null;
-        return new RedactedException(exception.GetType().FullName ?? exception.GetType().Name,
-            Redact(exception.Message) ?? string.Empty,
-            Redact(exception.StackTrace),
-            RedactException(exception.InnerException));
+        return new RedactedException(
+            (exception as RedactedException)?.TypeName ?? exception.GetType().FullName ?? exception.GetType().Name,
+            redact(exception.Message),
+            exception.StackTrace is { } trace ? redact(trace) : null,
+            RedactException(exception.InnerException, redact));
     }
 
     private sealed class RedactedException : Exception
     {
         private readonly string _typeName;
+        /// <summary>The original type, kept when an already redacted exception is redacted again.</summary>
+        public string TypeName => _typeName;
         private readonly string? _redactedStackTrace;
 
         public RedactedException(string typeName, string message, string? redactedStackTrace, Exception? inner)

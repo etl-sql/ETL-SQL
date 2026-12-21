@@ -40,7 +40,11 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
 
         // 1. Safety Check: If the loop body modifies the source table, we MUST use Paged Re-execution.
         // Also use paging if explicitly requested via ForeachPageSize (and ORBER BY is present).
-        if (await ShouldUseSafePagedPath(stmt, context) || context.ForeachPageSize > 0)
+        var safePaged = await ShouldUseSafePagedPath(stmt, context);
+        // GitHub #188, amendment 11 §6: over a query that reads SQLite, a body that may change the rows
+        // is refused before it runs; there is no native paging, and the list is not held in memory.
+        if (safePaged) ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureForeachAllowed(stmt, context);
+        if (safePaged || context.ForeachPageSize > 0)
         {
             if (await TryPagedPushdown(stmt, context, iterVarName)) return;
         }
@@ -52,8 +56,12 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
 
         // 3. Fallback: Full In-Memory Streaming Iteration (for non-pushdown sources or collections)
         context.Telemetry.FetchStatus = 0;
-        await foreach (var row in context.EvaluateStream(stmt.ListExpression, new Row()))
+        var rows = context.EvaluateStream(stmt.ListExpression, new Row());
+        await foreach (var row in rows)
         {
+            // GitHub #188, amendment 11 §6: body statements skip the per-statement check, so a cancel
+            // would otherwise wait for the whole list.
+            context.CancellationToken.ThrowIfCancellationRequested();
             ProcessRow(row, iterVarName, stmt, context);
 
             try
@@ -105,6 +113,8 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         // Resolve data source
         var ds = await context.ResolveReadSourceAsync(sel.FromTable);
         if (ds is not IDatabaseSource db || !db.SupportsSqlPushdown) return false;
+        // GitHub #188, amendment 11: a SQLite list streams through the engine.
+        if (ETL_SQL.Engine.Services.SqliteExecutionProfile.Applies(ds)) return false;
 
         // Request a streaming cursor slot from the BufferManager
         using (await PipelineCursorScope.AcquireCursorAsync(_bufferManager, context.SessionId ?? "DEFAULT", context.CancellationToken, owner: this))
@@ -159,6 +169,8 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         // Resolve data source to check if it supports SQL pushdown
         var ds = await context.ResolveReadSourceAsync(sel.FromTable);
         if (ds is not IDatabaseSource db || !db.SupportsSqlPushdown) return false;
+        // GitHub #188, amendment 11 §6: SQLite pages are never read natively.
+        if (ETL_SQL.Engine.Services.SqliteExecutionProfile.Applies(ds)) return false;
 
         int pageSize = context.ForeachPageSize > 0 ? context.ForeachPageSize : 10000;
         int offset = 0;

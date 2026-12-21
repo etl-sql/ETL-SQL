@@ -40,6 +40,20 @@ public sealed class TenantValidatorCommandLineTests : IDisposable
         Assert.Equal(3, exitCode);
     }
 
+    /// <summary>The validator agrees with the CLI: unsigned fails unless --allow-unsigned (TODO CR05).</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task AnUnsignedBundleFailsByDefault_AndPassesWithAllowUnsigned()
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+
+        Assert.Equal(3, (await RunAsync("--bundle", _root)).ExitCode);
+        var (allowed, stdout, stderr) = await RunAsync("--bundle", _root, "--allow-unsigned");
+        Assert.True(allowed == 0, $"Exit {allowed}: {stdout}{stderr}");
+        Assert.Contains("--allow-unsigned", stderr, StringComparison.Ordinal);
+        Assert.Equal(2, (await RunAsync("--bundle", _root, "--allow-unsigned", "--require-signature")).ExitCode);
+    }
+
     [Fact]
     public async Task AManifestTheValidatorCannotInterpret_ExitsTwoInsteadOfCrashing()
     {
@@ -51,7 +65,7 @@ public sealed class TenantValidatorCommandLineTests : IDisposable
         manifest[components] = null;
         await File.WriteAllTextAsync(manifestPath, manifest.ToJsonString());
 
-        var (exitCode, _, stderr) = await RunAsync("--bundle", _root);
+        var (exitCode, _, stderr) = await RunAsync("--bundle", _root, "--allow-unsigned");
 
         Assert.True(exitCode == 2, $"Exit {exitCode}: {stderr}");
         Assert.DoesNotContain("   at ", stderr, StringComparison.Ordinal);

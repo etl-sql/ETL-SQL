@@ -144,16 +144,28 @@ Polling reloads the table and timeline catalog when the connection recovers.
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `Jobs:UseProcessSpawning` | boolean | `false` | When true, runs jobs in isolated OS sub-processes instead of thread tasks. Identity-bound runs (ad-hoc `POST /jobs`, revision runs, and scheduled runs of owned jobs, which run as their owner) cross into the child as a signed, single-use envelope verified with a key minted for that run; no shared secret is needed, and the child never receives `Orchestrator:IdentitySigningSecret` (it is removed from the inherited environment). |
-| `Jobs:UseWarmRunner` | boolean | `false` | When true with process spawning, reuses warm `ETL-SQL runner` child processes. Falls back to one-shot spawning if a runner fails. |
+| `Jobs:UseProcessSpawning` | boolean | `false` | When true, runs jobs in isolated OS sub-processes instead of thread tasks. When false, a job runs inside the service only on a host declared one trusted domain (`Execution:TrustDomain=SingleTrusted` with a custodian, scope and expiry, verified for the job's tenant partition); otherwise it fails without starting. See [Governance](../governance.md#entries-without-an-access-list-in-scheduled-jobs). Identity-bound runs (ad-hoc `POST /jobs`, revision runs, and scheduled runs of owned jobs, which run as their owner) cross into the child as a signed, single-use envelope verified with a key minted for that run; no shared secret is needed, and the child never receives `Orchestrator:IdentitySigningSecret` (it is removed from the inherited environment). |
+| `Jobs:UseWarmRunner` | boolean | `false` | When true with process spawning, keeps `ETL-SQL runner` child processes started ahead of time. Each runner process runs one job and is then replaced, and runners are kept separately per tenant. Falls back to one-shot spawning if a runner fails. |
 | `Jobs:ExecutablePath` | string | `""` | Absolute path to `ETL-SQL.exe` when process spawning is active. |
 | `Jobs:ArgumentsTemplate` | string | `""` | Overrides arguments passed to a spawned job. Supports `{ScriptFile}` and `{SessionId}`. **A custom template must keep `--json`** — see below. |
 | `Jobs:TimeoutSeconds` | integer | `3600` | Maximum runtime per job before termination (1 hour). |
-| `Jobs:WarmRunnerPoolSize` | integer | `2` | Maximum number of reusable runner processes for concurrent job execution. |
+| `Jobs:WarmRunnerPoolSize` | integer | `2` | Maximum number of runner processes, per tenant, for concurrent job execution. |
 | `Jobs:WarmRunnerStartupTimeoutSeconds` | integer | `10` | Time allowed for a newly spawned warm runner to publish its ready handshake. |
 | `Jobs:WarmRunnerBatchSize` | integer | `10000` | Batch size passed into warm runner execution sessions. |
 | `Jobs:MaxConcurrentJobs` | integer | `0` | Process scale throttle. `0` = auto (half of logical core count, minimum 1). |
 | `Jobs:WorkerMemoryGrantMB` | integer | `0` (`auto`) | Memory grant (MB) reserved in the host coordinator and passed into each spawned child process as its ceiling. `0` sizes a fair share from the host global ceiling and worker concurrency so workers cannot oversubscribe the host. |
+
+### What a spawned job inherits
+
+- **Run inputs** — variable values and the run's identity key are written to the child's standard input, never to its command line or environment. When a run has inputs, the Orchestrator adds the internal flag `--inputs-stdin` after the template's arguments, so a custom template must still start the ETL-SQL executable.
+- **Service secrets** — the child does not inherit `ETL_SQL_MASTER_PASSWORD`, the identity-signing secrets, the viewer-context key or the tenant recipient passphrase, even when the service has them in its environment. Nor does it read any secret setting under `Portal:*`, `Orchestrator:*` or `SaaS:*` — API keys, JWT secrets, the first-run password, the OIDC client secret, the Portal database connection string, the dataset at-rest keys, storage and LDAP credentials and similar — from any source: environment variables, `appsettings*.json` or `appsettings.secrets.json`. The one exception is `Orchestrator:Database:ConnectionString`, which a job needs to look itself up. `Connectors:*` and `Governance:Secrets:*` settings (for `SECRET:` references), `ETLSQL_DATASET_ATREST_KEY` (for `ENCRYPT = PORTAL`) and the machine-key path are still available to jobs.
+- **Same account** — the child runs under the service account. Keeping settings out of its configuration does not stop it reading files that account can open; scripts are kept out of the application's own settings files separately. Run the Orchestrator under a dedicated account and keep unrelated secrets out of the files and environment it can reach.
+- **Scripts sealed with a password** — because the master password is not inherited, a job whose script holds `ENC:` values sealed with a script password stops with a message saying what to do. Publish the script as a bundle (its secrets are re-sealed for the host), read credentials through `SECRET:` or `SHARED:` references, or run it from the CLI with `--pass` / `ETL_SQL_MASTER_PASSWORD`. A per-job password source is planned.
+- **Sessions** — a run that carries a tenant saves and resumes sessions under `Session:TenantRoot/<tenant>`. The default `Session:TenantRoot` is the `Session:Root` folder name followed by `-tenants`, beside it (never inside it). Runs without a tenant keep using `Session:Root`. A tenant run never resumes a session saved before v0.24.0 in the shared root; it fails with a message and the old session is left unchanged.
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `Session:TenantRoot` | string | `<Session:Root>-tenants` | Parent folder of the per-tenant session folders for spawned jobs. Must not be the same as, inside, or above `Session:Root`. |
 
 ### A custom `Jobs:ArgumentsTemplate` must keep `--json`
 
@@ -190,6 +202,15 @@ Workspace allocation writes a server-owned recovery record under `WorkspaceRoot/
 
 > [!NOTE]
 > See [SaaS Tenant Isolation Architecture](../../../architecture/saas-tenant-isolation.md) for the full sandbox profile and tenant entitlement model.
+
+### Which jobs the sandbox can run
+
+The sandbox receives only the job's own body. No host script folder and no bundle store is reachable from inside it. As a result:
+
+- A job whose body is inline statements, such as one saved through the API or the Portal, runs in the sandbox.
+- A job created with `CREATE JOB ... SCRIPT '<target>'` does **not**. Its body is `RUN SCRIPT '<target>'`, and the target cannot be reached from inside the sandbox, whether it is a host file, a relative path or a pinned `orch://` bundle. A script that includes another script with `RUN SCRIPT` fails the same way.
+
+Run script jobs on an executor that is not sandboxed. Support for script jobs in the sandbox is tracked in [#294](https://github.com/etl-sql/ETL-SQL/issues/294).
 
 ### Sandbox CPU and memory metering
 

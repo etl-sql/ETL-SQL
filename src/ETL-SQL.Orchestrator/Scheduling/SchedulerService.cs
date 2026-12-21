@@ -114,6 +114,9 @@ namespace ETL_SQL.Orchestrator.Scheduling
         private readonly string _leaseOwnerId =
             $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
 
+        /// <summary>Optional inactive-by-default durable dispatch cutover runtime (null until activation).</summary>
+        internal ETL_SQL.Orchestrator.Storage.Dispatch.ColdCutoverRuntime? Cutover { get; init; }
+
         public SchedulerService(IServiceProvider serviceProvider, IJobHistoryStore store,
             ILogger<SchedulerService> logger, JobThrottle throttle, IConfiguration configuration,
             ETL_SQL.Core.Execution.ISessionStateManager sessionManager,
@@ -420,7 +423,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
 
                                 if (historyRetentionDays > 0)
                                 {
-                                    int pruned = await _store.PruneHistoryAsync(TimeSpan.FromDays(historyRetentionDays));
+                                    int pruned;
+                                    if (Cutover?.IsEnabled == true)
+                                    {
+                                        var cycle = await Cutover.RunRetentionCycleAsync(TimeSpan.FromDays(historyRetentionDays));
+                                        pruned = cycle.Value;
+                                    }
+                                    else
+                                    {
+                                        pruned = await _store.PruneHistoryAsync(TimeSpan.FromDays(historyRetentionDays));
+                                    }
                                     if (pruned > 0)
                                         _logger.LogInformation("Orchestrator: pruned {Count} job-history row(s) older than {Days} day(s).", pruned, historyRetentionDays);
                                 }
@@ -963,6 +975,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
         {
             _logger.LogInformation("Job runner: {JobName} starting execution cycle (MaxRetries={Max}).", job.Name, job.MaxRetries);
 
+            // RG10: the due list this run came from may be stale. Another instance may have run and recorded
+            // the same occurrence and released the lease since the list was read; the lease now held makes a
+            // fresh read decisive, so an occurrence that is no longer due is not run again.
+            if (scheduledOccurrence && !await IsOccurrenceStillDueAsync(job))
+            {
+                _logger.LogInformation(
+                    "Job {JobName}: its occurrence was already run by another instance; not running it again.", job.Name);
+                return;
+            }
+
             // A revision run executes the submitted text, so the stored hash policy does not apply
             // to it; the hash recorded on the run is the hash of what actually ran.
             var script = revision?.ScriptText ?? job.Script;
@@ -1020,6 +1042,15 @@ namespace ETL_SQL.Orchestrator.Scheduling
             using var cycleCts = CancellationTokenSource.CreateLinkedTokenSource(_cts?.Token ?? default);
             long lastHistoryId = 0;
 
+            // A scheduled run consumes its occurrence before the script starts. An instance that dies
+            // mid-run then leaves nothing due for another instance to run again; startup reconciliation
+            // marks its history row INTERRUPTED for an operator to reconcile (RG10).
+            if (revision is null && !await ClaimOccurrenceAsync(job, fenceToken))
+                return;
+
+            // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
+            using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
+
             // Renew the lease while the job runs (retries with backoff can far outlive the lease
             // duration). Losing the lease cancels the run: another instance may now own the job.
             var leaseHeartbeat = StartLeaseHeartbeat(job.Id, job.Name, leaseDuration, cycleCts);
@@ -1066,6 +1097,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     using var attemptActivity = SchedulerObservability.StartScheduledJobActivity(historyId, currentHash, attempt);
                     var attemptStatus = "FAILURE";
                     var attemptAmbiguous = false;
+                    var scriptStarted = false;
                     long attemptRows = 0;
                     long attemptPeakMemory = 0;
                     double attemptCpuSeconds = 0;
@@ -1105,6 +1137,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                 throw new InvalidOperationException(
                                     "Sandbox execution cannot carry the job's execution identity.");
                             sandboxAttempted = true;
+                            scriptStarted = true;
                             lastResult = await sandboxExecutor.ExecuteAsync(
                                 revision is null ? job : job with { Script = script },
                                 attemptRunId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs,
@@ -1114,6 +1147,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         else
                         {
                             var executor = scope.ServiceProvider.GetRequiredService<IScriptExecutor>();
+                            scriptStarted = true;
                             lastResult = revision is not null
                                 ? await executor.ExecuteTextAsync(
                                     script, sessionId, attemptToken, job.Name, queueWaitMs,
@@ -1340,6 +1374,18 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         break;
                     }
 
+                    // RG10: an attempt that reached the executor may have written or sent something
+                    // before it failed, so running the script again could repeat it. Only an attempt
+                    // known not to have started is retried automatically.
+                    if (attempt < maxAttempts && scriptStarted && lastResult?.ExecutionNotStarted != true)
+                    {
+                        _logger.LogError(
+                            "Job {JobName} will not be retried automatically: attempt {Attempt} had started the script, " +
+                            "so some of its effects may already have happened. Reconcile them before running the job again.",
+                            job.Name, attempt);
+                        break;
+                    }
+
                     if (attempt < maxAttempts)
                     {
                         int backoffSeconds = (int)Math.Pow(2, attempt - 1) * job.RetryDelaySeconds;
@@ -1412,6 +1458,67 @@ namespace ETL_SQL.Orchestrator.Scheduling
             // lost the job's lease no longer decides its state: the new owner does.
             if (revision is null && !fencedOut)
                 await QuarantineIfRepeatedlyFailingAsync(job);
+        }
+
+        /// <summary>
+        /// Records the run of a scheduled occurrence (last run and next run, fenced by the lease) before
+        /// its script starts. False means the run must not start: the lease moved to another instance,
+        /// or the store could not record it, in which case the job stays due and runs on a later tick.
+        /// </summary>
+        /// <summary>
+        /// Whether a scheduled occurrence is still due, read under the execution lease. It applies the
+        /// rules of the due queries to the job's current row and schedule links. A read that fails counts
+        /// as not due: the occurrence stays recorded as it is and the next tick reads it again.
+        /// </summary>
+        internal async Task<bool> IsOccurrenceStillDueAsync(JobDefinition job)
+        {
+            try
+            {
+                var current = await _store.GetJobByIdAsync(job.Id);
+                if (current is null || !current.IsEnabled) return false;
+
+                if (_store is IJobCatalogStore catalog)
+                {
+                    var links = await catalog.GetJobSchedulesAsync(job.Id);
+                    if (links.Count > 0)
+                    {
+                        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+                        foreach (var link in links)
+                        {
+                            if (link.NextRun is not { } next || next > nowUtc) continue;
+                            if (await catalog.GetScheduleByIdAsync(link.ScheduleId) is { IsEnabled: true })
+                                return true;
+                        }
+
+                        return false;
+                    }
+                }
+
+                return current.NextRun is null || current.NextRun <= DateTime.Now;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Job {JobName} was not started: whether its occurrence is still due could not be read.", job.Name);
+                return false;
+            }
+        }
+
+        private async Task<bool> ClaimOccurrenceAsync(JobDefinition job, long fenceToken)
+        {
+            try
+            {
+                var nextRun = await AdvanceScheduleLinksAsync(job, _clock.GetUtcNow().UtcDateTime) ?? CalculateNextRun(job);
+                if (await _store.TryUpdateJobLastRunFencedAsync(job.Id, DateTime.Now, nextRun, fenceToken))
+                    return true;
+                _logger.LogWarning(
+                    "Job {JobName} was not started: another instance took its execution lease before the run was recorded.",
+                    job.Name);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Job {JobName} was not started: its run could not be recorded first, so it stays due.", job.Name);
+            }
+            return false;
         }
 
         /// <summary>
@@ -1824,7 +1931,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
             }
         }
 
-        private static int? ReadJobTimeoutSeconds(string? options)
+        internal static int? ReadJobTimeoutSeconds(string? options)
         {
             if (string.IsNullOrWhiteSpace(options)) return null;
             try

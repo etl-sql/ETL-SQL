@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -26,7 +28,7 @@ public class EmailStatementHandler(ILogger logger) : IStatementHandler
         string? connName = null;
         if (stmt.ConnectionName != null)
         {
-            var connVal = await context.EvaluateValue(stmt.ConnectionName, new Row());
+            var connVal = await context.EvaluateOperand(stmt.ConnectionName, new Row());
             connName = connVal?.ToString();
         }
 
@@ -60,10 +62,10 @@ public class EmailStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException("Email destination (dataSource) not resolved.");
 
         var dummyRow = new Row();
-        var toVal = await context.EvaluateValue(stmt.To, dummyRow);
-        var fromVal = await context.EvaluateValue(stmt.From, dummyRow);
-        var subjectVal = await context.EvaluateValue(stmt.Subject, dummyRow);
-        var bodyVal = await context.EvaluateValue(stmt.Body, dummyRow);
+        var toVal = await context.EvaluateOperand(stmt.To, dummyRow);
+        var fromVal = await context.EvaluateOperand(stmt.From, dummyRow);
+        var subjectVal = await context.EvaluateOperand(stmt.Subject, dummyRow);
+        var bodyVal = await context.EvaluateOperand(stmt.Body, dummyRow);
 
         var row = new Row();
         row["To"] = toVal?.ToString() ?? "";
@@ -74,21 +76,21 @@ public class EmailStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.Cc != null)
         {
             var ccList = new List<string>();
-            foreach (var ccExpr in stmt.Cc) ccList.Add((await context.EvaluateValue(ccExpr, dummyRow))?.ToString() ?? "");
+            foreach (var ccExpr in stmt.Cc) ccList.Add((await context.EvaluateOperand(ccExpr, dummyRow))?.ToString() ?? "");
             row["Cc"] = string.Join(";", ccList);
         }
 
         if (stmt.Bcc != null)
         {
             var bccList = new List<string>();
-            foreach (var bccExpr in stmt.Bcc) bccList.Add((await context.EvaluateValue(bccExpr, dummyRow))?.ToString() ?? "");
+            foreach (var bccExpr in stmt.Bcc) bccList.Add((await context.EvaluateOperand(bccExpr, dummyRow))?.ToString() ?? "");
             row["Bcc"] = string.Join(";", bccList);
         }
 
         if (stmt.Attachments != null)
         {
             var attList = new List<string>();
-            foreach (var attExpr in stmt.Attachments) attList.Add((await context.EvaluateValue(attExpr, dummyRow))?.ToString() ?? "");
+            foreach (var attExpr in stmt.Attachments) attList.Add((await context.EvaluateOperand(attExpr, dummyRow))?.ToString() ?? "");
             row["Attachments"] = string.Join(";", attList);
         }
 
@@ -108,7 +110,7 @@ public class EmailStatementHandler(ILogger logger) : IStatementHandler
         var dt = new DataTable();
         dt.SetColumns(row.Columns.Keys);
         await dt.AddRowAsync(row);
-        await dataSource.WriteBatches(new[] { dt }.ToAsyncEnumerable());
+        await MutationGuard.WriteBatches(dataSource, new[] { dt }.ToAsyncEnumerable());
     }
 
     private void ValidateEmails(string? emails)

@@ -97,9 +97,12 @@ try
         throw new InvalidOperationException("A restricted installed Orchestrator service requires a separately provisioned Orchestrator API key.");
 
     // ── Engine services (centralized in Orchestrator extension) ─────────
+    // Query values never reach a log, whatever their classification or the configured level.
+    var requestAccessor = new Microsoft.AspNetCore.Http.HttpContextAccessor();
+    string? CurrentQuery() => requestAccessor.HttpContext?.Request.QueryString.Value;
     builder.Services.AddSingleton<LoggerService>(services =>
     {
-        var logger = new LoggerService();
+        var logger = new LoggerService { RequestQuery = CurrentQuery };
         logger.InitializeAppLogger(services.GetRequiredService<IConfiguration>(), "logs/orchestrator");
         operationalLogger = logger;
         return logger;
@@ -108,9 +111,13 @@ try
     builder.Services.AddSingleton<ETL_SQL.Common.ILoggerService>(services => services.GetRequiredService<LoggerService>());
     builder.Logging.ClearProviders();
     builder.Services.AddSingleton<ILoggerProvider, ApplicationLoggerProvider>();
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddRequestQueryLogProtection(CurrentQuery);
 
     var requireToolUseGrants = OrchestratorAuthorizationMode.RequiresFederatedIdentity(cfg);
     builder.Services.AddEtlSqlEngine(cfg, requireToolUseGrants);
+    builder.Services.AddSingleton<ETL_SQL.Engine.Services.IPasswordPromptProvider>(
+        ETL_SQL.Engine.Services.NonInteractivePasswordPromptProvider.Instance);
     if (requireToolUseGrants && !string.IsNullOrWhiteSpace(cfg[$"{ScheduledToolPrincipalRequest.ConfigurationSection}:PortalUrl"]))
     {
         builder.Services.AddHttpClient("scheduled-tool-principal", client =>
@@ -136,6 +143,8 @@ try
     // "Jobs:UseProcessSpawning": false → run in-process via ScriptExecutorAdapter (dev / fallback)
     builder.Services.Configure<ETL_SQL.Orchestrator.Execution.ProcessJobExecutorOptions>(
         cfg.GetSection("Jobs"));
+    builder.Services.Configure<ETL_SQL.Orchestrator.Storage.Dispatch.ColdCutoverOptions>(
+        cfg.GetSection(ETL_SQL.Orchestrator.Storage.Dispatch.ColdCutoverOptions.SectionPath));
     if (requireToolUseGrants)
     {
         builder.Services.PostConfigure<ETL_SQL.Orchestrator.Execution.ProcessJobExecutorOptions>(
@@ -150,16 +159,15 @@ try
             Path.Combine(logDirectory, "child-pids.json")));
     }
 
-    var useProcessSpawning = cfg.GetValue<bool>("Jobs:UseProcessSpawning");
-    if (useProcessSpawning)
-    {
-        builder.Services.AddTransient<IScriptExecutor,
-            ETL_SQL.Orchestrator.Execution.ProcessJobExecutor>();
-    }
-    else
-    {
-        builder.Services.AddTransient<IScriptExecutor, ScriptExecutorAdapter>();
-    }
+    // Chosen when resolved, from the bound options, so every configuration source (including ones
+    // applied after this point) decides it. In-process runs are further limited to a declared
+    // trusted host by the adapter itself.
+    builder.Services.AddTransient<ETL_SQL.Orchestrator.Execution.ProcessJobExecutor>();
+    builder.Services.AddTransient<ScriptExecutorAdapter>();
+    builder.Services.AddTransient<IScriptExecutor>(services =>
+        services.GetRequiredService<Microsoft.Extensions.Options.IOptions<ETL_SQL.Orchestrator.Execution.ProcessJobExecutorOptions>>().Value.UseProcessSpawning
+            ? services.GetRequiredService<ETL_SQL.Orchestrator.Execution.ProcessJobExecutor>()
+            : services.GetRequiredService<ScriptExecutorAdapter>());
 
     // Hosted service (starts/stops SchedulerService with the host)
     builder.Services.AddHostedService<OrchestratorHostedService>();
@@ -177,7 +185,21 @@ try
     });
 
     var app = builder.Build();
+    var useProcessSpawning = app.Services
+        .GetRequiredService<Microsoft.Extensions.Options.IOptions<ETL_SQL.Orchestrator.Execution.ProcessJobExecutorOptions>>().Value.UseProcessSpawning;
     app.Logger.LogInformation("Job execution mode: {Mode}", useProcessSpawning ? "process spawning" : "in-process");
+    if (!useProcessSpawning)
+    {
+        var hostPartition = string.IsNullOrWhiteSpace(cfg["Orchestrator:TenantId"]) ? "_unscoped" : cfg["Orchestrator:TenantId"]!;
+        var trustDomain = ETL_SQL.Orchestrator.Governance.CredentialAdmission.TrustDomain.Evaluate(cfg, hostPartition, DateTimeOffset.UtcNow);
+        if (!trustDomain.IsSingleTrusted)
+        {
+            app.Logger.LogWarning(
+                "Jobs run inside the service process, but this host is not a declared trusted domain ({Reason}); every job will be refused. " +
+                "Set Jobs:UseProcessSpawning=true, or declare Execution:TrustDomain=SingleTrusted with a custodian, scope and expiry.",
+                trustDomain.Reason);
+        }
+    }
 
     // ── Security guard: never serve the ad-hoc job API unauthenticated on a ──
     //    network-reachable address. Fails fast when no API key is configured
@@ -235,6 +257,7 @@ try
 
     // ── HTTP API endpoints ───────────────────────────────────────────────
     app.MapJobApi();
+    app.MapDispatchCutoverApi();
 
     await app.RunAsync();
     return 0;

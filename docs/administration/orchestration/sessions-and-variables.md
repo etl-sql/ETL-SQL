@@ -45,8 +45,10 @@ there, a duplicate `CREATE CONNECTION` is usually a mistake and should fail.
 2. A run **without** `--resume` does not load anything. It starts fresh and overwrites
    the saved state.
 3. A run **with** `--resume` loads the saved state and skips to the last checkpoint label.
-   That label must exist in the script being run. The run stops with an error if no
-   session was saved or the session has no checkpoint label.
+   The script and the child scripts it names must not have changed since the first attempt.
+   The run stops with an error if they have, if no session was saved, or if the session has
+   no checkpoint label. Without a key provider, connections that use credentials aren't
+   saved; the run makes them again from their own statements.
 
 A session therefore does not carry connections from one script to another. Define the
 connections in each script, or keep the stages in one script separated by section labels.
@@ -57,7 +59,7 @@ For the full checkpoint and resume workflow, see
 # First attempt: checkpoints are saved at each section label
 ETL-SQL run etl_pipeline.etlsql --session nightly
 
-# After fixing the failure: resume from the last checkpoint
+# After fixing the cause (not the script): resume from the last checkpoint
 ETL-SQL run etl_pipeline.etlsql --session nightly --resume
 
 # Remove the saved state when you no longer need it

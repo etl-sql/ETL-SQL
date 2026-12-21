@@ -382,33 +382,29 @@ namespace ETL_SQL.Reporting
             var vctx = _ctx.VarContext;
             if (vctx != null)
             {
-                // Capture all accessible variables with metadata (scope-aware)
-                var variablesWithMetadata = vctx.GetVariablesWithMetadata();
-                foreach (var kvp in variablesWithMetadata)
+                // COMPAT_BREAK: 0.24 — only variables this report declares, with nothing protected about
+                // them or their values, reach the manifest; every other variable is left out.
+                foreach (var kvp in ReportParameterExposure.Admitted(vctx))
                 {
                     var valStr = ReportParameterBinding.Text(kvp.Value.Value);
                     manifest.Parameters[kvp.Key] = valStr;
                     if (string.Equals(kvp.Value.Metadata.DataType, "LIST", StringComparison.OrdinalIgnoreCase))
                         manifest.ListParameters.Add(kvp.Key);
-
-                    // Phase 3: Capture metadata for INPUT variables
-                    if (kvp.Value.Metadata.IsInput)
-                    {
-                        manifest.ParameterMetadata[kvp.Key] = new ParameterMetadataManifest
-                        {
-                            Name = kvp.Key,
-                            Type = kvp.Value.Metadata.DataType ?? "STRING",
-                            DefaultValue = valStr,
-                            IsRequired = kvp.Value.Metadata.IsRequired
-                        };
-                    }
                 }
 
-                // Fallback for variables without metadata or if scope-aware fetching missed something
-                foreach (var kvp in vctx.Variables)
+                // A declared input is described even when its value is withheld, so a reader can still be
+                // asked for it; the default is shown only for an admitted one.
+                foreach (var kvp in vctx.GetVariablesWithMetadata())
                 {
-                    if (!manifest.Parameters.ContainsKey(kvp.Key))
-                        manifest.Parameters[kvp.Key] = ReportParameterBinding.Text(kvp.Value);
+                    if (!kvp.Value.Metadata.IsInput || kvp.Key.StartsWith("@@", StringComparison.Ordinal))
+                        continue;
+                    manifest.ParameterMetadata[kvp.Key] = new ParameterMetadataManifest
+                    {
+                        Name = kvp.Key,
+                        Type = kvp.Value.Metadata.DataType ?? "STRING",
+                        DefaultValue = manifest.Parameters.TryGetValue(kvp.Key, out var admittedValue) ? admittedValue : null,
+                        IsRequired = kvp.Value.Metadata.IsRequired
+                    };
                 }
             }
 

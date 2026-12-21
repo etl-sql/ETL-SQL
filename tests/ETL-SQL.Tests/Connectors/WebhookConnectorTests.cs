@@ -168,6 +168,34 @@ namespace ETL_SQL.Tests.Connectors
             Assert.Single(handler.Requests); // 5xx retries are opt-in via RETRY_STATUS
         }
 
+        // PO RG10: a hosted run resends only after a status that proves the endpoint did not act on the request
+        // (408, 429). A configured status that can follow processing, such as 503, is retried only on standalone runs.
+        [Theory]
+        [InlineData(false, 503, 2)]
+        [InlineData(true, 503, 1)]
+        [InlineData(true, 429, 2)]
+        [InlineData(true, 408, 2)]
+        public async Task AHostedRunResendsOnlyAfterAStatusThatProvesNoProcessing(bool hosted, int status, int expectedRequests)
+        {
+            var handler = new RecordingHandler(
+                Respond((HttpStatusCode)status, "first"),
+                Respond(HttpStatusCode.OK, "ok"));
+            var ds = CreateDataSource(handler, new()
+            {
+                ["URL"] = SecretUrl,
+                ["FORMAT"] = "slack",
+                ["RETRY_BACKOFF_MS"] = "1",
+                ["RETRY_STATUS"] = "408,429,503",
+            });
+
+            Exception? failure;
+            using (hosted ? ETL_SQL.Core.Execution.Effects.HostedExecution.Enter() : null)
+                failure = await Record.ExceptionAsync(() => WriteRowAsync(ds, new Row { ["Text"] = "x" }));
+
+            Assert.Equal(expectedRequests, handler.Requests.Count);
+            Assert.Equal(expectedRequests == 1, failure is ExecutionException);
+        }
+
         // ── Redirect handling ──────────────────────────────────────────────
 
         [Fact]

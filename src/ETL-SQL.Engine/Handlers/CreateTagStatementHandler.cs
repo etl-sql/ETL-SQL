@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -24,19 +25,19 @@ public class CreateTagStatementHandler : IStatementHandler
         var stmt = (CreateTagStatement)statement;
         var row = new Row();
 
-        var table = Stringify(await context.EvaluateValue(stmt.TableName, row));
+        var table = Stringify(await context.EvaluateOperand(stmt.TableName, row));
         if (string.IsNullOrWhiteSpace(table))
             throw new ExecutionException("INSERT TAG: the target table name evaluated to null or empty.");
 
         string? column = stmt.ColumnName == null
             ? null
-            : Stringify(await context.EvaluateValue(stmt.ColumnName, row));
+            : Stringify(await context.EvaluateOperand(stmt.ColumnName, row));
         if (column != null && string.IsNullOrWhiteSpace(column)) column = null;
 
         var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var kv in stmt.Tags)
         {
-            var val = Stringify(await context.EvaluateValue(kv.Value, row));
+            var val = Stringify(await context.EvaluateOperand(kv.Value, row));
             if (val != null)
             {
                 var validation = StewardshipTagCatalog.Validate(kv.Key, val);

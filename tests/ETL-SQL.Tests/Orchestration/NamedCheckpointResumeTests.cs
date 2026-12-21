@@ -33,26 +33,31 @@ public sealed class NamedCheckpointResumeTests
             var logger = provider.GetRequiredService<ILogger>();
             var context = new CliContext { SessionId = sessionId };
 
-            await using (var first = new ExecutionSession(provider, context, logger))
-            {
-                var failed = await first.ExecuteAsync(@"
+            // A run resumes only with the script it started with, so the failure comes from a file that is missing
+            // the first time. The statement before the label counts its runs.
+            var ready = Path.Combine(sessionRoot, "ready.txt").Replace('\\', '/');
+            var script = $@"
 SET PERSIST ON;
 DECLARE @x = 1;
+PRINT 'before the label';
 restore_here:
-THROW 'planned failure';");
+IF FILE_EXISTS('{ready}') = 0 THROW 'planned failure';
+PRINT 'resumed';";
+            await using (var first = new ExecutionSession(provider, context, logger))
+            {
+                var failed = await first.ExecuteAsync(script);
                 Assert.False(failed.Success);
+                Assert.Contains(first.LastEvaluator!.Messages, m => m.ToString()!.Contains("before the label"));
             }
+            await File.WriteAllTextAsync(ready, "ready");
 
             await using (var resumed = new ExecutionSession(provider, context, logger))
             {
-                var result = await resumed.ExecuteAsync(@"
-DECLARE @x = 0;
-SET @x = 999;
-restore_here:
-IF (@x <> 1) THROW 'pre-checkpoint statements replayed';
-PRINT 'resumed';", resume: true);
+                var result = await resumed.ExecuteAsync(script, resume: true);
 
                 Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+                Assert.Contains(result.Messages, m => m.ToString()!.Contains("resumed"));
+                Assert.DoesNotContain(result.Messages, m => m.ToString()!.Contains("before the label"));
                 Assert.Equal(1L, Convert.ToInt64(resumed.LastEvaluator!.GetVariable("@x")));
                 Assert.Equal("restore_here", resumed.LastEvaluator.ResumeLabel);
             }
@@ -90,26 +95,25 @@ PRINT 'resumed';", resume: true);
             var logger = inner.GetRequiredService<ILogger>();
             var context = new CliContext { SessionId = sessionId };
 
+            var ready = Path.Combine(tenantRoot, "ready.txt").Replace('\\', '/');
+            var script = $"""
+                SET PERSIST ON;
+                DECLARE @x = 7;
+                tenant_restore:
+                IF FILE_EXISTS('{ready}') = 0 THROW 'planned failure';
+                """;
             await using (var first = new ExecutionSession(provider, context, logger))
             {
-                var failed = await first.ExecuteAsync("""
-                    SET PERSIST ON;
-                    DECLARE @x = 7;
-                    tenant_restore:
-                    THROW 'planned failure';
-                    """);
+                var failed = await first.ExecuteAsync(script);
                 Assert.False(failed.Success);
             }
+            await File.WriteAllTextAsync(ready, "ready");
 
             Assert.True(File.Exists(Path.Combine(tenantRoot, sessionId, "metadata.db")));
             Assert.False(File.Exists(Path.Combine(defaultRoot, sessionId, "metadata.db")));
 
             await using var resumed = new ExecutionSession(provider, context, logger);
-            var result = await resumed.ExecuteAsync("""
-                DECLARE @x = 0;
-                tenant_restore:
-                IF (@x <> 7) THROW 'wrong checkpoint root';
-                """, resume: true);
+            var result = await resumed.ExecuteAsync(script, resume: true);
 
             Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
             Assert.Equal(7L, Convert.ToInt64(resumed.LastEvaluator!.GetVariable("@x")));

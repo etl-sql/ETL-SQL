@@ -59,4 +59,27 @@ public class ExportReportScopeTests : IDisposable
         Assert.Equal("Outer Title", evaluator.ReportContext.ReportTitle);
         Assert.False(evaluator.ReportContext.VisualDefinitions.ContainsKey("FirstOnlyVisual"));
     }
+
+    [Theory]
+    [InlineData("CREATE VISUAL v AS HTML (TEMPLATE = '<p>shown {{@given}}</p>', FALLBACK = 'shown {{@given}}');")]
+    [InlineData("SELECT 'shown ' || @given AS A INTO #T; CREATE VISUAL v AS TABLE (TITLE 'T', SOURCE = (SELECT * FROM #T));")]
+    [InlineData("SELECT 1 AS A INTO #T; CREATE VISUAL v AS TABLE (TITLE 'shown ${@given}', SOURCE = (SELECT * FROM #T));")]
+    public async Task AnInputNobodyDeclared_IsNotShownByAnExportedReport(string report)
+    {
+        const string marker = "SYNTHMARK7";
+        File.WriteAllText(Path.Combine(_dir, "r.rptsql"), report);
+        var sql = $"EXPORT REPORT '{Q("r.rptsql")}' FORMAT MARKDOWN TO '{Q("r.md")}';";
+
+        await using var provider = DashboardTestHelper.BuildScopeProvider();
+        var evaluator = provider.GetRequiredService<Evaluator>();
+        evaluator.DeclareVariable("@given", marker, new ETL_SQL.Data.VariableMetadata { IsInput = true, IsDeclared = false });
+        var error = "";
+        try { await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse()); }
+        catch (Exception ex) { error = ex.ToString(); }
+
+        var target = Path.Combine(_dir, "r.md");
+        var output = File.Exists(target) ? File.ReadAllText(target) : "";
+        Assert.DoesNotContain(marker, output + error + string.Join("\n", evaluator.Messages));
+        Assert.True(output.Length > 0 || error.Contains("PROTECTED_VALUE_TO_DESTINATION"), error);
+    }
 }

@@ -469,6 +469,12 @@ public static partial class ColumnRuleParser
         var comparison = Regex.Match(text, @"^(?<op>>=|<=|=|>|<)\s*(?<value>.+)$", RegexOptions.Singleline);
         if (comparison.Success)
         {
+            // GitHub #167: "= TRUE" / "= FALSE" is the one-literal IN list (see the clause parser).
+            var boundText = comparison.Groups["value"].Value.Trim();
+            if (comparison.Groups["op"].Value == "="
+                && (boundText.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || boundText.Equals("FALSE", StringComparison.OrdinalIgnoreCase)))
+                return new InListRule(new object?[] { boundText.Equals("TRUE", StringComparison.OrdinalIgnoreCase) }) { Text = text };
+
             if (!decimal.TryParse(comparison.Groups["value"].Value.Trim(), NumberStyles.Number,
                     CultureInfo.InvariantCulture, out var bound))
                 throw new ColumnRuleParseException(
@@ -743,9 +749,11 @@ public static partial class ColumnRuleParser
         while (true)
         {
             bool negative = false;
+            bool signed = false;
             if (tokens[i].Type is TokenType.MINUS or TokenType.PLUS)
             {
                 negative = tokens[i].Type == TokenType.MINUS;
+                signed = true;
                 i++;
             }
 
@@ -754,13 +762,16 @@ public static partial class ColumnRuleParser
                 case TokenType.STRING_LITERAL when !negative:
                     values.Add(tokens[i].Value);
                     break;
+                case TokenType.TRUE or TokenType.FALSE when !signed:
+                    values.Add(tokens[i].Type == TokenType.TRUE);
+                    break;
                 case TokenType.NUMBER:
                     var number = decimal.Parse(tokens[i].Value, CultureInfo.InvariantCulture);
                     values.Add(negative ? -number : number);
                     break;
                 default:
                     throw new ColumnRuleParseException(
-                        $"IN list '{parenGroup}' supports string and numeric literals only " +
+                        $"IN list '{parenGroup}' supports string, numeric and TRUE/FALSE literals only " +
                         "(NULL is meaningless here — non-NOT NULL rules skip NULL values).");
             }
             i++;

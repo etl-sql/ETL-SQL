@@ -135,12 +135,43 @@ public class ConnectionEncryptionRule : ILintRule
         }
     }
 
+    private static bool IsSealedOrIndirectCredential(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.StartsWith("ENC:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("SECRET:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("SHARED:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("${", StringComparison.Ordinal);
+    }
+
+    private static bool ConnectionStringHasPlaintextPassword(string targetStr)
+    {
+        if (IsSealedOrIndirectCredential(targetStr))
+            return false;
+
+        foreach (var part in targetStr.Split(';'))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            var key = part[..eq].Trim();
+            if (!key.Equals("Password", StringComparison.OrdinalIgnoreCase)
+                && !key.Equals("Pwd", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var val = part[(eq + 1)..].Trim();
+            if (!string.IsNullOrEmpty(val) && !IsSealedOrIndirectCredential(val))
+                return true;
+        }
+        return false;
+    }
+
     private void CheckPlaintextCredentials(CreateConnectionStatement conn, List<LintResult> results)
     {
         // 1. Check Target (Connection String)
         if (conn.TargetExpression is LiteralExpression targetLit && targetLit.Value is string targetStr)
         {
-            if (targetStr.Contains("Password=", StringComparison.OrdinalIgnoreCase) && !targetStr.Contains("ENC:", StringComparison.OrdinalIgnoreCase))
+            if (ConnectionStringHasPlaintextPassword(targetStr))
             {
                 results.Add(new LintResult
                 {
@@ -164,7 +195,7 @@ public class ConnectionEncryptionRule : ILintRule
             {
                 if (conn.Options.TryGetValue(key, out var valExpr) && valExpr is LiteralExpression valLit && valLit.Value is string valStr)
                 {
-                    if (!string.IsNullOrEmpty(valStr) && !valStr.StartsWith("ENC:", StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(valStr) && !IsSealedOrIndirectCredential(valStr))
                     {
                         var msg = key == "PASSWORD"
                             ? $"Connection '{conn.ConnectionName}' uses a plaintext password. Use a Master Password to encrypt this for better security."

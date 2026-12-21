@@ -37,6 +37,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ETL-SQL.Tests, PublicKey=$(AssemblyPublicKey)" />
+    <InternalsVisibleTo Include="ETL-SQL-Service, PublicKey=$(AssemblyPublicKey)" />
   </ItemGroup>
 
 </Project>

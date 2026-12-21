@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Storage
@@ -13,7 +14,7 @@ namespace ETL_SQL.Engine.Storage
     /// A virtual data source that exposes lineage tracking data as a queryable table.
     /// Supports filtering by table and column.
     /// </summary>
-    public class LineageDataSource : IDataSource
+    public class LineageDataSource : IDataSource, IEngineLocalDataSource
     {
         private readonly ILineageTracker _tracker;
         private readonly string? _targetTable;

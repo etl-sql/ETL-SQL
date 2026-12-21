@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Portal.Data;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -24,14 +25,36 @@ public class PolicyDistributionApiTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string CertForwardHeader = "X-Test-Client-Cert";
     private const string EnvelopeUrl = "/api/policy-authority/envelope";
+    private const string ProxyAddress = "10.0.0.5";
+    private const string RemoteAddressHeader = "X-Test-Remote-Address";
+
+    private sealed class RemoteAddressFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+    {
+        public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(
+            Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                context.Connection.RemoteIpAddress = IPAddress.Parse(
+                    context.Request.Headers.TryGetValue(RemoteAddressHeader, out var address) ? address.ToString() : ProxyAddress);
+                await nextMiddleware();
+            });
+            next(app);
+        };
+    }
 
     private class DistributionPortalFactory : PortalWebFactory
     {
-        protected override void CustomizeConfiguration(Dictionary<string, string?> settings) =>
+        protected override void CustomizeConfiguration(Dictionary<string, string?> settings)
+        {
             settings["Portal:PolicyAuthority:ClientCertificateForwardingHeader"] = CertForwardHeader;
+            settings["Portal:PolicyAuthority:TrustedProxies:0"] = ProxyAddress;
+        }
 
         protected override void CustomizeServices(IServiceCollection services)
         {
+            // TestServer has no socket, so the caller's address comes from a test-only header.
+            services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, RemoteAddressFilter>();
             services.RemoveAll<IPolicyEnvelopeSigner>();
             services.AddSingleton<IPolicyEnvelopeSigner>(new RsaPolicyEnvelopeSigner(RSA.Create(2048)));
         }
@@ -188,6 +211,35 @@ public class PolicyDistributionApiTests
         Assert.Equal("1.0.0", envelope!.PolicyVersion);
     }
 
+    /// <summary>
+    /// The forwarded certificate is public, so the header is believed only from a configured proxy
+    /// (TODO CR05). From anywhere else it is ignored, the request is refused, and the refusal is audited.
+    /// </summary>
+    [Fact]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task ForwardedCertificate_IsHonoredOnlyFromATrustedProxy()
+    {
+        using var factory = new DistributionPortalFactory();
+        using var client = factory.CreateClient();
+        var adminToken = await GetAdminTokenAsync(client);
+        await PublishAsync(client, adminToken, "1.0.0");
+        using var certificate = CreateSelfSignedCertificate("CN=ETL-SQL Machine");
+        var thumbprint = Convert.ToHexString(certificate.GetCertHash(HashAlgorithmName.SHA256));
+        var machineId = Guid.NewGuid().ToString("N");
+        var enrollmentId = Guid.NewGuid().ToString("N");
+        await RegisterMachineAsync(client, adminToken, machineId, enrollmentId, "acme", "prod", thumbprint);
+
+        var direct = await MachineGet(client, "acme", enrollmentId, machineId, certificate, remoteAddress: "203.0.113.9");
+        Assert.Equal(HttpStatusCode.Forbidden, direct.StatusCode);
+
+        var viaProxy = await MachineGet(client, "acme", enrollmentId, machineId, certificate, remoteAddress: ProxyAddress);
+        Assert.Equal(HttpStatusCode.OK, viaProxy.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        Assert.True(await db.AuditLogs.AnyAsync(a => a.Action == "POLICY_CERT_HEADER_UNTRUSTED"));
+    }
+
     [Fact]
     public async Task RetrievalWithoutPublishedPolicy_Returns404_AndReRegistrationRequiresRevocation()
     {
@@ -279,9 +331,10 @@ public class PolicyDistributionApiTests
 
     private static Task<HttpResponseMessage> MachineGet(
         HttpClient client, string tenant, string enrollmentId, string machineId,
-        X509Certificate2? clientCertificate = null)
+        X509Certificate2? clientCertificate = null, string? remoteAddress = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, EnvelopeUrl);
+        if (remoteAddress is not null) request.Headers.Add(RemoteAddressHeader, remoteAddress);
         request.Headers.Add(EnterprisePolicyTransport.TenantHeader, tenant);
         request.Headers.Add(EnterprisePolicyTransport.EnrollmentHeader, enrollmentId);
         request.Headers.Add(EnterprisePolicyTransport.MachineHeader, machineId);

@@ -245,7 +245,8 @@ public sealed class HostWideAdmissionWorkloadTests : IAsyncDisposable
             ["Orchestration:ResourceManagement:SystemMemoryFloorMB"] = "0"
         };
 
-        await using var provider = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider(overrides);
+        // The scheduler runs these jobs inside this process, which only a declared trusted host allows.
+        await using var provider = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider(ETL_SQL.TestSupport.TrustedLocalHost.Declared(overrides));
         var store = provider.GetRequiredService<IJobHistoryStore>();
         await store.InitializeAsync();
         var scheduler = provider.GetRequiredService<SchedulerService>();

@@ -335,10 +335,10 @@ API details: [workflow runs](https://docs.github.com/en/rest/actions/workflow-ru
       `main` lacked, and only checking showed newer suites covered the same behaviour.
 - [ ] Working tree is clean or only contains intended release changes (`git status`).
 - [ ] You are on the release branch (e.g., `release/vx.y.z`), with all version features merged in.
-- [ ] `ROADMAP.md` items for this release are either done or explicitly deferred.
-- [ ] `TODO.md` active-release items have passed second-agent review and have `changelog.d/` fragments, or
-      have been moved back to `ROADMAP.md` (see the
-      [work item lifecycle](../../AGENTS.md#work-item-lifecycle--roadmap-todo-changelog)).
+- [ ] Every open issue on the release milestone and every release-blocking item on the GitHub Project
+      is closed with its acceptance and verification met, or explicitly deferred to a later milestone
+      (see [work management](../../AGENTS.md#work-management--github-issues-and-the-project)). Shipped
+      items have `changelog.d/` fragments and a second-agent review.
 - [ ] Deployment-profile portability review is complete using
       [`Deployment_Profile_Standards.md`](../architecture/standards/deployment-profile-standards.md):
       canonical scripts/reports/rules/tags/assertions remain portable, smallest-safe profiles were
@@ -348,6 +348,15 @@ API details: [workflow runs](https://docs.github.com/en/rest/actions/workflow-ru
 - [ ] The exact release-candidate commit is recorded. Certification from a dirty worktree, another
       commit, another topology, or an earlier release is development/history evidence—not release
       evidence.
+- [ ] **Regenerate the repository hygiene ledger for owner review** (before candidate freeze):
+      ```powershell
+      node scripts/repo-inventory.mjs
+      node scripts/check-repo-hygiene.mjs
+      ```
+      Review [`repository-hygiene-ledger.md`](../architecture/roadmaps/repository-hygiene-ledger.md)
+      for any newly added rows, `Review` or `Delete candidate` items, and dead-code/knip baseline
+      trends; record owner calls in the **Decision** column (rerunning the generator preserves them)
+      and open GitHub issues for decided removals.
 - [ ] No `SECRET:` / API keys / connection strings committed (`git diff vLAST..HEAD`).
 - [ ] **Reserve release capacity before freezing metadata.** If Dependabot schedules must be paused,
       do that before candidate cut. Do not make a schedule-only commit during certification.
@@ -1103,7 +1112,7 @@ unversioned `certification-results/` and `coverage/report/` trees are never atta
 - [ ] `docs/guides/onboarding/migration-guide.md` baseline lines reflect x.y.z (Set-Version updates these — confirm).
 - [ ] Open a fresh `## [Unreleased]` section in `CHANGELOG.md`.
 - [ ] **Re-enable Dependabot.** Restore any commented-out or paused Dependabot schedules in `.github/dependabot.yml`.
-- [ ] Move any deferred work back to `ROADMAP.md` / `TODO.md`.
+- [ ] Move deferred issues to a later milestone or the Backlog on the GitHub Project.
 - [ ] Announce / update any deployment runbooks if operational behavior changed.
 - [ ] **Clean up branches merged this release** so they don't accumulate release over release.
       Run only after the release branch's PR is merged to `main` (so "merged into `main`" is a safe

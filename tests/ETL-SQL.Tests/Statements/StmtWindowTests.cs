@@ -55,14 +55,14 @@ namespace ETL_SQL.Tests.Statements
 
             // Row 1: Val=100, Prev=null, Next=200
             Assert.Null(res.Rows[0]["Prev"]);
-            Assert.Equal(200m, res.Rows[0]["Next"]);
+            Assert.Equal(200, res.Rows[0]["Next"]);
 
             // Row 2: Val=200, Prev=100, Next=300
-            Assert.Equal(100m, res.Rows[1]["Prev"]);
-            Assert.Equal(300m, res.Rows[1]["Next"]);
+            Assert.Equal(100, res.Rows[1]["Prev"]);
+            Assert.Equal(300, res.Rows[1]["Next"]);
 
             // Row 3: Val=300, Prev=200, Next=null
-            Assert.Equal(200m, res.Rows[2]["Prev"]);
+            Assert.Equal(200, res.Rows[2]["Prev"]);
             Assert.Null(res.Rows[2]["Next"]);
         }
 
@@ -77,15 +77,15 @@ namespace ETL_SQL.Tests.Statements
             // With ORDER BY and no frame clause the frame ends at the current row, so LAST_VALUE
             // is the current row's value and not the last value of the partition.
             // Grp 1
-            Assert.Equal(10m, res.Rows[0]["First"]);
-            Assert.Equal(10m, res.Rows[0]["Last"]);
-            Assert.Equal(10m, res.Rows[1]["First"]);
-            Assert.Equal(20m, res.Rows[1]["Last"]);
+            Assert.Equal(10, res.Rows[0]["First"]);
+            Assert.Equal(10, res.Rows[0]["Last"]);
+            Assert.Equal(10, res.Rows[1]["First"]);
+            Assert.Equal(20, res.Rows[1]["Last"]);
 
             // Grp 2
-            Assert.Equal(100m, res.Rows[2]["First"]);
-            Assert.Equal(100m, res.Rows[2]["Last"]);
-            Assert.Equal(200m, res.Rows[3]["Last"]);
+            Assert.Equal(100, res.Rows[2]["First"]);
+            Assert.Equal(100, res.Rows[2]["Last"]);
+            Assert.Equal(200, res.Rows[3]["Last"]);
         }
 
         [Fact]
@@ -99,8 +99,8 @@ namespace ETL_SQL.Tests.Statements
             foreach (var row in res.Rows)
             {
                 Assert.Equal(60m, row["WSum"]);
-                Assert.Equal(10m, row["WMin"]);
-                Assert.Equal(30m, row["WMax"]);
+                Assert.Equal(10, row["WMin"]);
+                Assert.Equal(30, row["WMax"]);
                 Assert.Equal(20m, row["WAvg"]);
                 Assert.Equal(3m, row["WCount"]);
             }
@@ -273,9 +273,9 @@ namespace ETL_SQL.Tests.Statements
                 .Statements[0]).FirstAsync();
 
             // All rows see partition of all 3 rows; 2nd value = 200
-            Assert.Equal(200m, res.Rows[0]["NV"]);
-            Assert.Equal(200m, res.Rows[1]["NV"]);
-            Assert.Equal(200m, res.Rows[2]["NV"]);
+            Assert.Equal(200, res.Rows[0]["NV"]);
+            Assert.Equal(200, res.Rows[1]["NV"]);
+            Assert.Equal(200, res.Rows[2]["NV"]);
         }
 
         [Fact]
@@ -318,8 +318,8 @@ namespace ETL_SQL.Tests.Statements
 
             // Row 1 has no predecessor: default -1 applies
             Assert.Equal(-1m, res.Rows[0]["Prev"]);
-            Assert.Equal(100m, res.Rows[1]["Prev"]);
-            Assert.Equal(200m, res.Rows[2]["Prev"]);
+            Assert.Equal(100, res.Rows[1]["Prev"]);
+            Assert.Equal(200, res.Rows[2]["Prev"]);
         }
 
         [Fact]
@@ -332,8 +332,8 @@ namespace ETL_SQL.Tests.Statements
                 "SELECT Val, LEAD(Val, 1, 0) OVER(ORDER BY ID) AS Next FROM #T2;")
                 .Statements[0]).FirstAsync();
 
-            Assert.Equal(200m, res.Rows[0]["Next"]);
-            Assert.Equal(300m, res.Rows[1]["Next"]);
+            Assert.Equal(200, res.Rows[0]["Next"]);
+            Assert.Equal(300, res.Rows[1]["Next"]);
             // Row 3 has no successor: default 0 applies
             Assert.Equal(0m, res.Rows[2]["Next"]);
         }

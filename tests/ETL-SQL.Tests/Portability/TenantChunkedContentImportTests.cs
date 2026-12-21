@@ -91,7 +91,7 @@ public sealed class TenantChunkedContentImportTests : IDisposable
         var order = new List<string>();
 
         var result = await TenantBundleImporter.ImportAsync(bundle,
-            new TenantImportOptions(new Dictionary<string, string>()), new FakePortal(order));
+            new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false), new FakePortal(order));
 
         Assert.False(result.Applied);
         Assert.Contains("no chunk store", result.RefusalReason!, StringComparison.Ordinal);
@@ -106,7 +106,7 @@ public sealed class TenantChunkedContentImportTests : IDisposable
         var order = new List<string>();
 
         var result = await TenantBundleImporter.ImportAsync(bundle,
-            new TenantImportOptions(new Dictionary<string, string>(), DryRun: true), new FakePortal(order),
+            new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false, DryRun: true), new FakePortal(order),
             chunkedContent: new TenantChunkedContentImport(_companion, new RecordingTarget(order)));
 
         Assert.Equal(TenantPortabilityExitCode.Ok, result.ExitCode);
@@ -124,7 +124,7 @@ public sealed class TenantChunkedContentImportTests : IDisposable
         var other = ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential("tenant-other");
 
         var result = await TenantBundleImporter.ImportAsync(await BundleAsync(content),
-            new TenantImportOptions(new Dictionary<string, string>()), new FakePortal([]),
+            new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false), new FakePortal([]),
             chunkedContent: new TenantChunkedContentImport(_companion,
                 ArtifactStorageChunkedContentTarget.ForTenant(storage, target)));
 
@@ -162,7 +162,7 @@ public sealed class TenantChunkedContentImportTests : IDisposable
 
     private Task<TenantImportResult> ImportAsync(string bundle, FakePortal portal, RecordingTarget target,
         ObjectNativeArtifactStorage? source = null) =>
-        TenantBundleImporter.ImportAsync(bundle, new TenantImportOptions(new Dictionary<string, string>()), portal,
+        TenantBundleImporter.ImportAsync(bundle, new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false), portal,
             chunkedContent: new TenantChunkedContentImport(source ?? _companion, target));
 
     private async Task<TenantChunkedContent> ExportAsync()

@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -19,11 +20,11 @@ public class SplitFileStatementHandler : IStatementHandler
     {
         var stmt = (SplitFileStatement)statement;
 
-        string srcVal = (await context.EvaluateValue(stmt.Source, new Row()))?.ToString() ?? "";
-        string destDirVal = (await context.EvaluateValue(stmt.DestinationDir, new Row()))?.ToString() ?? "";
-        string limitType = (await context.EvaluateValue(stmt.LimitType, new Row()))?.ToString() ?? "";
-        string limitValStr = (await context.EvaluateValue(stmt.LimitValue, new Row()))?.ToString() ?? "";
-        string prefix = stmt.Prefix != null ? (await context.EvaluateValue(stmt.Prefix, new Row()))?.ToString() ?? "" : "part_";
+        string srcVal = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
+        string destDirVal = (await context.EvaluateOperand(stmt.DestinationDir, new Row()))?.ToString() ?? "";
+        string limitType = (await context.EvaluateOperand(stmt.LimitType, new Row()))?.ToString() ?? "";
+        string limitValStr = (await context.EvaluateOperand(stmt.LimitValue, new Row()))?.ToString() ?? "";
+        string prefix = stmt.Prefix != null ? (await context.EvaluateOperand(stmt.Prefix, new Row()))?.ToString() ?? "" : "part_";
 
         string source = context.ResolvePath(srcVal);
         string destDir = context.ResolvePath(destDirVal);
@@ -48,7 +49,7 @@ public class SplitFileStatementHandler : IStatementHandler
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovr = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovr = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovr != null)
             {
                 if (ovr is bool b) overwrite = b;

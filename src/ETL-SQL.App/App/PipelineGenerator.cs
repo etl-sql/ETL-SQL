@@ -199,21 +199,17 @@ namespace ETL_SQL.App
             var format = spec.Destination?.Format ?? "CSV";
             var resolvedDestType = ResolveConnectorType(connType, format);
 
-            var defaultExt = "csv";
-            if (resolvedDestType.Equals("EXCEL", StringComparison.OrdinalIgnoreCase)) defaultExt = "xlsx";
-            else if (resolvedDestType.Equals("JSON", StringComparison.OrdinalIgnoreCase)) defaultExt = "json";
-            else if (resolvedDestType.Equals("XML", StringComparison.OrdinalIgnoreCase)) defaultExt = "xml";
-            else if (resolvedDestType.Equals("PARQUET", StringComparison.OrdinalIgnoreCase)) defaultExt = "parquet";
-            else if (resolvedDestType.Equals("AVRO", StringComparison.OrdinalIgnoreCase)) defaultExt = "avro";
-
-            var namingPattern = spec.Destination?.NamingPattern ?? $"{pipelineName}_output.{defaultExt}";
-            var hasDatePattern = namingPattern.Contains("{yyyy") || namingPattern.Contains("{HH");
+            // GitHub #182: naming_pattern alone decides what destination.path names. With one, the
+            // path is the directory the named file is written to; without one, the path is the
+            // file itself, with or without an extension. No filename is invented.
+            var namingPattern = spec.Destination?.NamingPattern;
+            var hasDatePattern = namingPattern != null && (namingPattern.Contains("{yyyy") || namingPattern.Contains("{HH"));
 
             if (hasDatePattern)
             {
                 sb.AppendLine("-- 2. DYNAMIC FILENAME GENERATION");
-                var cleanPattern = namingPattern;
-                if (namingPattern.Contains("{yyyyMMdd}"))
+                var cleanPattern = namingPattern!;
+                if (namingPattern!.Contains("{yyyyMMdd}"))
                 {
                     cleanPattern = cleanPattern.Replace("{yyyyMMdd}", "' + @DateStr + '");
                     sb.AppendLine($"DECLARE @DateStr VARCHAR(8);");
@@ -250,27 +246,36 @@ namespace ETL_SQL.App
 
             if (isFileDest)
             {
-                sb.AppendLine($"-- Base directory connection context (isolates physical drive paths)");
-                sb.AppendLine($"CREATE CONNECTION target_dir AS DIRECTORY('{path}');");
-
-                var fileRef = hasDatePattern ? "target_dir + '/' + @FileName" : $"target_dir + '/{namingPattern}'";
+                // GitHub #182: without a naming_pattern the path is the file; wrapping it in
+                // DIRECTORY() created a folder with the file's name. The validator rejects a path
+                // that ends in a separator here, since it names a directory but no file.
+                string fileRef;
+                if (namingPattern == null)
+                {
+                    fileRef = $"'{EscapeSqlString(path)}'";
+                }
+                else
+                {
+                    sb.AppendLine($"-- Base directory connection context (isolates physical drive paths)");
+                    sb.AppendLine($"CREATE CONNECTION target_dir AS DIRECTORY('{EscapeSqlString(path)}');");
+                    fileRef = hasDatePattern ? "target_dir + '/' + @FileName" : $"target_dir + '/{namingPattern}'";
+                }
 
                 if (resolvedDestType.Equals("FLATFILE", StringComparison.OrdinalIgnoreCase))
                 {
                     sb.AppendLine($"CREATE CONNECTION outbound_dest AS FLATFILE(");
                     sb.AppendLine($"    PATH = {fileRef},");
-                    sb.AppendLine($"    FORMAT = '{format}',");
+                    // GitHub #183: FLATFILE's FORMAT is DELIMITED or FIXED; the spec's CSV/TSV/PIPE
+                    // is the delimiter, named so FLATFILE reads it ('\t' is two characters, not a tab).
+                    sb.AppendLine("    FORMAT = 'DELIMITED',");
 
+                    // FLATFILE's option is HEADER = ON|OFF; HAS_HEADER was ignored (GitHub #182).
                     var hasHeader = spec.Destination?.HasHeader ?? true;
-                    sb.AppendLine($"    HAS_HEADER = {(hasHeader ? "TRUE" : "FALSE")},");
+                    sb.AppendLine($"    HEADER = {(hasHeader ? "ON" : "OFF")},");
 
-                    var delim = spec.Destination?.Delimiter?.ToLower();
-                    if (delim == "pipe")
-                        sb.AppendLine("    DELIMITER = '|',");
-                    else if (delim == "tab")
-                        sb.AppendLine("    DELIMITER = '\\t',");
-                    else if (delim == "comma")
-                        sb.AppendLine("    DELIMITER = ',',");
+                    var delimiterName = ToDelimiterName(spec.Destination?.Delimiter, format);
+                    if (delimiterName != null)
+                        sb.AppendLine($"    DELIMITER = '{delimiterName}',");
 
                     var enc = spec.Destination?.Encoding ?? "UTF8";
                     sb.AppendLine($"    ENCODING = '{enc}'");
@@ -331,7 +336,7 @@ namespace ETL_SQL.App
                 {
                     var col = spec.Schema[i];
                     var comma = (i == spec.Schema.Count - 1) ? "" : ",";
-                    var sourceName = string.IsNullOrWhiteSpace(col.SourceName) ? $"raw_{col.ColumnName}" : col.SourceName;
+                    var sourceName = string.IsNullOrWhiteSpace(col.SourceName) ? col.ColumnName : col.SourceName;
                     sb.AppendLine($"    {sourceName,-28} AS {col.ColumnName}{comma}");
                 }
             }
@@ -361,13 +366,19 @@ namespace ETL_SQL.App
             sb.Indent(1).AppendLine("-- 6. TRANSFORMATION, CASTING & DATA QUALITY RULES");
             sb.Indent(1).AppendLine("SELECT");
             var rejectPolicy = spec.Source?.RejectPolicy?.ToLowerInvariant() ?? "fail_batch";
+
+            // GitHub #182: UNIQUE on a key says duplicates are rejected, which is what "reject" (and
+            // no stated policy) means. Under allow, first_wins and last_wins the spec keeps or
+            // resolves duplicates, so the rule would contradict it: first/last_wins deduplicate below.
+            var duplicatePolicy = spec.Source?.DuplicatePolicy?.ToLowerInvariant();
+            var keyUniqueness = duplicatePolicy is null or "reject";
             if (spec.Schema != null)
             {
                 for (int i = 0; i < spec.Schema.Count; i++)
                 {
                     var col = spec.Schema[i];
                     var castExpr = GetCastingExpression(col);
-                    var expectClause = GetExpectClause(col, rejectPolicy);
+                    var expectClause = GetExpectClause(col, rejectPolicy, keyUniqueness);
                     var comment = GetInlineComment(col);
                     var comma = (i == spec.Schema.Count - 1) ? "" : ",";
                     sb.Indent(2).AppendLine(
@@ -425,9 +436,11 @@ namespace ETL_SQL.App
             }
             sb.AppendLine();
 
+            var outputTable = AppendDuplicatePolicy(sb, spec, duplicatePolicy);
+
             // 7. Output generation & lineage logging
             sb.Indent(1).AppendLine("-- 7. PIPELINE INHERITED DATA GOVERNANCE");
-            sb.Indent(1).AppendLine("INSERT TAG FOR TABLE #cleaned_data (");
+            sb.Indent(1).AppendLine($"INSERT TAG FOR TABLE {outputTable} (");
             sb.Indent(2).AppendLine($"pipeline_source = '{specFileName}',");
             sb.Indent(2).AppendLine($"owner = '{owner}',");
             sb.Indent(2).AppendLine($"classification = '{classification}'");
@@ -435,7 +448,10 @@ namespace ETL_SQL.App
             sb.AppendLine();
 
             sb.Indent(1).AppendLine("-- 8. OUTBOUND UPLOAD");
-            sb.Indent(1).AppendLine($"SELECT * INTO outbound_dest FROM #cleaned_data;");
+            var outputColumns = spec.Schema is { Count: > 0 }
+                ? string.Join(", ", spec.Schema.Select(c => c.ColumnName))
+                : "*";
+            sb.Indent(1).AppendLine($"SELECT {outputColumns} INTO outbound_dest FROM {outputTable};");
             sb.AppendLine();
 
             sb.Indent(1).AppendLine("PRINT 'Pipeline execution completed successfully.';");
@@ -556,16 +572,23 @@ namespace ETL_SQL.App
             if (resolvedType.Equals("FLATFILE", StringComparison.OrdinalIgnoreCase))
             {
                 var path = string.IsNullOrWhiteSpace(source.Path) ? "C:/Inbound/vendor_feed.csv" : source.Path;
-                sb.AppendLine("CREATE CONNECTION src_file AS FLATFILE(");
-                sb.AppendLine($"    PATH = '{EscapeSqlString(path)}',");
-                sb.AppendLine($"    FORMAT = '{EscapeSqlString(format)}',");
-                if (!string.IsNullOrWhiteSpace(source.Delimiter))
-                    sb.AppendLine($"    DELIMITER = '{EscapeSqlString(ToDelimiterLiteral(source.Delimiter))}',");
+                var options = new List<string>
+                {
+                    $"PATH = '{EscapeSqlString(path)}'",
+                    "FORMAT = 'DELIMITED'",
+                };
+                var delimiterName = ToDelimiterName(source.Delimiter, format);
+                if (delimiterName != null)
+                    options.Add($"DELIMITER = '{delimiterName}'");
                 if (source.HasHeader.HasValue)
-                    sb.AppendLine($"    HAS_HEADER = {(source.HasHeader.Value ? "TRUE" : "FALSE")},");
+                    options.Add($"HEADER = {(source.HasHeader.Value ? "ON" : "OFF")}");
                 if (!string.IsNullOrWhiteSpace(source.Encoding))
-                    sb.AppendLine($"    ENCODING = '{EscapeSqlString(source.Encoding)}',");
+                    options.Add($"ENCODING = '{EscapeSqlString(source.Encoding)}'");
+
+                // GitHub #183: options are comma-separated with none after the last one.
+                sb.AppendLine("CREATE CONNECTION src_file AS FLATFILE(");
                 sb.AppendLine("    -- Review header_rows, skip_rows, null_tokens, and fixed-width layout before running.");
+                sb.AppendLine("    " + string.Join(",\n    ", options));
                 sb.AppendLine(");");
                 return;
             }
@@ -649,14 +672,23 @@ namespace ETL_SQL.App
                 details.Add($"{label}={value}");
         }
 
-        private static string ToDelimiterLiteral(string delimiter)
-            => delimiter.ToLowerInvariant() switch
+        /// <summary>
+        /// The FLATFILE DELIMITER name for a spec delimiter, else for the spec format (TSV, PIPE).
+        /// Null leaves FLATFILE's comma default, and for "none", which has no delimiter to name.
+        /// </summary>
+        private static string? ToDelimiterName(string? delimiter, string? format)
+            => delimiter?.ToLowerInvariant() switch
             {
-                "comma" => ",",
-                "tab" => "\\t",
-                "pipe" => "|",
-                "none" => "",
-                _ => delimiter
+                "comma" => "COMMA",
+                "tab" => "TAB",
+                "pipe" => "PIPE",
+                "none" => null,
+                _ => format?.ToUpperInvariant() switch
+                {
+                    "TSV" => "TAB",
+                    "PIPE" => "PIPE",
+                    _ => null
+                }
             };
 
         private static string EscapeSqlString(string value) => value.Replace("'", "''");
@@ -745,7 +777,42 @@ namespace ETL_SQL.App
         /// generator that emitted them as comment tags would produce scripts whose quality rules
         /// silently do nothing, which is the failure the clause form exists to prevent.
         /// </summary>
-        private static string GetExpectClause(SpecColumn col, string? rejectPolicy = null)
+        /// <summary>
+        /// first_wins / last_wins keep one row per key with DEDUPLICATE, in arrival order (GitHub
+        /// #182). Returns the table the rest of the script reads. Without a key there is nothing to
+        /// deduplicate on, so the script says so rather than guessing.
+        /// </summary>
+        private static string AppendDuplicatePolicy(StringBuilder sb, SpecPipeline spec, string? duplicatePolicy)
+        {
+            var keep = duplicatePolicy switch { "first_wins" => "FIRST", "last_wins" => "LAST", _ => null };
+            if (keep == null) return "#cleaned_data";
+
+            var keys = (spec.Source?.PrimaryKeys is { Count: > 0 } primaryKeys
+                    ? primaryKeys.OfType<string>()
+                    : spec.Schema?.Where(c => c.IsKey == true).Select(c => c.ColumnName).OfType<string>() ?? Enumerable.Empty<string>())
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .ToList();
+            if (keys.Count == 0)
+            {
+                sb.Indent(1).AppendLine($"-- [USER TODO] WARNING: duplicate_policy '{duplicatePolicy}' needs source.primary_keys or an is_key column.");
+                sb.Indent(1).AppendLine("-- No deduplication was generated; duplicate rows are written as they arrive.");
+                sb.AppendLine();
+                return "#cleaned_data";
+            }
+
+            sb.Indent(1).AppendLine($"-- 6b. DUPLICATE POLICY: {duplicatePolicy} keeps the {keep.ToLowerInvariant()} row per key, in arrival order.");
+            sb.Indent(1).AppendLine("-- [USER TODO]: add ORDER_BY = '<column> DESC' if first/last should follow a column, such as a timestamp.");
+            sb.Indent(1).AppendLine("TRANSFORM #deduplicated_data");
+            sb.Indent(1).AppendLine("FROM #cleaned_data");
+            sb.Indent(1).AppendLine("USING DEDUPLICATE (");
+            sb.Indent(2).AppendLine($"KEY_COLS = '{EscapeSqlString(string.Join(", ", keys))}',");
+            sb.Indent(2).AppendLine($"KEEP = '{keep}'");
+            sb.Indent(1).AppendLine(");");
+            sb.AppendLine();
+            return "#deduplicated_data";
+        }
+
+        private static string GetExpectClause(SpecColumn col, string? rejectPolicy = null, bool keyUniqueness = true)
         {
             var rules = new List<string>();
             if (col.ExpectRules != null && col.ExpectRules.Count > 0)
@@ -763,7 +830,7 @@ namespace ETL_SQL.App
                 if (col.IsKey == true)
                 {
                     if (!rules.Contains("NOT NULL")) rules.Add("NOT NULL");
-                    if (!rules.Contains("UNIQUE")) rules.Add("UNIQUE");
+                    if (keyUniqueness && !rules.Contains("UNIQUE")) rules.Add("UNIQUE");
                 }
                 if (!string.IsNullOrWhiteSpace(col.ValidationRegex))
                 {
@@ -1082,6 +1149,16 @@ namespace ETL_SQL.App
             RequireEnum(destination.ConnectorType, $"{path}.connector_type", errors, ConnectorTypes);
             RequireEnum(destination.Format, $"{path}.format", errors, Formats);
             RequireText(destination.Path, $"{path}.path", errors);
+
+            // GitHub #182: without a naming_pattern a file destination's path is the output file,
+            // so a path ending in a separator names a directory and no file.
+            if (destination.NamingPattern == null
+                && string.Equals(destination.ConnectorType, "FLATFILE", StringComparison.OrdinalIgnoreCase)
+                && destination.Path is { Length: > 0 } destinationPath
+                && (destinationPath.EndsWith('/') || destinationPath.EndsWith('\\')))
+            {
+                errors.Add($"{path}.path ends with a path separator, so it names a directory. Set {path}.naming_pattern to the file name to write there, or give the output file's path.");
+            }
 
             if (destination.Delimiter != null)
                 RequireEnum(destination.Delimiter, $"{path}.delimiter", errors, Delimiters);

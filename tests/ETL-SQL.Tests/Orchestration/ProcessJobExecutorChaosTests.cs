@@ -201,7 +201,8 @@ public class ProcessJobExecutorChaosTests
         var tempDir = NewTempDir();
         var tracker = new ChildProcessTracker(
             new Mock<ILogger<ChildProcessTracker>>().Object, Path.Combine(tempDir, "child-pids.json"));
-        var (exePath, argumentsTemplate) = SleepCommand(seconds: 0);
+        // A no-op that ignores trailing arguments: an identity-bound run adds the stdin-inputs flag.
+        var (exePath, argumentsTemplate) = NoOpCommand();
         var executor = new ProcessJobExecutor(
             Options.Create(new ProcessJobExecutorOptions
             {
@@ -266,6 +267,91 @@ public class ProcessJobExecutorChaosTests
             }
             TryDelete(tempDir);
         }
+    }
+
+    // Record 42 (no fallback after the handoff) and AGENTS.md §18.1: once the warm runner has the script it
+    // may have run part of it, so running it again in a one-shot process could repeat its effects.
+    [Fact]
+    public async Task AWarmRunnerThatFailsAfterReceivingTheScriptIsNotRunAgain()
+    {
+        var tempDir = NewTempDir();
+        var (exePath, launches) = RunnerThatDiesOnItsFirstRequest(tempDir);
+        var executor = new ProcessJobExecutor(
+            Options.Create(new ProcessJobExecutorOptions
+            {
+                ExecutablePath = exePath,
+                TimeoutSeconds = 30,
+                UseWarmRunner = true,
+                WarmRunnerPoolSize = 1,
+                WarmRunnerStartupTimeoutSeconds = 20
+            }),
+            new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, Path.Combine(tempDir, "child-pids.json")),
+            new Mock<ILogger<ProcessJobExecutor>>().Object);
+        try
+        {
+            var result = await executor.ExecuteTextAsync("SELECT 1 AS Val;", sessionId: "handoff", jobName: "Handoff");
+
+            Assert.False(result.Success);
+            Assert.False(result.RetryAllowed);
+            Assert.True(result.IsAmbiguous);
+            Assert.Equal(ProcessJobExecutor.WarmRunnerHandoffFailedMessage, result.ErrorMessage);
+            Assert.Contains("runner", launches());
+            Assert.All(launches(), arguments => Assert.Equal("runner", arguments));
+        }
+        finally
+        {
+            ProcessJobExecutor.ClearWarmRunnerPoolsForTests();
+            TryDelete(tempDir);
+        }
+    }
+
+    // A runner that is gone before the request is written never had the script: that failure may still
+    // fall back to one-shot, so it must not be reported as a handoff.
+    [Fact]
+    public async Task AWarmRunnerThatIsGoneBeforeTheRequestFailsWithoutAHandoff()
+    {
+        var tempDir = NewTempDir();
+        var (exePath, _) = RunnerThatDiesOnItsFirstRequest(tempDir);
+        try
+        {
+            using var client = await WarmRunnerClient.StartAsync(exePath, TimeSpan.FromSeconds(20), new Mock<ILogger>().Object, default);
+            client.Kill();
+
+            var failure = await Assert.ThrowsAnyAsync<Exception>(() => client.ExecuteAsync(
+                new ETL_SQL.Orchestrator.Execution.WarmRunnerRequest("id", Path.Combine(tempDir, "job.etlsql"), null, null, 0, 0), default));
+
+            Assert.IsType<InvalidOperationException>(failure);
+        }
+        finally
+        {
+            TryDelete(tempDir);
+        }
+    }
+
+    /// <summary>
+    /// A runner that completes the ready handshake, reads one request and exits without a result. Each
+    /// launch appends its first argument to a log, so a one-shot launch (any argument but <c>runner</c>)
+    /// shows up.
+    /// </summary>
+    private static (string ExePath, Func<string[]> Launches) RunnerThatDiesOnItsFirstRequest(string tempDir)
+    {
+        var log = Path.Combine(tempDir, "launches.log");
+        string exe;
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            exe = Path.Combine(tempDir, "runner.cmd");
+            File.WriteAllText(exe, $"@echo off\r\necho arg=%1>>\"{log}\"\r\necho {{\"type\":\"ready\"}}\r\nset /p request=\r\nexit /b 3\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(tempDir, "runner.sh");
+            File.WriteAllText(exe, $"#!/bin/sh\necho \"arg=$1\" >> '{log}'\necho '{{\"type\":\"ready\"}}'\nread request\nexit 3\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        return (exe, () => File.Exists(log)
+            ? File.ReadAllLines(log).Select(line => line.Trim()).Where(line => line.Length > 0).Select(line => line["arg=".Length..]).ToArray()
+            : []);
     }
 
     /// <summary>
@@ -341,7 +427,12 @@ public class ProcessJobExecutorChaosTests
         return ("/bin/sleep", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    private static string FindAppHost()
+    private static (string ExePath, string Arguments) NoOpCommand() =>
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", "/c rem")
+            : ("/bin/sh", "-c exit");
+
+    internal static string FindAppHost()
     {
         // Only accept a host whose directory also carries the App's runtime dependencies.
         // Since the App declares <RuntimeIdentifiers>, a `dotnet test --runtime <rid>` build

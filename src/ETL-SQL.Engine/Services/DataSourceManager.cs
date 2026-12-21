@@ -7,6 +7,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Functions;
 using ETL_SQL.Engine.Storage;
@@ -174,7 +175,7 @@ public class DataSourceManager(
                 var evalArgs = new List<string>();
                 foreach (var arg in table.FunctionCall.Arguments)
                 {
-                    var val = await _expressionEvaluator.EvaluateInternal(arg, new Row());
+                    var val = ProtectionBoundary.ForDestination(await _expressionEvaluator.EvaluateInternal(arg, new Row()));
                     evalArgs.Add(val?.ToString() ?? "null");
                 }
 
@@ -211,7 +212,7 @@ public class DataSourceManager(
                     var evalArgs = new List<string>();
                     foreach (var arg in table.FunctionCall.Arguments)
                     {
-                        var val = await _expressionEvaluator.EvaluateInternal(arg, new Row());
+                        var val = ProtectionBoundary.ForNative(await _expressionEvaluator.EvaluateInternal(arg, new Row()));
                         evalArgs.Add(val?.ToString() ?? "null");
                     }
                     var args = string.Join(", ", evalArgs);
@@ -233,15 +234,17 @@ public class DataSourceManager(
                 return await BuildJsonTableDataSourceAsync(table.FunctionCall);
             }
 
-            var result = await _expressionEvaluator.EvaluateInternal(table.FunctionCall, new Row());
+            var scope = new ProtectionScope();
+            var result = scope.Open(await _expressionEvaluator.EvaluateInternal(table.FunctionCall, new Row()));
             if (result is DataTable dt)
             {
+                if (scope.IsProtected) ProtectCells(dt, table.FunctionCall.FunctionName);
                 var mem = new InMemoryDataSource();
                 mem.Validator = _evaluator;
                 mem.ExecutionContext = _evaluator;
                 mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
 
-                await mem.WriteBatches(new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
+                await MutationGuard.WriteWorkTable(mem, new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 return mem;
             }
             else if (result is System.Collections.IEnumerable list && !(result is string))
@@ -253,8 +256,8 @@ public class DataSourceManager(
 
                 var dtResult = new DataTable();
                 dtResult.SetColumns(new[] { "Value" });
-                foreach (var item in list) await dtResult.AddRowAsync(new Row { ["Value"] = item });
-                await mem.WriteBatches(new[] { dtResult }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
+                foreach (var item in list) await dtResult.AddRowAsync(new Row { ["Value"] = scope.Close(item) });
+                await MutationGuard.WriteWorkTable(mem, new[] { dtResult }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 return mem;
             }
             throw new ExecutionException($"Function {table.FunctionCall.FunctionName} did not return a table.");
@@ -421,7 +424,7 @@ public class DataSourceManager(
                 var dualTable = new DataTable();
                 dualTable.SetColumns(new[] { "DUMMY" });
                 await dualTable.AddRowAsync(new Row { ["DUMMY"] = "X" });
-                await dual.WriteBatches(new[] { dualTable }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
+                await MutationGuard.WriteWorkTable(dual, new[] { dualTable }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 connections["DUAL"] = dual;
             }
             source = connections["DUAL"];
@@ -439,7 +442,7 @@ public class DataSourceManager(
                 var dt = new DataTable();
                 dt.SetColumns(new[] { "Value" });
                 foreach (var item in list) await dt.AddRowAsync(new Row { ["Value"] = item });
-                await mem.WriteBatches(new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
+                await MutationGuard.WriteWorkTable(mem, new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 return mem;
             }
 
@@ -455,6 +458,11 @@ public class DataSourceManager(
         }
 
         _evaluator.CancellationToken.ThrowIfCancellationRequested();
+
+        // GitHub #188, amendment 11 §4: the SQLite connector reads and writes one table name; a schema or
+        // database part would otherwise be folded into it and name a different object.
+        if (table.ConnectionName != null && SqliteExecutionProfile.Applies(source))
+            SqliteExecutionProfile.EnsurePlainTableName(table, _evaluator);
 
         if (transactionManager.TranCount > 0) await transactionManager.EnlistDataSource(source, _evaluator.CancellationToken);
 
@@ -541,32 +549,55 @@ public class DataSourceManager(
         mem.Validator = _evaluator;
         mem.ExecutionContext = _evaluator;
         mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
-        await mem.WriteBatches(new[] { result }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
+        await MutationGuard.WriteWorkTable(mem, new[] { result }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
         return mem;
+    }
+
+    // The column names of functions that don't take names from their input.
+    private static readonly HashSet<string> FixedColumnNames = new(StringComparer.OrdinalIgnoreCase) { "Value", "Key", "Type" };
+
+    /// <summary>
+    /// Protects every cell of a table a function made from a protected argument. Column names can't be masked,
+    /// so a table that may have taken them from the argument is refused.
+    /// </summary>
+    private static void ProtectCells(DataTable table, string functionName)
+    {
+        if (!table.ColumnNames.All(FixedColumnNames.Contains))
+            throw new ProtectedValueException(ProtectedValueException.ExpressionFailed,
+                $"{functionName} would name columns after a protected value. Use JSON_TABLE with a COLUMNS list instead.");
+        ProtectCells(table);
+    }
+
+    private static void ProtectCells(DataTable table)
+    {
+        foreach (var row in table.Rows)
+            for (var i = 0; i < table.Schema.ColumnCount; i++) row[i] = ProtectedValue.Protect(row[i]);
     }
 
     private async Task<IDataSource> BuildJsonTableDataSourceAsync(FunctionCallExpression functionCall)
     {
         _evaluator.CancellationToken.ThrowIfCancellationRequested();
 
+        // Every cell comes from the document, so one protected argument protects the whole table.
+        var scope = new ProtectionScope();
         string? json = functionCall.Arguments.Count > 0
-            ? (await _expressionEvaluator.EvaluateInternal(functionCall.Arguments[0], new Row()))?.ToString()
+            ? scope.Open(await _expressionEvaluator.EvaluateInternal(functionCall.Arguments[0], new Row()))?.ToString()
             : null;
         string? rowPath = functionCall.Arguments.Count > 1
-            ? (await _expressionEvaluator.EvaluateInternal(functionCall.Arguments[1], new Row()))?.ToString()
+            ? scope.Open(await _expressionEvaluator.EvaluateInternal(functionCall.Arguments[1], new Row()))?.ToString()
             : "$";
 
         var columns = new List<JsonFunctions.JsonTableColumn>();
         foreach (var column in functionCall.JsonTable?.Columns ?? new List<JsonTableColumnSpec>())
         {
             string? path = column.Path != null
-                ? (await _expressionEvaluator.EvaluateInternal(column.Path, new Row()))?.ToString()
+                ? scope.Open(await _expressionEvaluator.EvaluateInternal(column.Path, new Row()))?.ToString()
                 : null;
             object? defaultOnEmpty = column.DefaultOnEmpty != null
-                ? await _expressionEvaluator.EvaluateInternal(column.DefaultOnEmpty, new Row())
+                ? scope.Open(await _expressionEvaluator.EvaluateInternal(column.DefaultOnEmpty, new Row()))
                 : null;
             object? defaultOnError = column.DefaultOnError != null
-                ? await _expressionEvaluator.EvaluateInternal(column.DefaultOnError, new Row())
+                ? scope.Open(await _expressionEvaluator.EvaluateInternal(column.DefaultOnError, new Row()))
                 : null;
 
             columns.Add(new JsonFunctions.JsonTableColumn(
@@ -579,12 +610,15 @@ public class DataSourceManager(
                 defaultOnError));
         }
 
-        var dt = await JsonFunctions.BuildJsonTableWithColumns(json, rowPath, columns);
+        DataTable dt;
+        try { dt = await JsonFunctions.BuildJsonTableWithColumns(json, rowPath, columns); }
+        catch (Exception ex) when (scope.MustReplace(ex)) { throw ProtectedValueException.Failed(ex); }
+        if (scope.IsProtected) ProtectCells(dt);
         var mem = new InMemoryDataSource();
         mem.Validator = _evaluator;
         mem.ExecutionContext = _evaluator;
         mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
-        await mem.WriteBatches(new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
+        await MutationGuard.WriteWorkTable(mem, new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
         return mem;
     }
 

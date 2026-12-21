@@ -1,0 +1,2 @@
+### Changed
+- **Direct `SECRET:` references in jobs without an owner**: an Orchestrator job that has no owner, run in a worker process or inside the service, can no longer name a secret directly in a connection (`PASSWORD=SECRET:name`); it fails with a message saying so. Reference a `SHARED:` catalog connection admitted for the job, or assign the job an owner and grant that owner a catalog connection. Scripts you run yourself are unchanged. See [Governance](../docs/administration/platform/governance.md).

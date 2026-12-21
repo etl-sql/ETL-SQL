@@ -23,11 +23,19 @@ diagnostics, and report previews beside your code. AI assistance is optional.
 Send feedback through [GitHub Issues](https://github.com/etl-sql/ETL-SQL/issues).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/vscode-demo.gif" alt="ETL-SQL VS Code Extension Demo" />
+  <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/vscode-getting-started.gif" alt="Getting started with the ETL-SQL VS Code extension" />
 </p>
 
 <p align="center">
-  <em>Schema autocomplete · inline diagnostics · live results console · report preview · notebook execution · data lineage</em>
+  <em>Getting started: open a new ETL-SQL script, write a query and run it</em>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/vscode-money-snippets.gif" alt="ETL-SQL dollar-sign snippets in VS Code" />
+</p>
+
+<p align="center">
+  <em>Type <code>$</code> for snippets that scaffold common ETL-SQL patterns</em>
 </p>
 
 ---
@@ -232,7 +240,7 @@ CREATE PAGE SalesDashboard AS DASHBOARD (
 ### 🔒 Built-in Security & Safety Guards
 - **File Access Policy** — engine path checks apply to file operations. Allowed paths depend on the configured sandbox and approved locations.
 - **Credentials Guard** — automatically warns if plaintext passwords or connection strings are detected on save.
-- **Save Policy Encryption** — automatically encrypts flagged plaintext credentials into `ENC:...` strings on save.
+- **Save Policy Encryption** — automatically encrypts flagged plaintext credentials into `ENC:...` strings on save. Sealing runs right after VS Code writes the file, so the plaintext is on disk briefly, and stays there if you cancel the password prompt or the language server is unavailable. Auto Save and Save As follow the same path.
 
 **Specification-driven development with AI assistance.** *Let AI write the checks. You write the query.*
 Use a reviewed structured contract to generate a script starter with checks and metadata. The

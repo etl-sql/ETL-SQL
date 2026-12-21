@@ -16,7 +16,7 @@ Aliases: `SSH`
 | `KEYFILE` | Path to the private SSH key — use for key auth only | No |
 | `PASSPHRASE` | Passphrase for the private key (if set) | No |
 | `TIMEOUT_SECONDS` | Connection timeout in seconds (default: `30`) | No |
-| `HOST_KEY_FINGERPRINT` | Pinned server host-key fingerprint (`SHA256:base64` or MD5 hex). Required unless `ALLOW_UNPINNED_HOST_KEY` is set: an unpinned **or** mismatched host key **rejects** the connection (MITM protection). | Yes (unless opted out) |
+| `HOST_KEY_FINGERPRINT` | Pinned server host-key fingerprint (`SHA256:base64` or MD5 hex). Required unless `ALLOW_UNPINNED_HOST_KEY` is set: an unpinned **or** mismatched host key **rejects** the connection (MITM protection). An MD5 pin still matches but logs a warning; use the `SHA256:` form. | Yes (unless opted out) |
 | `ALLOW_UNPINNED_HOST_KEY` | `true`/`false` (default: `false`). Connect without a pinned host key, trusting whatever server answers. Logs a warning on every connection. **Not recommended** — see below. | No |
 | `ATOMIC_UPLOAD` | `ON`/`OFF` (default: `OFF`). Upload to a unique sibling stage and publish through the server POSIX rename extension. Existing targets are never deleted first; unsupported servers fail without changing the target. | No |
 

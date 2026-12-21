@@ -131,10 +131,17 @@ $Projects = @(
 )
 
 if (-not $WindowsPayloadDirectory) {
+    # Self-contained hosts embed the runtime packs that restore selects. Restore every host through the
+    # shared release helper first, which refuses vulnerable, missing or unrecognized runtime packs (#201),
+    # then publish with --no-restore so exactly the verified packs are embedded.
+    . (Join-Path $PSScriptRoot 'ReleasePublish.Helpers.ps1')
+    $readyToRun = Get-ReleasePublishReadyToRun
+    $readyToRunProperty = $readyToRun.ToString().ToLowerInvariant()
+    Restore-ReleasePublishInputs -Projects @($Projects | ForEach-Object { Join-Path $PSScriptRoot $_ }) -RuntimeIdentifier win-x64 -ReadyToRun $readyToRun
     foreach ($Proj in $Projects) {
         $ProjPath = Join-Path $PSScriptRoot $Proj
         Write-Host "  Publishing $([System.IO.Path]::GetFileNameWithoutExtension($ProjPath))..." -ForegroundColor Gray
-        dotnet publish $ProjPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $BuildDir --nologo
+        dotnet publish $ProjPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true "-p:PublishReadyToRun=$readyToRunProperty" -p:IncludeNativeLibrariesForSelfExtract=true -o $BuildDir --no-restore --nologo
         if ($LASTEXITCODE -ne 0) {
             Write-Error "dotnet publish failed for $Proj (exit code $LASTEXITCODE)"
             exit $LASTEXITCODE

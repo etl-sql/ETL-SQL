@@ -13,14 +13,21 @@ ENCRYPT FILE '<source>' [TO [DIRECTORY] '<destination>']
     | KEYFILE '<rsa_public_key.pem>'
     | PGP_KEY '<recipient_public_key.asc>'
         [SIGNING_KEY '<your_private_key.asc>' [SIGNING_PASSWORD '<key_passphrase>']] }
-    [WITH (OVERWRITE = ON | OFF, DELETE_SOURCE = ON | OFF)];
+    [WITH (OVERWRITE = ON | OFF, DELETE_SOURCE = ON | OFF
+           -- PGP_KEY only:
+           , PGP_CIPHER = 'AES256' | 'AES192' | 'AES128' | 'CAMELLIA256' | 'RECIPIENT' | 'TRIPLEDES'
+           , PGP_HASH = 'SHA512' | 'SHA384' | 'SHA256' | 'SHA1'      -- with SIGNING_KEY
+           , PGP_COMPRESSION = 'NONE' | 'ZIP' | 'ZLIB' | 'BZIP2'
+           , PGP_ARMOR = ON | OFF
+           , PGP_ALLOW_LEGACY = ON | OFF)];
 
 DECRYPT FILE '<source>' [TO [DIRECTORY] '<destination>']
     { PASSWORD '<passphrase>'
     | KEYFILE '<rsa_private_key.pem>' [PASSWORD '<key_passphrase>']
     | PGP_KEY '<your_private_key.asc>' [PASSWORD '<key_passphrase>']
         [VERIFY_KEY '<sender_public_key.asc>'] }
-    [WITH (OVERWRITE = ON | OFF, DELETE_SOURCE = ON | OFF)];
+    [WITH (OVERWRITE = ON | OFF, DELETE_SOURCE = ON | OFF
+           , PGP_REQUIRE_INTEGRITY = ON | OFF)];   -- PGP_KEY only
 
 -- Directories (password only)
 ENCRYPT DIRECTORY '<source_dir>' TO '<destination_dir>' PASSWORD '<passphrase>' [WITH (OVERWRITE = ON | OFF)];
@@ -35,7 +42,7 @@ DECRYPT DIRECTORY '<source_dir>' TO '<destination_dir>' PASSWORD '<passphrase>' 
 | :--- | :--- | :--- | :--- |
 | `PASSWORD` | the passphrase | the same passphrase | AES-256 with an HMAC-SHA256 tag; the key is derived with PBKDF2-SHA256 (600,000 iterations, random salt). ETL-SQL's own format: decrypt it with `DECRYPT FILE`. |
 | `KEYFILE` | a PEM RSA **public** key | the matching PEM RSA **private** key, plus `PASSWORD` if that key is encrypted | A random AES-256 key, wrapped with RSA-OAEP-SHA256. ETL-SQL's own format. |
-| `PGP_KEY` | an OpenPGP **public** key | the matching OpenPGP **private** key, plus `PASSWORD` for its passphrase | Standard OpenPGP, readable by GnuPG and other PGP tools. |
+| `PGP_KEY` | an OpenPGP **public** key | the matching OpenPGP **private** key, plus `PASSWORD` for its passphrase | Standard OpenPGP, readable by GnuPG and other PGP tools. AES-256 with an integrity packet by default; signatures use SHA-512. See [PGP algorithms](#pgp-algorithms). |
 
 - Give exactly one method. `KEYFILE` with `PGP_KEY`, or `PASSWORD` with a key on `ENCRYPT FILE`, is a
   syntax error, because the statement would otherwise use one and ignore the other. There is no
@@ -44,6 +51,9 @@ DECRYPT DIRECTORY '<source_dir>' TO '<destination_dir>' PASSWORD '<passphrase>' 
 - [CREATE PGP_KEY_PAIR](create-pgp-key-pair.md) writes `public.asc` and `private.asc` into a folder.
   [CREATE SSH_KEY_PAIR](create-ssh-key-pair.md) with `ALGORITHM = 'RSA'` writes `id_rsa` and
   `id_rsa.pub`. An ECDSA key cannot be used with `KEYFILE`.
+- `ENCRYPT FILE ... KEYFILE` refuses an RSA key under 2048 bits, before anything is written, and logs
+  a warning for a key under 3072 bits. `DECRYPT FILE` still opens files made with a small key, with a
+  warning, so old files stay readable. (Changed in 0.24; before, any key size was used silently.)
 - `TO` is optional on `ENCRYPT FILE` and `DECRYPT FILE` (and never encrypts in place). When omitted
   on `ENCRYPT FILE`, it writes next to the source with `.pgp` appended for `PGP_KEY`, or `.enc`
   appended for `PASSWORD` and `KEYFILE`. When omitted on `DECRYPT FILE`, it removes a `.pgp` or
@@ -79,6 +89,33 @@ DECRYPT DIRECTORY '<source_dir>' TO '<destination_dir>' PASSWORD '<passphrase>' 
   source itself, or a directory source, is refused before anything runs. Directories (`ENCRYPT DIRECTORY`) do not take it.
 
 Any other `WITH` option is a syntax error that lists the accepted options.
+
+### PGP algorithms
+
+The defaults are modern, so most scripts set nothing. Use these options when a partner's spec asks
+for something else. They work with `PGP_KEY` only.
+
+| Option | Default | Values |
+| :--- | :--- | :--- |
+| `PGP_CIPHER` | `AES256` | `AES256`, `AES192`, `AES128`, `CAMELLIA256`, `RECIPIENT`. `TRIPLEDES` needs `PGP_ALLOW_LEGACY = ON`. |
+| `PGP_HASH` | `SHA512` | `SHA512`, `SHA384`, `SHA256`. `SHA1` needs `PGP_ALLOW_LEGACY = ON`. On `ENCRYPT FILE` it needs `SIGNING_KEY`, since it is the signature hash. |
+| `PGP_COMPRESSION` | `NONE` | `NONE`, `ZIP`, `ZLIB`, `BZIP2`. Compressing before encrypting can leak information about the content; prefer `COMPRESS FILE` first when the partner allows it. |
+| `PGP_ARMOR` | `ON` | `ON` writes ASCII (`-----BEGIN PGP MESSAGE-----`). `OFF` writes binary. |
+| `PGP_ALLOW_LEGACY` | `OFF` | `ON` allows `TRIPLEDES` and `SHA1`, for partners whose software can read nothing newer. |
+| `PGP_REQUIRE_INTEGRITY` (`DECRYPT FILE`) | `OFF` | `ON` refuses a file that has no integrity packet. |
+
+- `RECIPIENT` takes the first cipher from the partner key's own preference list. It skips legacy
+  ciphers unless `PGP_ALLOW_LEGACY = ON`, and fails when the key lists nothing else. A key with no
+  list gets AES-256.
+- Legacy output logs a warning and records a security event every run. Organization policy
+  `Security:ForbidLegacyCrypto` refuses it outright.
+- Reading never needs these options. `DECRYPT FILE` and `VERIFY FILE SIGNATURE` open whatever the
+  file uses, old 3DES, CAST5 and SHA-1 files included.
+- A file with no integrity packet (old PGP software) still decrypts, with a warning that changes to it
+  can't be detected. `PGP_REQUIRE_INTEGRITY = ON`, or the policy `Security:RequirePgpIntegrity`,
+  refuses it instead and writes nothing.
+- Before 0.24.0, PGP output was TripleDES with SHA-1 signatures. See
+  [BREAKING_CHANGES.md](../../../BREAKING_CHANGES.md).
 
 ## Examples
 
@@ -136,7 +173,22 @@ DECRYPT FILE 'inbound/orders.csv.pgp' TO 'staging/orders.csv'
     VERIFY_KEY 'certs/partner_public.asc';
 ```
 
-### 5. SSH RSA key pair
+### 5. A partner that specifies its algorithms
+
+```sql
+-- Partner spec: AES-128, SHA-256 signatures, ZIP compression, binary output
+ENCRYPT FILE 'staging/claims.csv' TO 'outbound/claims.csv.pgp'
+    PGP_KEY 'certs/partner_public.asc'
+    SIGNING_KEY 'certs/our_private.asc' SIGNING_PASSWORD @our_key_passphrase
+    WITH (PGP_CIPHER = 'AES128', PGP_HASH = 'SHA256', PGP_COMPRESSION = 'ZIP', PGP_ARMOR = OFF);
+
+-- An old partner system that reads only TripleDES. Logged every run.
+ENCRYPT FILE 'staging/claims.csv' TO 'outbound/legacy/claims.csv.pgp'
+    PGP_KEY 'certs/legacy_partner_public.asc'
+    WITH (PGP_CIPHER = 'TRIPLEDES', PGP_ALLOW_LEGACY = ON);
+```
+
+### 6. SSH RSA key pair
 
 ```sql
 CREATE SSH_KEY_PAIR 'certs/ledger' WITH (BITS = 4096, ALGORITHM = 'RSA');
@@ -145,7 +197,7 @@ ENCRYPT FILE 'staging/ledger.csv' TO 'staging/ledger.csv.enc' KEYFILE 'certs/led
 DECRYPT FILE 'staging/ledger.csv.enc' TO 'restore/ledger.csv' KEYFILE 'certs/ledger/id_rsa';
 ```
 
-### 6. A whole directory
+### 7. A whole directory
 
 ```sql
 ENCRYPT DIRECTORY 'exports/2026-11/' TO 'vault/2026-11/' PASSWORD 'archive-passphrase';
@@ -185,6 +237,17 @@ DECRYPT DIRECTORY 'vault/2026-11/' TO 'restore/2026-11/' PASSWORD 'archive-passp
 - **`Could not decrypt '<file>': the file was changed after it was encrypted.`** — the PGP integrity
   check failed.
 - **`ENCRYPT FILE has no WITH option '<key>'.`** — the message lists the accepted options.
+- **`PGP_CIPHER = 'TRIPLEDES' is a legacy cipher. Set PGP_ALLOW_LEGACY = ON ...`** (or `PGP_HASH = 'SHA1'`)
+  — use a modern value, or opt in when the partner truly needs it.
+- **`ENCRYPT FILE takes PGP_CIPHER, ... only with PGP_KEY.`** — PGP options do nothing for `PASSWORD`
+  or `KEYFILE`.
+- **`PGP_HASH sets the signature hash, so ENCRYPT FILE needs SIGNING_KEY to use it.`**
+- **`PGP_CIPHER = 'RECIPIENT': the recipient key lists only legacy ciphers.`** — name a cipher the
+  partner can read, or opt in.
+- **`... asked for legacy PGP output ..., and policy Security:ForbidLegacyCrypto forbids it.`** — your
+  organization does not allow legacy output. Talk to the partner about a modern format.
+- **`Could not decrypt '<file>': it has no integrity check (an old PGP format) ...`** — integrity is
+  required by the statement or by policy. Ask the sender to re-send with current PGP software.
 - **`DELETE_SOURCE would delete the output`** / **`DELETE_SOURCE deletes a file, and '<path>' is a
   directory`** — refused before anything runs; write elsewhere, or use `DELETE DIRECTORY`.
 - **`Could not decrypt '<file>': the password is wrong, or the file was changed after it was encrypted.`**

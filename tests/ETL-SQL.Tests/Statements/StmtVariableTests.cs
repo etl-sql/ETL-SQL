@@ -58,7 +58,6 @@ namespace ETL_SQL.Tests.Statements
         public async Task TestShowVariables_MasksSensitiveVariables()
         {
             var eval = await GetEvaluator();
-            eval.ShowPassword = false; // Ensure masking is on
 
             var sql = @"
                 DECLARE @secret STRING = 'my-password' PASSWORD;
@@ -71,18 +70,19 @@ namespace ETL_SQL.Tests.Statements
             Assert.NotNull(results);
             var secretRow = results!.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@secret");
             Assert.NotNull(secretRow);
-            Assert.Equal("*******", secretRow["value"]);
+            Assert.Equal("********", secretRow["value"]);
             Assert.Equal(true, secretRow["is_sensitive"]);
         }
 
         [Fact]
-        public async Task TestShowVariables_ShowsSensitiveVariables_WhenExplicitlyEnabled()
+        [Trait("CompatBreak", "0.24")]
+        public async Task TestShowVariables_KeepsSensitiveVariablesMasked_AfterShowSecretsOff()
         {
             var eval = await GetEvaluator();
-            eval.ShowPassword = true;
 
             var sql = @"
-                DECLARE @secret STRING = 'my-password' PASSWORD;
+                DECLARE @secret STRING = 'synthetic-show-off' PASSWORD;
+                SET SHOW_SECRETS OFF;
                 SELECT * FROM eng.variables;
             ";
 
@@ -92,7 +92,7 @@ namespace ETL_SQL.Tests.Statements
             Assert.NotNull(results);
             var secretRow = results!.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@secret");
             Assert.NotNull(secretRow);
-            Assert.Equal("my-password", secretRow["value"]);
+            Assert.Equal("********", secretRow["value"]);
         }
 
         [Fact]

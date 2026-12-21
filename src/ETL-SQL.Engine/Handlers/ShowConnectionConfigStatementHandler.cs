@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
 
@@ -69,6 +70,6 @@ public class ShowConnectionConfigStatementHandler : IStatementHandler
             context.Connections[tableName] = new InMemoryDataSource();
         }
         var destination = await context.ResolveDataSourceAsync(new TableReference(tableName));
-        await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+        await MutationGuard.WriteBatches(destination, new[] { table }.ToAsyncEnumerable());
     }
 }

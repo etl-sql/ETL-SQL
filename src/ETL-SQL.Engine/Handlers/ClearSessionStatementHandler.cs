@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,7 +47,7 @@ public class ClearSessionStatementHandler : IStatementHandler
             case ClearSessionMode.Single:
                 if (stmt.SessionId != null)
                 {
-                    var targetId = await context.EvaluationContext.EvaluateValue(stmt.SessionId, new Row());
+                    var targetId = await context.EvaluationContext.EvaluateOperand(stmt.SessionId, new Row());
                     if (targetId != null)
                     {
                         sessionStateManager.ClearSession(targetId.ToString()!);

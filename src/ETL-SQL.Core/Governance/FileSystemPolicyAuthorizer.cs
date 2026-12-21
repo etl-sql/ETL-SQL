@@ -241,7 +241,7 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
     /// root-prefix checks while evading extension checks), and trailing dot/space segments
     /// (which Win32 strips at open time, defeating extension and script-immutability checks).
     /// </summary>
-    private static void RejectNonCanonicalWindowsForms(string path)
+    internal static void RejectNonCanonicalWindowsForms(string path)
     {
         if (!OperatingSystem.IsWindows()) return;
 
@@ -276,7 +276,7 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
     {
         if (!snapshot.IsEnrolled) return;
         var roots = snapshot.GovernedValues
-            .Where(pair => pair.Key.StartsWith("Security:ApprovedSafeZones:",
+            .Where(pair => pair.Key.StartsWith("Security:EnterpriseApprovedRoots:",
                 StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(pair.Value))
             .Select(pair => SecurityService.ResolvePathSymlinks(Path.GetFullPath(pair.Value!)))
             .ToArray();

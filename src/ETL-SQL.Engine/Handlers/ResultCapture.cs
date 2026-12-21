@@ -28,4 +28,12 @@ internal static class ResultCapture
                  "Run one result-producing statement per INTO to keep the others.");
         return withColumns.Count > 0 ? withColumns[^1] : resultSets[^1];
     }
+
+    /// <summary>
+    /// What <c>@@ROWCOUNT</c> reads after native SQL without <c>INTO</c>: the rows the database says
+    /// it changed. Providers report a running total for the whole batch on every result, so the
+    /// count is the largest one reported, not their sum; 0 when none is known (a SELECT reports -1).
+    /// </summary>
+    public static long AffectedRows(IEnumerable<DataTable> batches) =>
+        Math.Max(0, batches.Select(batch => (long)batch.RowsAffected).DefaultIfEmpty(-1).Max());
 }

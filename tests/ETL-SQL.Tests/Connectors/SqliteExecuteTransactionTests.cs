@@ -1,5 +1,6 @@
 using ETL_SQL.App;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Engine;
 using Microsoft.Data.Sqlite;
@@ -90,6 +91,35 @@ public sealed class SqliteExecuteTransactionTests
         Assert.Equal(0L, await committed());
         await ev.Evaluate(Parse("SELECT * FROM #n;"));
         Assert.Equal(2L, Convert.ToInt64(Assert.Single(ev.LastResult!.Rows)["n"]));
+    });
+
+    // sends inside a transaction are cleared by its confirmed rollback and
+    // kept by its commit; a send before the transaction began is never cleared.
+    [Theory]
+    [InlineData("ROLLBACK", EffectOutcome.RolledBack)]
+    [InlineData("COMMIT", EffectOutcome.Completed)]
+    public async Task SendsInsideATransactionFollowItsEnd(string end, EffectOutcome expected) => await WithSqlite(async (ev, committed) =>
+    {
+        var register = new EffectRegister();
+        using (MutationGuard.Attach(register))
+        {
+            await ev.Evaluate(Parse("INSERT INTO db.t (x) VALUES (0);"));
+            await ev.Evaluate(Parse($"""
+                BEGIN TRANSACTION;
+                EXECUTE db
+                BEGIN
+                    INSERT INTO t VALUES (1);
+                END
+                INSERT INTO db.t (x) VALUES (2);
+                {end};
+                """));
+        }
+
+        var entries = register.Entries();
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(EffectOutcome.Completed, entries[0].Outcome);
+        Assert.All(entries.Skip(1), entry => Assert.Equal(expected, entry.Outcome));
+        Assert.Equal(expected == EffectOutcome.RolledBack ? 1L : 3L, await committed());
     });
 
     [Theory]

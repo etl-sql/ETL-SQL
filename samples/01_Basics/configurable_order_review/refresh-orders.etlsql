@@ -1,0 +1,42 @@
+-- Rebuild the two synthetic CSVs in this sample folder.
+DECLARE @RunMonth RELDATE INPUT = 'M';
+DECLARE @ThisMonth DATE = CAST(@RunMonth AS DATE);
+ASSERT @ThisMonth IS NOT NULL AND DAY(@ThisMonth) = 1, 'Use the first day of the run month.';
+
+DECLARE @PreviousStart DATE = DATEADD(MONTH, -1, @ThisMonth);
+DECLARE @PreviousEnd DATE = DATEADD(DAY, -1, @ThisMonth);
+DECLARE @EarlierEnd DATE = DATEADD(DAY, -1, @PreviousStart);
+
+CREATE TABLE #sample_orders (
+    order_id INT, customer_id INT, region VARCHAR(10), order_amount DECIMAL(10,2), order_date DATE
+);
+INSERT INTO #sample_orders VALUES
+    (1, 101, 'North', 900.00, @EarlierEnd),
+    (2, 101, 'North', 120.00, @PreviousStart),
+    (3, 101, 'North', 30.00, @PreviousStart),
+    (4, 102, 'South', 80.00, @PreviousStart),
+    (5, 102, 'South', 70.00, @PreviousEnd),
+    (6, 103, '', 50.00, @PreviousEnd),
+    (8, 104, 'East', 95.25, @PreviousStart),
+    (9, 101, 'North', 85.50, @PreviousStart),
+    (10, 102, 'South', 55.00, @PreviousStart),
+    (11, 102, 'South', 110.25, @ThisMonth);
+
+CREATE CONNECTION review_orders AS FLATFILE('orders.csv', HEADER = ON, DATE_FORMAT = 'yyyy-MM-dd');
+CREATE CONNECTION followup_orders AS FLATFILE('orders-followup.csv', HEADER = ON, DATE_FORMAT = 'yyyy-MM-dd');
+
+-- Preview both file replacements before writing.
+SET WHAT_IF ON;
+TRUNCATE TABLE review_orders.FILE;
+TRUNCATE TABLE followup_orders.FILE;
+SET WHAT_IF OFF;
+
+TRUNCATE TABLE review_orders.FILE;
+INSERT INTO review_orders.FILE
+SELECT * FROM #sample_orders WHERE order_id NOT IN (9, 10) ORDER BY order_id;
+
+TRUNCATE TABLE followup_orders.FILE;
+INSERT INTO followup_orders.FILE
+SELECT * FROM #sample_orders WHERE order_id IN (9, 10) ORDER BY order_id;
+
+SELECT @ThisMonth AS fixture_run_month;

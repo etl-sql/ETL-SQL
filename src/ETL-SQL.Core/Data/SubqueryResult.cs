@@ -72,6 +72,7 @@ public class CanonicalEqualityComparer : IEqualityComparer<object?>
 
     public int GetHashCode(object? obj)
     {
+        obj = ProtectedValue.Reveal(obj, RevealCapability.Computation);
         if (obj == null || obj == DBNull.Value) return 0;
 
         // Normalize to a canonical form for stable hashing

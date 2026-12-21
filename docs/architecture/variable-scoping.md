@@ -79,7 +79,8 @@ When code **writes** `@var` via `SET`, the manager finds the first scope contain
 | `IsDeclared` | `DECLARE` statement | Variable was explicitly declared (not auto-created) |
 | `IsInput` | `RUN SCRIPT` / `EXECUTE` parameter | Variable is an input-only parameter in this scope |
 | `IsOutput` | `DECLARE … OUTPUT` | Variable's final value is propagated back to the caller's scope |
-| `IsSensitive` | `DECLARE … SENSITIVE` | Variable value is masked in logs and diagnostics |
+| `IsSensitive` | `DECLARE … ENCRYPTED` (aliases `SECRET`, `SENSITIVE`) or the `PASSWORD` modifier | Protected: an `ENC:` value is decrypted on assignment, the value is masked on display, encrypted in checkpoints, and cleared by `PurgeSecretVariables` when the evaluator is disposed |
+| `IsSecret` | `DECLARE … SECRET` | Legacy marker kept for compatibility; every check treats it the same as `IsSensitive` |
 
 ---
 

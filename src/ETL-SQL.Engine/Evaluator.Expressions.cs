@@ -21,7 +21,19 @@ public partial class Evaluator
     }
 
     public ValueTask<object?> EvaluateValue(Expression? expr, Row context, bool decryptSensitive = false)
-        => _expressionEvaluator.Evaluate(expr, context, decryptSensitive);
+        => decryptSensitive ? EvaluateCredential(expr, context) : _expressionEvaluator.Evaluate(expr, context);
+
+    /// <summary>The one place that hands a script's protected value out in the clear, to a credential consumer.</summary>
+    private async ValueTask<object?> EvaluateCredential(Expression? expr, Row context)
+    {
+        var carried = await _expressionEvaluator.Evaluate(expr, context, decryptSensitive: true);
+        if (carried is not ProtectedValue) return carried;
+        var value = ProtectedValue.Reveal(carried, RevealCapability.Credential);
+        return value is string s && ETL_SQL.Common.CryptoUtils.IsEncrypted(s) ? DecryptValue(s) : value;
+    }
+
+    public ValueTask<object?> EvaluateForAssignment(Expression? expr, Row context, bool openSealed)
+        => _expressionEvaluator.Evaluate(expr, context, openSealed);
 
     public IAsyncEnumerable<Row> EvaluateStream(Expression? expr, Row context)
         => _expressionEvaluator.EvaluateStream(expr, context);
@@ -81,7 +93,7 @@ public partial class Evaluator
     public async ValueTask<bool> EvaluateCondition(Expression? expr, Row context)
     {
         if (expr == null) return true;
-        var res = await EvaluateValue(expr, context);
+        var res = ProtectedValue.Reveal(await EvaluateValue(expr, context), RevealCapability.Computation);
         if (res == null || res == DBNull.Value) return false;
         if (res is bool b) return b;
         try { return Convert.ToBoolean(res); } catch { return false; }
@@ -124,5 +136,7 @@ public partial class Evaluator
         => !string.Equals(conn, "DUAL", StringComparison.OrdinalIgnoreCase)
            && _connections.TryGetValue(conn, out var ds)
            && ds is IDatabaseSource db
-           && db.SupportsSqlPushdown;
+           && db.SupportsSqlPushdown
+           // GitHub #188, amendment 11: ETL-SQL runs no SQL it compiled on SQLite (explicit EXECUTE aside).
+           && !Services.SqliteExecutionProfile.Applies(db);
 }

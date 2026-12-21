@@ -80,6 +80,7 @@ SELECT * FROM xl_out.FILE;
 
 - **Sheet Not Found**: Verify `SHEET` or 1-based `SHEET_INDEX` (they are mutually exclusive).
 - **Header Row Detection**: Set `HEADER=ON` and optional 1-based `START_ROW` to skip banner rows above the header.
+- **Empty sheets**: A sheet with only a header row is a valid empty source and keeps those columns; a column it does not have fails (in a `SELECT` or `SELECT … INTO` that reads only files and temporary tables; see [FLATFILE troubleshooting](flatfile.md#troubleshooting)). A sheet with no rows at all has no columns. Reading a missing file is an error.
 
 ## References
 

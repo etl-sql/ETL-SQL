@@ -103,4 +103,80 @@ public class ParameterUtilityTests
         var error = Assert.Throws<ExecutionException>(() => ParameterUtility.ProcessParameters(sql, parameterCount: count));
         Assert.Contains(message, error.Message);
     }
+
+    [Fact]
+    public void ResolveNamedParameters_RewritesMarkersCaseInsensitivelyAndAllowsReuse()
+    {
+        var sql = "INSERT INTO t VALUES (?MinId, ?_flag); SELECT * FROM t WHERE id >= ?minid AND flag = ?_FLAG;";
+        var rewritten = ParameterUtility.ResolveNamedParameters(sql, ["minId", "_flag"]);
+        Assert.Equal(
+            "INSERT INTO t VALUES (?1, ?2); SELECT * FROM t WHERE id >= ?1 AND flag = ?2;",
+            rewritten);
+    }
+
+    [Theory]
+    [InlineData(SqlParameterDialect.SqlServer, "SELECT '?a', [?a], ?a -- ?b\n/* ?c */")]
+    [InlineData(SqlParameterDialect.MySql, "SELECT '?a', `?a`, 'it\\'?b', ?a # ?c\n")]
+    [InlineData(SqlParameterDialect.Oracle, "SELECT q'[?a]', '?b', ?a FROM dual")]
+    [InlineData(SqlParameterDialect.Postgres, "SELECT $$?a$$, $tag$?b$tag$, E'it\\'?c', /* outer /* ?d */ */ ?a")]
+    [InlineData(SqlParameterDialect.Snowflake, "SELECT $$?a$$, ?a // ?b\n")]
+    [InlineData(SqlParameterDialect.BigQuery, "SELECT '''?a''', `?b`, ?a # ?c\n")]
+    public void ResolveNamedParameters_SkipsStringsIdentifiersAndComments(SqlParameterDialect dialect, string sql)
+    {
+        var rewritten = ParameterUtility.ResolveNamedParameters(sql, ["a"], dialect);
+        Assert.EndsWith(
+            dialect switch
+            {
+                SqlParameterDialect.SqlServer => "?1 -- ?b\n/* ?c */",
+                SqlParameterDialect.MySql => "?1 # ?c\n",
+                SqlParameterDialect.Oracle => "?1 FROM dual",
+                SqlParameterDialect.Postgres => "?1",
+                SqlParameterDialect.Snowflake => "?1 // ?b\n",
+                SqlParameterDialect.BigQuery => "?1 # ?c\n",
+                _ => throw new InvalidOperationException()
+            },
+            rewritten);
+        // The quoted/commented ?a stays untouched (only the code ?a became ?1).
+        Assert.Contains("?a", rewritten);
+    }
+
+    [Fact]
+    public void ResolveNamedParameters_PostgresPassesBareQuestionMarkThrough()
+    {
+        var sql = "SELECT doc ? ?key, doc ?| array['a'], doc ?& array['b'], doc @? '$.a'";
+        var rewritten = ParameterUtility.ResolveNamedParameters(sql, ["key"], SqlParameterDialect.Postgres);
+        Assert.Equal("SELECT doc ? ?1, doc ?| array['a'], doc ?& array['b'], doc @? '$.a'", rewritten);
+
+        // And ProcessParameters with allowBareQuestionMark: false keeps bare ? as the jsonb operator.
+        var finalSql = ParameterUtility.ProcessParameters(
+            rewritten, "@", SqlParameterDialect.Postgres, parameterCount: 1, allowBareQuestionMark: false);
+        Assert.Equal("SELECT doc ? @p0, doc ?| array['a'], doc ?& array['b'], doc @? '$.a'", finalSql);
+    }
+
+    [Theory]
+    [InlineData(SqlParameterDialect.Generic)]
+    [InlineData(SqlParameterDialect.SqlServer)]
+    [InlineData(SqlParameterDialect.MySql)]
+    [InlineData(SqlParameterDialect.Oracle)]
+    [InlineData(SqlParameterDialect.Sqlite)]
+    [InlineData(SqlParameterDialect.Snowflake)]
+    [InlineData(SqlParameterDialect.BigQuery)]
+    public void ResolveNamedParameters_RejectsBareQuestionMarkOutsidePostgres(SqlParameterDialect dialect)
+    {
+        var ex = Assert.Throws<ExecutionException>(() =>
+            ParameterUtility.ResolveNamedParameters("SELECT ?, ?a", ["a"], dialect));
+        Assert.Contains("'?'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("SELECT ?missing, ?a", new[] { "a" }, "Unknown named parameter '?missing'")]
+    [InlineData("SELECT ?a", new[] { "a", "unused" }, "'unused'")]
+    [InlineData("SELECT ?1, ?a", new[] { "a" }, "Positional parameter marker '?1'")]
+    [InlineData("SELECT @p0, ?a", new[] { "a" }, "Positional parameter marker '@p0'")]
+    public void ResolveNamedParameters_RejectsInvalidOrUnusedMarkers(string sql, string[] names, string expectedMessage)
+    {
+        var ex = Assert.Throws<ExecutionException>(() =>
+            ParameterUtility.ResolveNamedParameters(sql, names, SqlParameterDialect.Postgres));
+        Assert.Contains(expectedMessage, ex.Message);
+    }
 }

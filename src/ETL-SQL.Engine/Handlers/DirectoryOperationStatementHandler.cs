@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -39,13 +41,13 @@ public class DirectoryOperationStatementHandler(
                 throw new ExecutionException($"Connection '{stmt.ConnectionName}' not found or does not support remote directory operations.");
             }
 
-            string remotePath = (await context.EvaluateValue(stmt.Path, new Row()))?.ToString() ?? "";
-            string? remoteDest = stmt.Destination != null ? (await context.EvaluateValue(stmt.Destination, new Row()))?.ToString() : null;
+            string remotePath = (await context.EvaluateOperand(stmt.Path, new Row()))?.ToString() ?? "";
+            string? remoteDest = stmt.Destination != null ? (await context.EvaluateOperand(stmt.Destination, new Row()))?.ToString() : null;
 
             bool remoteOverwrite = true;
             if (stmt.Overwrite != null)
             {
-                var ovVal = await context.EvaluateValue(stmt.Overwrite, new Row());
+                var ovVal = await context.EvaluateOperand(stmt.Overwrite, new Row());
                 if (ovVal is bool ob) remoteOverwrite = ob;
                 else if (ovVal != null)
                 {
@@ -58,7 +60,7 @@ public class DirectoryOperationStatementHandler(
             bool remoteRecursive = false;
             if (stmt.Recursive != null)
             {
-                var recVal = await context.EvaluateValue(stmt.Recursive, new Row());
+                var recVal = await context.EvaluateOperand(stmt.Recursive, new Row());
                 if (recVal is bool rb) remoteRecursive = rb;
                 else if (recVal != null)
                 {
@@ -84,7 +86,7 @@ public class DirectoryOperationStatementHandler(
                 switch (stmt.Type)
                 {
                     case DirectoryOpType.Create:
-                        await remoteFs.CreateDirectoryAsync(remotePath);
+                        await MutationGuard.CreateDirectoryAsync(remoteFs, remotePath);
                         _logger.WriteLine($"Remote directory created: {stmt.ConnectionName}:{remotePath}", ConsoleColor.Green);
                         break;
                     case DirectoryOpType.Delete:
@@ -110,7 +112,7 @@ public class DirectoryOperationStatementHandler(
                                     $"Remote directory '{remotePath}' is not empty. Specify WITH (RECURSIVE = ON) to delete a non-empty directory.");
                             }
 
-                            await remoteFs.DeleteDirectoryAsync(remotePath);
+                            await MutationGuard.DeleteDirectoryAsync(remoteFs, remotePath);
                         }
                         else
                         {
@@ -133,17 +135,17 @@ public class DirectoryOperationStatementHandler(
                             foreach (var file in filesToDelete)
                             {
                                 context.IncrementOperationCount(OperationType.FileSystem, file);
-                                await remoteFs.DeleteFileAsync(file);
+                                await MutationGuard.DeleteFileAsync(remoteFs, file);
                             }
 
                             dirsToDelete.Sort((a, b) => b.Depth.CompareTo(a.Depth));
                             foreach (var (dirPath, _) in dirsToDelete)
                             {
                                 context.IncrementOperationCount(OperationType.FileSystem, dirPath);
-                                await remoteFs.DeleteDirectoryAsync(dirPath);
+                                await MutationGuard.DeleteDirectoryAsync(remoteFs, dirPath);
                             }
 
-                            await remoteFs.DeleteDirectoryAsync(remotePath);
+                            await MutationGuard.DeleteDirectoryAsync(remoteFs, remotePath);
                         }
 
                         _logger.WriteLine($"Remote directory deleted: {stmt.ConnectionName}:{remotePath}", ConsoleColor.Green);
@@ -166,7 +168,7 @@ public class DirectoryOperationStatementHandler(
 
                         try
                         {
-                            await remoteFs.RenameDirectoryAsync(remotePath, finalDirDest, remoteOverwrite, context.CancellationToken);
+                            await MutationGuard.RenameDirectoryAsync(remoteFs, remotePath, finalDirDest, remoteOverwrite, context.CancellationToken);
                         }
                         catch (NotSupportedException)
                         {
@@ -186,14 +188,14 @@ public class DirectoryOperationStatementHandler(
                             walked.Add(entry);
                         }
 
-                        await remoteFs.CreateDirectoryAsync(remoteDest);
+                        await MutationGuard.CreateDirectoryAsync(remoteFs, remoteDest);
                         foreach (var dirEntry in walked)
                         {
                             if (dirEntry.Meta.IsDirectory && dirEntry.Meta.IsSymlink != true)
                             {
                                 var targetSubDir = RemoteDirectoryWalker.CombineRemotePath(remoteDest, dirEntry.RelativePath);
                                 context.IncrementOperationCount(OperationType.FileSystem, targetSubDir);
-                                await remoteFs.CreateDirectoryAsync(targetSubDir);
+                                await MutationGuard.CreateDirectoryAsync(remoteFs, targetSubDir);
                             }
                         }
 
@@ -252,7 +254,7 @@ public class DirectoryOperationStatementHandler(
         }
         else
         {
-            var pVal = (await context.EvaluateValue(stmt.Path, new Row()))?.ToString() ?? "";
+            var pVal = (await context.EvaluateOperand(stmt.Path, new Row()))?.ToString() ?? "";
             if (!string.IsNullOrEmpty(pVal) && context.Connections.TryGetValue(pVal, out var foundPathDs2))
             {
                 sourceConnectionName = pVal;
@@ -260,11 +262,11 @@ public class DirectoryOperationStatementHandler(
             }
         }
 
-        string pathVal = sourceDs != null ? sourceDs.Path : ((await context.EvaluateValue(stmt.Path, new Row()))?.ToString() ?? "");
+        string pathVal = sourceDs != null ? sourceDs.Path : ((await context.EvaluateOperand(stmt.Path, new Row()))?.ToString() ?? "");
         string path = context.ResolvePath(pathVal);
 
-        string? formatOpt = stmt.Format != null ? (await context.EvaluateValue(stmt.Format, new Row()))?.ToString() : null;
-        string? patternOpt = stmt.Pattern != null ? (await context.EvaluateValue(stmt.Pattern, new Row()))?.ToString() : null;
+        string? formatOpt = stmt.Format != null ? (await context.EvaluateOperand(stmt.Format, new Row()))?.ToString() : null;
+        string? patternOpt = stmt.Pattern != null ? (await context.EvaluateOperand(stmt.Pattern, new Row()))?.ToString() : null;
         ArchiveFormat? archiveFormat = null;
 
         string? destVal = null;
@@ -276,7 +278,7 @@ public class DirectoryOperationStatementHandler(
             }
             else
             {
-                var dVal = (await context.EvaluateValue(stmt.Destination, new Row()))?.ToString();
+                var dVal = (await context.EvaluateOperand(stmt.Destination, new Row()))?.ToString();
                 if (!string.IsNullOrEmpty(dVal) && context.Connections.TryGetValue(dVal, out var foundDestDs2))
                     destVal = foundDestDs2.Path;
                 else
@@ -329,7 +331,7 @@ public class DirectoryOperationStatementHandler(
         bool overwrite = true; // Default to true for backward compatibility
         if (stmt.Overwrite != null)
         {
-            var ovrVal = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovrVal = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovrVal != null)
             {
                 if (ovrVal is bool b) overwrite = b;
@@ -343,7 +345,7 @@ public class DirectoryOperationStatementHandler(
         bool recursive = true; // Default to true for backward compatibility
         if (stmt.Recursive != null)
         {
-            var recVal = await context.EvaluateValue(stmt.Recursive, new Row());
+            var recVal = await context.EvaluateOperand(stmt.Recursive, new Row());
             if (recVal != null)
             {
                 if (recVal is bool b) recursive = b;
@@ -366,6 +368,8 @@ public class DirectoryOperationStatementHandler(
         context.IncrementOperationCount(OperationType.FileSystem, path);
 
         var fsService = new FileSystemService();
+        // What a register entry names: the statement, never a path.
+        var operation = $"{stmt.Type.ToString().ToUpperInvariant()} DIRECTORY";
 
         try
         {
@@ -374,7 +378,7 @@ public class DirectoryOperationStatementHandler(
                 case DirectoryOpType.Create:
                     path = pathAuthorizer.Authorize(context, path, FileSystemAccessKind.Write,
                         validateFileType: false).CanonicalPath;
-                    Directory.CreateDirectory(path);
+                    MutationGuard.LocalFile(operation, () => Directory.CreateDirectory(path));
                     _logger.WriteLine($"Directory created: {path}", ConsoleColor.Green);
                     break;
                 case DirectoryOpType.Delete:
@@ -383,7 +387,7 @@ public class DirectoryOperationStatementHandler(
                     // Security Hardening: Block deleting directories containing scripts (or with script extensions)
                     context.SecurityService.ValidateWriteAccess(deletePath.CanonicalPath);
 
-                    if (pathAuthorizer.DeleteValidatedDirectory(context, deletePath, recursive: true, stmt.IfExists))
+                    if (MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedDirectory(context, deletePath, recursive: true, stmt.IfExists)))
                     {
                         path = deletePath.CanonicalPath;
                         _logger.WriteLine($"Directory deleted: {path}", ConsoleColor.Green);
@@ -414,7 +418,7 @@ public class DirectoryOperationStatementHandler(
                         context.SecurityService.ValidatePath(moveDest.CanonicalPath);
                         context.SecurityService.ValidateWriteAccess(moveDest.CanonicalPath);
 
-                        pathAuthorizer.MoveValidatedDirectory(context, moveSource, moveDest, overwrite);
+                        MutationGuard.LocalFile(operation, () => pathAuthorizer.MoveValidatedDirectory(context, moveSource, moveDest, overwrite));
                         path = moveSource.CanonicalPath;
                         dest = moveDest.CanonicalPath;
 
@@ -430,7 +434,7 @@ public class DirectoryOperationStatementHandler(
                         // Security Hardening: Block copying into sensitive script locations
                         context.SecurityService.ValidateWriteAccess(dest);
 
-                        await fsService.CopyDirectory(path, dest, overwrite, context);
+                        await MutationGuard.LocalFileAsync(operation, () => fsService.CopyDirectory(path, dest, overwrite, context));
                         _logger.WriteLine($"Directory copied: {path} -> {dest}", ConsoleColor.Green);
                     }
                     break;
@@ -438,7 +442,7 @@ public class DirectoryOperationStatementHandler(
                     // Security Hardening: Block deleting contents of directories containing scripts
                     context.SecurityService.ValidateWriteAccess(path);
 
-                    await fsService.DeleteDirectoryContents(path, recursive, context);
+                    await MutationGuard.LocalFileAsync(operation, () => fsService.DeleteDirectoryContents(path, recursive, context));
                     _logger.WriteLine($"Directory contents deleted: {path}", ConsoleColor.Green);
                     break;
                 case DirectoryOpType.Compress:
@@ -458,15 +462,18 @@ public class DirectoryOperationStatementHandler(
                             var deleteDest = pathAuthorizer.Authorize(context, compressDest.CanonicalPath,
                                 FileSystemAccessKind.Delete, validateFileType: true);
                             context.SecurityService.ValidateWriteAccess(deleteDest.CanonicalPath);
-                            pathAuthorizer.DeleteValidatedFile(context, deleteDest);
+                            MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteDest));
                         }
                         if (!Directory.Exists(path))
                         {
                             throw new ExecutionException($"Source directory for COMPRESS DIRECTORY does not exist: {path}");
                         }
-                        await using var destStream = pathAuthorizer.OpenValidatedWrite(context, compressDest,
-                            truncate: true, failIfExists: true);
-                        await SafeArchiveService.CompressDirectoryAsync(path, destStream, compressFormat, context.CancellationToken);
+                        await MutationGuard.LocalFileAsync(operation, async () =>
+                        {
+                            await using var destStream = pathAuthorizer.OpenValidatedWrite(context, compressDest,
+                                truncate: true, failIfExists: true);
+                            await SafeArchiveService.CompressDirectoryAsync(path, destStream, compressFormat, context.CancellationToken);
+                        });
                         _logger.WriteLine($"Directory compressed: {path} -> {dest}", ConsoleColor.Green);
                     }
                     break;
@@ -479,14 +486,14 @@ public class DirectoryOperationStatementHandler(
 
                         if (File.Exists(path))
                         {
-                            SafeArchiveService.ExtractArchive(
+                            MutationGuard.LocalFile(operation, () => SafeArchiveService.ExtractArchive(
                                 path,
                                 dest,
                                 decompressFormat,
                                 overwrite,
                                 context,
                                 pathAuthorizer,
-                                patternOpt);
+                                patternOpt));
                             _logger.WriteLine($"Directory decompressed: {path} -> {dest}", ConsoleColor.Green);
                         }
                         else
@@ -505,7 +512,7 @@ public class DirectoryOperationStatementHandler(
                         // The master password protects script secrets, not files (ROADMAP FO09).
                         if (string.IsNullOrEmpty(pwd))
                             throw new ExecutionException("ENCRYPT DIRECTORY requires a PASSWORD clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                        await fsService.EncryptDirectory(path, dest, pwd, overwrite, context);
+                        await MutationGuard.LocalFileAsync(operation, () => fsService.EncryptDirectory(path, dest, pwd, overwrite, context));
                         _logger.WriteLine($"Directory encrypted: {path} -> {dest}", ConsoleColor.Green);
                     }
                     break;
@@ -519,7 +526,7 @@ public class DirectoryOperationStatementHandler(
                         // The master password protects script secrets, not files (ROADMAP FO09).
                         if (string.IsNullOrEmpty(pwd))
                             throw new ExecutionException("DECRYPT DIRECTORY requires a PASSWORD clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                        await fsService.DecryptDirectory(path, dest, pwd, overwrite, context);
+                        await MutationGuard.LocalFileAsync(operation, () => fsService.DecryptDirectory(path, dest, pwd, overwrite, context));
                         _logger.WriteLine($"Directory decrypted: {path} -> {dest}", ConsoleColor.Green);
                     }
                     break;

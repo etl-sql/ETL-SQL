@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -18,7 +19,7 @@ public class WaitForFileStatementHandler : IStatementHandler
     {
         var stmt = (WaitForFileStatement)statement;
 
-        var rawPath = (await context.EvaluateValue(stmt.Path, new Row()))?.ToString() ?? "";
+        var rawPath = (await context.EvaluateOperand(stmt.Path, new Row()))?.ToString() ?? "";
         if (string.IsNullOrEmpty(rawPath))
             throw new ExecutionException("WAITFOR FILE UNLOCKED requires a non-empty file path.", null, stmt.Line, stmt.Column);
 
@@ -32,7 +33,7 @@ public class WaitForFileStatementHandler : IStatementHandler
         int timeoutSec = 30; // Default timeout
         if (stmt.Timeout != null)
         {
-            var tVal = await context.EvaluateValue(stmt.Timeout, new Row());
+            var tVal = await context.EvaluateOperand(stmt.Timeout, new Row());
             if (tVal != null && int.TryParse(tVal.ToString(), out var tSec))
                 timeoutSec = tSec;
         }
@@ -42,7 +43,7 @@ public class WaitForFileStatementHandler : IStatementHandler
         int pollIntervalMs = 500; // Default poll interval
         if (stmt.PollInterval != null)
         {
-            var pVal = await context.EvaluateValue(stmt.PollInterval, new Row());
+            var pVal = await context.EvaluateOperand(stmt.PollInterval, new Row());
             if (pVal != null && int.TryParse(pVal.ToString(), out var pMs))
                 pollIntervalMs = pMs;
         }

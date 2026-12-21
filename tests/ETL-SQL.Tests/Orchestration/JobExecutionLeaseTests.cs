@@ -218,6 +218,139 @@ namespace ETL_SQL.Tests.Orchestration
             }
         }
 
+        // ── RG10: a recorded occurrence is never run again by another instance ────
+
+        /// <summary>
+        /// RG10: an instance whose due list was read before another instance ran and recorded the
+        /// occurrence does not run it again once it gets the lease.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AnInstanceWithAStaleDueListDoesNotRunAnOccurrenceAnotherInstanceRan(bool cronScheduled)
+        {
+            await _store.InitializeAsync();
+            var job = await SaveDueJobAsync("rg10_stale", cronScheduled);
+            var first = new CountingExecutor();
+            var second = new CountingExecutor();
+
+            await InvokeExecuteJobAsync(BuildScheduler(new SQLiteJobHistoryStore(_dbPath), first, null, _dbPath), job);
+            await InvokeExecuteJobAsync(BuildScheduler(new SQLiteJobHistoryStore(_dbPath), second, null, _dbPath), job);
+
+            Assert.Equal((1, 0), (first.Count, second.Count));
+        }
+
+        /// <summary>
+        /// The re-check judges a cron-scheduled job by its schedule links, which are its schedule of
+        /// record: a link that is due runs the job though the job row's derived next run is later.
+        /// </summary>
+        [Fact]
+        public async Task ACronJobDueByItsLinkRunsThoughItsRowShowsALaterRun()
+        {
+            await _store.InitializeAsync();
+            await _store.SaveJobAsync(MakeJob("rg10_link") with { NextRun = DateTime.Now.AddDays(1) });
+            var job = (await _store.GetAllJobsAsync()).Single(j => j.Name == "rg10_link");
+            await _store.SaveScheduleAsync(new ScheduleDefinition("rg10_link_schedule", "0 2 * * *", "UTC"));
+            var schedule = (await _store.GetScheduleAsync((string?)null, "rg10_link_schedule"))!;
+            Assert.True(await _store.AddJobScheduleAsync(job.Id, schedule.Id, DateTime.UtcNow.AddMinutes(-1)));
+            var executor = new CountingExecutor();
+
+            await InvokeExecuteJobAsync(BuildScheduler(new SQLiteJobHistoryStore(_dbPath), executor, null, _dbPath), job);
+
+            Assert.Equal(1, executor.Count);
+        }
+
+        /// <summary>
+        /// RG10: an instance that dies mid-run leaves nothing due. Another instance that takes over the
+        /// expired lease does not run the occurrence again, and a restart marks the lost run INTERRUPTED
+        /// for an operator to reconcile instead of repeating it.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AnOccurrenceWhoseInstanceDiedMidRunIsNotRunAgain(bool cronScheduled)
+        {
+            await _store.InitializeAsync();
+            var job = await SaveDueJobAsync("rg10_crash", cronScheduled);
+            var dying = new BlockingExecutor();
+            var survivor = new CountingExecutor();
+            var lost = InvokeExecuteJobAsync(BuildScheduler(new SQLiteJobHistoryStore(_dbPath), dying, null, _dbPath), job);
+            try
+            {
+                await dying.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+                // The instance is gone: its lease lapses and nothing it held is renewed.
+                await ExpireLeaseAsync(job.Name);
+                Assert.DoesNotContain(await DueJobIdsAsync(), id => id == job.Id);
+
+                await InvokeExecuteJobAsync(BuildScheduler(new SQLiteJobHistoryStore(_dbPath), survivor, null, _dbPath), job);
+                Assert.Equal(0, survivor.Count);
+
+                // Restart: the startup reconciliation closes the lost run; the occurrence stays consumed.
+                var interrupted = await new SQLiteJobHistoryStore(_dbPath).ReconcileStaleRunningAsync(TimeSpan.Zero);
+                Assert.Single(interrupted);
+                Assert.DoesNotContain(await DueJobIdsAsync(), id => id == job.Id);
+            }
+            finally
+            {
+                dying.Release.TrySetResult();
+                await lost.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            Assert.Equal(1, dying.Count);
+        }
+
+        private async Task<JobDefinition> SaveDueJobAsync(string name, bool cronScheduled)
+        {
+            await _store.SaveJobAsync(MakeJob(name));
+            var job = (await _store.GetAllJobsAsync()).Single(j => j.Name == name);
+            if (cronScheduled)
+            {
+                await _store.SaveScheduleAsync(new ScheduleDefinition(name + "_schedule", "0 2 * * *", "UTC"));
+                var schedule = (await _store.GetScheduleAsync((string?)null, name + "_schedule"))!;
+                Assert.True(await _store.AddJobScheduleAsync(job.Id, schedule.Id, DateTime.UtcNow.AddMinutes(-1)));
+            }
+
+            Assert.Contains(await DueJobIdsAsync(), id => id == job.Id);
+            return job;
+        }
+
+        private async Task<JobId[]> DueJobIdsAsync() =>
+            (await _store.GetDueJobsAsync(DateTime.Now)).Concat(await _store.GetJobsDueByScheduleAsync(DateTime.UtcNow))
+                .Select(j => j.Id).ToArray();
+
+        private async Task ExpireLeaseAsync(string jobName)
+        {
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_dbPath}");
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE jobs SET lease_expires_at = @past WHERE name = @name;";
+            command.Parameters.AddWithValue("@past", DateTime.UtcNow.AddHours(-1).ToString("O"));
+            command.Parameters.AddWithValue("@name", jobName);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+
+        private sealed class BlockingExecutor : IScriptExecutor
+        {
+            private int _count;
+            public int Count => _count;
+            public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public async Task<ScriptExecutionResult> ExecuteTextAsync(
+                string scriptText,
+                string? sessionId = null,
+                CancellationToken cancellationToken = default,
+                string? jobName = null,
+                long queueWaitMs = 0,
+                ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity = null)
+            {
+                Interlocked.Increment(ref _count);
+                Started.TrySetResult();
+                await Release.Task;
+                return new ScriptExecutionResult(true, 1);
+            }
+        }
+
         private static SchedulerService BuildScheduler(
             IJobHistoryStore store,
             IScriptExecutor executor,

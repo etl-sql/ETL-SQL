@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -106,7 +107,7 @@ public class MergeStatementHandler : IStatementHandler
             }
             else
             {
-                await foreach (var batch in targetSql.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
+                await foreach (var batch in MutationGuard.Statement(targetSql, () => targetSql.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values)))
                 {
                     if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                 }
@@ -243,7 +244,7 @@ public class MergeStatementHandler : IStatementHandler
                         {
                             var oldRow = tRow.Clone();
                             foreach (var a in clause.UpdateAssignments!)
-                                tRow[a.ColumnName] = await context.EvaluateValue(a.Value, tEvalRow);
+                                tRow[a.ColumnName] = await context.EvaluateOperand(a.Value, tEvalRow);
                             outputRows.Add(new MergeOutputRow(tRow.Clone(), oldRow, "UPDATE"));
                         }
                         processedCount++;
@@ -274,7 +275,7 @@ public class MergeStatementHandler : IStatementHandler
             {
                 _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
                 var finalBatch = await CreateDataTable(targetRows, await target.GetColumnsAsync(context.CancellationToken));
-                await target.WriteBatches(new[] { finalBatch }.ToAsyncEnumerable());
+                await MutationGuard.WriteBatches(target, new[] { finalBatch }.ToAsyncEnumerable());
             }
         }
 
@@ -322,7 +323,7 @@ public class MergeStatementHandler : IStatementHandler
                 {
                     var oldRow = tRow.Clone();
                     foreach (var a in clause.UpdateAssignments!)
-                        tRow[a.ColumnName] = await context.EvaluateValue(a.Value, combinedRow);
+                        tRow[a.ColumnName] = await context.EvaluateOperand(a.Value, combinedRow);
 
                     outputRows.Add(new MergeOutputRow(tRow.Clone(), oldRow, "UPDATE"));
                 }
@@ -349,7 +350,7 @@ public class MergeStatementHandler : IStatementHandler
                 var targetCols = (await target.GetColumnsAsync(context.CancellationToken)).ToList();
                 var colNames = (clause.InsertColumns != null && clause.InsertColumns.Count > 0) ? clause.InsertColumns : targetCols;
                 for (int i = 0; i < colNames.Count && i < clause.InsertValues!.Count; i++)
-                    newRow[colNames[i]] = await context.EvaluateValue(clause.InsertValues[i], sEvalRow);
+                    newRow[colNames[i]] = await context.EvaluateOperand(clause.InsertValues[i], sEvalRow);
 
                 rowsToAdd.Add(newRow);
                 outputRows.Add(new MergeOutputRow(newRow.Clone(), null, "INSERT"));

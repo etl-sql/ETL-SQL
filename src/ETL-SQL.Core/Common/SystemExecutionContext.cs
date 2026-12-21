@@ -136,7 +136,6 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public bool SkipError { get; set; }
     public bool DisplayExecuteTree { get; set; }
     public bool IsVerbose { get; set; }
-    public bool ShowPassword { get; set; }
     public bool AllowPlaintextSecrets { get; set; }
     public bool NoSaveSensitive { get; set; }
     public bool NoSaveConnection { get; set; }

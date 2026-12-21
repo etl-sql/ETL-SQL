@@ -24,7 +24,7 @@ See the [SET Commands index](README.md) for the full list of options with links 
 - **WITH_PROMPT = ON|OFF** — prompt for confirmation before applying SET operations (default OFF).
 
 ### Display & Secret Handling
-- **SHOW_SECRETS = ON|OFF** — unmask SENSITIVE/ENCRYPTED variables in output (alias: `SHOW_PASSWORD`, default OFF).
+- **SHOW_SECRETS = OFF** — removed in v0.24.0: `ON` is rejected and `OFF` is a deprecated no-op (alias: `SHOW_PASSWORD`). Protected values are always masked.
 - **ALLOW_PLAINTEXT_SECRETS = ON|OFF** — unsafe: keep literal `USE PASSWORD = '...'` in saved source while still encrypting connection secrets (default OFF).
 - **NO_SAVE_SENSITIVE = ON|OFF** — scrub secrets and `SENSITIVE`/`ENCRYPTED` literals to `<secret>` placeholders on save (default OFF).
 - **NO_SAVE_CONNECTION = ON|OFF** — superset of `NO_SAVE_SENSITIVE`: replace connection details and sensitive literals with placeholders on save (default OFF).
@@ -40,11 +40,10 @@ See the [SET Commands index](README.md) for the full list of options with links 
 ### Performance Thresholds
 - **BATCHSIZE = n** — pipeline batch size (default 10,000).
 - **JOIN_SPILL_THRESHOLD = n** — rows before join spills to disk (default 100,000).
-- **SORT_SPILL_THRESHOLD = n** — rows before sort spills to disk (default 100,000).
 - **WINDOW_SPILL_THRESHOLD = n** — rows before window functions spill (default 100,000).
 - **TEMP_TABLE_SPILL_THRESHOLD = n** — rows before `#temp` spills to disk (default 1,000,000).
 - **EXTERNAL_HASH_PARTITIONS = n** — partitions for spilled hash operations (default 32).
-- **EXTERNAL_SORT_CHUNK_SIZE = n** — rows per sort chunk when spilling (default 50,000).
+- **EXTERNAL_SORT_CHUNK_SIZE = n** — rows per sort chunk; a sort writes a chunk to disk when it reaches this many rows or the memory budget (default 50,000). There is no separate sort spill threshold.
 - **MAX_LAST_RESULT_ROWS = n** — rows in the interactive display buffer (default 50,000).
 - **MAX_GENERATE_ROWS = n** — max rows GENERATE may produce (default 1,000,000).
 - **MAX_PARALLEL_DEGREE = n** — thread limit for `PARALLEL BEGIN...END` (default: CPU count).
@@ -61,7 +60,7 @@ See the [SET Commands index](README.md) for the full list of options with links 
 ### Spill Security
 - **SPILL_ENCRYPTION = ON|OFF** — encrypt spilled buffers at rest (default ON).
 - **SPILL_COMPRESSION = ON|OFF** — compress spilled buffers (default ON).
-- **SPILL_FORMAT = 'AUTO'|'JSON'|'PARQUET'** — serialization format for spills (default Arrow).
+- The spill serialization format is not a `SET` option: it is the administrator setting `Security:SpillFormat` in appsettings.json (`Arrow`, the default, or `Json`); scripts cannot change it.
 
 ## Example
 ```sql

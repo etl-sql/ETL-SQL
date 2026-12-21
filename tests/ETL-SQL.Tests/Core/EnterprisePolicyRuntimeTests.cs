@@ -28,6 +28,9 @@ public sealed class EnterprisePolicyRuntimeTests
         Assert.Equal("4", effective.ConfigurationValues["Security:MaxParallelDegree"]);
         Assert.Equal("MSSQL", effective.ConfigurationValues["Connectors:AllowedTypes:0"]);
         Assert.NotNull(cache.Entry);
+        Assert.Null(effective.OfflineDeadlineUtc);
+        Assert.Equal(ExecutionPolicySnapshot.Capture(effective with { PolicyHash = null }, "a", ScriptExecutionMode.Batch, "s").PolicyHash,
+            effective.PolicyHash);
     }
 
     [Fact]
@@ -67,6 +70,10 @@ public sealed class EnterprisePolicyRuntimeTests
         Assert.Equal("cached-v1", effective.PolicyVersion);
         Assert.Equal("3", effective.ConfigurationValues["Security:MaxParallelDegree"]);
         Assert.Contains("Live retrieval failed", effective.Error);
+        // A worker view projected from this policy lapses at the offline deadline.
+        Assert.Equal(Now.AddHours(-1).AddHours(enrollment.MaxOfflineHours), effective.OfflineDeadlineUtc);
+        Assert.NotNull(effective.PolicyHash);
+        Assert.False(effective.IsWorkerView);
         var securityEvent = Assert.Single(eventSink.Events);
         Assert.Equal(SecurityEventType.PolicyAvailabilityFailure, securityEvent.Type);
         Assert.Equal(SecurityEventSeverity.Warning, securityEvent.Severity);

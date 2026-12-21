@@ -30,7 +30,7 @@ public sealed record BundlePreflightResult(
 
 public static partial class BundlePublishSupport
 {
-    [GeneratedRegex(@"(?im)^\s*USE\s+PASSWORD\s+(?:=\s*'([^']|'')*'|PROMPT)\s*;\s*\r?\n?")]
+    [GeneratedRegex(@"(?im)^\s*USE\s+PASSWORD\s+(?:=\s*'([^']|'')*'|PROMPT|(?:=\s*)?@\w+)\s*;\s*\r?\n?")]
     private static partial Regex UsePasswordRegex();
 
     [GeneratedRegex(@"ENC:[A-Za-z0-9+/=]+")]
@@ -247,7 +247,7 @@ public static partial class BundlePublishSupport
     }
 
     private static string? ExtractLiteralUsePassword(Script script)
-        => Flatten(script.Statements).OfType<UsePasswordStatement>().FirstOrDefault(s => !s.Prompt)?.Password;
+        => Flatten(script.Statements).OfType<UsePasswordStatement>().FirstOrDefault(s => s.Password != null)?.Password;
 
     private static string? ExtractLiteralUsePassword(string source)
     {
@@ -341,7 +341,7 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (PublishBundleStatement)statement;
-        var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
+        var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
             ?? throw new ExecutionException("PUBLISH BUNDLE source path evaluated to null.");
 
         var publishPassword = stmt.PasswordMode == BundleSecretMode.Prompt
@@ -396,7 +396,7 @@ public class ValidateBundleStatementHandler : IStatementHandler
         var publishPassword = stmt.PasswordMode == BundleSecretMode.Prompt
             ? PasswordPromptResolver.Get(context).ReadPassword($"Publish password for bundle '{stmt.BundleName}': ")
             : stmt.Password;
-        var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
+        var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
             ?? throw new ExecutionException("VALIDATE BUNDLE source path evaluated to null.");
         var result = await BundlePublishSupport.PreflightAsync(stmt.BundleName, source,
             stmt.EntryPath, publishPassword, SecurityService.GetMachineKey(), context);
@@ -418,9 +418,9 @@ public class ExportScriptStatementHandler(IBundleStore store) : IStatementHandle
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ExportScriptStatement)statement;
-        var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
+        var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
             ?? throw new ExecutionException("EXPORT SCRIPT source evaluated to null.");
-        var target = (await context.EvaluateValue(stmt.TargetPath, new Row()))?.ToString()
+        var target = (await context.EvaluateOperand(stmt.TargetPath, new Row()))?.ToString()
             ?? throw new ExecutionException("EXPORT SCRIPT target evaluated to null.");
 
         if (!BundleUri.TryParse(source, out var uri) || uri == null)

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ETL_SQL.Core.Execution.Effects;
 
 namespace ETL_SQL.Core.Hosted;
 
@@ -103,7 +104,9 @@ public sealed class HostedPipelineClient(HostedClientSessionService sessions)
         string idempotencyKey,
         CancellationToken ct = default, HostedSession? expectedSession = null)
     {
-        using var resp = await sessions.AuthorizedSendAsync(origin =>
+        // route HOSTED (submission only): one entry per submission, keyed by the idempotency key
+        // the Portal deduplicates on. A 401 resend inside AuthorizedSendAsync is covered by the same entry.
+        using var resp = await MutationGuard.SendAsync(EffectKind.Http, this, () => sessions.AuthorizedSendAsync(origin =>
         {
             var req = new HttpRequestMessage(HttpMethod.Post, $"{origin}/api/studio/pipelines/{pipelineId}/runs")
             {
@@ -111,7 +114,7 @@ public sealed class HostedPipelineClient(HostedClientSessionService sessions)
             };
             req.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
             return req;
-        }, ct, expectedSession);
+        }, ct, expectedSession), MutationGuard.HttpConclusion, key: idempotencyKey);
 
         if (resp.StatusCode == HttpStatusCode.Accepted)
         {

@@ -18,7 +18,7 @@ namespace ETL_SQL.Connectors.FlatFile
     /// <summary>
     /// Data source implementation for reading and writing delimited text files (CSV, TSV, etc.).
     /// </summary>
-    public class FlatFileDataSource : IDatabaseSource
+    public class FlatFileDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
         private readonly bool _hasHeader;
@@ -101,6 +101,14 @@ namespace ETL_SQL.Connectors.FlatFile
         public Dictionary<string, string>? Options => _options;
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "FLATFILE";
+
+        private static Encoding WithoutByteOrderMark(Encoding encoding) => encoding switch
+        {
+            UTF8Encoding => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            UnicodeEncoding => new UnicodeEncoding(bigEndian: encoding.CodePage == 1201, byteOrderMark: false),
+            UTF32Encoding => new UTF32Encoding(bigEndian: encoding.CodePage == 12001, byteOrderMark: false),
+            _ => encoding,
+        };
 
         public FlatFileDataSource(IExecutionContext? context, string filePath, Dictionary<string, string>? options = null, IEnumerable<ColumnDefinition>? templateSchema = null)
         {
@@ -296,6 +304,14 @@ namespace ETL_SQL.Connectors.FlatFile
                 if (options.TryGetValue("TRANSACTIONAL", out var tx))
                 {
                     _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
+                }
+
+                // GitHub #165: BOM=OFF writes UTF-8, UTF-16 and UTF-32 without a byte order mark, for
+                // strict readers that would otherwise see it in the first header name. The default
+                // stays ON. Reading is unchanged: a byte order mark is still recognized and skipped.
+                if (options.TryGetValue("BOM", out var bom) && bom.ToUpperInvariant() is "OFF" or "FALSE")
+                {
+                    _encoding = WithoutByteOrderMark(_encoding);
                 }
             }
 
@@ -562,8 +578,8 @@ namespace ETL_SQL.Connectors.FlatFile
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath))
-                yield break;
+            // #181: a missing file or a directory is an error, not zero rows.
+            FileSourceAcquisition.EnsureExists(_filePath);
 
             ValidateFileAccess();
 
@@ -598,7 +614,16 @@ namespace ETL_SQL.Connectors.FlatFile
             }
 
             if (string.IsNullOrWhiteSpace(headerLine))
+            {
+                // #181: an empty file has no columns of its own. A template still names them.
+                if (_templateSchema != null)
+                {
+                    var templated = new DataTable();
+                    templated.SetColumns(_templateSchema.Select(c => c.ColumnName).ToList());
+                    yield return templated;
+                }
                 yield break;
+            }
 
             var headers = _fixedColumns != null ? SplitFixedWidthLine(headerLine) : SplitLine(headerLine);
             var actualHeaders = new List<string>();
@@ -724,6 +749,7 @@ namespace ETL_SQL.Connectors.FlatFile
             var nullFilledMissingColumnCount = sourceMapping.Count(i => i < 0);
             var emitResilienceDiagnostics = ignoredExtraColumnCount > 0 || nullFilledMissingColumnCount > 0;
             var affectedRowCount = 0;
+            var yieldedAny = false;
 
             if (!_hasHeader)
             {
@@ -734,6 +760,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 affectedRowCount++;
                 if (currentBatch.Rows.Count >= batchSize || (targetBytes > 0 && currentBatchBytes >= targetBytes))
                 {
+                    yieldedAny = true;
                     yield return currentBatch;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(actualHeaders);
@@ -760,6 +787,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
                     if (currentBatch.Rows.Count >= batchSize || (targetBytes > 0 && currentBatchBytes >= targetBytes))
                     {
+                        yieldedAny = true;
                         yield return currentBatch;
                         currentBatch = new DataTable();
                         currentBatch.SetColumns(actualHeaders);
@@ -774,7 +802,9 @@ namespace ETL_SQL.Connectors.FlatFile
                 ValidateFooterCount(countLine, totalRowsRead);
             }
 
-            if (currentBatch.Rows.Count > 0)
+            // #181: a header-only file is a valid empty source. Its one empty batch carries the
+            // header, so SELECT * keeps the columns.
+            if (currentBatch.Rows.Count > 0 || !yieldedAny)
                 yield return currentBatch;
 
             if (emitResilienceDiagnostics)
@@ -1144,7 +1174,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -1198,6 +1228,36 @@ namespace ETL_SQL.Connectors.FlatFile
             catch (Exception ex) { _logger?.Debug("[FlatFileDataSource.GetColumnsAsync] Failed to read headers from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
         }
 
+        bool IFileBackedDataSource.ReplacesByStaging => true;
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+        }
+
+        async Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken)
+        {
+            if (!System.IO.File.Exists(_filePath)) return null;
+
+            // The plain header is read directly. Templates, header files, fixed widths, header-less
+            // files and custom row delimiters shape the columns at read time, so the reader decides.
+            if (_templateSchema != null || _headerFile != null || _fixedColumns != null || !_hasHeader
+                || _rowDelimiter is not ("\n" or "\r\n" or "\r"))
+                return await FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
+
+            FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+            ValidateFileAccess();
+            using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+            using var reader = new StreamReader(stream, _encoding);
+            for (int i = 0; i < _startAtRows; i++)
+                await reader.ReadLineAsync(cancellationToken);
+            var headerLine = await reader.ReadLineAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(headerLine)) return Array.Empty<string>();
+            return SplitLine(headerLine).Select(h => h.Trim()).ToList();
+        }
+
         private void ValidateFileAccess()
         {
             if (_hasValidatedAccess) return;
@@ -1213,11 +1273,17 @@ namespace ETL_SQL.Connectors.FlatFile
             // Security Hardening: Block truncating script files
             _context?.SecurityService.ValidateWriteAccess(_filePath);
 
-            if (System.IO.File.Exists(_filePath))
-            {
-                System.IO.File.Delete(_filePath);
-            }
-            await Task.CompletedTask;
+            if (!System.IO.File.Exists(_filePath)) return;
+
+            // COMPAT_BREAK: 0.24 — TRUNCATE used to delete the file.
+            // #181: a truncated file is an empty table, not a missing one, because reading a missing
+            // file is an error. Keep the header so the columns survive, and write through the normal
+            // staged writer so encryption and compression stay intact.
+            var header = new DataTable();
+            if (_hasHeader && _headerFile == null)
+                header.SetColumns((await GetColumnsAsync(CancellationToken.None)).ToList());
+            static async IAsyncEnumerable<DataTable> One(DataTable batch) { yield return batch; await Task.CompletedTask; }
+            await WriteBatches(One(header), append: false, CancellationToken.None);
         }
 
         private bool IsTruncateStringEnabled()

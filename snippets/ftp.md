@@ -6,5 +6,6 @@ description: FTP connection for remote file transfer
 CREATE CONNECTION «ConnName» AS FTP(
   HOST     = '«ftp.example.com»',
   USER     = '«username»',
-  PASSWORD = '«password»'
+  PASSWORD = '«password»',
+  USE_SSL  = 'EXPLICIT'
 );

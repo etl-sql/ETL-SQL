@@ -19,7 +19,7 @@ namespace ETL_SQL.Connectors.Json
     /// Data source implementation for reading and writing JSON files.
     /// Supports JSONPath root selection, file compression (ZIP), and encryption.
     /// </summary>
-    public class JsonDataSource : IDatabaseSource
+    public class JsonDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
         private readonly string? _rootPath;
@@ -83,7 +83,7 @@ namespace ETL_SQL.Connectors.Json
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
 
             using var stream = OpenDecodedReadStream();
             await foreach (var batch in JsonExtractor.ExtractBatchesAsync(stream, _rootPath, batchSize, _trim)
@@ -213,7 +213,7 @@ namespace ETL_SQL.Connectors.Json
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -243,6 +243,22 @@ namespace ETL_SQL.Connectors.Json
         public async Task TruncateAsync()
         {
             await WriteBatches(AsyncEnumerable.Empty<DataTable>());
+        }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+        }
+
+        // JSON replaces by writing a staging file; TruncateAsync is WriteBatches of no rows.
+        bool IFileBackedDataSource.ReplacesByStaging => true;
+
+        // Only a bare top-level `[]` is predicted: a valid empty source with no columns.
+        async Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken)
+        {
+            // The reader decides: a ROOT_PATH, encryption or compression changes what an empty file looks like.
+            return await FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
         }
 
         public async ValueTask DisposeAsync()

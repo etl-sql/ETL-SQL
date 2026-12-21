@@ -212,7 +212,7 @@ return_statement = "RETURN" [ expression ] ;
 break_statement = "BREAK" ;
 continue_statement = "CONTINUE" ;
 help_statement = "HELP" [ identifier [ identifier ] ] ;
-use_statement = "USE" ( "DOCKER" "(" expression ")" [ "AS" identifier ] | "PASSWORD" ( "=" string_literal | "PROMPT" )
+use_statement = "USE" ( "DOCKER" "(" expression ")" [ "AS" identifier ] | "PASSWORD" ( "=" string_literal | [ "=" ] variable_name | "PROMPT" )
               | "DATASET" dataset_name | "SETS" "!" identifier ) ;
 require_statement = "REQUIRE" ">=" string_literal ;
 lint_statement = "LINT" [ string_literal ] ;
@@ -231,13 +231,17 @@ file_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "FILE" expression [ "T
                            [ file_operation_options ] [ "AT" identifier [ file_operation_options ] ]
                          | ( "COMPRESS" | "DECOMPRESS" ) "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ archive_options ] [ "AT" identifier ]
                          | "DELETE" "FILE" [ "IF" "EXISTS" ] expression [ "AT" identifier ]
-                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ encrypt_key_clause ] [ transform_options ] [ "AT" identifier ]
-                         | "SIGN" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ "WITH" "(" "OVERWRITE" "=" expression ")" ]
-                         | "DECRYPT" "FILE" expression [ "TO" expression ] [ decrypt_key_clause ] [ transform_options ] [ "AT" identifier ] ;
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ encrypt_key_clause ] [ encrypt_options ] [ "AT" identifier ]
+                         | "SIGN" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ sign_options ]
+                         | "DECRYPT" "FILE" expression [ "TO" expression ] [ decrypt_key_clause ] [ decrypt_options ] [ "AT" identifier ] ;
 archive_options = "WITH" "(" archive_option { "," archive_option } ")" ;
 archive_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" | "PATTERN" ) "=" expression ;
-transform_options = "WITH" "(" transform_option { "," transform_option } ")" ;
-transform_option = ( "OVERWRITE" | "DELETE_SOURCE" ) "=" expression ;
+encrypt_options = "WITH" "(" encrypt_option { "," encrypt_option } ")" ;
+encrypt_option = ( "OVERWRITE" | "DELETE_SOURCE" | "PGP_CIPHER" | "PGP_HASH" | "PGP_COMPRESSION" | "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression ;
+decrypt_options = "WITH" "(" decrypt_option { "," decrypt_option } ")" ;
+decrypt_option = ( "OVERWRITE" | "DELETE_SOURCE" | "PGP_REQUIRE_INTEGRITY" ) "=" expression ;
+sign_options = "WITH" "(" sign_option { "," sign_option } ")" ;
+sign_option = ( "OVERWRITE" | "PGP_HASH" | "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression ;
 overwrite_option = "WITH" "(" "OVERWRITE" "=" expression ")" ;
 password_clause = "PASSWORD" ( "(" expression ")" | expression ) ;
 encrypt_key_clause = password_clause | "KEYFILE" expression
@@ -309,7 +313,7 @@ alter_statement = "ALTER" "TABLE" table_reference "ADD" identifier data_type [ "
                 | "ALTER" "JOB" identifier ( "ADD" | "REMOVE" ) "NOTIFICATION" identifier "ON" job_outcome
                 | "ALTER" "SCHEDULE" identifier "SET" "CRON" "=" string_literal
                 | "ALTER" "NOTIFICATION" identifier "SET" "TO" string_literal
-                | "ALTER" "USER" string_literal "SET" "ROLE" "=" identifier
+                | "ALTER" "USER" string_literal "SET" alter_user_option { "," alter_user_option }
                 | "ALTER" "FOLDER" string_literal "RENAME" "TO" string_literal
                 | "ALTER" "DATASET" string_literal "IN" "FOLDER" string_literal "SET"
                   ( dataset_patch_option { "," dataset_patch_option } | "(" dataset_patch_option { "," dataset_patch_option } ")" )
@@ -392,8 +396,10 @@ create_notification_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "NOTIF
 create_index_statement = "CREATE" [ "UNIQUE" ] "INDEX" identifier "ON" table_reference "(" column_list ")" ;
 create_ssh_key_pair_statement = "CREATE" "SSH_KEY_PAIR" ( "(" expression [ "," expression [ "," expression [ "," expression [ "," expression ] ] ] ] ")"
                               | expression [ "WITH" "(" ssh_key_option { "," ssh_key_option } ")" ] ) ;
-ssh_key_option = ( "BITS" | "ALGORITHM" | "PASSPHRASE" | "COMMENT" ) "=" expression ;
-create_pgp_key_pair_statement = "CREATE" "PGP_KEY_PAIR" string_literal ;
+ssh_key_option = ( "BITS" | "ALGORITHM" | "PASSPHRASE" | "COMMENT" | "OVERWRITE" ) "=" expression ;
+create_pgp_key_pair_statement = "CREATE" "PGP_KEY_PAIR" ( "(" expression [ "," expression [ "," expression [ "," expression ] ] ] ")"
+                              | expression [ "WITH" "(" pgp_key_option { "," pgp_key_option } ")" ] ) ;
+pgp_key_option = ( "BITS" | "IDENTITY" | "PASSPHRASE" | "OVERWRITE" ) "=" expression ;
 create_sets_statement = "CREATE" "SETS" "!" identifier "BEGIN"
                         { ( variable_name "=" expression [ "," | ";" ] | "SET" "WITH_PROMPT" ( "ON" | "OFF" ) [ ";" ] ) } "END" ;
 create_template_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "TEMPLATE" identifier "AS" "(" identifier "=" report_option_value { "," identifier "=" report_option_value } ")" ;
@@ -431,8 +437,12 @@ run_script_statement = "RUN" "SCRIPT" expression [ "WITH" "(" parameter_assignme
 parameter_assignments = variable_name "=" expression [ "OUTPUT" ] { "," variable_name "=" expression [ "OUTPUT" ] } ;
 
 execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" table_reference ]
-                    [ "WITH" "(" expression_list ")" ] "BEGIN"
+                    [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] "BEGIN"
                     ( json_document | { execute_inner_command [ ";" ] } ) "END" ;
+native_with_parameters = named_parameter_list | expression_list ;
+native_execution_options = "OPTION" "(" native_execution_option { "," native_execution_option } ")" ;
+native_execution_option = ( "TIMEOUT_SECONDS" | "RETRY" ) "=" expression ;
+named_parameter_list = identifier "=" expression { "," additional_identifier "=" expression } ;
 json_document = json_object | json_array ;
 json_object = [ "{" ] [ json_member { "," json_member } ] [ "}" ] ;
 json_member = ( identifier | string_literal | variable_name ) ":" json_value ;
@@ -485,6 +495,7 @@ portal_legacy_alter_folder = "ALTER" "FOLDER" string_literal "MOVE" "TO" string_
 portal_legacy_alter_report = "ALTER" "REPORT" string_literal "SET" portal_report_patch { "," portal_report_patch } ;
 portal_report_patch = ( "FOLDER" | "DESCRIPTION" ) "=" string_literal ;
 portal_legacy_create_user = "CREATE" "USER" string_literal "WITH" "(" "EMAIL" "=" string_literal "," "ROLE" "=" ( identifier | string_literal ) ")" ;
+alter_user_option = ( "PASSWORD" | "ROLE" | "EMAIL" ) "=" expression | "ENABLE" | "DISABLE" ;
 portal_legacy_alter_user = "ALTER" "USER" string_literal "SET" "(" portal_user_patch { "," portal_user_patch } ")" ;
 portal_user_patch = "PASSWORD" "=" expression | "ACTIVE" "=" ( "ON" | "OFF" ) ;
 execute_tool_statement = ( "EXECUTE" | "EXEC" ) "TOOL" string_literal
@@ -492,7 +503,7 @@ execute_tool_statement = ( "EXECUTE" | "EXEC" ) "TOOL" string_literal
                          [ "WITH" "(" identifier "=" expression { "," identifier "=" expression } ")" ]
                          [ "EXPECT" "SCHEMA" "(" identifier data_type [ "NOT" "NULL" ] { "," identifier data_type [ "NOT" "NULL" ] } ")" ] ;
 execute_expression_statement = ( "EXECUTE" | "EXEC" ) "(" expression ")" [ "AT" expression ] [ "INTO" table_reference ]
-                               [ "WITH" "(" expression_list ")" ] ;
+                               [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] ;
 execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expression [ "OUTPUT" | "INPUT" ] { "," expression [ "OUTPUT" | "INPUT" ] } ]
                               [ "INTO" table_reference ] ;
 
@@ -948,6 +959,8 @@ string_literal = "'" { any_char_except_quote | "''" } "'" ;
 number_literal = digit { digit } [ "." digit { digit } ] ;
 /* ?1, ?2: one-based positional parameter of EXECUTE ... WITH, lexed as one token. */
 positional_parameter = "?" digit { digit } ;
+/* ?name: named parameter of EXECUTE ... WITH (name = expr) in native SQL blocks. */
+named_parameter = "?" ( letter | "_" ) { letter | digit | "_" } ;
 
 letter = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M"
        | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"

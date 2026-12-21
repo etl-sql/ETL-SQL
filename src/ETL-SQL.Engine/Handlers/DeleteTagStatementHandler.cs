@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -20,13 +21,13 @@ public class DeleteTagStatementHandler : IStatementHandler
         var stmt = (DeleteTagStatement)statement;
         var row = new Row();
 
-        var table = Stringify(await context.EvaluateValue(stmt.TableName, row));
+        var table = Stringify(await context.EvaluateOperand(stmt.TableName, row));
         if (string.IsNullOrWhiteSpace(table))
             throw new ExecutionException("DELETE TAG: the target table name evaluated to null or empty.");
 
         string? column = stmt.ColumnName == null
             ? null
-            : Stringify(await context.EvaluateValue(stmt.ColumnName, row));
+            : Stringify(await context.EvaluateOperand(stmt.ColumnName, row));
         if (column != null && string.IsNullOrWhiteSpace(column)) column = null;
 
         var tagNames = stmt.TagNames

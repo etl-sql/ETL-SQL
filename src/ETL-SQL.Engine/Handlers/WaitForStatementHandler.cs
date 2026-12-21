@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -16,7 +17,7 @@ public class WaitForStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (WaitForStatement)statement;
-        var raw = (await context.EvaluateValue(stmt.Expression, new Row()))?.ToString() ?? "0";
+        var raw = (await context.EvaluateOperand(stmt.Expression, new Row()))?.ToString() ?? "0";
 
         if (stmt.Type == WaitType.Delay)
         {
@@ -63,7 +64,8 @@ public class WaitForStatementHandler : IStatementHandler
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
 
-                var result = await context.EvaluateValue(stmt.Expression, new Row());
+                var result = ProtectedValue.Reveal(
+                    await context.EvaluateValue(stmt.Expression, new Row()), RevealCapability.Computation);
                 bool met = false;
 
                 if (result is bool b) met = b;

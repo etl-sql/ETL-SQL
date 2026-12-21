@@ -54,7 +54,7 @@ namespace ETL_SQL.Tests.Security
         }
 
         [Fact]
-        public async Task SensitiveVariable_InNormalContext_ShouldNOTAutoDecrypt()
+        public async Task SensitiveVariable_InNormalContext_HoldsTheDecryptedValue()
         {
             var evaluator = CreateEvaluator();
             evaluator.ScriptPassword = "test-password";
@@ -65,10 +65,11 @@ namespace ETL_SQL.Tests.Security
             await evaluator.EvaluateStatement(new DeclareStatement("@pwd", "VARCHAR", new LiteralExpression(encValue, TokenType.STRING), isSensitive: true, false, false));
 
             var expr = new VariableExpression("@pwd");
-            // decryptSensitive is FALSE by default
             var result = await evaluator.EvaluateValue(expr, new Row());
 
-            Assert.Equal(encValue, result?.ToString());
+            // Since v0.24.0 a protected variable is decrypted when declared (encrypted in the saved
+            // script, not in memory); it used to keep the ENC: text. See ProtectedVariableContractTests.
+            Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(rawValue), result);
         }
     }
 }

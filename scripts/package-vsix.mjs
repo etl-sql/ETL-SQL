@@ -7,10 +7,11 @@ import { loadVsixToolchain } from './lib/vsix-toolchain.cjs';
 import { createUnsignedVsix, inspectVsix, resolveVsixPlatform } from './lib/vsix-package.mjs';
 import { runOwnedCommand as runPackagingCommand } from './lib/run-owned-command.mjs';
 import { isSupportedNodeVersion, supportedNodeMajor } from './lib/node-toolchain.mjs';
+import { publishVerifiedTools } from './publish-verified-tools.mjs';
 export { runPackagingCommand };
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tools = Object.freeze([
+export const tools = Object.freeze([
     ['ETL-SQL', 'ETL-SQL.App'], ['ETL-SQL-LSP', 'ETL-SQL.LanguageServer'],
     ['ETL-SQL-Report', 'ETL-SQL.ReportBuilder.CLI'], ['ETL-SQL-Player', 'ETL-SQL.ReportPlayer'],
 ]);
@@ -74,7 +75,7 @@ export function packagingInputSignature(root) {
         'global.json', 'NuGet.Config', 'LICENSE.md', 'NOTICE.md', 'THIRD-PARTY-NOTICES.md', 'THIRD-PARTY-INVENTORY.md',
         'src/etl-sql-vscode/package.json', 'src/etl-sql-vscode/package-lock.json', 'src/etl-sql-vscode/.vscodeignore',
         'src/etl-sql-vscode/README.md', 'src/etl-sql-vscode/CHANGELOG.md', 'src/etl-sql-vscode/language-configuration.json', 'src/etl-sql-vscode/tsconfig.json',
-        'scripts/package-vsix.mjs', 'certification-results/ha-large-job-soak-scenarios.json']) {
+        'scripts/package-vsix.mjs', 'scripts/runtime-pack-gate.mjs', 'scripts/publish-verified-tools.mjs', 'scripts/runtime-pack-policy.json', 'certification-results/ha-large-job-soak-scenarios.json']) {
         const file = safeAssetPath(root, relative);
         if (fs.existsSync(file)) selected.add(file);
     }
@@ -178,15 +179,9 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
         await run('dotnet', ['build', path.join(root, 'tools/package-inspector/ETL-SQL.PackageInspector.csproj'), '-c', 'Release',
             '--artifacts-path', inspectorArtifacts, '--disable-build-servers', '--nologo'], { cwd: root, label: 'build package inspector' });
         const inspector = path.join(inspectorArtifacts, 'bin/ETL-SQL.PackageInspector/release/ETL-SQL-PackageInspector.dll');
-        const published = new Map();
-        for (const [name, project] of tools) {
-            const directory = options.mode === 'publish' ? path.resolve(options.binDirectory) : path.join(temporary, `publish-${name}`);
-            if (options.mode === 'build') await run('dotnet', ['publish', path.join(root, `src/${project}/${project}.csproj`),
-                '-c', 'Release', '-r', platform, '--self-contained', 'true', '-p:PublishSingleFile=true',
-                '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:PublishReadyToRun=true', '--artifacts-path',
-                path.join(temporary, 'publish-dotnet'), '-o', directory, '--disable-build-servers', '--nologo'], { cwd: root, label: `publish ${name}` });
-            published.set(name, directory);
-        }
+        const published = new Map(tools.map(([name]) => [name, options.mode === 'publish' ? path.resolve(options.binDirectory) : path.join(temporary, `publish-${name}`)]));
+        if (options.mode === 'build')
+            await publishVerifiedTools({ run, root, tools, platform, artifactsPath: path.join(temporary, 'publish-dotnet'), outputs: published });
         const assembly = path.join(temporary, 'extension');
         fs.mkdirSync(assembly);
         for (const relative of ['.vscodeignore', 'README.md', 'language-configuration.json'])

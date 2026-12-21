@@ -7,6 +7,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Services;
 using ETL_SQL.Data;
 
@@ -29,6 +30,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (TransformStatement)statement;
+
+        // GitHub #188, amendment 11A: the output sink empties a database destination before the result
+        // exists, so the SQLite cases are refused here, before anything is read or written.
+        await ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureTransformAllowedAsync(stmt, context);
 
         switch (stmt.Algorithm.ToUpperInvariant())
         {
@@ -265,7 +270,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         object? gapFillValue = null;
         if (!isForwardFill)
         {
-            gapFillValue = await context.EvaluationContext.EvaluateValue(gapFillValueExpr, Row.Empty);
+            gapFillValue = await context.EvaluationContext.EvaluateOperand(gapFillValueExpr, Row.Empty);
             if (gapFillValue is string gapStr && string.Equals(gapStr, "FORWARD", StringComparison.OrdinalIgnoreCase))
             {
                 isForwardFill = true;
@@ -1372,7 +1377,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         if (!options.TryGetValue(key, out var expr))
             return null;
 
-        var raw = GetValue(await context.EvaluationContext.EvaluateValue(expr, Row.Empty));
+        var raw = GetValue(await context.EvaluationContext.EvaluateOperand(expr, Row.Empty));
         if (!TryGetDateTime(raw, out var dt))
         {
             throw new ExecutionException($"FILL_DATES {key} value '{raw}' could not be converted to a date.");
@@ -1404,7 +1409,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             return defaultValue;
         }
 
-        var raw = GetValue(await context.EvaluationContext.EvaluateValue(expr, Row.Empty));
+        var raw = GetValue(await context.EvaluationContext.EvaluateOperand(expr, Row.Empty));
         if (raw == null)
         {
             throw new ExecutionException($"{algorithm} {key} cannot be NULL.");
@@ -2052,7 +2057,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         if (!options.TryGetValue(key, out var expr))
             return defaultValue;
 
-        var raw = GetValue(await context.EvaluationContext.EvaluateValue(expr, Row.Empty));
+        var raw = GetValue(await context.EvaluationContext.EvaluateOperand(expr, Row.Empty));
         if (raw == null)
             throw new ExecutionException($"{algorithm} {key} cannot be NULL.");
 
@@ -2209,7 +2214,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         {
             if (!stmt.Options.TryGetValue("VALUE", out var valExpr))
                 throw new ExecutionException($"{algoName} with METHOD = 'CONSTANT' requires VALUE option.");
-            constantValue = GetValue(await context.EvaluationContext.EvaluateValue(valExpr, Row.Empty));
+            constantValue = GetValue(await context.EvaluationContext.EvaluateOperand(valExpr, Row.Empty));
         }
 
         var groupCols = GetOptionalColumnList(stmt.Options, "BY_GROUP");
@@ -2893,7 +2898,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         DateTime effectiveDate = DateTime.UtcNow.Date;
         if (stmt.Options.TryGetValue("EFFECTIVE_DATE", out var effExpr))
         {
-            var rawDate = GetValue(await context.EvaluationContext.EvaluateValue(effExpr, Row.Empty));
+            var rawDate = GetValue(await context.EvaluationContext.EvaluateOperand(effExpr, Row.Empty));
             if (rawDate == null || !TryGetDateTime(rawDate, out var parsedDate))
                 throw new ExecutionException($"{algoName} EFFECTIVE_DATE could not be converted to a date.");
             effectiveDate = parsedDate.Date;
@@ -3066,8 +3071,18 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         private readonly List<string> _targetColumns;
         private readonly ILogger _logger;
         private readonly IDataSource? _target;
+        private readonly IDataSource? _originalTempTarget;
+        private readonly bool _createdTempTarget;
+        private bool _swapped;
         private DataTable _batch;
         private bool _replaceOnNextWrite;
+
+        // #234 C-1: a staged file target is replaced by one streamed write, fed through this channel, so it keeps
+        // its old contents until CompleteAsync. Disposing before completion aborts the write.
+        private readonly bool _streamToStagedTarget;
+        private System.Threading.Channels.Channel<DataTable>? _stream;
+        private Task? _streamWrite;
+        private bool _completed;
 
         public TableSchema Schema => _batch.Schema;
         public int ProducedRows { get; private set; }
@@ -3080,7 +3095,9 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ILogger logger,
             IDataSource? target,
             DataTable batch,
-            bool replaceOnNextWrite = false)
+            bool replaceOnNextWrite = false,
+            IDataSource? originalTempTarget = null,
+            bool createdTempTarget = false)
         {
             _targetTable = targetTable;
             _context = context;
@@ -3088,8 +3105,12 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             _targetColumns = targetColumns;
             _logger = logger;
             _target = target;
+            _originalTempTarget = originalTempTarget;
+            _createdTempTarget = createdTempTarget;
             _batch = batch;
             _replaceOnNextWrite = replaceOnNextWrite;
+            _streamToStagedTarget = replaceOnNextWrite && target != null
+                && ETL_SQL.Engine.Services.DestinationReplacement.IsStaged(target);
         }
 
         public static Task<TransformOutputSink> CreateAsync(
@@ -3122,6 +3143,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target: null, initialBatch);
             }
 
+            var createdTempTarget = false;
             if (targetTable.TableName.StartsWith("#", StringComparison.Ordinal) &&
                 !context.Connections.ContainsKey(targetTable.TableName))
             {
@@ -3133,41 +3155,57 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 };
                 created.SetSchema(targetColumnDefs);
                 context.Connections[targetTable.TableName] = created;
+                createdTempTarget = true;
             }
 
             var target = await context.ResolveDataSourceAsync(targetTable)
                 ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
-            var truncateTarget = target is InMemoryDataSource or AppendOnlyColumnDataSource
-                || target is IDatabaseSource { SupportsSqlPushdown: true };
+
+            var isTempTarget = targetTable.TableName.StartsWith("#", StringComparison.Ordinal)
+                && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
+
+            IDataSource? originalTempTarget = null;
+            var truncateTarget = !isTempTarget && target is IDatabaseSource { SupportsSqlPushdown: true };
             if (truncateTarget)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                await target.TruncateAsync();
+                await MutationGuard.TruncateAsync(target);
             }
 
-            if (target is AppendOnlyColumnDataSource colStore &&
-                targetTable.TableName.StartsWith("#", StringComparison.Ordinal))
+            if (isTempTarget)
             {
-                if (SchemaDiffers(colStore.LogicalSchema, targetColumnDefs))
+                // #259: write into an unregistered empty copy and swap only on CompleteAsync.
+                originalTempTarget = target;
+                if (target is AppendOnlyColumnDataSource colStore)
                 {
-                    var replacement = new InMemoryDataSource
+                    if (SchemaDiffers(colStore.LogicalSchema, targetColumnDefs))
                     {
-                        Validator = context as IDataValidator,
-                        ExecutionContext = context,
-                        MaxInMemoryBatches = context.MaxInMemoryBatches
-                    };
+                        var replacement = new InMemoryDataSource
+                        {
+                            Validator = context as IDataValidator,
+                            ExecutionContext = context,
+                            MaxInMemoryBatches = context.MaxInMemoryBatches
+                        };
+                        replacement.SetSchema(targetColumnDefs);
+                        target = replacement;
+                    }
+                    else
+                    {
+                        target = colStore.CreateEmptyCopy();
+                    }
+                }
+                else if (target is InMemoryDataSource inMemoryTarget)
+                {
+                    var replacement = inMemoryTarget.CreateEmptyCopy();
                     replacement.SetSchema(targetColumnDefs);
-                    context.Connections[targetTable.TableName] = replacement;
                     target = replacement;
                 }
             }
-            else if (target is InMemoryDataSource inMemoryTarget)
-            {
-                inMemoryTarget.SetSchema(targetColumnDefs);
-            }
 
             return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target, initialBatch,
-                replaceOnNextWrite: !truncateTarget);
+                replaceOnNextWrite: !truncateTarget && !isTempTarget,
+                originalTempTarget: originalTempTarget,
+                createdTempTarget: createdTempTarget);
         }
 
         private static bool SchemaDiffers(
@@ -3211,6 +3249,20 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             if (_batch.Rows.Count > 0 || _replaceOnNextWrite)
                 await FlushAsync();
 
+            if (_stream != null)
+            {
+                _stream.Writer.TryComplete();
+                await _streamWrite!;
+            }
+            if (_originalTempTarget != null && _target != null)
+            {
+                _context.CancellationToken.ThrowIfCancellationRequested();
+                await ETL_SQL.Engine.Services.DestinationReplacement.SwapTempTableAsync(
+                    _context, _targetTable.TableName, _originalTempTarget, _target);
+                _swapped = true;
+            }
+            _completed = true;
+
             _context.Telemetry.RowsProcessed += ProducedRows;
             _logger.Info("TRANSFORM {Algorithm} complete: {RowCount} rows staged into {Target}",
                 _algorithm, ProducedRows, _targetTable.TableName);
@@ -3218,12 +3270,69 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         private async Task FlushAsync()
         {
-            await _target!.WriteBatches(new[] { _batch }.ToAsyncEnumerable(), append: !_replaceOnNextWrite, _context.CancellationToken);
+            if (_streamToStagedTarget)
+            {
+                if (_stream == null)
+                {
+                    var stream = System.Threading.Channels.Channel.CreateBounded<DataTable>(1);
+                    _stream = stream;
+                    _streamWrite = MutationGuard.WriteBatches(_target!, stream.Reader.ReadAllAsync(_context.CancellationToken), append: false, _context.CancellationToken);
+                    // A write that stops early closes the channel, so the producer fails instead of waiting forever.
+                    _ = _streamWrite.ContinueWith(
+                        t => stream.Writer.TryComplete(t.Exception?.GetBaseException() ?? new OperationCanceledException()),
+                        TaskScheduler.Default);
+                }
+                try
+                {
+                    await _stream.Writer.WriteAsync(_batch, _context.CancellationToken);
+                }
+                catch (System.Threading.Channels.ChannelClosedException)
+                {
+                    // The write already stopped: report its own failure.
+                    await _streamWrite!;
+                    throw;
+                }
+            }
+            else
+            {
+                await MutationGuard.WriteBatches(_target!, new[] { _batch }.ToAsyncEnumerable(), append: !_replaceOnNextWrite, _context.CancellationToken);
+            }
             _replaceOnNextWrite = false;
             _batch = new DataTable();
             _batch.SetColumns(_targetColumns);
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public async ValueTask DisposeAsync()
+        {
+            if (_completed) return;
+
+            if (_stream != null)
+            {
+                // The transform failed or was cancelled before CompleteAsync: abort the staged write, which discards the
+                // staging file and leaves the target as it was.
+                _stream.Writer.TryComplete(new OperationCanceledException($"TRANSFORM {_algorithm} did not complete."));
+                try
+                {
+                    await _streamWrite!;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug("TRANSFORM {Algorithm} staged write to {Target} aborted: {Message}",
+                        _algorithm, _targetTable.TableName, ex.Message);
+                }
+            }
+
+            if (_originalTempTarget != null && !_swapped && _target != null)
+            {
+                try { await _target.DisposeAsync(); }
+                catch (Exception ex)
+                {
+                    _logger.Debug("TRANSFORM {Algorithm} temp copy for {Target} dispose failed: {Message}",
+                        _algorithm, _targetTable.TableName, ex.Message);
+                }
+                await ETL_SQL.Engine.Services.DestinationReplacement.RemoveCreatedTempTableAsync(
+                    _context, _targetTable.TableName, _createdTempTarget);
+            }
+        }
     }
 }

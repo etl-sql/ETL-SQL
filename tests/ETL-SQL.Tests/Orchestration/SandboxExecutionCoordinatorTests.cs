@@ -91,6 +91,27 @@ public sealed class SandboxExecutionCoordinatorTests
         Assert.False(Directory.Exists(provider.WorkspaceRoot));
     }
 
+    // durable dispatch executor restructuring: an admission taken before AUTH and handed over with a request that fails
+    // validation is released, since nothing was assigned or started under it.
+    [Fact]
+    public async Task AnAdmissionHandedOverWithAnInvalidRequestIsReleased()
+    {
+        using var temp = new TempDirectory();
+        var admissions = CreateAdmissionController();
+        var coordinator = new SandboxExecutionCoordinator(CreateWorkspaceProvider(temp.Root), admissions);
+        var provider = new FakeProvider(SandboxTerminalStatus.Succeeded);
+        var admission = await coordinator.AcquireAdmissionAsync(
+            TenantContext.FromVerifiedCredential("tenant-a"), AdmissionPolicy(), default);
+
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            coordinator.ExecuteAdmittedAsync(provider, Request() with { ArtifactHash = "" }, admission, default));
+
+        Assert.Null(provider.Attempt);
+        var next = admissions.AcquireAsync(TenantContext.FromVerifiedCredential("tenant-a"), AdmissionPolicy()).AsTask();
+        Assert.True(next.IsCompleted);
+        await (await next).ReleaseAsync();
+    }
+
     [Fact]
     public async Task UncertainPrepareCleanupRetainsWorkspaceAndAdmission()
     {

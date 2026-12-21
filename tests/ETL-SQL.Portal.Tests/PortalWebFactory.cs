@@ -100,6 +100,9 @@ public class PortalWebFactory : WebApplicationFactory<PortalMarker>
                 ["Portal:Resources:SessionCacheTtlMinutes"] = "5",
                 ["Portal:Orchestrator:DatabasePath"] = orchDbPath,
             };
+            // Without a remote Orchestrator the Portal runs jobs in-process, which needs a declared
+            // trusted host. A test that enables shared tenancy is refused, as in production.
+            ETL_SQL.TestSupport.TrustedLocalHost.Declared(settings);
             CustomizeConfiguration(settings);
             cfg.AddInMemoryCollection(settings);
         });

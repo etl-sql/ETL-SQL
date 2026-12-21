@@ -34,13 +34,13 @@ Single-dataset shape:
       "page": "integer (optional, 1-based page number)",
       "section": "string (optional, heading/table/worksheet name)",
       "original_field_name": "string (optional, exact source label)",
-      "text": "string (optional, short quote or paraphrased source evidence)"
+      "text": "string (short quote or paraphrased source evidence; every evidence object REQUIRES at least one of text, section, or original_field_name)"
     }
   ],
   "source": {
     "confidence": "number (optional, 0.0 to 1.0)",
     "source_evidence": ["array of evidence objects (optional)"],
-    "connector_type": "string (optional: FLATFILE | MSSQL | POSTGRES | MYSQL | ORACLE | SNOWFLAKE | BIGQUERY)",
+    "connector_type": "string (optional: FLATFILE | MSSQL | POSTGRES | MYSQL | ORACLE | SNOWFLAKE | BIGQUERY | SQLITE)",
     "format": "string (optional: CSV | TSV | PIPE | EXCEL | JSON | XML | PARQUET | AVRO | DB_TABLE)",
     "path": "string (optional: inbound file path, folder, table name, or source alias if mentioned)",
     "delimiter": "string (optional: comma | tab | pipe | none)",
@@ -57,27 +57,29 @@ Single-dataset shape:
     "reject_policy": "string (optional: fail_batch | quarantine | warn)"
   },
   "destination": {
-    "connector_type": "string (FLATFILE | MSSQL | POSTGRES | MYSQL | ORACLE | SNOWFLAKE | BIGQUERY)",
-    "format": "string (CSV | TSV | PIPE | EXCEL | JSON | XML | PARQUET | AVRO | DB_TABLE)",
+    "connector_type": "string (REQUIRED: FLATFILE | MSSQL | POSTGRES | MYSQL | ORACLE | SNOWFLAKE | BIGQUERY | SQLITE)",
+    "format": "string (REQUIRED: CSV | TSV | PIPE | EXCEL | JSON | XML | PARQUET | AVRO | DB_TABLE)",
     "delimiter": "string (comma | tab | pipe | none)",
     "text_qualifier": "string (doublequote | singlequote | none)",
     "encoding": "string (UTF8 | ANSI | ASCII | UNICODE)",
-    "naming_pattern": "string (filename pattern including date variables like {yyyyMMdd})",
-    "path": "string (target directory path or connection alias, if mentioned)"
+    "naming_pattern": "string (optional, filename pattern including date variables like {yyyyMMdd}; when set, path is the directory it is written to)",
+    "path": "string (REQUIRED, non-empty: without naming_pattern, the output file itself, with or without an extension; with naming_pattern, the target directory; or a table or connection alias. Never end a file path with / or \\ unless naming_pattern is set. Use a placeholder such as 'outbound/<pipeline_name>.csv' if the source does not say)",
+    "has_header": "boolean (optional, write a header row)",
+    "sheet_name": "string (optional, Excel sheet to write)"
   },
   "schema": [
     {
-      "column_name": "string (snake_case column name)",
+      "column_name": "string (REQUIRED, snake_case column name)",
       "confidence": "number (optional, 0.0 to 1.0 confidence in this column extraction)",
       "source_evidence": ["array of evidence objects (optional)"],
       "source_name": "string (optional, exact vendor/source field name if different)",
       "start_position": "integer (optional, 1-based fixed-width start position)",
       "width": "integer (optional, fixed-width field width)",
-      "type_family": "string (INT | DECIMAL | VARCHAR | DATE | DATETIME | BIT)",
+      "type_family": "string (REQUIRED: INT | DECIMAL | VARCHAR | DATE | DATETIME | BIT)",
       "max_length": "integer (optional, maximum characters for string types)",
       "precision": "integer (optional, decimal precision)",
       "scale": "integer (optional, decimal scale)",
-      "nullable": "boolean (true if column can be null or is optional; false if required/mandatory)",
+      "nullable": "boolean (REQUIRED: true if column can be null or is optional; false if required/mandatory)",
       "description": "string (description of the field's purpose)",
       "validation_regex": "string (optional, regular expression to validate formatting rules)",
       "date_format": "string (optional, exact vendor date/time format such as MM/dd/yyyy)",
@@ -85,7 +87,7 @@ Single-dataset shape:
       "allowed_values": ["array of strings (optional, enum/domain values from the spec)"],
       "is_key": "boolean (optional, true if the field is part of the business key)",
       "tags": ["array of strings (pii | phi | pci | sensitive | etc. if column contains personal or sensitive info)"],
-      "expect_rules": ["array of strings (optional, e.g. ['NOT NULL', 'UNIQUE', 'MATCHES ^[0-9]{5}$', '> 0', 'IN (''A'', ''B'')'])"],
+      "expect_rules": ["array of strings (optional, e.g. NOT NULL, UNIQUE, MATCHES '^[0-9]{5}$', > 0, IN ('A', 'B'); each rule is one JSON string)"],
       "fail_rules": ["array of strings (optional, e.g. ['NULL', '<= 0'])"],
       "fail_action": "string (optional: THROW | WARN | QUARANTINE)",
       "mapping_type": "string (optional: lookup | aggregation | constant | flat)",
@@ -109,13 +111,13 @@ Multi-dataset shape:
   "source_evidence": ["array of evidence objects (optional)"],
   "datasets": [
     {
-      "name": "string (snake_case name of the sub-file or sheet)",
+      "name": "string (REQUIRED, snake_case name of the sub-file or sheet)",
       "confidence": "number (optional, 0.0 to 1.0 confidence in this dataset extraction)",
       "source_evidence": ["array of evidence objects (optional)"],
       "source": {
         "confidence": "number (optional, 0.0 to 1.0)",
         "source_evidence": ["array of evidence objects (optional)"],
-        "connector_type": "string (optional: FLATFILE | MSSQL | ...)",
+        "connector_type": "string (optional: FLATFILE | MSSQL | ... | SQLITE)",
         "format": "string (optional: CSV | TSV | EXCEL | ...)",
         "path": "string (optional: inbound path, sheet, table, or alias)",
         "delimiter": "string (optional: comma | tab | pipe | none)",
@@ -127,27 +129,29 @@ Multi-dataset shape:
         "reject_policy": "string (optional: fail_batch | quarantine | warn)"
       },
       "destination": {
-        "connector_type": "string (FLATFILE | MSSQL | ...)",
-        "format": "string (CSV | TSV | ...)",
+        "connector_type": "string (REQUIRED: FLATFILE | MSSQL | ... | SQLITE)",
+        "format": "string (REQUIRED: CSV | TSV | ...)",
         "delimiter": "string (comma | pipe | ...)",
         "text_qualifier": "string (doublequote | none)",
         "encoding": "string (UTF8 | ...)",
-        "naming_pattern": "string (filename pattern)",
-        "path": "string (target path)"
+        "naming_pattern": "string (optional, filename pattern; when set, path is the directory)",
+        "path": "string (REQUIRED, non-empty: output file without naming_pattern, directory with it)",
+        "has_header": "boolean (optional)",
+        "sheet_name": "string (optional)"
       },
       "schema": [
         {
-          "column_name": "string (snake_case column name)",
+          "column_name": "string (REQUIRED, snake_case column name)",
           "confidence": "number",
           "source_evidence": ["evidence objects"],
           "source_name": "string",
           "start_position": "integer",
           "width": "integer",
-          "type_family": "string (INT | DECIMAL | VARCHAR | DATE | DATETIME | BIT)",
+          "type_family": "string (REQUIRED: INT | DECIMAL | VARCHAR | DATE | DATETIME | BIT)",
           "max_length": "integer",
           "precision": "integer",
           "scale": "integer",
-          "nullable": "boolean",
+          "nullable": "boolean (REQUIRED)",
           "description": "string",
           "validation_regex": "string",
           "date_format": "string",

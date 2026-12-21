@@ -48,7 +48,7 @@ never separates rules; commas inside an `IN` list or a function call are the lis
 | `UNIQUE_LAST BY <expr>` | Keep only the row with the largest `<expr>` per duplicate group. |
 | `MATCHES '<regex>'` | Value must match the regular expression. The pattern is a quoted string. |
 | `NOT MATCHES '<regex>'` | Value must **not** match the regular expression. |
-| `IN (<list>)` | Value must be one of the listed string or numeric literals. |
+| `IN (<list>)` | Value must be one of the listed string, numeric or `TRUE`/`FALSE` literals. A `TRUE`/`FALSE` entry matches exactly as `EXPR <col> IN (…)` would: a boolean, or text such as `'false'` or `'OFF'` (subject to `SET CASE_SENSITIVE`), but not `0` or `1`. |
 | `NOT IN (<list>)` | Value must be none of them — the placeholders a column should never carry. |
 | `EXISTS IN <table>(<column>)` | Value must exist in the reference table's key column (relationship / FK check). |
 | `EXISTS WITH (<col>, …) IN <table>(<col>, …)` | The tuple of projected columns must exist as a tuple in the reference table (composite / scoped FK check). |
@@ -58,6 +58,7 @@ never separates rules; commas inside an `IN` list or a function call are the lis
 | `BETWEEN <lower> AND <upper>` | Inclusive range whose bounds are expressions — literals, dates, variables, or function calls. |
 | `EXPR <predicate>` | Boolean predicate over the whole projected row, e.g. `EXPR StartDate <= EndDate`. |
 | `>=` `<=` `>` `<` `=` | Numeric comparison against a literal bound, e.g. `>= 0`. |
+| `= TRUE` / `= FALSE` | Boolean check, the same as `IN (TRUE)` / `IN (FALSE)`. A boolean cannot be ordered, so `>= TRUE` is refused. |
 
 | `<rule1> AND <rule2>` | Logical AND: both sub-rules must pass (e.g. `NOT NULL AND > 0`). |
 | `<rule1> OR <rule2>` | Logical OR: at least one sub-rule must pass (e.g. `MATCHES '^A' OR MATCHES '^B'`). |
@@ -159,6 +160,24 @@ ON FAILURE QUARANTINE TO #needs_default WITH (HANDLING = SCRIPT);
 INSERT INTO clean_orders (CustomerId, Region)
 SELECT 0, Region FROM #needs_default WHERE __dq_rule = 'NOT NULL';
 ```
+
+A `#temp` quarantine target exists after the statement even when no row failed. It is empty and has
+the columns a captured row would have given it, so the follow-up statement above works on clean
+data too. A `#temp` target that already exists is left as it is: zero failures never truncate or
+replace it. Durable (non-`#temp`) targets are written only when a row is captured.
+
+When the statement reads no input rows at all, the target is created only if its columns are known
+without a row:
+
+- **Created** when the statement reads one table or subquery without a join, `GROUP BY`, aggregate
+  or window function. A captured row would be the source row, so the target takes the source's
+  columns. This includes a `WHERE` that removes every row, `ORDER BY`, `LIMIT`, `DISTINCT` and
+  `UNIQUE` rules. A bare `ROW_NUMBER() OVER ()` also qualifies when the statement has no `ORDER BY`,
+  `LIMIT` or `DISTINCT`, because the rows are then numbered as they stream.
+- **Not created** for a join, `GROUP BY`, aggregate or any other window function, where the captured
+  row is built by the query and has no known columns until a row exists. It is also not created
+  when the source itself has no known columns. A later statement that reads the target then fails
+  with `Unknown source`.
 
 Nothing is published for a human to act on afterwards, because by the end of the run there is
 nothing left to act on — recording a steward-queue item would ask someone to remediate rows the

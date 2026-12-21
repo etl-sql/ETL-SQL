@@ -6,8 +6,11 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -23,6 +26,8 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ExecutePushdownStatement)statement;
+        // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
+        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXECUTE", stmt.IntoTable, context);
         var evaluator = (Evaluator)context;
 
         if (string.IsNullOrWhiteSpace(stmt.SqlText))
@@ -33,7 +38,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
             return;
         }
 
-        var connectionNameObj = await context.EvaluateValue(stmt.ConnectionName, new Row());
+        var connectionNameObj = await context.EvaluateOperand(stmt.ConnectionName, new Row());
         string connectionName = connectionNameObj?.ToString() ?? throw new ExecutionException("Connection name evaluated to null.");
 
         if (!evaluator.Connections.TryGetValue(connectionName, out var dataSource))
@@ -48,55 +53,92 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
         if (dataSource is not IDatabaseSource databaseSource)
             throw new ExecutionException($"Connection '{connectionName}' does not support native SQL pushdown.");
 
-        var parameters = new List<object?>();
-        if (stmt.Parameters != null && stmt.Parameters.Count > 0)
-        {
-            foreach (var paramExpr in stmt.Parameters)
-            {
-                var value = await context.EvaluateValue(paramExpr, new Row());
-                parameters.Add(databaseSource is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
-            }
-        }
-
-        _logger.WriteLine($"Pushing down native SQL to {connectionName}...", ConsoleColor.Cyan);
-
+        var dialect = ParameterUtility.DialectOf(databaseSource.Dialect);
         string sqlToExecute = stmt.SqlText;
 
         // Strip the ETL-SQL connection prefix where it qualifies a name in SQL code
         // (e.g. "FROM m.dbo.Employee" → "FROM dbo.Employee"): the remote database does not
         // know the connection alias. Strings, quoted identifiers and comments are left as written.
-        var rewritten = ParameterUtility.StripQualifier(
-            sqlToExecute, connectionName, ParameterUtility.DialectOf(databaseSource.Dialect));
+        var rewritten = ParameterUtility.StripQualifier(sqlToExecute, connectionName, dialect);
         if (rewritten != sqlToExecute)
         {
             _logger.Debug("Pushdown SQL prefix stripped for connection {ConnectionName}.\nOriginal: {Original}\nRewritten: {Rewritten}", connectionName, sqlToExecute, rewritten);
             sqlToExecute = rewritten;
         }
 
+        string displaySql = sqlToExecute;
+        bool hasNamed = stmt.NamedParameters.Count > 0;
+        var parameters = new List<object?>();
+        if (hasNamed)
+        {
+            var paramNames = stmt.NamedParameters.Select(p => p.Name).ToList();
+            sqlToExecute = ParameterUtility.ResolveNamedParameters(sqlToExecute, paramNames, dialect);
+            foreach (var namedParam in stmt.NamedParameters)
+            {
+                var value = ProtectionBoundary.ForNative(await context.EvaluateValue(namedParam.Value, new Row()));
+                parameters.Add(databaseSource is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
+            }
+        }
+        else if (stmt.Parameters != null && stmt.Parameters.Count > 0)
+        {
+            foreach (var paramExpr in stmt.Parameters)
+            {
+                var value = ProtectionBoundary.ForNative(await context.EvaluateValue(paramExpr, new Row()));
+                parameters.Add(databaseSource is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
+            }
+        }
+
+        var resolvedOptions = await NativeBlockOptionResolver.ResolveAsync(
+            stmt.Options,
+            allowBareQuestionMark: !hasNamed,
+            context);
+
+        string paramSummary = hasNamed
+            ? $" with parameters ({string.Join(", ", stmt.NamedParameters.Select(p => p.Name))})"
+            : "";
+
+        _logger.WriteLine($"Pushing down native SQL to {connectionName}{paramSummary}...", ConsoleColor.Cyan);
+
         if (context.IsWhatIf)
         {
-            _logger.WriteLine($"WHAT IF: Would execute native SQL on {connectionName}:\n{sqlToExecute}", ConsoleColor.Yellow);
+            _logger.WriteLine($"WHAT IF: Would execute native SQL on {connectionName}{paramSummary}:\n{displaySql}", ConsoleColor.Yellow);
             return;
         }
 
         await NativeTransaction.JoinAsync(context, databaseSource, connectionName, sqlToExecute);
 
-        var resultMap = new Dictionary<int, DataTable>();
-        await foreach (var batch in databaseSource.ExecuteRawSql(sqlToExecute, parameters, context.CancellationToken)
-                           .WithCancellation(context.CancellationToken))
-        {
-            if (!resultMap.TryGetValue(batch.ResultSetIndex, out var resultTable))
+        var (resultMap, affectedRows) = await NativeBlockOptionResolver.ExecuteWithRetryAsync(
+            resolvedOptions.RetryCount,
+            connectionName,
+            context,
+            async markRowReceived =>
             {
-                resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex };
-                resultTable.SetColumns(batch.ColumnNames);
-                resultMap[batch.ResultSetIndex] = resultTable;
-            }
+                var attemptResults = new Dictionary<int, DataTable>();
+                long attemptAffected = 0;
+                var rawBatches = MutationGuard.Statement(databaseSource, () => databaseSource.ExecuteRawSql(
+                    sqlToExecute, parameters, resolvedOptions.RawOptions, context.CancellationToken));
+                await foreach (var batch in rawBatches.WithCancellation(context.CancellationToken))
+                {
+                    if (batch.Rows.Count > 0) markRowReceived();
+                    attemptAffected = Math.Max(attemptAffected, ResultCapture.AffectedRows([batch]));
+                    if (!attemptResults.TryGetValue(batch.ResultSetIndex, out var resultTable))
+                    {
+                        resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex };
+                        resultTable.SetColumns(batch.ColumnNames);
+                        attemptResults[batch.ResultSetIndex] = resultTable;
+                    }
 
-            foreach (var row in batch.Rows)
-            {
-                await resultTable.AddRowAsync(row);
-            }
-        }
+                    foreach (var row in batch.Rows)
+                    {
+                        await resultTable.AddRowAsync(row);
+                    }
+                }
+                return (attemptResults, attemptAffected);
+            });
+
+        // @@ROWCOUNT: with INTO, LoadIntoTable counts the rows it loads; without, the rows the
+        // database changed.
+        if (stmt.IntoTable == null) evaluator.Telemetry.RowsProcessed += affectedRows;
 
         var allResultSets = resultMap.Values.OrderBy(r => r.ResultSetIndex).ToList();
         if (allResultSets.Count > 0)
@@ -159,6 +201,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
     private async Task LoadIntoTable(TableReference target, List<DataTable> results, Evaluator context)
     {
         string tableName = target.TableName;
+        bool createdHere = false;
 
         // If it's a temp table and doesn't exist, create it from the first batch's schema
         if (tableName.StartsWith("#") && !context.Connections.ContainsKey(tableName))
@@ -174,21 +217,19 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                 var columns = firstBatch.ColumnNames.Select(c => new ColumnDefinition(c, "ANY", false));
                 mem.SetSchema(columns);
                 context.Connections[tableName] = mem;
+                createdHere = true;
             }
         }
 
         if (context.Connections.TryGetValue(tableName, out var targetSource))
         {
-            // Simple truncate and load for EXECUTE ... INTO
-            await targetSource.TruncateAsync();
-
             async IAsyncEnumerable<DataTable> GetBatches()
             {
                 foreach (var b in results) yield return b;
                 await Task.CompletedTask;
             }
 
-            await targetSource.WriteBatches(GetBatches(), append: false, cancellationToken: context.CancellationToken);
+            await DestinationReplacement.ReplaceAsync(context, tableName, targetSource, createdHere, GetBatches(), context.CancellationToken);
 
             int totalRows = results.Sum(r => r.Rows.Count);
             _logger.WriteLine($"Loaded {totalRows} rows into {tableName}.", ConsoleColor.Green);

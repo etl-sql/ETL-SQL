@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 
 namespace ETL_SQL.Data;
 
@@ -16,7 +17,7 @@ namespace ETL_SQL.Data;
 /// Append-only segmented native store. A small row head accepts compatibility writes and freezes into
 /// immutable column batches; native readers retain those batches without reconstructing rows.
 /// </summary>
-public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IReplayableColumnarDataSource, IColumnarDataSink, IEstimatedCardinalityDataSource
+public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IReplayableColumnarDataSource, IColumnarDataSink, IEstimatedCardinalityDataSource, IEngineLocalDataSource
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly List<ColumnBatch> _segments = new();
@@ -95,6 +96,21 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
     public string Path => string.Empty;
     public Dictionary<string, string>? Options => null;
     public string ConnectorType => "COLUMNAR_MEMORY";
+
+    /// <summary>
+    /// Creates an unregistered empty copy with identical schema order, constraints, and segment settings
+    /// so temp-table replacements can populate it safely before swapping (#259).
+    /// </summary>
+    public AppendOnlyColumnDataSource CreateEmptyCopy()
+    {
+        var ordered = _columnNames.Select(name => _logicalSchema[name]).ToArray();
+        return new AppendOnlyColumnDataSource(
+            ordered,
+            SegmentRowCapacity,
+            _memoryArbiter,
+            TableConstraints,
+            SegmentByteCapacity);
+    }
 
     public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false)
     {

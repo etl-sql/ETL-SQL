@@ -51,6 +51,8 @@
 | [Architecture Decision Record: Micro-Charts, Sparklines & HTML Template Embedding](micro-charts-and-html-embedding.md) | **Status:** Accepted. Sparkline and progress micro-charts inside CARD and TABLE cells. |
 | [Measured lean worker profile decision](measured-lean-worker-profile.md) | Accepted decision not to publish a dedicated worker artifact after measurement and trimming experiments. |
 | [Architecture Decision & Migration Ledger: Standard Visual Catalog Migration](standard-visual-migration-ledger.md) | Implemented; Phase 8 complete. Per-visual record of the standard catalog's migration onto PlotPlan. |
+| [Post-Quantum Cryptography Readiness Audit](post-quantum-readiness-audit.md) | Accepted 2026-12-03. Cryptographic inventory, classical defects, CNSA 2.0 gap and the ML-KEM/ML-DSA migration design behind CR01–CR15. |
+| [SECURITY.md Claim Ledger](security-md-claim-ledger.md) | 2026-12-03. Each factual claim in SECURITY.md, its source and its verdict (TODO CR07). |
 | [Verified Viewer Context for Gateway PostgreSQL Resources](verified-viewer-context.md) | Separates asserted application context from delegated authentication and defines the signed envelope and PostgreSQL installation contract. |
 | [Provider-Neutral Fault Certification](provider-neutral-fault-certification.md) | Provider-neutral fault certification scenarios and observations across local, Docker, and cloud adapters. |
 | [ETL-SQL Studio (Report Studio, Script Editor, and Pipeline Studio Architecture)](etl-sql-studio.md) | Flagship visual authoring environment combining Report Studio (WYSIWYG dashboard builder), Script Editor, and Pipeline Studio with live data snapshots. |

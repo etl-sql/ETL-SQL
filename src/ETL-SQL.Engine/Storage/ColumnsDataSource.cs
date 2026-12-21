@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Storage;
@@ -14,7 +15,7 @@ namespace ETL_SQL.Engine.Storage;
 /// <summary>
 /// Virtual data source that exposes current session column metadata through eng.columns.
 /// </summary>
-public class ColumnsDataSource : IDataSource
+public class ColumnsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IDictionary<string, IDataSource> _connections;
     private readonly ILineageTracker _tracker;

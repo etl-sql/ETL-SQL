@@ -14,9 +14,8 @@ namespace ETL_SQL.Tests.Engine;
 
 public class SelectIntoFailureCleanupTests
 {
-    // A failed SELECT INTO must not leave a partial load behind: the extents it completed before the
-    // source failed are deleted with the rest. The Stress scale certification found four completed
-    // extents surviving a failure at 80% of a 5M-row input.
+    // A failed SELECT INTO must not leave a partial load behind: the extents completed in the
+    // staged copy before the source failed are deleted, and the original #target row is preserved (#259).
     [Fact]
     public async Task FailedSelectInto_DeletesCompletedSpillExtentsAndLeavesTargetEmpty()
     {
@@ -40,7 +39,7 @@ public class SelectIntoFailureCleanupTests
         Assert.True(survivors.Length == 0, "Spill files survived the failed SELECT INTO: " + string.Join(", ", survivors.Select(Path.GetFileName)));
         var rows = 0;
         await foreach (var batch in target.ReadBatches()) rows += batch.Rows.Count;
-        Assert.Equal(0, rows);
+        Assert.Equal(1, rows);
     }
 
     private sealed class FailingSource(int batches, int rowsPerBatch) : IDataSource

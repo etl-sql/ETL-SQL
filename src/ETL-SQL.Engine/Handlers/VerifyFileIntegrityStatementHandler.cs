@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -20,7 +21,7 @@ public class VerifyFileIntegrityStatementHandler : IStatementHandler
     {
         var stmt = (VerifyFileIntegrityStatement)statement;
 
-        string srcVal = (await context.EvaluateValue(stmt.Source, new Row()))?.ToString() ?? "";
+        string srcVal = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
         string source = context.ResolvePath(srcVal);
 
         // Security check
@@ -34,19 +35,19 @@ public class VerifyFileIntegrityStatementHandler : IStatementHandler
         string algo = "SHA256";
         if (stmt.Algorithm != null)
         {
-            var aVal = (await context.EvaluateValue(stmt.Algorithm, new Row()))?.ToString() ?? "";
+            var aVal = (await context.EvaluateOperand(stmt.Algorithm, new Row()))?.ToString() ?? "";
             if (!string.IsNullOrEmpty(aVal)) algo = aVal.ToUpperInvariant();
         }
 
         string expectedHash = "";
         if (stmt.ExpectedHash != null)
         {
-            var ehVal = (await context.EvaluateValue(stmt.ExpectedHash, new Row()))?.ToString() ?? "";
+            var ehVal = (await context.EvaluateOperand(stmt.ExpectedHash, new Row()))?.ToString() ?? "";
             expectedHash = ehVal.Trim('\'', '\"').ToLowerInvariant();
         }
         else if (stmt.HashFile != null)
         {
-            var hfVal = (await context.EvaluateValue(stmt.HashFile, new Row()))?.ToString() ?? "";
+            var hfVal = (await context.EvaluateOperand(stmt.HashFile, new Row()))?.ToString() ?? "";
             string hashFile = context.ResolvePath(hfVal);
 
             hashFile = pathAuthorizer.Authorize(context, hashFile, FileSystemAccessKind.Read,

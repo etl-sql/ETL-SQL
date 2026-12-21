@@ -107,18 +107,25 @@ namespace ETL_SQL.Tests.Analysis
         [Fact]
         public async Task Test_SshKeyPair_Syntax()
         {
-            // Just verify it doesn't crash during parsing/initial handling
-            // We use a temp path to avoid polluting the workspace too much
-            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "test_id_rsa");
+            // CREATE SSH_KEY_PAIR treats its path as a directory and writes id_rsa and id_rsa.pub
+            // inside it. The test used a fixed %TEMP%\test_id_rsa and deleted files of that name,
+            // so the directory and key survived every run and the next run failed on the existing
+            // key. It now owns a fresh directory and removes only that directory.
+            string path = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "etlsql-sshkey-" + System.Guid.NewGuid().ToString("N"));
+            Assert.False(System.IO.Directory.Exists(path));
             try
             {
-                await RunScriptAsync($"CREATE SSH_KEY_PAIR '{path}' WITH(BITS=1024);");
+                await RunScriptAsync($"CREATE SSH_KEY_PAIR '{path}' WITH(BITS=3072);");
+
+                Assert.True(System.IO.File.Exists(System.IO.Path.Combine(path, "id_rsa")));
+                Assert.True(System.IO.File.Exists(System.IO.Path.Combine(path, "id_rsa.pub")));
             }
             finally
             {
-                if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
-                if (System.IO.File.Exists(path + ".pub")) System.IO.File.Delete(path + ".pub");
+                if (System.IO.Directory.Exists(path)) System.IO.Directory.Delete(path, recursive: true);
             }
+            Assert.False(System.IO.Directory.Exists(path));
         }
     }
 }

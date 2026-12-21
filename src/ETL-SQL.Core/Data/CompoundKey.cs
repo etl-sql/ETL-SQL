@@ -27,7 +27,10 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         _setIndex = 0;
         var n1 = NormalizeValue(val1);
         _values = new[] { n1 };
-        _hashCode = HashCode.Combine(_setIndex, n1);
+        var hash = new HashCode();
+        hash.Add(_setIndex);
+        AddNormalizedToHash(ref hash, n1, caseSensitive: true);
+        _hashCode = hash.ToHashCode();
     }
 
     public CompoundKey(object? val1, object? val2)
@@ -36,7 +39,11 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         var n1 = NormalizeValue(val1);
         var n2 = NormalizeValue(val2);
         _values = new[] { n1, n2 };
-        _hashCode = HashCode.Combine(_setIndex, n1, n2);
+        var hash = new HashCode();
+        hash.Add(_setIndex);
+        AddNormalizedToHash(ref hash, n1, caseSensitive: true);
+        AddNormalizedToHash(ref hash, n2, caseSensitive: true);
+        _hashCode = hash.ToHashCode();
     }
 
     public CompoundKey(object? val1, object? val2, object? val3)
@@ -46,7 +53,12 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         var n2 = NormalizeValue(val2);
         var n3 = NormalizeValue(val3);
         _values = new[] { n1, n2, n3 };
-        _hashCode = HashCode.Combine(_setIndex, n1, n2, n3);
+        var hash = new HashCode();
+        hash.Add(_setIndex);
+        AddNormalizedToHash(ref hash, n1, caseSensitive: true);
+        AddNormalizedToHash(ref hash, n2, caseSensitive: true);
+        AddNormalizedToHash(ref hash, n3, caseSensitive: true);
+        _hashCode = hash.ToHashCode();
     }
 
     public CompoundKey(params object?[] values) : this(0, values) { }
@@ -86,10 +98,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
             var normalized = NormalizeValue(values[i]);
             // COMPAT_BREAK: 0.20.0 — join equality and hashing honor case-insensitive comparison.
             _values[i] = normalized;
-            if (_caseInsensitive && normalized is string text)
-                hash.Add(text, StringComparer.OrdinalIgnoreCase);
-            else
-                hash.Add(normalized);
+            AddNormalizedToHash(ref hash, normalized, !_caseInsensitive);
         }
         _hashCode = hash.ToHashCode();
 
@@ -97,7 +106,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         for (int i = 0; i < values.Length; i++)
         {
             var original = values[i];
-            if (original is null || (original is string s && ReferenceEquals(s, _values[i])) || (original is not string && original is not DateOnly))
+            if (original is null || (original is string s && ReferenceEquals(s, _values[i])) || (original is not string && original is not DateOnly && original is not ProtectedValue))
                 continue;
             _originals ??= (object?[])_values.Clone();
             _originals[i] = original;
@@ -112,7 +121,11 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         if (_values.Length != other._values.Length) return false;
         for (int i = 0; i < _values.Length; i++)
         {
-            if (_caseInsensitive && _values[i] is string left && other._values[i] is string right)
+            if (_values[i] is byte[] leftBytes && other._values[i] is byte[] rightBytes)
+            {
+                if (!leftBytes.AsSpan().SequenceEqual(rightBytes)) return false;
+            }
+            else if (_caseInsensitive && _values[i] is string left && other._values[i] is string right)
             {
                 if (!StringComparer.OrdinalIgnoreCase.Equals(left, right)) return false;
             }
@@ -130,11 +143,33 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
     {
         var hash = new HashCode();
         hash.Add(setIndex);
-        if (!caseSensitive && normalizedValue is string text)
+        AddNormalizedToHash(ref hash, normalizedValue, caseSensitive);
+        return hash.ToHashCode();
+    }
+
+    /// <summary>Adds binary content to a <see cref="HashCode"/> consistently across key types.</summary>
+    public static void AddBinaryToHash(ref HashCode hash, ReadOnlySpan<byte> bytes)
+    {
+        hash.Add(bytes.Length);
+        hash.AddBytes(bytes);
+    }
+
+    /// <summary>Computes a process-local content hash for binary values.</summary>
+    public static int GetBinaryHashCode(ReadOnlySpan<byte> bytes)
+    {
+        var hash = new HashCode();
+        AddBinaryToHash(ref hash, bytes);
+        return hash.ToHashCode();
+    }
+
+    private static void AddNormalizedToHash(ref HashCode hash, object? normalized, bool caseSensitive)
+    {
+        if (normalized is byte[] bytes)
+            AddBinaryToHash(ref hash, bytes);
+        else if (!caseSensitive && normalized is string text)
             hash.Add(text, StringComparer.OrdinalIgnoreCase);
         else
-            hash.Add(normalizedValue);
-        return hash.ToHashCode();
+            hash.Add(normalized);
     }
 
     public static bool operator ==(CompoundKey left, CompoundKey right) => left.Equals(right);
@@ -142,6 +177,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
 
     public static object? NormalizeValue(object? val)
     {
+        val = ProtectedValue.Reveal(val, RevealCapability.Computation);
         if (val == null || val == DBNull.Value) return null;
 
         // Unwrap JsonElement that arrives after JSON deserialization (spill-to-disk paths)
@@ -165,6 +201,13 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         // We normalize all decimals by dividing by 1.000... which strips trailing zeros.
         if (val is int i) return (decimal)i / 1.00000000000000000000000000000m;
         if (val is long l) return (decimal)l / 1.00000000000000000000000000000m;
+        // #233: CAST to TINYINT/SMALLINT gives byte/short, and columnar #temp columns hold every width.
+        if (val is short sh) return (decimal)sh / 1.00000000000000000000000000000m;
+        if (val is byte b) return (decimal)b / 1.00000000000000000000000000000m;
+        if (val is sbyte sb) return (decimal)sb / 1.00000000000000000000000000000m;
+        if (val is ushort us) return (decimal)us / 1.00000000000000000000000000000m;
+        if (val is uint ui) return (decimal)ui / 1.00000000000000000000000000000m;
+        if (val is ulong ul) return (decimal)ul / 1.00000000000000000000000000000m;
         if (val is double d) return (decimal)d / 1.00000000000000000000000000000m;
         if (val is float f) return (decimal)f / 1.00000000000000000000000000000m;
         if (val is decimal dec) return dec / 1.00000000000000000000000000000m;
@@ -239,6 +282,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         if (normA is DateTime dt1 && normB is DateTime dt2) return dt1.CompareTo(dt2);
         if (normA is bool b1 && normB is bool b2) return b1.CompareTo(b2);
         if (normA is string s1 && normB is string s2) return string.Compare(s1, s2, StringComparison.OrdinalIgnoreCase);
+        if (normA is byte[] ba && normB is byte[] bb) return ba.AsSpan().SequenceCompareTo(bb);
 
         if (normA.GetType() == normB.GetType() && normA is IComparable comp)
             return comp.CompareTo(normB);
@@ -257,7 +301,8 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
             decimal => 2,
             DateTime => 3,
             string => 4,
-            _ => 5
+            byte[] => 5,
+            _ => 6
         };
     }
 

@@ -21,7 +21,7 @@ etl-sql gen-script [options]
 ETL-SQL gen-script --schema ./specs/customer_feed.json --output ./scripts/load_customers.etlsql
 ```
 
-Generated scripts include schema gates, casting, lineage tags, AI review/evidence comments when present, validation issue summaries, and optional quarantine scaffolding. Review the JSON, complete the generated `#staging` extraction block, and test with real vendor files before production use. See [Spec-Driven Development](../../spec-import/spec-driven-development.md) and Cookbook recipe 25 for the full workflow.
+Generated scripts include schema gates, casting, lineage tags, AI review/evidence comments when present, validation issue summaries, and optional quarantine scaffolding. Review the JSON, complete the generated `#staging` extraction block, and test with real vendor files before production use. See [Spec-Driven Development](../../spec-import/spec-driven-development.md) and [Specification-Driven Vendor Feed Build](../../cookbooks/etl/spec-driven-vendor-feed.md) for the full workflow.
 
 ## References
 

@@ -1,7 +1,8 @@
 # ETL-SQL Product Roadmap
 
 This document describes future product outcomes and their sequencing. Detailed architecture belongs
-in the linked decisions and architecture documents, executable release work belongs in `TODO.md`,
+in the linked decisions and architecture documents, executable work is tracked in GitHub Issues and
+the ETL-SQL GitHub Project (see [work management](AGENTS.md#work-management--github-issues-and-the-project)),
 and shipped outcomes belong in `CHANGELOG.md` and the release notes under `docs/releases/`.
 
 The stable deployment-profile topology is defined in
@@ -13,7 +14,7 @@ operating model and trust hierarchy are defined in
 
 Before adding or revising an entry:
 
-1. **Verify current reality.** Search source, tests, `TODO.md`, `CHANGELOG.md`, release notes, and
+1. **Verify current reality.** Search source, tests, GitHub issues, `CHANGELOG.md`, release notes, and
    authoritative architecture documents. Do not describe an implemented capability as future work.
 2. **Separate outcome from mechanism.** State the user or operator outcome first. Treat libraries,
    providers, protocols, performance figures, and implementation shapes as candidates unless an ADR
@@ -29,12 +30,11 @@ Before adding or revising an entry:
 7. **Make claims testable.** Exact latency, size, parity, coverage, or visual-count claims require a
    defined fixture and verification method. Otherwise describe them as targets to measure.
 8. **Preserve sources of truth.** Detailed design belongs in an ADR or architecture document;
-   active executable tasks belong in `TODO.md`; deferred requirements stay with their roadmap entry
-   until picked up; shipped outcomes belong in `CHANGELOG.md` and release notes. A task lives in one
-   place at a time: the [work item lifecycle](AGENTS.md#work-item-lifecycle--roadmap-todo-changelog)
-   moves it from here to `TODO.md` and then to `CHANGELOG.md`.
-9. **Move selected work out.** When a task is selected, delete it here as it is added to `TODO.md`.
-   If part of an entry remains, rewrite the entry to describe only that remaining increment. An entry
+   executable work, its status and its acceptance belong in a GitHub issue on the Project; shipped
+   outcomes belong in `CHANGELOG.md` and release notes. This file describes direction and initiatives,
+   not implementation status ([work management](AGENTS.md#work-management--github-issues-and-the-project)).
+9. **Move selected work out.** When a task is selected, open its GitHub issue (carrying the dependencies
+   and finish line) and delete the task here, or replace it with a link to the issue. If part of an entry remains, rewrite the entry to describe only that remaining increment. An entry
    with no remaining tasks is removed.
 10. **Respect product boundaries.** Roadmap work must preserve script-first authoring, transparent
     transformation, portability, lineage, Zero-Trust execution, deployment profiles, and the
@@ -44,7 +44,7 @@ Before adding or revising an entry:
 
 - **Exploring** — The problem is plausible, but product or architecture decisions remain open.
 - **Accepted** — The outcome and governing architecture are accepted, but work is not scheduled.
-- **Planned** — Delivery is selected for an upcoming milestone and decomposed in `TODO.md`.
+- **Planned** — Delivery is selected for an upcoming milestone and decomposed into GitHub issues.
 - **In Progress** — Implementation is active; the entry states only remaining scope and risks.
 - **Incremental** — A useful baseline has shipped; the entry describes the next independently
   valuable expansion.
@@ -65,8 +65,8 @@ Keep entries concise and link to detailed designs rather than copying them here.
 
 ### Sprint planning for backlog tables
 
-Select task IDs, not an entire family. Move only selected tasks into
-`TODO.md`, keeping their dependencies and finish lines, and delete them from this file in the same change. **S** targets 1–2 focused developer-days;
+Select task IDs, not an entire family. Open a GitHub issue for each selected task,
+keeping its dependencies and finish line, and delete it from this file in the same change. **S** targets 1–2 focused developer-days;
 **M** targets 3–5; **D** is a 1–2 day decision or measurement task whose output is a bounded proposal
 and an implementation estimate. These are initial sizing targets, not measured delivery promises.
 Re-estimate against the fixture and current source before committing a sprint. Split anything that
@@ -93,8 +93,12 @@ external tool governance. [v0.23.0 release notes](docs/releases/v0.23.0.md) ·
 [v0.23.1 release notes](docs/releases/v0.23.1.md)
 
 The remaining hosted proofs are in
-[release reliability](TODO.md#12-release-reliability-and-merge-gates). Open VSX publishing and the installer
-isolation contingency remain deferred. [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
+release reliability issue #219. The installer isolation
+contingency remains deferred. [Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md)
+
+Distribution & Installation Expansion (#245) is tracked on GitHub: Open VSX publishing of the
+approved release VSIX (#246) and npm distribution of the existing CLI and TUI (#247). Both are
+non-blocking for v0.24.0 and move to v0.25.0 if they cannot be verified in the release window.
 
 ### Repository Hygiene — Inventory, Removal and a Ratchet Gate
 
@@ -122,147 +126,9 @@ their reorganization into a tutorial sequence is marketing work in the `ETL-SQL-
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| HY07 | **Large media.** Done with the "README demo GIFs" item in `TODO.md`: the new captures replace `docs/assets/*.gif` and `*.mp4` at README size, the old files are removed. History is not rewritten (HY01, 2026-12-01). Finish line: README and docs media render, and tracked `docs/` size falls below 10 MB. | HY01 (done) | S |
-| HY10 | **Hygiene gate and release step.** Fail PRs that add unreferenced folders or scripts, commit run output, add tracked files over 5 MB without an allowlist entry, or raise analyzer or `knip` counts. Add a release-checklist step that regenerates the ledger for owner review. Finish line: a fixture PR for each rule fails, and the checklist step is used in one release. | HY02, HY09 | S |
+| HY07 | **Large media.** Done with the README demo GIFs issue #221: the new captures replace `docs/assets/*.gif` and `*.mp4` at README size, the old files are removed. History is not rewritten (HY01, 2026-12-01). Finish line: README and docs media render, and tracked `docs/` size falls below 10 MB. | HY01 (done) | S |
 
-**Acceptance evidence:** the ledger summary before and after each slice, and the HY10 fixture PRs.
-
-### Native Execution — Multiple INTO Targets for EXECUTE and EXEC (v0.25.0)
-
-**Status:** Accepted
-**Horizon:** Next (target v0.25.0)
-**Authoritative design:** the single-target contract in
-[Execution Blocks](docs/reference/statements/execution-blocks.md#capturing-results-with-into) and
-`ResultCapture.Select` (v0.24.0), accepted in
-[Native execution result sets](docs/architecture/decisions/native-execution-result-sets.md). This
-entry extends that rule; it does not replace it. It also covers the explicit rowset selection that
-Codex's "Native execution result selection" entry proposed (merged here, 2026-12-02).
-
-**Problem:** `INTO #t` keeps only the last rowset of a native block, an `EXEC (...) AT` string or a
-stored-procedure call. A batch or procedure that computes related rowsets in one pass (order
-headers and lines, a status row and its details) must run once per rowset, which costs a round
-trip each and is not atomic.
-
-**Outcome:** `INTO` takes a comma-separated list of targets, with `_` discarding a slot:
-
-```sql
-EXECUTE src INTO #headers, #lines
-BEGIN
-    SELECT * FROM orders;
-    SELECT * FROM order_lines;
-END
-
-EXECUTE src.dbo.GetOrderAndLines @Id = 42 INTO _, #headers, #lines;
-```
-
-With N slots and M rowsets (counting only rowsets with columns, an empty one included):
-
-- M = N: one to one.
-- M > N: slots 1 to N-1 take the first rowsets, the last slot takes the last rowset, and a warning
-  names the dropped ones. With one slot this is the v0.24.0 rule.
-- M < N: an error naming both counts, before any target is created or changed.
-- `_` takes its rowset without loading it, anywhere in the list (`INTO #first, _` keeps only the
-  first). No warning for rowsets dropped into `_`. `INTO _` alone, an all-`_` list and a target
-  named twice are errors; a real table named `_` is written `[_]`.
-- `LastResult` stays the last rowset; `@@RESULTSETS` counts every rowset.
-
-**Why Next:** v0.24.0 made single-target capture consistent across connectors and added remote
-stored procedures, which commonly return several rowsets. The shared capture rule is the place to
-extend.
-
-**Boundaries:** Rowsets are buffered, as today, so the M < N check can run before any target
-changes; streaming into targets is a separate optimization. Local `EXEC (@sql) INTO` (an
-ETL-SQL script) keeps one target, and a list there is a parse error. Making `INTO` from a block with
-no rowset behave the same on every connector is a separate owner decision. The list grammar must
-leave room for one-row capture into variables
-([SC01](#native-execution--capture-one-row-into-variables)). Until SC01 decides it, `INTO @a, @b` is
-a parse error.
-
-**Dependencies:** the v0.24.0 EXECUTE contract (`fix/execute-contract`: `ResultCapture`, rowset
-indexes per connector, `EXECUTE conn.schema.proc ... INTO`).
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| MR01 | **Count rowsets the same way everywhere.** SQLite's no-rowset `RowsAffected` table is marked as a row count, not a rowset. Connectors that read one result (BigQuery, Excel) fail a list of more than one target with an error that says so. Finish line: tests on SQLite and the four container databases show identical rowset counts for the same blocks, with DML and DDL between SELECTs. | — | S |
-| MR02 | **Target lists for blocks and `EXEC ... AT`.** Parser, AST (`IntoTables`), AST serializer, grammar and the mapping rules above in `ResultCapture`. Finish line: tests for every rule above on SQLite, SQL Server, PostgreSQL, MySQL and Oracle, including a failure after the first SELECT leaving every target unchanged. | MR01 | M |
-| MR03 | **Target lists for stored-procedure calls.** Same rules for `EXECUTE conn.schema.proc ... INTO`. PostgreSQL's `INOUT` row counts as a rowset and is documented. Finish line: integration tests on all four procedure connectors. | MR02 | S |
-| MR04 | **Tooling follows every target.** Lineage records each loaded target; WHAT_IF lists them; the linter and language server know each `#` target as defined; the script DAG and Studio pipeline canvas draw an edge per target. Finish line: one test per surface with a three-slot list including `_`. | MR02 | S |
-
-**Acceptance evidence:** the MR02 and MR03 integration runs on all five databases, and the
-`execution-blocks.md` section documenting the list form.
-
-### Native Execution — Capture One Row into Variables
-
-**Status:** Exploring
-**Horizon:** Next
-**Authoritative design:** `ResultCapture.Select` (v0.24.0) and the MR02 target-list grammar.
-
-**Problem:** A watermark or a count from a native block has to go through a throwaway table today:
-`INTO #wm`, then `SELECT @wm = ... FROM #wm`.
-
-**Outcome:** One rowset with exactly one row fills a list of variables by column position. The
-syntax below is a candidate:
-
-```sql
-EXECUTE src INTO (@wm, @cnt)
-BEGIN
-    SELECT MAX(modified_at), COUNT(*) FROM orders;
-END
-```
-
-More than one row, or a column count that differs from the variable count, is an error. SC01 decides
-what zero rows does.
-
-**Why Next:** MR02 changes the `INTO` grammar. Deciding variable capture now avoids changing it
-twice.
-
-**Boundaries:** No `OUTPUT` parameters on anonymous blocks: PostgreSQL `DO` blocks cannot return
-values, and a final `SELECT` works on every connector. Stored-procedure `OUTPUT` is unchanged.
-
-**Dependencies:** MR02.
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| SC01 | **Grammar and edge rules (decision).** Agree the form with MR02. Recommended: a parenthesized group fills one slot, so `INTO #t, (@a, @b)` works. Also decide zero rows (recommended: an error) and how a timestamp is converted into a less precise variable type (recommended: an error, because a truncated watermark re-reads or skips rows). Finish line: decisions recorded here, and the form reserved in MR02's parser tests. | — | D |
-| SC02 | **Variable capture.** Parser, AST, serializer and `ResultCapture` for blocks, `EXEC ... AT` and procedure calls. Finish line: tests for each rule on SQLite and the four container databases, including a `datetime2(7)` / `TIMESTAMP(6)` watermark round trip with no lost precision. | SC01, MR02 | M |
-
-**Acceptance evidence:** the SC02 runs and the `execution-blocks.md` section.
-
-### Native Execution — Per-Block Timeout and Opt-In Retry
-
-**Status:** Accepted
-**Horizon:** Next (NT03 can wait)
-**Authoritative design:** `ConnectorTimeouts` (per-connection `TIMEOUT_SECONDS`) and
-`ConnectorRetryPolicy`.
-
-**Problem:** A block runs with its connection's command timeout, which is 30 seconds by default for
-OLTP connections. One heavy block means defining a second connection. A deadlock or serialization
-failure fails the run. Today connectors retry only opening a connection; BigQuery's whole-query
-retry is fixed in EX12.
-
-**Outcome:** One `EXECUTE` or `EXEC ... AT` can raise or lower its timeout, and can opt in to a
-bounded retry on transient errors.
-
-**Why Next:** It removes the most common reason to define duplicate connections. EX09 makes blocks
-cancellable first.
-
-**Boundaries:**
-- `WITH (...)` carries values, so the option needs its own syntax, decided in NT01.
-- Cancelling through the token can only shorten a call. Lengthening one needs the provider's
-  command timeout set per call.
-- Governance sets a maximum timeout, so a script cannot hold a production OLTP database for hours.
-- No retry inside `BEGIN TRANSACTION`: a deadlock victim's whole transaction is rolled back, not
-  just the block.
-
-**Dependencies:** EX09 and EX12 in `TODO.md`.
-
-| ID | Chunk and finish line | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| NT01 | **Syntax and ceiling (decision).** Choose the option syntax (for example `OPTION (TIMEOUT_SECONDS = 600, RETRY = 2)`) and the governance setting for the maximum timeout and retry count. Finish line: decisions recorded here. | — | D |
-| NT02 | **Per-block timeout.** A per-call options record on `IDatabaseSource.ExecuteRawSql`, added as a default interface overload like the cancellation overload; each connector applies it (command timeout; BigQuery job timeout). Finish line: a block longer than the connection timeout succeeds with the option on SQLite, SQL Server, PostgreSQL, MySQL and Oracle; a value over the ceiling fails before any SQL is sent. | NT01, EX09 | M |
-| NT03 | **Opt-in retry.** Retry only classified transient errors: SQL Server deadlock 1205, SQLSTATE 40001, and a lost connection before the first row. Refuse inside a transaction and after rows have reached a target. Finish line: a SQL Server deadlock fixture and a PostgreSQL serialization failure are retried; the same block inside a transaction fails with an error that says why. | NT02, EX12 | S |
-
-**Acceptance evidence:** the NT02 and NT03 runs and the `execution-blocks.md` options section.
+**Acceptance evidence:** the ledger summary before and after each slice.
 
 ## Later Reporting and Presentation Work
 
@@ -302,7 +168,7 @@ added to any task below.
 SVG/static export, semantic terminal/accessibility fallback, lossless authoring, capability matrix
 and the existing deterministic cross-backend tests.
 
-**How a chunk is selected:** Move only one named increment into `TODO.md`. Name its mark, coordinate
+**How a chunk is selected:** Open a GitHub issue for only one named increment. Name its mark, coordinate
 orientation, scale kinds, placement unit, null policy and interpolation; include one representative
 report and explicit exclusions. An implementation increment includes resolution, validation and
 all applicable backends together. A decision increment finishes with an accepted contract and a
@@ -647,40 +513,57 @@ must complete before the unified beginner experience can be accepted.
 
 ---
 
+### Language Intelligence — Table-Valued Function Schemas and Join Diagnostics
+
+**Status:** Exploring · **Horizon:** Later · **Design:** none yet (needs an ADR before work starts)
+
+**Problem.** `SchemaValidationRule` treats `DIRECTORY`, `FILE_LIST`, `REMOTE_FILE_LIST` and `VALUES` as opaque scopes. That removed false table-not-found and column-not-found warnings, but it leaves gaps:
+
+- An unqualified column that is missing from every ordinary table is not reported when the query also reads an opaque source, because the name could belong to the function's output.
+- An alias qualifier that names no source (`wrong.PatientId`) is not reported, with or without a function.
+- `JOIN ... ON` expressions are not checked against the sources in scope.
+
+**Outcome.** A developer sees a warning for each of these when the answer is knowable, and sees no warning when it is not.
+
+**Boundaries.** No schema is guessed. Output schemas come from the function reference or the connector, and `REMOTE_FILE_LIST` follows the named connector's columns, which differ from `DIRECTORY`. Qualified-column and physical-table diagnostics stay as they are.
+
+**Slices.**
+
+- Decision: where function output schemas are declared, and who owns drift between the declaration and the runtime result.
+- Unknown alias qualifier and `ON` expression checks for physical tables and `#temp` tables, which need no schema inference.
+- Declared schemas for `DIRECTORY` and `FILE_LIST`, then connector-derived schemas for `REMOTE_FILE_LIST`.
+
+**Acceptance evidence.** `TableValuedFunctionSchemaDiagnosticsTests` gains one case per slice. The existing indeterminate case flips only for a function with a declared schema.
+
 ## Later Native Execution Work
 
 These extend the v0.24.0 `EXECUTE` contract after the Next entries above. Each needs its decision
 task before sizing is firm.
 
-### Native Execution — Server Messages, Row Counts and Warehouse Query Telemetry
+### Native Execution — Warehouse Query Telemetry
 
 **Status:** Incremental
 **Horizon:** Later
 **Authoritative design:** [Execution Blocks](docs/reference/statements/execution-blocks.md).
 
 **Baseline:** SQL Server `PRINT` (`InfoMessage`) and PostgreSQL `RAISE NOTICE` already reach the run
-log, and each rowset carries the database's `RowsAffected`.
+log, and each rowset carries the database's `RowsAffected`. (`@@ROWCOUNT` after a native block
+shipped in NM01.)
 
-**Problem:**
-- Oracle `DBMS_OUTPUT` and MySQL warnings are not read.
-- Snowflake query IDs and BigQuery job IDs and bytes processed are not recorded, so warehouse cost
-  can't be traced to a statement.
+**Problem:** Snowflake query IDs and BigQuery job IDs and bytes processed are not recorded, so
+warehouse cost can't be traced to a statement.
 
-**Outcome:** Server messages appear in the run log on every connector that has them. Warehouse
-runs record their query identity and cost. (`@@ROWCOUNT` after a native block is NM01 in `TODO.md`.)
+**Outcome:** Warehouse runs record their query identity and cost in run telemetry.
 
-**Boundaries:** Messages can contain data, so they pass through log redaction and never reach Portal
-telemetry unredacted. Row-count meaning differs by database (SQL Server totals a batch unless
-`NOCOUNT` is set); it is documented, not normalized.
+**Boundaries:** Messages pass through log redaction and never reach Portal telemetry unredacted.
 
-**Dependencies:** EX11 for the warehouse slice.
+**Dependencies:** EX11.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
-| NM02 | **Oracle and MySQL messages.** Read `DBMS_OUTPUT` after the call when a connection option enables it, and log MySQL warnings. Finish line: container tests show both in the run log. | — | S |
 | NM03 | **Warehouse query identity and cost.** Log and record the Snowflake query ID, and the BigQuery job ID and bytes processed, in run telemetry. Finish line: a live run on each warehouse shows them. | EX11 | S |
 
-**Acceptance evidence:** the NM02 and NM03 tests and live runs. NM01 moved to `TODO.md` (2026-12-02).
+**Acceptance evidence:** the NM03 live runs.
 
 ### Native Execution — Local Key Sets in Remote Blocks
 
@@ -701,7 +584,7 @@ that connection, checked like a write, with row and byte caps. WHAT IF reports t
 the values. No table-valued parameters: SQL Server needs a table type to exist on the server, and
 no other connector has them.
 
-**Dependencies:** NP02 (named values keep the block readable); NS02 for the staged slice.
+**Dependencies:** NP02 (done; named values keep the block readable); NS02 for the staged slice.
 
 | ID | Chunk and finish line | Depends on | Size |
 | :--- | :--- | :--- | :--- |
@@ -772,6 +655,105 @@ target needs a staging table, so it gets its own slice.
 
 ## Platform, SaaS, and Governance
 
+### Security — Crypto Agility and Strong Symmetric Defaults
+
+**Status:** Accepted
+**Horizon:** Next
+**Authoritative design:** none yet. Evidence and starting design:
+[Post-Quantum Cryptography Readiness Audit](docs/architecture/decisions/post-quantum-readiness-audit.md)
+(accepted 2026-12-03). CR08 writes the ADR.
+
+**Problem:**
+- The hash in every key derivation and MAC is fixed at SHA-256 with no setting. This covers `ENC:`,
+  `ENCRYPT FILE ... PASSWORD`, `MACHINE:`, `km1:`, snapshots, spill and backups.
+- The one place that offers SHA-512 is the connection-level `ALGORITHM` with `ENCRYPT = PASSWORD`
+  (`EncryptionOptions.cs:59-70`). It changes only PBKDF2, and the file does not record it. A file
+  written with `ALGORITHM = SHA512` therefore opens only with the same option, and otherwise fails
+  as "wrong password".
+- SHA-384 is not offered at all.
+- Formats carry no algorithm identifier, so every future change needs a new magic string.
+
+**Outcome:**
+- New encrypted data uses the strongest standard settings by default: AES-256 with SHA-512-based
+  HKDF, HMAC and PBKDF2 (owner decision, 2026-12-03: set the default high once).
+- Every new format records its algorithm suite and key id in authenticated data, so decryption never
+  needs a matching setting.
+- A user can choose SHA-256, SHA-384 or SHA-512 for what they write. Existing data stays readable.
+
+**Why Next:** It is the foundation the post-quantum entry builds on, and it fixes the hidden-algorithm
+trap.
+
+**Boundaries:**
+- AES stays at 256 bits, the largest AES key size.
+- No change to identifiers that must match outside systems: SSH host-key fingerprints, certificate
+  thumbprints, and vendor-published checksums.
+- No forced re-encryption of existing data; old formats remain decrypt-only.
+- PBKDF2 iteration counts for SHA-512 are set from a measurement, not assumed.
+
+**Dependencies:** CR06 (distinct envelope prefixes).
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| CR08 | **Suite registry, `Security:CryptoProfile`, inventory and ADR.** A code table of algorithm suites with ids. A `Security:CryptoProfile` setting (`Commercial` default; `CommercialHybrid`, `Cnsa2` reserved) that signed organization policy can raise but not lower. A read-only `etl-sql crypto inventory` that counts stored values by format and suite. An `IsSupported` probe for ML-KEM and ML-DSA in diagnostics. An ADR for the envelope layout, suite ids, AAD contents and downgrade rules. Finish line: registry round-trip tests; a policy that tries to lower the profile is refused; an inventory snapshot test over fixtures of every current format. | CR06 | M |
+| CR09 | **Self-describing formats with SHA-512 defaults.** New versions of `ENC:`, password-encrypted files, `MACHINE:` strings and provider envelopes record their suite. Defaults: HKDF/HMAC-SHA-512 and PBKDF2-HMAC-SHA-512 (iteration count from a measured benchmark, at least the OWASP figure). `ALGORITHM = SHA256 \| SHA384 \| SHA512` selects what is written; reading takes the suite from the data. All current formats still decrypt. Finish line: every format writes the new version by default and round-trips; the legacy fixtures still decrypt; a file written with `ALGORITHM = SHA512` decrypts without the option; a tampered suite field fails; a benchmark records PBKDF2 cost per value; `BREAKING_CHANGES.md` notes that older engines cannot read the new versions. | CR08 | M |
+
+**Acceptance evidence:** CR08–CR09 finish lines, and the ADR.
+
+### Security — Post-Quantum Key Exchange and Signatures
+
+**Status:** Exploring
+**Horizon:** Next
+**Authoritative design:** none yet. Evidence and starting design:
+[Post-Quantum Cryptography Readiness Audit](docs/architecture/decisions/post-quantum-readiness-audit.md)
+§5. CR08's ADR covers the shared envelope.
+
+**Problem:**
+- Four uses depend on RSA or ECC, which a large quantum computer breaks:
+  - KEYFILE file encryption (RSA-OAEP, `CryptoUtils.cs:434-615`).
+  - PGP file exchange and tenant bundles (RSA OpenPGP).
+  - Organization-policy signatures (RSA-PSS, `EnterprisePolicyRuntime.cs:48-109`).
+  - The Gateway workload proof (ECDSA P-256, `GatewayBroker.cs:164-194`).
+- Files encrypted with them today can be recorded now and decrypted later, and cannot be fixed after
+  they are sent.
+
+**Outcome:**
+- New KEYFILE output and tenant bundles use ML-KEM-1024 (FIPS 203).
+- Policy and Gateway signatures use ML-DSA-87 (FIPS 204).
+- An operator can choose a profile that meets CNSA 2.0 for National Security System deployments.
+- Old files keep decrypting, and old signatures keep verifying until policy says otherwise.
+
+**Why Next:** Recorded-now risk grows with every file sent. Defaults use the highest security
+category (ML-KEM-1024, ML-DSA-87) so they do not need raising later.
+
+**Boundaries:**
+- Standard constructions only: no home-made primitives or hybrid combiners.
+- No FIPS 140-3 or CNSA 2.0 claim without CMVP evidence for each deployment target.
+- TLS key exchange stays with the OS and proxies; ETL-SQL documents it and does not configure it.
+- External identity providers and cloud SDKs follow their vendors.
+
+**Dependencies:**
+- CR08 and CR09.
+- .NET 10 `MLKem` (stable) and `MLDsa` (experimental, SYSLIB5006).
+- OpenSSL 3.5 or later on Linux images, or a Windows build with PQC. There is no PQC in .NET on
+  macOS, so the `Cnsa2` profile fails closed there.
+
+**Open decisions:**
+- Whether CNSA 2.0 / National Security Systems is a target market.
+- Accepting a scoped SYSLIB5006 suppression.
+- Dual independent signatures (recommended) versus composite ML-DSA, which is still a draft.
+- Re-confirm the CNSA 2.0 dates (sources give 2031 or 2033), RFC 9980 and the NIST IR 8547 status
+  from primary sources.
+
+| ID | Chunk and finish line | Depends on | Size |
+| :--- | :--- | :--- | :--- |
+| CR11 | **KEYFILE v3 with ML-KEM-1024.** The `ETLX` v3 envelope: suite and key id in AAD, framed AES-256-GCM with a final flag, and a capped KEM-ciphertext length. Encrypt with ML-KEM-1024 where supported; the old `ETLSQLSSH2` stays decrypt-only. Add `etl-sql crypto rewrap`. Finish line: round-trip in the Linux OpenSSL 3.5 lane (skipped with a stated reason elsewhere); each header field tampered fails; a suite below the profile minimum is refused; old fixtures still decrypt; rewrap is idempotent and checkpointed. | CR09 | M |
+| CR12 | **Policy signatures v2 (decision, then build).** A length-prefixed signing payload with a context string. Signatures are RSA-PSS (≥3072) plus ML-DSA-87, both required once the enrollment's `minimumSignatureSuite` is raised. The enrollment holds a key set for rotation. Finish line: a decision record on SYSLIB5006 and dual vs composite; then dual-sign verify, removing either signature fails after the minimum is raised, payload-ambiguity cases, and a rotation journey test. | CR08 | D + M |
+| CR13 | **Gateway proof with ML-DSA-87.** Sign a context string, tenant and gateway ids, the challenge and a TLS exporter value instead of the raw challenge. Finish line: a challenge relayed from another session fails; wrong context fails; ECDSA gateways keep working until policy requires ML-DSA. | CR12 | S |
+| CR14 | **Post-quantum OpenPGP (decision).** Verify RFC 9980 support in BouncyCastle C# and PgpCore, and interoperability with GnuPG or Sequoia. Finish line: a recommendation (PgpCore, BouncyCastle directly, or CMS) with an estimate, and interop vectors committed as test data. | CR01 | D |
+| CR15 | **`Cnsa2` profile.** New envelopes use only ML-KEM-1024, ML-DSA-87, AES-256 and SHA-384/512. The profile fails closed where the platform lacks support. A deployment guide covers OS FIPS modules, TLS and SSH settings, and how to collect CMVP evidence. Finish line: a profile matrix test showing every new envelope's suite is CNSA-listed, a fail-closed test, and the guide. | CR11, CR12 | M |
+
+**Acceptance evidence:** CR11–CR15 finish lines, and decision records for CR12 and CR14.
+
 ### Remote File Operations — Approved Remote Commands
 
 **Status:** Exploring
@@ -809,6 +791,26 @@ and an owner decision before implementation. [Database connector reference](docs
     - **Redshift:** Wire-compatible with PostgreSQL in part, but the `POSTGRES` connector is **not verified** against it (review correction, 2026-11-24): it never sets Npgsql's `ServerCompatibilityMode.Redshift`, so Npgsql's type loading can fail on connect, and every cross-source write goes through `COPY ... FROM STDIN`, which Redshift does not support. Reads and `EXECUTE ... BEGIN ... END` might work once the mode is set; writes would need S3 staging plus Redshift `COPY ... FROM 's3://...'` or multi-row `INSERT`. `ODBC` works today with the Amazon driver but loads row by row.
     - **Databricks SQL:** `ODBC` requires installing and configuring the Simba/Databricks ODBC driver on every Windows/Linux host, flattens `STRUCT`/`ARRAY`/`MAP` types to strings, and only writes row-by-row `INSERT`. Databricks exposes the **SQL Statement Execution REST API v2** + Unity Catalog Volumes upload over plain `HttpClient` + `System.Text.Json` (zero new NuGet packages, zero native OS driver install).
   - *Recommendation & estimate:* **Reject a separate native `REDSHIFT` connector for now**; if Redshift is prioritized, add a `POSTGRES` Redshift mode (sets the Npgsql compatibility mode, refuses `COPY FROM STDIN` writes with a message pointing to S3 staging, plus a container-free test against a recorded handshake or a real cluster) — `S–M`, ~1–2 days, not the 0.5-day cookbook-only estimate; **Propose native `DATABRICKS` connector (`L`, ~4–5 days)** over the REST Statement Execution API when a Databricks deployment is prioritized, keeping `ODBC` as the interim bridge.
+
+### Orchestrator — Configurable Automatic Crash Recovery Policy
+
+**Status:** Exploring
+
+**Horizon:** Later (provisional v0.25.0). Tracked in [#288](https://github.com/etl-sql/ETL-SQL/issues/288).
+
+**Problem.** After a crash or lost worker, hosted and scheduled runs default to manual recovery
+whenever their outcome cannot be positively established. Data engineers have no explicit way to
+authorize automatic recovery where it is safe, or to forbid it where it is not.
+
+**Outcome.** A recovery policy with manual recovery as the default. Automatic recovery needs
+explicit authorization and stays subject to proven safety, retry limits and security policy.
+Administrator restrictions bound job-level preferences, and a lower level never overrides a
+higher-level prohibition. `MANUAL`, `RETRY` and `RESUME` are conceptual options, not approved
+syntax.
+
+**Boundaries.** Disabling recovery never disables rollback, cleanup or ordinary error handling.
+Diagnostics stay disclosure-safe. The policy does not relax the v0.24.0 manual-recovery-first
+behavior. It must reconcile with job `MaxRetries` and section-label checkpoint resume.
 
 ### Orchestrator — Business Schedule Visibility
 

@@ -15,7 +15,8 @@ internal enum JoinKeyKind : byte
     DateTime = 2,
     Boolean = 3,
     String = 4,
-    Other = 5,
+    Bytes = 5,
+    Other = 6,
 }
 
 /// <summary>
@@ -56,6 +57,7 @@ internal readonly struct JoinKey
     public static JoinKey FromDateTime(DateTime value) => new(JoinKeyKind.DateTime, dt: value);
     public static JoinKey FromBoolean(bool value) => new(JoinKeyKind.Boolean, b: value);
     public static JoinKey FromString(string value) => new(JoinKeyKind.String, obj: value);
+    public static JoinKey FromBytes(byte[] value) => new(JoinKeyKind.Bytes, obj: value);
     public static JoinKey FromOther(object value) => new(JoinKeyKind.Other, obj: value);
 
     public static JoinKey FromValue(object? val)
@@ -93,6 +95,11 @@ internal readonly struct JoinKey
         if (val is DateOnly dateOnly) return FromDateTime(dateOnly.ToDateTime(TimeOnly.MinValue));
         if (val is DateTimeOffset dto) return FromDateTime(dto.DateTime);
         if (val is string s) return FromStringValue(s);
+        if (val is byte[] bytes) return FromBytes(bytes);
+        // A 0–24 h TIME keys as that time on the statement's date, as the comparator places it, so
+        // a spilled join matches it with dates and time-of-day text as an in-memory join does.
+        if (val is TimeSpan && StatementDate.ForJoinKey(val) is DateTime onStatementDate)
+            return FromDateTime(onStatementDate);
 
         return FromOther(val);
     }
@@ -115,6 +122,7 @@ internal readonly struct JoinKey
             ColumnBuffer<DateOnly> dateOnlies => FromDateTime(dateOnlies.Values.Span[rowIndex].ToDateTime(TimeOnly.MinValue)),
             ColumnBuffer<DateTimeOffset> offsets => FromDateTime(offsets.Values.Span[rowIndex].DateTime),
             Utf8ColumnBuffer utf8 => FromUtf8Column(utf8, batch.Schema.Fields[columnIndex].LogicalType, rowIndex),
+            BinaryColumnBuffer binary => FromBytes(binary.GetBytes(rowIndex).ToArray()),
             _ => FromValue(RowPacker.ReadBatchValue(batch, columnIndex, rowIndex)),
         };
     }
@@ -205,6 +213,9 @@ internal readonly struct JoinKey
                 else
                     hash.Add(s);
                 break;
+            case JoinKeyKind.Bytes:
+                CompoundKey.AddBinaryToHash(ref hash, (byte[])_obj!);
+                break;
             default:
                 hash.Add(_obj);
                 break;
@@ -236,6 +247,7 @@ internal readonly struct JoinKey
                 (string)a._obj!,
                 (string)b._obj!,
                 caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase),
+            JoinKeyKind.Bytes => ((byte[])a._obj!).AsSpan().SequenceEqual((byte[])b._obj!),
             _ => object.Equals(a._obj, b._obj),
         };
     }
@@ -246,6 +258,7 @@ internal readonly struct JoinKey
         JoinKeyKind.Decimal => 32L,
         JoinKeyKind.DateTime or JoinKeyKind.Boolean => 24L,
         JoinKeyKind.String => _obj is string s ? 24L + 2L * s.Length : 0L,
+        JoinKeyKind.Bytes => _obj is byte[] b ? 24L + b.LongLength : 0L,
         _ => Row.EstimateValueBytes(_obj),
     };
 

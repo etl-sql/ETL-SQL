@@ -40,6 +40,8 @@ Put expected values and ownership beside the query with [`EXPECT` rules and meta
 
 ### Human-friendly by design. AI-friendly by design.
 
+**You already know SQL. Discover the rest as you work.** Run [`HELP`](docs/reference/statements/session-control/help.md) from any script or terminal, hover over keywords, functions, or variables in supported editors, and type `$` [Money Commands](docs/reference/snippets/README.md) (such as `$csv` or `$bar`) to scaffold runnable templates from the same embedded reference corpus.
+
 Write, run, and validate ETL-SQL scripts with the CLI or editor. If you use an AI agent, it works with the same version-controlled source and language rules you do. It can draft a [`PIVOT`](docs/reference/statements/query-syntax/pivot.md), help with a [JSON or XML query](docs/reference/functions/json-xml/README.md), or scaffold a workflow from a reviewed specification. It can also help write tests and diagnose failures. You supply the requirements and data context, review the code, and verify the results.
 
 See [GOALS.md](GOALS.md) for the product philosophy and [Core Capabilities](#core-capabilities) for details on the language, tools, and specification workflow.
@@ -60,21 +62,27 @@ In [Academy 001](samples/11_Academy/001_Cross_Source_Join/), run a CSV join in V
 
 ## See It In Action
 
-### VS Code Extension & Notebooks
+### VS Code Extension: Getting Started
 
-![VS Code demo](docs/assets/vscode-demo.gif)
+![Getting started in VS Code](docs/assets/vscode-getting-started.gif)
 
-*Inline diagnostics · schema autocomplete · REPL results panel · report preview · cell-by-cell notebook execution · Lineage*
+*Open a new ETL-SQL script, write a query and run it*
 
-### Report-SQL Dashboards
+### VS Code Snippets
 
-![Report demo](docs/assets/report-demo.gif)
+![Dollar-sign snippets in VS Code](docs/assets/vscode-money-snippets.gif)
+
+*Type `$` for snippets that scaffold common ETL-SQL patterns*
+
+### Report-SQL Dashboards in VS Code
+
+![Report-SQL dashboards in VS Code](docs/assets/vscode-reporting.gif)
 
 *Interactive charts · drill-down navigation · live parameter slicers · multi-page navigation · PDF export*
 
 ### Terminal IDE
 
-![TUI demo](docs/assets/tui-demo.gif)
+![Getting started in the terminal IDE](docs/assets/tui-getting-started.gif)
 
 *Syntax highlighting · autocomplete · live results grid · compare mode · profiling dashboard*
 

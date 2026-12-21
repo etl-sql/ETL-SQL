@@ -137,6 +137,8 @@ WHERE __dq_rule = 'NOT NULL';
 
 `HANDLING = SCRIPT` disables replay manifests and steward queue entries, eliminating unnecessary administrative backlog.
 
+When no row fails, `#needs_default` still exists, empty, with the same columns, so the fix-up statement simply inserts nothing. That holds for an empty source too, because this statement reads a single table. For a statement that joins, groups or aggregates, an empty input leaves the table uncreated, and a statement that reads it fails with `Unknown source`. See [Data-quality rules](../../reference/statements/dml/data-quality-rules.md) for which statements qualify.
+
 ---
 
 ## Common Pitfalls

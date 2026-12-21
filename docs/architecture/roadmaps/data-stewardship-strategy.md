@@ -118,6 +118,16 @@ Shipped in v0.17.0:
 - Define conflict rules for external edits versus script-first metadata.
 - Keep sync failures visible and auditable; do not silently rewrite local source-controlled metadata.
 
+> **Product Owner direction (2026-12-16).** This phase belongs with the open metadata and lineage
+> ecosystem direction in the
+> [lineage strategy](lineage-strategy.md#open-metadata-and-lineage-ecosystem-product-owner-2026-12-16)
+> and with the #266 design gate. Portal Stewardship stays the native solution, and external
+> metadata and OpenLineage imports into Portal are a candidate. Organization-owned or third-party
+> stewardship without Portal is an equally valid model. Stewardship, import, identity resolution,
+> composition and disclosure are shared ETL-SQL capabilities; Portal gives them a web experience.
+> They are not Portal-exclusive and must not be restricted to one deployment profile without a
+> security, administration or infrastructure reason. No release or implementation is committed.
+
 ---
 
 ## Acceptance Criteria

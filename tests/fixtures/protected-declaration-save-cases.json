@@ -1,0 +1,30 @@
+{
+  "description": "When saving a script must ask for a password to seal a protected DECLARE (ENCRYPTED, SECRET, SENSITIVE, PASSWORD). The engine (SecurityService.RequiresSavePassword, ProtectedDeclarationSaveCaseTests) and the VS Code save policy (getSealPasswordRequirement, savePolicy.test.ts) both read this file, so the two cannot drift. Synthetic values only.",
+  "cases": [
+    { "name": "ENCRYPTED literal", "text": "DECLARE @tok ENCRYPTED = 'synthetic-vsc-01';", "requiresPassword": true },
+    { "name": "SECRET alias", "text": "DECLARE @tok SECRET = 'synthetic-vsc-02';", "requiresPassword": true },
+    { "name": "SENSITIVE alias", "text": "DECLARE @tok SENSITIVE = 'synthetic-vsc-03';", "requiresPassword": true },
+    { "name": "PASSWORD modifier with REQUIRED", "text": "DECLARE @pw VARCHAR(50) PASSWORD REQUIRED = 'synthetic-vsc-04';", "requiresPassword": true },
+    { "name": "ENCRYPTED with REQUIRED", "text": "DECLARE @tok ENCRYPTED REQUIRED = 'synthetic-vsc-05';", "requiresPassword": true },
+    { "name": "lower case keywords", "text": "declare @tok encrypted = 'synthetic-vsc-06';", "requiresPassword": true },
+    { "name": "double-quoted literal", "text": "DECLARE @tok ENCRYPTED = \"synthetic-vsc-07\";", "requiresPassword": true },
+    { "name": "comment marker inside the literal", "text": "DECLARE @tok ENCRYPTED = 'synthetic--vsc-08';", "requiresPassword": true },
+    { "name": "apostrophe in an earlier comment", "text": "-- don't commit this\nDECLARE @tok ENCRYPTED = 'synthetic-vsc-09';", "requiresPassword": true },
+    { "name": "CRLF line endings", "text": "SELECT 1;\r\nDECLARE @tok ENCRYPTED = 'synthetic-vsc-10'\r\nSELECT 2;", "requiresPassword": true },
+    { "name": "ALLOW_PLAINTEXT_SECRETS still seals when saved with a password", "text": "SET ALLOW_PLAINTEXT_SECRETS ON;\nDECLARE @tok ENCRYPTED = 'synthetic-vsc-11';", "requiresPassword": true },
+    { "name": "already sealed", "text": "DECLARE @tok ENCRYPTED = 'ENC:AQIDBAUGBwg=';", "requiresPassword": false },
+    { "name": "already sealed, lower-case prefix", "text": "DECLARE @tok ENCRYPTED = 'enc:AQIDBAUGBwg=';", "requiresPassword": false },
+    { "name": "secret-store reference", "text": "DECLARE @tok ENCRYPTED = 'SECRET:vault/synthetic';", "requiresPassword": false },
+    { "name": "shared reference", "text": "DECLARE @tok SECRET = 'SHARED:synthetic';", "requiresPassword": false },
+    { "name": "interpolated template", "text": "DECLARE @tok ENCRYPTED = '${@source}';", "requiresPassword": false },
+    { "name": "scrubbed placeholder", "text": "DECLARE @tok ENCRYPTED = '<secret>';", "requiresPassword": false },
+    { "name": "empty literal", "text": "DECLARE @tok ENCRYPTED = '';", "requiresPassword": false },
+    { "name": "expression, not a literal", "text": "DECLARE @tok ENCRYPTED = 'synthetic' + @suffix;", "requiresPassword": false },
+    { "name": "no initial value", "text": "DECLARE @tok ENCRYPTED INPUT;", "requiresPassword": false },
+    { "name": "plain variable", "text": "DECLARE @name VARCHAR(20) = 'synthetic-plain';", "requiresPassword": false },
+    { "name": "line comment", "text": "-- DECLARE @tok ENCRYPTED = 'synthetic-comment';\nSELECT 1;", "requiresPassword": false },
+    { "name": "block comment", "text": "/* DECLARE @tok SECRET = 'synthetic-comment';\n   DECLARE @pw VARCHAR(20) PASSWORD = 'synthetic-comment'; */\nSELECT 1;", "requiresPassword": false },
+    { "name": "inside a string literal (dynamic SQL)", "text": "DECLARE @sql VARCHAR(200) = 'DECLARE @tok ENCRYPTED = ''synthetic-dynamic''';", "requiresPassword": false },
+    { "name": "NO_SAVE_SENSITIVE scrubs without a password", "text": "SET NO_SAVE_SENSITIVE ON;\nDECLARE @tok ENCRYPTED = 'synthetic-vsc-12';", "requiresPassword": false }
+  ]
+}

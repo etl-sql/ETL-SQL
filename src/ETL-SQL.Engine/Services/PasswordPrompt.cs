@@ -6,7 +6,28 @@ namespace ETL_SQL.Engine.Services;
 
 public interface IPasswordPromptProvider
 {
+    /// <summary>
+    /// False for non-interactive server/report hosts that must never block waiting on console input.
+    /// </summary>
+    bool IsInteractive => true;
+
     string ReadPassword(string prompt);
+}
+
+public sealed class NonInteractivePasswordPromptProvider : IPasswordPromptProvider
+{
+    public static NonInteractivePasswordPromptProvider Instance { get; } = new();
+
+    private NonInteractivePasswordPromptProvider()
+    {
+    }
+
+    public bool IsInteractive => false;
+
+    public string ReadPassword(string prompt)
+    {
+        throw new ExecutionException($"{prompt.TrimEnd(' ', ':')} is not available in a non-interactive host. Supply the password via configuration or environment (for example ETL_SQL_MASTER_PASSWORD).");
+    }
 }
 
 public sealed class ConsolePasswordPromptProvider : IPasswordPromptProvider

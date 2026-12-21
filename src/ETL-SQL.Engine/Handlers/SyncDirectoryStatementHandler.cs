@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -23,13 +25,13 @@ public class SyncDirectoryStatementHandler : IStatementHandler
     {
         var stmt = (SyncDirectoryStatement)statement;
 
-        string srcVal = (await context.EvaluateValue(stmt.Source, new Row()))?.ToString() ?? "";
-        string destVal = (await context.EvaluateValue(stmt.Destination, new Row()))?.ToString() ?? "";
+        string srcVal = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
+        string destVal = (await context.EvaluateOperand(stmt.Destination, new Row()))?.ToString() ?? "";
 
         bool deleteExtra = false;
         if (stmt.DeleteExtra != null)
         {
-            var de = await context.EvaluateValue(stmt.DeleteExtra, new Row());
+            var de = await context.EvaluateOperand(stmt.DeleteExtra, new Row());
             if (de != null)
             {
                 if (de is bool b) deleteExtra = b;
@@ -41,7 +43,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovr = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovr = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovr != null)
             {
                 if (ovr is bool b) overwrite = b;
@@ -53,7 +55,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
         bool recursive = false;
         if (stmt.Recursive != null)
         {
-            var rec = await context.EvaluateValue(stmt.Recursive, new Row());
+            var rec = await context.EvaluateOperand(stmt.Recursive, new Row());
             if (rec != null)
             {
                 if (rec is bool b) recursive = b;
@@ -91,7 +93,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             throw new ExecutionException($"Source directory not found: {source}", null, stmt.Line, stmt.Column);
 
         if (!Directory.Exists(dest))
-            Directory.CreateDirectory(dest);
+            MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(dest));
 
         if (context.IsVerbose)
             context.Log($"[SyncDirectory] Syncing '{source}' -> '{dest}' (Recursive: {recursive}, Overwrite: {overwrite}, DeleteExtra: {deleteExtra})");
@@ -133,7 +135,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             {
                 string? targetDir = Path.GetDirectoryName(targetFile);
                 if (targetDir != null && !Directory.Exists(targetDir))
-                    Directory.CreateDirectory(targetDir);
+                    MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(targetDir));
 
                 context.SecurityService.ValidateWriteAccess(targetFile);
                 context.SecurityService.ValidateFileType(targetFile);
@@ -149,15 +151,16 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                         FileSystemAccessKind.Delete);
                     context.SecurityService.ValidateWriteAccess(deleteTarget.CanonicalPath);
                     context.SecurityService.ValidateFileType(deleteTarget.CanonicalPath);
-                    pathAuthorizer.DeleteValidatedFile(context, deleteTarget);
+                    MutationGuard.LocalFile(Operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteTarget));
                 }
 
-                await using (var sourceStream = pathAuthorizer.OpenValidatedRead(context, sourceAuth))
-                await using (var targetStream = pathAuthorizer.OpenValidatedWrite(context, targetAuth,
-                    failIfExists: true))
+                await MutationGuard.LocalFileAsync(Operation, async () =>
                 {
+                    await using var sourceStream = pathAuthorizer.OpenValidatedRead(context, sourceAuth);
+                    await using var targetStream = pathAuthorizer.OpenValidatedWrite(context, targetAuth,
+                        failIfExists: true);
                     await sourceStream.CopyToAsync(targetStream, context.CancellationToken);
-                }
+                });
 
                 if (context.IsVerbose)
                     context.Log($"[SyncDirectory] Copied: {relativePath}");
@@ -181,8 +184,8 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                     context.SecurityService.ValidateWriteAccess(destFile);
                     context.SecurityService.ValidateFileType(destFile);
                     context.IncrementOperationCount(OperationType.FileSystem, destFile, 1);
-                    pathAuthorizer.DeleteValidatedFile(context, pathAuthorizer.Authorize(context, destFile,
-                        FileSystemAccessKind.Delete));
+                    var deleteExtraTarget = pathAuthorizer.Authorize(context, destFile, FileSystemAccessKind.Delete);
+                    MutationGuard.LocalFile(Operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteExtraTarget));
 
                     if (context.IsVerbose)
                         context.Log($"[SyncDirectory] Deleted: {relativePath}");
@@ -195,6 +198,9 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             }
         }
     }
+
+    /// <summary>What a register entry names: the statement, never a path.</summary>
+    private const string Operation = "SYNC DIRECTORY";
 
     private static readonly TimeSpan TimestampTolerance = TimeSpan.FromSeconds(2);
 
@@ -293,7 +299,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             }
 
             if (!remoteDirExists)
-                await remoteFs.CreateDirectoryAsync(destVal);
+                await MutationGuard.CreateDirectoryAsync(remoteFs, destVal);
 
             var createdRemoteDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in toCopy)
@@ -312,18 +318,18 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                     {
                         curRemote = RemoteDirectoryWalker.CombineRemotePath(curRemote, p);
                         if (createdRemoteDirs.Add(curRemote) && !await remoteFs.DirectoryExistsAsync(curRemote))
-                            await remoteFs.CreateDirectoryAsync(curRemote);
+                            await MutationGuard.CreateDirectoryAsync(remoteFs, curRemote);
                     }
                 }
 
-                await remoteFs.UploadFileAsync(authLocal, item.RemotePath, overwrite: true, context.CancellationToken);
+                await MutationGuard.UploadFileAsync(remoteFs, authLocal, item.RemotePath, overwrite: true, context.CancellationToken);
             }
 
             foreach (var del in toDelete)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 context.IncrementOperationCount(OperationType.FileSystem, del, 1);
-                await remoteFs.DeleteFileAsync(del);
+                await MutationGuard.DeleteFileAsync(remoteFs, del);
             }
 
             context.Log($"Synced local '{localSource}' -> '{connName}:{destVal}': {toCopy.Count} copied, {toDelete.Count} deleted.", ConsoleColor.Green);
@@ -415,7 +421,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
             }
 
             if (!Directory.Exists(localDest))
-                Directory.CreateDirectory(localDest);
+                MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(localDest));
 
             foreach (var item in toCopy)
             {
@@ -423,15 +429,16 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                 context.IncrementOperationCount(OperationType.FileSystem, item.LocalPath, 1);
                 var parent = Path.GetDirectoryName(item.LocalPath);
                 if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
-                    Directory.CreateDirectory(parent);
-                await remoteFs.DownloadFileAsync(item.RemotePath, item.LocalPath, overwrite: true, context.CancellationToken);
+                    MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(parent));
+                await MutationGuard.DownloadFileAsync(remoteFs, item.RemotePath, item.LocalPath, overwrite: true, context.CancellationToken);
             }
 
             foreach (var del in toDelete)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 context.IncrementOperationCount(OperationType.FileSystem, del, 1);
-                pathAuthorizer.DeleteValidatedFile(context, pathAuthorizer.Authorize(context, del, FileSystemAccessKind.Delete));
+                var deleteLocal = pathAuthorizer.Authorize(context, del, FileSystemAccessKind.Delete);
+                MutationGuard.LocalFile(Operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteLocal));
             }
 
             context.Log($"Synced '{connName}:{srcVal}' -> local '{localDest}': {toCopy.Count} copied, {toDelete.Count} deleted.", ConsoleColor.Green);
@@ -490,7 +497,7 @@ public class SyncDirectoryStatementHandler : IStatementHandler
                     FileSystemAccessKind.Delete, validateFileType: false);
                 context.SecurityService.ValidateWriteAccess(deleteTarget.CanonicalPath);
                 context.IncrementOperationCount(OperationType.FileSystem, deleteTarget.CanonicalPath, 1);
-                authorizer.DeleteValidatedDirectory(context, deleteTarget, recursive: false);
+                MutationGuard.LocalFile(Operation, () => authorizer.DeleteValidatedDirectory(context, deleteTarget, recursive: false));
             }
         }
     }

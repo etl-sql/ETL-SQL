@@ -1,0 +1,7 @@
+### Fixed
+
+- **`gen-script` keeps the spec's duplicate policy, destination file and header setting (#182).**
+  - **Duplicate policy:** `duplicate_policy: "first_wins"` or `"last_wins"` now generates `TRANSFORM … USING DEDUPLICATE` on the primary keys (`KEEP = 'FIRST'`/`'LAST'`, arrival order). It no longer generates `EXPECT … UNIQUE`, which wrote every duplicate under `warn` or dropped whole duplicate groups under `quarantine`. `allow` no longer adds `UNIQUE`. `reject` and no policy keep it. A dedup policy without a key column produces a warning comment instead of a silent substitution.
+  - **Destination file:** without a `naming_pattern`, a destination `path` is now the output file, with or without an extension, so `out/claims` and `out/data.v2` are both files. Before, every such path became a directory, and the file inside it got the default name `<pipeline_name>_output.<ext>`. With a `naming_pattern`, the path is still the directory, even when its name contains a dot.
+  - **Compatibility:** a spec with no `naming_pattern` whose `path` named a directory now writes a file of that name. A `path` that ends in `/` or `\` with no `naming_pattern` is now rejected, because it names a directory and no file. Add a `naming_pattern` to keep writing into a directory. No default file name is invented any more.
+  - **Header:** `has_header` now generates `HEADER = ON|OFF`, which `FLATFILE` honours. Before, it generated `HAS_HEADER`, which was ignored.

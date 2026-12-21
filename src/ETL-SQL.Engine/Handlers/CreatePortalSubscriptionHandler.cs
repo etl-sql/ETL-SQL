@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -25,8 +27,16 @@ public class CreatePortalSubscriptionHandler(IJobHistoryStore store, ILogger log
         var name = stmt.Name ?? Path.GetFileNameWithoutExtension(stmt.ReportPath);
         var jobName = $"SUB:{name}";
 
+        // Before the script is written: an existing subscription's job would run whatever the file says.
+        var tenant = CatalogStatementSupport.ActingTenant(context);
+        var identity = CatalogStatementSupport.ActingIdentity(context);
+        var existing = await store.GetJobAsync(tenant, jobName);
+        if (existing is null) CatalogStatementSupport.DemandCreate(context, stmt, "SUBSCRIPTION");
+        else await CatalogStatementSupport.DemandAsync(context, stmt, OrchestratorObjectKind.Job,
+            jobName, existing.Id, existing.TenantId, OrchestratorObjectPermission.Manage, existing.CreatedBy);
+
         var (interval, unit) = ParseScheduleOrRefresh(stmt.Schedule, stmt.OnRefresh);
-        var scriptPath = GenerateSubscriptionScript(stmt, context);
+        var scriptPath = GenerateSubscriptionScript(stmt, context, jobName);
         var job = new JobDefinition(
             Name: jobName,
             Script: scriptPath,
@@ -37,9 +47,15 @@ public class CreatePortalSubscriptionHandler(IJobHistoryStore store, ILogger log
             NextRun: null,
             IsEnabled: stmt.IsActive,
             MaxRetries: 3,
-            RetryDelaySeconds: config?.GetValue<int>("Portal:SubscriptionRetryDelaySeconds") ?? 60);
+            RetryDelaySeconds: config?.GetValue<int>("Portal:SubscriptionRetryDelaySeconds") ?? 60,
+            CreatedBy: existing?.CreatedBy ?? identity,
+            ModifiedBy: identity,
+            TenantId: tenant,
+            Id: existing?.Id ?? JobId.None);
 
-        await store.SaveJobAsync(job);
+        await MutationGuard.SaveJobAsync(store, job);
+        CatalogStatementSupport.AuditMutation(context, existing is null ? "CREATE_SUBSCRIPTION" : "REPLACE_SUBSCRIPTION",
+            $"JOB:{jobName}", $"Subscription '{name}' {(existing is null ? "created" : "replaced")}.");
 
         var paramsJson = stmt.Parameters.Count > 0
             ? JsonSerializer.Serialize(BuildParamDict(stmt.Parameters))
@@ -51,14 +67,20 @@ public class CreatePortalSubscriptionHandler(IJobHistoryStore store, ILogger log
             ConsoleColor.Green);
     }
 
-    private string GenerateSubscriptionScript(CreatePortalSubscriptionStatement stmt, IExecutionContext context)
+    /// <summary>What a register entry names: the statement, never a path.</summary>
+    private const string Operation = "CREATE SUBSCRIPTION";
+
+    private string GenerateSubscriptionScript(CreatePortalSubscriptionStatement stmt, IExecutionContext context, string jobName)
     {
         var sessionRoot = context.SessionRoot;
         var subDir = Path.Combine(sessionRoot, "subscriptions");
-        Directory.CreateDirectory(subDir);
+        MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(subDir));
 
         var safeName = SanitizeName(stmt.Name ?? Path.GetFileNameWithoutExtension(stmt.ReportPath));
-        var scriptPath = Path.Combine(subDir, $"sub_{safeName}.etlsql");
+        // Different names can have the same safe form, so the job itself is part of the file name.
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{CatalogStatementSupport.ActingTenant(context)}\n{jobName.ToUpperInvariant()}")))[..16].ToLowerInvariant();
+        var scriptPath = Path.Combine(subDir, $"sub_{safeName}_{key}.etlsql");
 
         var sb = new StringBuilder();
         sb.AppendLine($"-- Subscription: {stmt.Name ?? stmt.ReportPath}");
@@ -87,7 +109,7 @@ public class CreatePortalSubscriptionHandler(IJobHistoryStore store, ILogger log
         sb.AppendLine($"    BODY    'Your scheduled report is ready.'");
         sb.AppendLine($"    AT {stmt.SmtpAlias};");
 
-        File.WriteAllText(scriptPath, sb.ToString());
+        MutationGuard.LocalFile(Operation, () => File.WriteAllText(scriptPath, sb.ToString()));
         return scriptPath;
     }
 

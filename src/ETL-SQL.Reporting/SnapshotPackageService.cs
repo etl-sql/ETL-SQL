@@ -36,6 +36,8 @@ public sealed class SnapshotPackageService(
     private const int NonceLength = 12;
     private const int TagLength = 16;
     private static readonly byte[] Magic = "ETLSNAP1"u8.ToArray();
+    /// <summary>ETLSNAP2: the same layout, with scope and storage key in the authenticated data (TODO CR06).</summary>
+    private static readonly byte[] MagicV2 = "ETLSNAP2"u8.ToArray();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -71,7 +73,7 @@ public sealed class SnapshotPackageService(
             throw new InvalidOperationException($"Snapshot packages must use the {Extension} extension.");
 
         var compressedPackage = await CreateCompressedPackageAsync(manifest, ct);
-        var encryptedPackage = await EncryptAsync(compressedPackage, ct, keyScope);
+        var encryptedPackage = await EncryptAsync(compressedPackage, key, ct, keyScope);
         await ScopedArtifacts(keyScope).WriteAllBytesAsync(
             ArtifactArea.Snapshots, key, encryptedPackage, ct: ct);
     }
@@ -95,8 +97,7 @@ public sealed class SnapshotPackageService(
         if (!IsPackageKey(key))
             throw new InvalidDataException($"Unsupported snapshot artifact extension: {key}");
 
-        var encryptedPackage = await ScopedArtifacts(keyScope).ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
-        var compressedPackage = await DecryptAsync(encryptedPackage, ct, keyScope);
+        var compressedPackage = await ReadPackageAsync(key, ct, keyScope);
         var manifest = await ReadManifestFromPackageAsync(compressedPackage, ct);
         return JsonSerializer.Serialize(manifest, JsonOptions);
     }
@@ -113,8 +114,7 @@ public sealed class SnapshotPackageService(
         if (!IsPackageKey(key))
             throw new InvalidDataException($"Unsupported snapshot artifact extension: {key}");
 
-        var encryptedPackage = await ScopedArtifacts(keyScope).ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
-        var compressedPackage = await DecryptAsync(encryptedPackage, ct, keyScope);
+        var compressedPackage = await ReadPackageAsync(key, ct, keyScope);
         var manifest = await ReadLightweightManifestFromPackageAsync(compressedPackage, rowsUrlFactory, arrowUrlFactory, ct);
         // This loader exists only to build a browser payload, so it goes out through the browser
         // delivery projection: a stored snapshot must not carry semantic contracts a freshly built
@@ -136,8 +136,7 @@ public sealed class SnapshotPackageService(
         if (!IsPackageKey(key))
             throw new InvalidDataException($"Unsupported snapshot artifact extension: {key}");
 
-        var encryptedPackage = await ScopedArtifacts(keyScope).ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
-        var compressedPackage = await DecryptAsync(encryptedPackage, ct, keyScope);
+        var compressedPackage = await ReadPackageAsync(key, ct, keyScope);
         using var input = new MemoryStream(compressedPackage, writable: false);
         using var zip = new ZipArchive(input, ZipArchiveMode.Read);
         var metadata = await ReadPackageMetadataAsync(zip, ct);
@@ -173,8 +172,7 @@ public sealed class SnapshotPackageService(
         if (visualIndex < 0 || !IsPackageKey(key))
             return null;
 
-        var encryptedPackage = await ScopedArtifacts(keyScope).ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
-        var compressedPackage = await DecryptAsync(encryptedPackage, ct, keyScope);
+        var compressedPackage = await ReadPackageAsync(key, ct, keyScope);
         using var input = new MemoryStream(compressedPackage, writable: false);
         using var zip = new ZipArchive(input, ZipArchiveMode.Read);
         var metadata = await ReadPackageMetadataAsync(zip, ct);
@@ -195,8 +193,7 @@ public sealed class SnapshotPackageService(
         CancellationToken ct = default,
         string? keyScope = null)
     {
-        var encryptedPackage = await ScopedArtifacts(keyScope).ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
-        var compressedPackage = await DecryptAsync(encryptedPackage, ct, keyScope);
+        var compressedPackage = await ReadPackageAsync(key, ct, keyScope);
         using var input = new MemoryStream(compressedPackage, writable: false);
         using var zip = new ZipArchive(input, ZipArchiveMode.Read);
         return zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal).ToList();
@@ -207,8 +204,7 @@ public sealed class SnapshotPackageService(
         CancellationToken ct = default,
         string? keyScope = null)
     {
-        var encryptedPackage = await ScopedArtifacts(keyScope).ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
-        var compressedPackage = await DecryptAsync(encryptedPackage, ct, keyScope);
+        var compressedPackage = await ReadPackageAsync(key, ct, keyScope);
         using var input = new MemoryStream(compressedPackage, writable: false);
         using var zip = new ZipArchive(input, ZipArchiveMode.Read);
         var entry = zip.GetEntry(LayoutEntryName)
@@ -217,14 +213,52 @@ public sealed class SnapshotPackageService(
         return await reader.ReadToEndAsync(ct);
     }
 
-    private async Task<byte[]> EncryptAsync(byte[] plaintext, CancellationToken ct, string? keyScope)
+    /// <summary>
+    /// Reads and decrypts a package. A host-bound package found while a real key is configured is
+    /// either refused (<c>Portal:Dataset:RefuseMachineBoundSnapshots</c>) or rewritten under the key
+    /// and logged (TODO CR06): DPAPI LocalMachine lets any process on the host make one, so it proves
+    /// less than the configured key does.
+    /// </summary>
+    // COMPAT_BREAK: 0.24. Machine-bound snapshots are rewritten under the configured key on read.
+    private async Task<byte[]> ReadPackageAsync(string key, CancellationToken ct, string? keyScope)
+    {
+        var store = ScopedArtifacts(keyScope);
+        var package = await store.ReadAllBytesAsync(ArtifactArea.Snapshots, key, ct);
+        if (!IsMachineBound(package) || !HasConfiguredKey)
+            return await DecryptAsync(package, key, ct, keyScope);
+
+        if (config.Dataset.RefuseMachineBoundSnapshots)
+            throw new InvalidDataException(
+                $"Snapshot '{key}' is protected with host-bound machine encryption, and " +
+                "Portal:Dataset:RefuseMachineBoundSnapshots is set. Re-run the report to make a new snapshot.");
+        var plaintext = await DecryptAsync(package, key, ct, keyScope);
+        await store.WriteAllBytesAsync(ArtifactArea.Snapshots, key, await EncryptAsync(plaintext, key, ct, keyScope), ct: ct);
+        logger.LogWarning(
+            "Snapshot {SnapshotKey} was protected with host-bound machine encryption although a snapshot key is " +
+            "configured. It was re-encrypted under the configured key. Set Portal:Dataset:RefuseMachineBoundSnapshots " +
+            "to refuse such snapshots instead.", key);
+        return plaintext;
+    }
+
+    private bool HasConfiguredKey => keyProvider is not null || !string.IsNullOrWhiteSpace(config.Dataset.AtRestKey);
+
+    private static bool IsMachineBound(byte[] package) =>
+        package.Length < Magic.Length
+        || !(package.AsSpan(0, Magic.Length).SequenceEqual(Magic) || package.AsSpan(0, MagicV2.Length).SequenceEqual(MagicV2));
+
+    // Storage keys are compared with '/' separators, so the binding survives a Windows-style key.
+    private byte[] AssociatedData(string keyVersion, string objectKey, string? keyScope) =>
+        Encoding.UTF8.GetBytes($"{keyVersion}\n{ResolveKeyScope(keyScope)}\n{objectKey.Replace('\\', '/')}");
+
+    private async Task<byte[]> EncryptAsync(byte[] plaintext, string objectKey, CancellationToken ct, string? keyScope)
     {
         if (keyProvider is not null)
         {
             using var lease = await keyProvider.ResolveAsync(
                 new KeyMaterialRequest(ResolveKeyScope(keyScope), KeyPurpose.Artifact), ct);
             return EncryptWithKey(
-                plaintext, lease.Descriptor.Version, SHA256.HashData(lease.Bytes.Span));
+                plaintext, lease.Descriptor.Version, SHA256.HashData(lease.Bytes.Span),
+                AssociatedData(lease.Descriptor.Version, objectKey, keyScope));
         }
 
         // No portal-managed key: fall back to the same host-bound ENCRYPT=MACHINE protection dataset
@@ -245,10 +279,10 @@ public sealed class SnapshotPackageService(
             ? "v1"
             : config.Dataset.AtRestKeyVersion;
         var key = DeriveAesKey(config.Dataset.AtRestKey, "Portal:Dataset:AtRestKey");
-        return EncryptWithKey(plaintext, keyVersion, key);
+        return EncryptWithKey(plaintext, keyVersion, key, AssociatedData(keyVersion, objectKey, keyScope));
     }
 
-    private static byte[] EncryptWithKey(byte[] plaintext, string keyVersion, ReadOnlySpan<byte> keyMaterial)
+    private static byte[] EncryptWithKey(byte[] plaintext, string keyVersion, ReadOnlySpan<byte> keyMaterial, byte[] associatedData)
     {
         var keyVersionBytes = Encoding.UTF8.GetBytes(keyVersion);
         if (keyVersionBytes.Length > ushort.MaxValue)
@@ -260,10 +294,10 @@ public sealed class SnapshotPackageService(
         var ciphertext = new byte[plaintext.Length];
         var tag = new byte[TagLength];
         using var aes = new AesGcm(key, TagLength);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag, keyVersionBytes);
+        aes.Encrypt(nonce, plaintext, ciphertext, tag, associatedData);
 
-        using var output = new MemoryStream(Magic.Length + 2 + keyVersionBytes.Length + NonceLength + TagLength + ciphertext.Length);
-        output.Write(Magic);
+        using var output = new MemoryStream(MagicV2.Length + 2 + keyVersionBytes.Length + NonceLength + TagLength + ciphertext.Length);
+        output.Write(MagicV2);
         Span<byte> length = stackalloc byte[2];
         BinaryPrimitives.WriteUInt16BigEndian(length, (ushort)keyVersionBytes.Length);
         output.Write(length);
@@ -274,11 +308,11 @@ public sealed class SnapshotPackageService(
         return output.ToArray();
     }
 
-    private async Task<byte[]> DecryptAsync(byte[] package, CancellationToken ct, string? keyScope)
+    private async Task<byte[]> DecryptAsync(byte[] package, string objectKey, CancellationToken ct, string? keyScope)
     {
-        // Packages written without a portal-managed key carry no ETLSNAP1 keyed envelope — they are
+        // Packages written without a portal-managed key carry no ETLSNAP keyed envelope — they are
         // host-bound machine-encrypted (see Encrypt). Route those to MachineBoundCrypto.
-        if (package.Length < Magic.Length || !package.AsSpan(0, Magic.Length).SequenceEqual(Magic))
+        if (IsMachineBound(package))
         {
             try
             {
@@ -292,6 +326,8 @@ public sealed class SnapshotPackageService(
 
         if (package.Length < Magic.Length + 2 + NonceLength + TagLength)
             throw new InvalidDataException("Snapshot package is truncated.");
+        // ETLSNAP1 (before 0.24) authenticated only the key version; it still reads.
+        var bound = package.AsSpan(0, MagicV2.Length).SequenceEqual(MagicV2);
 
         var offset = Magic.Length;
         var keyVersionLength = BinaryPrimitives.ReadUInt16BigEndian(package.AsSpan(offset, 2));
@@ -312,7 +348,8 @@ public sealed class SnapshotPackageService(
             ? ResolveReadKey(keyVersion)
             : await ResolveProviderReadKeyAsync(keyVersion, ct, keyScope);
         using var aes = new AesGcm(key, TagLength);
-        aes.Decrypt(nonce, ciphertext, tag, plaintext, Encoding.UTF8.GetBytes(keyVersion));
+        aes.Decrypt(nonce, ciphertext, tag, plaintext,
+            bound ? AssociatedData(keyVersion, objectKey, keyScope) : Encoding.UTF8.GetBytes(keyVersion));
         return plaintext;
     }
 

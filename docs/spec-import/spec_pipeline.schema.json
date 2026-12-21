@@ -238,11 +238,13 @@
           "enum": ["UTF8", "ANSI", "ASCII", "UNICODE"]
         },
         "naming_pattern": {
-          "type": "string"
+          "type": "string",
+          "description": "File name to write, optionally with date variables such as {yyyyMMdd}. When set, path is the directory the file is written to."
         },
         "path": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Without naming_pattern, the output file itself, with or without an extension; a path ending in / or \\ is then rejected because it names a directory. With naming_pattern, the directory the named file is written to. For DB_TABLE, the table or connection alias."
         },
         "has_header": {
           "type": "boolean"

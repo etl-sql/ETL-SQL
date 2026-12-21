@@ -77,7 +77,7 @@ ETL-SQL encrypt ""Server=prod-sql;Database=DW;User Id=sa;Password=S3cr3t!"" --pa
 ```
 
 > [!IMPORTANT]
-> The master password must be the same each time you run scripts referencing `ENC:` strings. For headless or production jobs, pass it at runtime with `--pass MyMasterKey` or `ETL_SQL_MASTER_PASSWORD`, or use a `SECRET:` vault reference. Literal `USE PASSWORD = '...';` is for initial authoring only: when `ALLOW_PLAINTEXT_SECRETS` is `OFF` (default), save tools and first-run execution automatically seal secrets and rewrite it to `USE PASSWORD PROMPT;`.",
+> The master password must be the same each time you run scripts referencing `ENC:` strings. For headless or production jobs, pass it at runtime with `ETL_SQL_MASTER_PASSWORD` (`etlsql run` has no `--pass` option), or use a `SECRET:` vault reference. Orchestrator jobs do not inherit `ETL_SQL_MASTER_PASSWORD` from the service: publish the script as a bundle or use a `SECRET:` reference there. Literal `USE PASSWORD = '...';` is for initial authoring only: when `ALLOW_PLAINTEXT_SECRETS` is `OFF` (default), save tools and first-run execution automatically seal secrets and rewrite it to `USE PASSWORD PROMPT;`.",
 
         ["session-clear"] = @"```bash
 ETL-SQL session clear dev-workspace
@@ -87,7 +87,7 @@ ETL-SQL session clear dev-workspace
 ETL-SQL gen-script --schema ./specs/customer_feed.json --output ./scripts/load_customers.etlsql
 ```
 
-Generated scripts include schema gates, casting, lineage tags, AI review/evidence comments when present, validation issue summaries, and optional quarantine scaffolding. Review the JSON, complete the generated `#staging` extraction block, and test with real vendor files before production use. See [Spec-Driven Development](../../spec-import/spec-driven-development.md) and Cookbook recipe 25 for the full workflow.",
+Generated scripts include schema gates, casting, lineage tags, AI review/evidence comments when present, validation issue summaries, and optional quarantine scaffolding. Review the JSON, complete the generated `#staging` extraction block, and test with real vendor files before production use. See [Spec-Driven Development](../../spec-import/spec-driven-development.md) and [Specification-Driven Vendor Feed Build](../../cookbooks/etl/spec-driven-vendor-feed.md) for the full workflow.",
 
         ["extract-spec"] = @"```bash
 ETL-SQL extract-spec --input ./specs/vendor_api_spec.pdf --output ./specs/trimmed_schema_spec.pdf
@@ -118,7 +118,7 @@ ETL-SQL extract-spec --input ./specs/vendor_api_spec.pdf --output ./specs/trimme
     {
         var here = isRoot ? path : path.Append(cmd.Name).ToArray();
         if (!isRoot) acc.Add((here, cmd));
-        foreach (var sub in cmd.Subcommands.OrderBy(c => c.Name, StringComparer.Ordinal))
+        foreach (var sub in cmd.Subcommands.Where(c => !c.Hidden).OrderBy(c => c.Name, StringComparer.Ordinal))
             Collect(sub, here, isRoot: false, acc);
     }
 
@@ -162,8 +162,8 @@ ETL-SQL extract-spec --input ./specs/vendor_api_spec.pdf --output ./specs/trimme
         sb.AppendLine();
 
         var args = cmd.Arguments.ToList();
-        var opts = cmd.Options.Where(o => !IsBuiltIn(o)).ToList();
-        var subs = cmd.Subcommands.OrderBy(c => c.Name, StringComparer.Ordinal).ToList();
+        var opts = cmd.Options.Where(o => !IsBuiltIn(o) && !o.Hidden).ToList();
+        var subs = cmd.Subcommands.Where(c => !c.Hidden).OrderBy(c => c.Name, StringComparer.Ordinal).ToList();
 
         sb.AppendLine("## Synopsis");
         sb.AppendLine();

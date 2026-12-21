@@ -79,7 +79,7 @@ namespace ETL_SQL.Tests.Statements
                 step1:
                 PRINT @x;
             "));
-            Assert.Equal(999m, ev1.Variables["@x"]);
+            Assert.Equal(999, ev1.Variables["@x"]); // INT is int since #233
 
             // Run 2: same session ID, IsResuming=false, LoadSessionState NOT called.
             var (_, ev2, _) = MakeEvalWithSession(_sessionId, _sessionDir);
@@ -90,7 +90,7 @@ namespace ETL_SQL.Tests.Statements
             "));
 
             // Must use the declared value; prior run's 999 must not be visible.
-            Assert.Equal(1m, ev2.Variables["@x"]);
+            Assert.Equal(1, ev2.Variables["@x"]);
         }
 
         // Scenario 3: GOTO targeting a reserved keyword must be rejected at parse time.

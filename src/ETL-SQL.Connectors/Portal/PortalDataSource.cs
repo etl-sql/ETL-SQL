@@ -16,6 +16,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Reporting;
 using ETL_SQL.Data;
@@ -475,8 +476,7 @@ namespace ETL_SQL.Connectors.Portal
 
                 default:
                     throw new ExecutionException(
-                        $"Statement type '{statement.GetType().Name}' is not supported inside a PORTAL block. " +
-                        "Check TODO.md for planned v1.1 statements.");
+                        $"Statement type '{statement.GetType().Name}' is not supported inside a PORTAL block.");
             }
         }
 
@@ -486,9 +486,9 @@ namespace ETL_SQL.Connectors.Portal
         {
             var isLdap = stmt.Provider is not null
                 && stmt.Provider.Equals("LDAP", StringComparison.OrdinalIgnoreCase);
-            var password = stmt.Password is not null
+            var (password, isProtected) = stmt.Password is not null
                 ? await ResolveRequiredSecretAsync(stmt.Password, context, $"user '{stmt.Username}'")
-                : isLdap ? null : throw new ExecutionException("CREATE USER requires PASSWORD");
+                : isLdap ? (null, false) : throw new ExecutionException("CREATE USER requires PASSWORD");
 
             // Idempotent provisioning: a user that already exists is left untouched so the
             // bootstrap script is safe to rerun.
@@ -509,25 +509,25 @@ namespace ETL_SQL.Connectors.Portal
                 Provider = stmt.Provider
             };
             await CallAsync(HttpMethod.Post, "api/admin/users", req,
-                $"User '{stmt.Username}' created.");
+                $"User '{stmt.Username}' created.", isProtected);
         }
 
         private async Task AlterUserAsync(AlterPortalUserStatement stmt, IExecutionContext context)
         {
             var userId = await LookupUserIdAsync(stmt.Username);
-            var password = stmt.NewPassword is not null
-                ? (await context.EvaluateValue(stmt.NewPassword, new Row()))?.ToString()
-                : null;
+            var (password, isProtected) = stmt.NewPassword is not null
+                ? await ResolveRequiredSecretAsync(stmt.NewPassword, context, $"user '{stmt.Username}'")
+                : (null, false);
 
-            var req = new
-            {
-                Email = stmt.NewEmail,
-                Role = stmt.NewRole,
-                IsActive = stmt.SetActive,
-                Password = password
-            };
-            await CallAsync(HttpMethod.Put, $"api/admin/users/{userId}", req,
-                $"User '{stmt.Username}' updated.");
+            // The update endpoint has no password field and ignores one; the reset endpoint sets it, ends the
+            // user's sessions and asks for a new password at the next sign-in.
+            if (password is null || stmt.NewEmail is not null || stmt.NewRole is not null || stmt.SetActive is not null)
+                await CallAsync(HttpMethod.Put, $"api/admin/users/{userId}",
+                    new { Email = stmt.NewEmail, Role = stmt.NewRole, IsActive = stmt.SetActive },
+                    $"User '{stmt.Username}' updated.");
+            if (password is not null)
+                await CallAsync(HttpMethod.Post, $"api/admin/users/{userId}/reset-password", new { NewPassword = password },
+                    $"Password of user '{stmt.Username}' changed.", isProtected);
         }
 
         private async Task DropUserAsync(DropPortalUserStatement stmt, IExecutionContext context)
@@ -668,13 +668,13 @@ namespace ETL_SQL.Connectors.Portal
             var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var option in stmt.Options ?? [])
             {
-                var value = (await context.EvaluateValue(option.Value, new Row()))?.ToString();
+                var value = (await context.EvaluateOperand(option.Value, new Row()))?.ToString();
                 if (value is not null) options[option.Key] = value;
             }
 
             var target = stmt.TargetExpression is null
                 ? null
-                : (await context.EvaluateValue(stmt.TargetExpression, new Row()))?.ToString();
+                : (await context.EvaluateOperand(stmt.TargetExpression, new Row()))?.ToString();
 
             if (context.IsWhatIf)
             {
@@ -715,13 +715,13 @@ namespace ETL_SQL.Connectors.Portal
 
             foreach (var option in stmt.Options ?? [])
             {
-                var value = (await context.EvaluateValue(option.Value, new Row()))?.ToString();
+                var value = (await context.EvaluateOperand(option.Value, new Row()))?.ToString();
                 if (value is not null) options[option.Key] = value;
             }
 
             var target = stmt.TargetExpression is null
                 ? TryGetString(existing, "target")
-                : (await context.EvaluateValue(stmt.TargetExpression, new Row()))?.ToString();
+                : (await context.EvaluateOperand(stmt.TargetExpression, new Row()))?.ToString();
 
             var sensitiveFields = existing.TryGetProperty("sensitiveFields", out var sensitive)
                 && sensitive.ValueKind == JsonValueKind.Array
@@ -958,7 +958,8 @@ namespace ETL_SQL.Connectors.Portal
                     Content = new StringContent(JsonSerializer.Serialize(body, _json), Encoding.UTF8, "application/json")
                 };
                 await ApplyVersionHeaderAsync(req);
-                resp = await _http.SendAsync(req);
+                resp = await MutationGuard.SendAsync(MutationGuard.IsEffectMethod(req.Method) ? EffectKind.Http : null, this,
+                    () => _http.SendAsync(req), MutationGuard.HttpConclusion);
             }
             catch (HttpRequestException ex)
             {
@@ -1533,7 +1534,7 @@ namespace ETL_SQL.Connectors.Portal
 
             var script = await resp.Content.ReadAsStringAsync();
             var targetPath = context.ResolvePath(stmt.TargetPath);
-            await File.WriteAllTextAsync(targetPath, script);
+            await MutationGuard.LocalFileAsync("EXPORT PORTAL CONFIGURATION", () => File.WriteAllTextAsync(targetPath, script));
             _logger.WriteLine(
                 $"Portal configuration exported to '{targetPath}' ({script.Length:N0} characters). " +
                 "Review the REQUIRED SECRETS header and export summary before replaying.",
@@ -1689,6 +1690,8 @@ namespace ETL_SQL.Connectors.Portal
                     }
 
                 case AlterPortalUserStatement s:
+                    if (s.NewPassword is not null)
+                        await ResolveRequiredSecretAsync(s.NewPassword, context, $"user '{s.Username}'");
                     return _plannedUsers.Contains(s.Username) || await TryLookupUserIdAsync(s.Username) is not null
                         ? $"WHAT IF: would update user '{s.Username}'."
                         : throw new ExecutionException($"Cannot alter user '{s.Username}': user does not exist.");
@@ -1707,10 +1710,10 @@ namespace ETL_SQL.Connectors.Portal
 
         /// <summary>Evaluates a secret expression and fails closed if it is still an
         /// unsubstituted <c>${...}</c> placeholder — the placeholder is never sent to the portal.</summary>
-        private static async Task<string?> ResolveRequiredSecretAsync(
+        private static async Task<(string? Password, bool IsProtected)> ResolveRequiredSecretAsync(
             Expression expr, IExecutionContext context, string label)
         {
-            var value = (await context.EvaluateValue(expr, new Row()))?.ToString();
+            var (value, isProtected) = await context.EvaluateAccountPassword(expr, new Row());
             if (IsUnresolvedSecretPlaceholder(value))
                 throw new ExecutionException(
                     $"Required secret for {label} was not provided — replace the {value} placeholder " +
@@ -1722,7 +1725,7 @@ namespace ETL_SQL.Connectors.Portal
                     $"The password for {label} is a SECRET: reference that was not resolved. The Portal " +
                     "would store the reference text as the password; supply the value through ENV('NAME') " +
                     "or ENC:, or import with a secret provider that resolves the reference.");
-            return value;
+            return (value, isProtected);
         }
 
         // ── Lookup helpers ────────────────────────────────────────────────────────
@@ -1958,7 +1961,7 @@ namespace ETL_SQL.Connectors.Portal
 
         // ── HTTP helpers ──────────────────────────────────────────────────────────
 
-        private async Task CallAsync(HttpMethod method, string url, object? body, string successMessage)
+        private async Task CallAsync(HttpMethod method, string url, object? body, string successMessage, bool withholdAnswer = false)
         {
             HttpResponseMessage resp;
             try
@@ -1973,7 +1976,8 @@ namespace ETL_SQL.Connectors.Portal
                 }
 
                 await ApplyVersionHeaderAsync(req);
-                resp = await _http.SendAsync(req);
+                resp = await MutationGuard.SendAsync(MutationGuard.IsEffectMethod(req.Method) ? EffectKind.Http : null, this,
+                    () => _http.SendAsync(req), MutationGuard.HttpConclusion);
             }
             catch (HttpRequestException ex)
             {
@@ -1982,8 +1986,10 @@ namespace ETL_SQL.Connectors.Portal
 
             if (!resp.IsSuccessStatusCode)
             {
-                var bodyText = await resp.Content.ReadAsStringAsync();
-                throw new ExecutionException($"Portal API error ({(int)resp.StatusCode} {resp.StatusCode}): {SanitizeBody(bodyText)}");
+                var bodyText = withholdAnswer
+                    ? "the answer is withheld because it can repeat the protected password. Check the Portal's password rules and log."
+                    : SanitizeBody(await resp.Content.ReadAsStringAsync());
+                throw new ExecutionException($"Portal API error ({(int)resp.StatusCode} {resp.StatusCode}): {bodyText}");
             }
 
             _logger.WriteLine(successMessage, ConsoleColor.Green);
@@ -2004,7 +2010,8 @@ namespace ETL_SQL.Connectors.Portal
             try
             {
                 await ApplyVersionHeaderAsync(req);
-                resp = await _http.SendAsync(req);
+                resp = await MutationGuard.SendAsync(MutationGuard.IsEffectMethod(req.Method) ? EffectKind.Http : null, this,
+                    () => _http.SendAsync(req), MutationGuard.HttpConclusion);
             }
             catch (HttpRequestException ex) { throw ConnectionError(ex); }
             using var _ = resp;
@@ -2143,7 +2150,7 @@ namespace ETL_SQL.Connectors.Portal
                 if (!context.Connections.ContainsKey(intoTable))
                     context.Connections[intoTable] = new InMemoryDataSource();
                 var destination = await context.ResolveDataSourceAsync(new TableReference(intoTable));
-                await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+                await MutationGuard.WriteBatches(destination, new[] { table }.ToAsyncEnumerable());
             }
         }
 

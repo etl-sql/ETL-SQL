@@ -37,8 +37,11 @@ namespace ETL_SQL.App
             await Console.Out.WriteLineAsync(JsonSerializer.Serialize(new { type = "ready", protocol = 1 }));
             await Console.Out.FlushAsync();
 
+            // COMPAT_BREAK: 0.24 — a runner serves one request and exits. The Orchestrator retires
+            // each runner after one job too; exiting here means a parent that kept the process
+            // could still not hand it a second job (and another tenant's job) with this one's state.
             string? line;
-            while ((line = await Console.In.ReadLineAsync()) != null)
+            if ((line = await Console.In.ReadLineAsync()) != null)
             {
                 WarmRunnerRequest? request = null;
                 try
@@ -100,6 +103,7 @@ namespace ETL_SQL.App
                 BatchSize = request.BatchSize > 0 ? request.BatchSize : 10000,
                 IsJsonMode = true,
                 IsSilentMode = true,
+                IsOrchestratorWorker = true,
                 SaasTenantId = executionIdentity?.TenantId,
                 SessionId = string.IsNullOrWhiteSpace(request.SessionId)
                     ? Guid.NewGuid().ToString("N")

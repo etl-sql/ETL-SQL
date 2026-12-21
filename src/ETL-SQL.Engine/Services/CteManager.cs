@@ -6,6 +6,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Services;
@@ -121,7 +122,7 @@ public class CteManager(ILogger logger)
                     }
 
                     mem.SetSchema(colDefs);
-                    await mem.WriteBatches(new[] { currentStep }.ToAsyncEnumerable());
+                    await MutationGuard.WriteWorkTable(mem, new[] { currentStep }.ToAsyncEnumerable());
                     await scope.SetAsync(cte.Name, mem);
 
                     var nextStep = new DataTable();
@@ -172,7 +173,7 @@ public class CteManager(ILogger logger)
             // (e.g. hierarchy depths) displaying as integers while preserving any genuinely
             // fractional values as DECIMAL — without the mid-recursion truncation INT would cause.
             finalMem.SetSchema(NarrowIntegralColumns(colDefs, finalResult));
-            await finalMem.WriteBatches(new[] { finalResult }.ToAsyncEnumerable());
+            await MutationGuard.WriteWorkTable(finalMem, new[] { finalResult }.ToAsyncEnumerable());
             await scope.SetAsync(cte.Name, finalMem);
         }
         finally
@@ -203,7 +204,7 @@ public class CteManager(ILogger logger)
         mem.ExecutionContext = context;
         mem.MaxInMemoryBatches = context.MaxInMemoryBatches;
         mem.SetSchema(cteResult.ColumnNames.Select(c => new ColumnDefinition(c, "STRING", false)));
-        await mem.WriteBatches(new[] { cteResult }.ToAsyncEnumerable());
+        await MutationGuard.WriteWorkTable(mem, new[] { cteResult }.ToAsyncEnumerable());
         await scope.SetAsync(cte.Name, mem);
     }
 

@@ -84,11 +84,12 @@ EXPORT LINEAGE FOR dw.Customer AS OPENLINEAGE TO 'output/customer.openlineage.js
 A `FLATFILE` connection's table is always `FILE`. `NULL_AS` has no default: blank fields stay as
 strings unless you opt in.
 
-Dry run destructive work:
+Dry run destructive work. ETL-SQL does not run `UPDATE` or `DELETE` on a SQLite connection, so
+write them for SQLite inside `EXECUTE`; under `WHAT_IF` the block is logged, not run:
 
 ```sql
 SET WHAT_IF ON;
-DELETE FROM dw.Customer WHERE state IS NULL;
+EXECUTE dw BEGIN DELETE FROM Customer WHERE state IS NULL; END
 SET WHAT_IF OFF;
 ```
 

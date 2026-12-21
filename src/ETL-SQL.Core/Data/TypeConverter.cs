@@ -12,8 +12,8 @@ public static class TypeConverter
 {
     private static readonly Dictionary<string, Func<object, object?>> _converters = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["INT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["INTEGER"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
+        ["INT"] = v => (int)ToInteger(v, "INT", int.MinValue, int.MaxValue),
+        ["INTEGER"] = v => (int)ToInteger(v, "INTEGER", int.MinValue, int.MaxValue),
         ["DECIMAL"] = v => { var d = Convert.ToDecimal(v, CultureInfo.InvariantCulture); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
         ["MONEY"] = v => Convert.ToDecimal(v, CultureInfo.InvariantCulture),
         ["NUMERIC"] = v => { var d = Convert.ToDecimal(v, CultureInfo.InvariantCulture); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
@@ -22,9 +22,9 @@ public static class TypeConverter
         ["BIT"] = v => Convert.ToBoolean(v),
         ["BOOLEAN"] = v => Convert.ToBoolean(v),
         ["BOOL"] = v => Convert.ToBoolean(v),
-        ["TINYINT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["SMALLINT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["BIGINT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
+        ["TINYINT"] = v => (byte)ToInteger(v, "TINYINT", byte.MinValue, byte.MaxValue),
+        ["SMALLINT"] = v => (short)ToInteger(v, "SMALLINT", short.MinValue, short.MaxValue),
+        ["BIGINT"] = v => (long)ToInteger(v, "BIGINT", long.MinValue, long.MaxValue),
         ["REAL"] = v => Convert.ToSingle(v, CultureInfo.InvariantCulture),
         ["DATETIME"] = ConvertToDateTime,
         ["DATE"] = ConvertToDateOnly,
@@ -94,6 +94,26 @@ public static class TypeConverter
         ["SECRET"] = v => v,
         ["RELDATE"] = v => v?.ToString()
     };
+
+    /// <summary>
+    /// GitHub #233 (C1-a): the integer types' documented ranges (data-types.md: TINYINT 0..255,
+    /// SMALLINT, INT and BIGINT their 1-, 2-, 4- and 8-byte ranges). The value is truncated toward zero
+    /// first (expression-evaluation.md §15, CAST Truncation), then checked, so CAST(255.9 AS TINYINT) is
+    /// 255 and CAST(256 AS TINYINT) is an error. A value outside the range is a conversion failure: CAST
+    /// raises it, TRY_CAST returns NULL. The caller narrows the checked value to the type's own integer
+    /// (#233, item 3): byte, short, int or long, so a typed output such as a Parquet schema sees the
+    /// integer the script asked for. Arithmetic still widens to decimal (BinaryOperatorFactory), and
+    /// keys normalize every integer width (CompoundKey), so results and comparisons are unchanged.
+    /// </summary>
+    private static decimal ToInteger(object value, string type, decimal min, decimal max)
+    {
+        var truncated = Math.Truncate(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+        if (truncated < min || truncated > max)
+            throw new OverflowException(
+                $"{truncated.ToString(CultureInfo.InvariantCulture)} is outside the {type} range "
+                + $"{min.ToString(CultureInfo.InvariantCulture)} to {max.ToString(CultureInfo.InvariantCulture)}.");
+        return truncated;
+    }
 
     /// <summary>Casts a value to the specified SQL type name.</summary>
     public static object? Cast(object value, string? typeName)

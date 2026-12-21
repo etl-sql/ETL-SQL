@@ -235,14 +235,36 @@ namespace ETL_SQL.Connectors.MySql
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "MySql",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                ClassifyTransientException);
+
+        private static TransientFailureKind ClassifyTransientException(Exception ex)
+        {
+            if (ex is MySqlException myEx && myEx.ErrorCode is
+                MySqlErrorCode.UnableToConnectToHost
+                or MySqlErrorCode.ConnectionCountError
+                or MySqlErrorCode.ServerShutdown
+                or MySqlErrorCode.AbortingConnection)
+            {
+                return TransientFailureKind.ConnectionLost;
+            }
+            return ConnectorExceptionWrapper.ClassifyTransportLoss(ex);
+        }
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -251,6 +273,7 @@ namespace ETL_SQL.Connectors.MySql
             try
             {
                 await using var cmd = CreateCommand(sql, conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
 
                 int paramCount = 0;
@@ -328,16 +351,15 @@ namespace ETL_SQL.Connectors.MySql
 
             try
             {
-                await using var conn = new MySqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)} LIMIT 0", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
+                return await ReadMetadataAsync($"SELECT * FROM {QuoteIdentifier(_tableName)} LIMIT 0", (reader, _) =>
                 {
-                    columns.Add(reader.GetName(i));
-                }
-                return columns;
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+                    return Task.FromResult<IEnumerable<string>>(columns);
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -356,18 +378,17 @@ namespace ETL_SQL.Connectors.MySql
                 var connBuilder = new MySqlConnectionStringBuilder(_connectionString);
                 var defaultDb = connBuilder.Database;
 
-                await using var conn = new MySqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') AND TABLE_TYPE = 'BASE TABLE'", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var tables = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
+                return await ReadMetadataAsync("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') AND TABLE_TYPE = 'BASE TABLE'", async (reader, ct) =>
                 {
-                    var schema = reader.GetString(0);
-                    var table = reader.GetString(1);
-                    tables.Add(string.Equals(schema, defaultDb, StringComparison.OrdinalIgnoreCase) ? table : $"{schema}.{table}");
-                }
-                return tables.Distinct();
+                    var tables = new List<string>();
+                    while (await reader.ReadAsync(ct))
+                    {
+                        var schema = reader.GetString(0);
+                        var table = reader.GetString(1);
+                        tables.Add(string.Equals(schema, defaultDb, StringComparison.OrdinalIgnoreCase) ? table : $"{schema}.{table}");
+                    }
+                    return tables.Distinct();
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -386,18 +407,17 @@ namespace ETL_SQL.Connectors.MySql
                 var connBuilder = new MySqlConnectionStringBuilder(_connectionString);
                 var defaultDb = connBuilder.Database;
 
-                await using var conn = new MySqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') AND TABLE_TYPE = 'VIEW'", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var views = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
+                return await ReadMetadataAsync("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') AND TABLE_TYPE = 'VIEW'", async (reader, ct) =>
                 {
-                    var schema = reader.GetString(0);
-                    var table = reader.GetString(1);
-                    views.Add(string.Equals(schema, defaultDb, StringComparison.OrdinalIgnoreCase) ? table : $"{schema}.{table}");
-                }
-                return views.Distinct();
+                    var views = new List<string>();
+                    while (await reader.ReadAsync(ct))
+                    {
+                        var schema = reader.GetString(0);
+                        var table = reader.GetString(1);
+                        views.Add(string.Equals(schema, defaultDb, StringComparison.OrdinalIgnoreCase) ? table : $"{schema}.{table}");
+                    }
+                    return views.Distinct();
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -413,16 +433,15 @@ namespace ETL_SQL.Connectors.MySql
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             try
             {
-                await using var conn = new MySqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(tableName)} LIMIT 0", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
+                return await ReadMetadataAsync($"SELECT * FROM {QuoteIdentifier(tableName)} LIMIT 0", (reader, _) =>
                 {
-                    columns.Add(reader.GetName(i));
-                }
-                return columns;
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+                    return Task.FromResult<IEnumerable<string>>(columns);
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -450,6 +469,9 @@ namespace ETL_SQL.Connectors.MySql
                 throw ConnectorExceptionWrapper.Wrap("MySql", ex);
             }
         }
+
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _activeTransaction;
 
         public async Task CommitAsync()
         {
@@ -492,6 +514,28 @@ namespace ETL_SQL.Connectors.MySql
             {
                 await tx.DisposeAsync();
                 if (conn != null) await conn.DisposeAsync();
+            }
+        }
+
+        // #234: inside a transaction, metadata reads (columns, tables, views) use the transaction's connection,
+        // so they see its own writes and never wait on its locks. MySqlConnector requires a command on that
+        // connection to carry the transaction.
+        private async Task<T> ReadMetadataAsync<T>(
+            string sql,
+            Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> read,
+            CancellationToken cancellationToken)
+        {
+            var (conn, isShared) = await GetConnectionAsync(cancellationToken);
+            try
+            {
+                await using var cmd = CreateCommand(sql, conn);
+                if (isShared && _activeTransaction is not null) cmd.Transaction = _activeTransaction;
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                return await read(reader, cancellationToken);
+            }
+            finally
+            {
+                if (!isShared) await conn.DisposeAsync();
             }
         }
 

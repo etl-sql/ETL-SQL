@@ -469,7 +469,7 @@ public sealed class ProcessCallerIdentityTests : IDisposable
         psi.Environment["ORCHESTRATOR__ScheduledToolIdentity__Tenants__tenant-a__ClientSecret"] = configuredSecret;
         psi.Environment["Orchestrator:ScheduledToolIdentity:Tenants:tenant-a:ClientSecret"] = configuredSecret;
         psi.Environment["Unrelated__Setting"] = "kept";
-        ProcessJobExecutor.RemoveParentSigningSecrets(psi);
+        ProcessJobExecutor.RemoveInheritedParentSecrets(psi);
         Assert.DoesNotContain(psi.Environment.Values, v => v == configuredSecret);
         Assert.Equal("kept", psi.Environment["Unrelated__Setting"]);
     }

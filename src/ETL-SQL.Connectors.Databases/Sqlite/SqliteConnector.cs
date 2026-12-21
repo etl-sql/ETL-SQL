@@ -30,14 +30,18 @@ namespace ETL_SQL.Connectors.Sqlite
             "SQLITE Connector: Connects to local or in-memory SQLite databases.\n" +
             "Options:\n" +
             "  DATABASE: File path to the SQLite database (e.g., C:\\data\\sqlite.db) or ':memory:'.\n" +
+            "  MODE: Open mode (ReadWriteCreate, ReadWrite, ReadOnly, Memory). Use 'ReadOnly' to reject writes.\n" +
             "  JOURNAL_MODE: Journal mode applied on open (DELETE, TRUNCATE, PERSIST, WAL, MEMORY, OFF).\n" +
             "  BUSY_TIMEOUT_MS: Non-negative lock wait timeout in milliseconds applied on open.\n" +
             "  TIMEOUT_SECONDS: Connection timeout in seconds.\n" +
-            "  TABLE: Pre-selects a default table context.";
+            "  TABLE: Pre-selects a default table context.\n" +
+            "Positional form:\n" +
+            "  CREATE CONNECTION ro_db AS SQLITE('Data Source=app.db;Mode=ReadOnly;');";
 
         public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
         {
             { "DATABASE", Array.Empty<string>() },
+            { "MODE", new[] { "ReadWriteCreate", "ReadWrite", "ReadOnly", "Memory" } },
             { "JOURNAL_MODE", new[] { "DELETE", "TRUNCATE", "PERSIST", "WAL", "MEMORY", "OFF" } },
             { "BUSY_TIMEOUT_MS", Array.Empty<string>() },
             { "TIMEOUT_SECONDS", Array.Empty<string>() },
@@ -74,6 +78,17 @@ namespace ETL_SQL.Connectors.Sqlite
 
             var builder = new SqliteConnectionStringBuilder();
             builder.DataSource = path;
+
+            if (properties.TryGetValue("MODE", out var modeStr) && !string.IsNullOrWhiteSpace(modeStr))
+            {
+                if (!Enum.TryParse<SqliteOpenMode>(modeStr.Trim(), ignoreCase: true, out var parsedMode)
+                    || !Enum.IsDefined(parsedMode))
+                {
+                    throw new ETL_SQL.Core.Common.Exceptions.ExecutionException(
+                        $"Invalid SQLITE MODE '{modeStr}'. Allowed values: ReadWriteCreate, ReadWrite, ReadOnly, Memory.");
+                }
+                builder.Mode = parsedMode;
+            }
 
             if (properties.TryGetValue("TIMEOUT_SECONDS", out var timeoutStr) && int.TryParse(timeoutStr, out var timeout))
             {

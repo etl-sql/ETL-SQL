@@ -8,12 +8,19 @@ using Confluent.Kafka;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors.Kafka
 {
-    public class KafkaDataSource : IDataSource
+    public class KafkaDataSource : IDataSource, IRecordsOwnSends, IEffectKindDeclaring
     {
+        /// <summary>
+        /// Each produce is one entry (route KAFKA): completed when the broker reports the message
+        /// persisted, otherwise uncertain. Idempotence is not enabled, so a resend may duplicate.
+        /// </summary>
+        public EffectKind WriteEffectKind => EffectKind.MessagePublish;
+
         private readonly string _bootstrapServers;
         private readonly string _topic;
         private readonly Dictionary<string, string> _options = new(StringComparer.OrdinalIgnoreCase);
@@ -78,6 +85,8 @@ namespace ETL_SQL.Connectors.Kafka
             int batchSize,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            // Consuming commits offsets, an effect the register does not record (publishes it does).
+            ETL_SQL.Core.Execution.Effects.MutationGuard.RefuseUnsupportedRoute(ETL_SQL.Core.Execution.Effects.UnsupportedRoute.UnsupportedConnector);
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             var config = GetConsumerConfig();
             var consumer = GetConsumer(config);
@@ -204,7 +213,9 @@ namespace ETL_SQL.Connectors.Kafka
                             Value = value
                         };
 
-                        await producer.ProduceAsync(_topic, message, effectiveCancellationToken);
+                        await MutationGuard.SendAsync(EffectKind.MessagePublish, this,
+                            () => producer.ProduceAsync(_topic, message, effectiveCancellationToken),
+                            delivery => delivery.Status == PersistenceStatus.Persisted ? SendConclusion.Completed : SendConclusion.Uncertain);
                     }
                 }
             }

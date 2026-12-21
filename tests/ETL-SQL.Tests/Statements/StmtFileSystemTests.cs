@@ -745,9 +745,9 @@ namespace ETL_SQL.Tests.Statements.Statements
                 // Connection remains registered
                 Assert.True(evaluator.Connections.ContainsKey("c_del"));
 
-                // Querying without alter returns 0 rows because the file does not exist
-                var emptyResult = await QueryRowsAsync("SELECT * FROM c_del;", evaluator);
-                Assert.Empty(emptyResult);
+                // #181: querying without alter is an error, because the file no longer exists
+                var missing = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() => QueryRowsAsync("SELECT * FROM c_del;", evaluator));
+                Assert.Contains("not found", missing.Message);
 
                 // In a loop scenario: ALTER CONNECTION to next file works
                 await ExecuteAsync($"ALTER CONNECTION c_del AS FLATFILE('{src2}');", evaluator);

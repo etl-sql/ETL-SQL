@@ -64,3 +64,33 @@ jobs:
           path: release-validation/nightly-tests/
           if-no-files-found: warn
           retention-days: 14
+
+  docker-images:
+    name: Build all four Docker images
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 15
+      - name: Free runner disk space
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build all four Docker images in full
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          for entry in \
+            "portal:src/ETL-SQL.Portal/Dockerfile" \
+            "orchestrator:src/ETL-SQL.Orchestrator.Service/Dockerfile" \
+            "sandbox-worker:src/ETL-SQL.App/Dockerfile.sandbox" \
+            "lean-worker:tools/lean-worker-experiment/Dockerfile"; do
+            name="${entry%%:*}"
+            dockerfile="${entry#*:}"
+            echo "::group::docker build -t etl-sql-${name}:nightly -f ${dockerfile} ."
+            docker build -t "etl-sql-${name}:nightly" -f "${dockerfile}" .
+            echo "::endgroup::"
+          done

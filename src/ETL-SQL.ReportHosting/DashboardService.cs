@@ -553,6 +553,7 @@ namespace ETL_SQL.ReportHosting
                 // Relative paths inside the action script resolve from the action script's folder.
                 var previousScriptPath = evaluator.CurrentScriptPath;
                 evaluator.CurrentScriptPath = fullPath;
+                evaluator.AllowInteractivePasswordPrompt = false;
                 try
                 {
                     // Set action-specific parameters
@@ -678,6 +679,7 @@ namespace ETL_SQL.ReportHosting
                 var evaluator = _currentScope.ServiceProvider.GetRequiredService<Evaluator>();
                 _evaluator = evaluator;
                 evaluator.CurrentScriptPath = _scriptPath;
+                evaluator.AllowInteractivePasswordPrompt = false;
                 evaluator.ExecutionIdentity = _executionIdentity;
                 var portalConfig = _currentScope.ServiceProvider.GetService<ETL_SQL.Portal.PortalConfig>();
                 var persistedTenant = portalConfig?.SharedTenancy.Enabled == true

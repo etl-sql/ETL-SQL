@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Hosted;
 using ETL_SQL.TUI.UI;
 using Xunit;
@@ -293,7 +294,12 @@ public sealed class HostedClientTests
         await sessions.SignInAsync(new HostedServerEntry("dev", "Dev", "http://127.0.0.1:5001"));
         var pipeline = new RunnablePipelineDto(1, "FinanceCheck.etlsql", "/Finance", 1, CanAuthor: false);
 
-        var firstRun = coordinator.SubmitNewRunAsync(pipeline);
+        // route HOSTED: the submission is one Http entry keyed by its idempotency key; the
+        // dropped 202 leaves it uncertain, and the recovery lookup records nothing.
+        var register = new EffectRegister();
+        Task<HostedRunOutcome> firstRun;
+        using (MutationGuard.Attach(register))
+            firstRun = coordinator.SubmitNewRunAsync(pipeline);
         await dispatchStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         try
         {
@@ -309,6 +315,10 @@ public sealed class HostedClientTests
         Assert.Equal(1, postRunsCount);
         Assert.True(Guid.TryParse(capturedKey, out _));
         Assert.Null(coordinator.GetPendingSubmissionForCurrentCaller());
+        var entry = Assert.Single(register.Entries());
+        Assert.Equal(EffectKind.Http, entry.Kind);
+        Assert.Equal(capturedKey, entry.Key);
+        Assert.Equal(EffectOutcome.Uncertain, entry.Outcome);
 
         async Task<HttpResponseMessage> DropResponseAsync()
         {

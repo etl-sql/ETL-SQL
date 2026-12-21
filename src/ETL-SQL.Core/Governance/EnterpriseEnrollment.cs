@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
+using ETL_SQL.Common;
 
 namespace ETL_SQL.Core.Governance;
 
@@ -219,6 +220,27 @@ public sealed class EnterpriseEnrollmentStore(
             var normalized = document.ClientCertificateThumbprint.Replace(" ", "", StringComparison.Ordinal);
             if (normalized.Length is not (40 or 64) || normalized.Any(value => !Uri.IsHexDigit(value)))
                 throw new InvalidOperationException("Client certificate thumbprint must be a SHA-1 or SHA-256 hexadecimal value.");
+        }
+    }
+
+    /// <summary>
+    /// A warning for a policy-signing key of 2048 to 3071 bits, or null (TODO CR03). Smaller keys are
+    /// refused by enrollment itself.
+    /// </summary>
+    public static string? PolicySigningKeyWarning(string publicKeyPem)
+    {
+        try
+        {
+            using var key = RSA.Create();
+            key.ImportFromPem(publicKeyPem);
+            return KeyStrengthPolicy.ClassifyRsa(key.KeySize) == RsaKeyStrength.Weak
+                ? $"The policy-signing key is {key.KeySize} bits. It is accepted, but {KeyStrengthPolicy.RecommendedRsaBits} bits or more is recommended; rotate it when you next re-sign policy."
+                : null;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            // Not a valid key: enrollment's own validation reports it.
+            return null;
         }
     }
 

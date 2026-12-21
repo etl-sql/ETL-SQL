@@ -68,7 +68,7 @@ public class TransformCorrectnessTests
             """);
         var row = Assert.Single(await ReadRowsAsync(evaluator, "#out"));
         Assert.Equal(new DateOnly(9999, 12, 31), row["Dt"]);
-        Assert.Equal(42m, row["Val"]);
+        Assert.Equal(42, row["Val"]);
     }
 
     [Theory]
@@ -86,7 +86,7 @@ public class TransformCorrectnessTests
         var error = await Assert.ThrowsAsync<ExecutionException>(() =>
             evaluator.Evaluate(new Parser(new Lexer(transform).Tokenize()).Parse()));
         Assert.Contains("output column", error.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(99m, Assert.Single(await ReadRowsAsync(evaluator, "#out"))["Sentinel"]);
+        Assert.Equal(99, Assert.Single(await ReadRowsAsync(evaluator, "#out"))["Sentinel"]);
     }
 
     private static async Task<Evaluator> RunScriptAsync(string script)

@@ -47,7 +47,7 @@ It does not observe database-internal transformations, triggers, or other side e
 
 ### 1.3 Global metadata
 
-The `LineageTracker` automatically populates `GlobalMetadata` from the script's header comment tags (`/* @owner: … */`, `/* @tags: … */`, etc.) and adds it to every entry recorded during that run. The `author` key defaults to `Environment.UserName` if no `@owner` tag is present.
+The `LineageTracker` automatically populates `GlobalMetadata` from the script's header comment tags (`/* @owner: … */`, `/* @tags: … */`, etc.) and adds it to every entry recorded during that run, together with `engine_version`. Script author metadata is present only when the script declares it with `@author`; it is not filled in from the account the process runs as. Script author, owner, job identity and the account a run executes under are separate: none stands in for another.
 
 ---
 
@@ -209,7 +209,19 @@ EXPORT LINEAGE AS OPENLINEAGE TO 'lineage/run.json';
 }
 ```
 
-The exporter (`OpenLineageExporter`) builds a `RunEvent` per lineage entry, using the script's `@owner` tag as the job namespace. The `author` global metadata key is used as the job name fallback when no explicit namespace is provided.
+The exporter (`OpenLineageExporter`) builds a `RunEvent` per lineage entry. `job.namespace` is the configured lineage namespace (`SET LINEAGE_NAMESPACE`), or `etl-sql`. `job.name` is the first of:
+
+1. the run's job name (a scheduled or named run);
+2. the script's declared `@job`;
+3. the script's declared `@name`;
+4. the script file's name without its folder or extension;
+5. `etl-sql-script`.
+
+`job.name` is never taken from `@author` or from the account the process runs as, and a run event carries no runtime execution identity.
+
+File-name stems and `etl-sql-script` are not unique: scripts with the same file name in different folders, and scripts run without a file, share a job name. Declare `@job` in the script header where downstream lineage tools need a distinct job.
+
+**Changing from earlier versions:** a script without `@author` no longer has an `author` tag, and its OpenLineage `job.name` no longer defaults to the account that ran it. Add `@author` to the header where you relied on the tag, and `@job` where you relied on the job name.
 
 ---
 

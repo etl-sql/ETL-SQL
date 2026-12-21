@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -29,6 +31,9 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
         if (context.VarContext.TryGetView(connName, out _))
             throw new ExecutionException($"View {connName} is read-only and cannot be used as an UPDATE target.");
         if (!context.Connections.TryGetValue(connName, out var connection)) throw new ExecutionException($"Unknown connection: {connName}");
+        // GitHub #188, amendment 11: no UPDATE runs on SQLite, natively or through the engine's
+        // whole-table rewrite. Refused before the target is resolved, WHAT_IF included.
+        if (SqliteExecutionProfile.Applies(connection)) SqliteExecutionProfile.RefuseMutation(stmt, connName, context);
         // COMPAT_BREAK: 0.20.0 — enlist the target before executing the first transactional mutation.
         connection = await context.ResolveReadSourceAsync(stmt.TargetTable);
         _logger.Debug("Connection resolved as {ConnectionType}", connection.GetType().Name);
@@ -77,7 +82,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             }
             else
             {
-                await foreach (var batch in sqlConn.ExecuteRawSql(sql, allParams.Values, context.CancellationToken))
+                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, allParams.Values, context.CancellationToken)))
                 {
                     if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                 }
@@ -112,7 +117,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
                     async row =>
                     {
                         foreach (var assignment in stmt.Assignments)
-                            row[assignment.ColumnName] = await context.EvaluateValue(assignment.Value, row);
+                            row[assignment.ColumnName] = await context.EvaluateOperand(assignment.Value, row);
                         return row;
                     },
                     context.CancellationToken);
@@ -149,13 +154,13 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
                             var before = stmt.Output != null ? row.Clone() : null;
                             if (dataQualityStatusAssignment != null)
                             {
-                                var nextStatus = await context.EvaluateValue(dataQualityStatusAssignment.Value, row);
+                                var nextStatus = await context.EvaluateOperand(dataQualityStatusAssignment.Value, row);
                                 ValidateDataQualityStatusTransition(row[DataQualityColumns.Status], nextStatus);
                             }
 
                             foreach (var a in stmt.Assignments)
                             {
-                                row[a.ColumnName] = await context.EvaluateValue(a.Value, row);
+                                row[a.ColumnName] = await context.EvaluateOperand(a.Value, row);
                             }
 
                             if (stmt.Output != null)
@@ -178,7 +183,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             var materialized = new List<DataTable>();
             await foreach (var b in processed) materialized.Add(b);
 
-            await connection.WriteBatches(materialized.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(connection, materialized.ToAsyncEnumerable());
 
             if (stmt.Output != null)
             {

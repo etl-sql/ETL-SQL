@@ -7,6 +7,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 
@@ -29,6 +30,11 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
 
         var baselineDs = await context.ResolveReadSourceAsync(stmt.BaselineTable);
         if (baselineDs == null) throw new ExecutionException($"Could not resolve baseline dataset: {stmt.BaselineTable.TableName}");
+
+        // #234 C-2: both files are acquired before anything else. A missing file reports itself here, not as a
+        // missing key column, and the target is never emptied for a source that cannot be read.
+        if (sourceDs is IFileBackedDataSource sourceFile) sourceFile.EnsureReadable();
+        if (baselineDs is IFileBackedDataSource baselineFile) baselineFile.EnsureReadable();
 
         var sourceColumns = (await sourceDs.GetColumnsAsync(context.CancellationToken)).ToList();
         var baselineColumns = (await baselineDs.GetColumnsAsync(context.CancellationToken)).ToList();
@@ -76,6 +82,7 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         }
 
         // Prepare Target #diff dataset
+        var createdHere = !context.Connections.ContainsKey(stmt.TargetTable.TableName);
         if (stmt.TargetTable.TableName.StartsWith("#") && !context.Connections.ContainsKey(stmt.TargetTable.TableName))
         {
             context.Connections[stmt.TargetTable.TableName] = new InMemoryDataSource
@@ -89,78 +96,93 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         var targetDs = await context.ResolveDataSourceAsync(stmt.TargetTable);
         if (targetDs == null) throw new ExecutionException($"Could not resolve target diff dataset: {stmt.TargetTable.TableName}");
 
-        await targetDs.TruncateAsync();
+        // PD-9 (#188): a persistent SQLite destination is refused before it is emptied.
+        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureNotReplaced("COMPARE DATASETS", stmt.TargetTable, targetDs, context);
 
-        var diffBatch = new DataTable();
-        diffBatch.SetColumns(outputColumns);
+        // #234 C-5: a preview stops here, before the destination is emptied or written.
+        if (await DestinationReplacement.StopForWhatIfAsync(context, stmt.TargetTable.TableName, createdHere))
+        {
+            _logger.WriteLine($"WHAT IF: Would replace {stmt.TargetTable.TableName} with the differences found.", ConsoleColor.Yellow);
+            return;
+        }
 
         var matchedBaselineKeys = new HashSet<string>(StringComparer.Ordinal);
         int totalDiffs = 0;
 
-        // Process Source stream against Baseline
-        await foreach (var sourceBatch in sourceDs.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
+        // #234 C-1, #259: staged file targets and temp tables keep their old contents until every diff row is written.
+        await DestinationReplacement.ReplaceAsync(context, stmt.TargetTable.TableName, targetDs, createdHere, DiffBatches(), context.CancellationToken);
+
+        context.Telemetry.RowsProcessed += totalDiffs;
+        _logger.Info("COMPARE DATASETS complete: {DiffCount} diff rows staged into {Target}", totalDiffs, stmt.TargetTable.TableName);
+
+        async IAsyncEnumerable<DataTable> DiffBatches()
         {
-            foreach (var sRow in sourceBatch.Rows)
+            var diffBatch = new DataTable();
+            diffBatch.SetColumns(outputColumns);
+            var yielded = false;
+
+            // Process Source stream against Baseline
+            await foreach (var sourceBatch in sourceDs.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                string key = GetCompositeKey(sRow, stmt.KeyColumns);
-
-                if (!baselineMap.TryGetValue(key, out var bRow))
+                foreach (var sRow in sourceBatch.Rows)
                 {
-                    // INSERT
-                    await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, null, sRow, "INSERT", "");
-                    totalDiffs++;
-                }
-                else
-                {
-                    matchedBaselineKeys.Add(key);
-                    var changedCols = GetChangedColumns(sRow, bRow, compareColumns);
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    string key = GetCompositeKey(sRow, stmt.KeyColumns);
 
-                    if (changedCols.Count > 0)
+                    if (!baselineMap.TryGetValue(key, out var bRow))
                     {
-                        // UPDATE
-                        await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, bRow, sRow, "UPDATE", string.Join(", ", changedCols));
+                        // INSERT
+                        await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, null, sRow, "INSERT", "");
                         totalDiffs++;
                     }
                     else
                     {
-                        // UNCHANGED (omitted by default unless required)
+                        matchedBaselineKeys.Add(key);
+                        var changedCols = GetChangedColumns(sRow, bRow, compareColumns);
+
+                        if (changedCols.Count > 0)
+                        {
+                            // UPDATE
+                            await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, bRow, sRow, "UPDATE", string.Join(", ", changedCols));
+                            totalDiffs++;
+                        }
+                        else
+                        {
+                            // UNCHANGED (omitted by default unless required)
+                        }
+                    }
+
+                    if (diffBatch.Rows.Count >= context.EffectiveBatchSize)
+                    {
+                        yield return diffBatch;
+                        yielded = true;
+                        diffBatch = new DataTable();
+                        diffBatch.SetColumns(outputColumns);
                     }
                 }
-
-                if (diffBatch.Rows.Count >= context.EffectiveBatchSize)
-                {
-                    await targetDs.WriteBatches(new[] { diffBatch }.ToAsyncEnumerable(), append: true, context.CancellationToken);
-                    diffBatch = new DataTable();
-                    diffBatch.SetColumns(outputColumns);
-                }
             }
-        }
 
-        // Process DELETES (Keys in baseline but missing in source)
-        foreach (var kvp in baselineMap)
-        {
-            if (!matchedBaselineKeys.Contains(kvp.Key))
+            // Process DELETES (Keys in baseline but missing in source)
+            foreach (var kvp in baselineMap)
             {
-                await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, kvp.Value, null, "DELETE", "");
-                totalDiffs++;
-
-                if (diffBatch.Rows.Count >= context.EffectiveBatchSize)
+                if (!matchedBaselineKeys.Contains(kvp.Key))
                 {
-                    await targetDs.WriteBatches(new[] { diffBatch }.ToAsyncEnumerable(), append: true, context.CancellationToken);
-                    diffBatch = new DataTable();
-                    diffBatch.SetColumns(outputColumns);
+                    await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, kvp.Value, null, "DELETE", "");
+                    totalDiffs++;
+
+                    if (diffBatch.Rows.Count >= context.EffectiveBatchSize)
+                    {
+                        yield return diffBatch;
+                        yielded = true;
+                        diffBatch = new DataTable();
+                        diffBatch.SetColumns(outputColumns);
+                    }
                 }
             }
-        }
 
-        if (diffBatch.Rows.Count > 0)
-        {
-            await targetDs.WriteBatches(new[] { diffBatch }.ToAsyncEnumerable(), append: true, context.CancellationToken);
+            if (diffBatch.Rows.Count > 0 || (!yielded && DestinationReplacement.IsStaged(targetDs)))
+                yield return diffBatch;
         }
-
-        context.Telemetry.RowsProcessed += totalDiffs;
-        _logger.Info("COMPARE DATASETS complete: {DiffCount} diff rows staged into {Target}", totalDiffs, stmt.TargetTable.TableName);
     }
 
     private static string GetCompositeKey(Row row, List<string> keyCols)

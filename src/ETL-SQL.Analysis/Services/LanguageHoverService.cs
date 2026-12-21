@@ -5,7 +5,8 @@ namespace ETL_SQL.Analysis.Services;
 
 /// <summary>
 /// Resolves hover documentation for an ETL-SQL / Report-SQL token from the embedded language help
-/// corpus (<c>docs/reference</c>, embedded into ETL-SQL.Core as <c>Resources/Help</c>).
+/// corpus (<c>docs/reference</c>, embedded into ETL-SQL.Core as <c>Resources/Help</c>), falling back
+/// to runtime function descriptions and current-script symbol declarations.
 /// </summary>
 /// <remarks>
 /// Host-neutral on purpose. The desktop Workstation Editor and the Portal both serve hover from this
@@ -16,58 +17,27 @@ public sealed class LanguageHoverService(
     IFunctionRegistry functionRegistry)
 {
     /// <summary>Looks up help markdown for <paramref name="word"/>, or null when nothing matches.</summary>
-    /// <returns>The markdown and the kind of match ("function", "keyword", "help"), or (null, null).</returns>
-    public (string? Markdown, string? Kind) Lookup(string? word)
+    /// <returns>The markdown and the kind of match ("function", "keyword", "help", "declaration"), or (null, null).</returns>
+    public (string? Markdown, string? Kind) Lookup(string? word, string? script = null)
     {
         var token = (word ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(token))
             return (null, null);
 
-        var functionHelp = functionRegistry.GetHelp(token);
-        if (!string.IsNullOrWhiteSpace(functionHelp))
-            return (ScaleDownHeaders(functionHelp), "function");
+        var resolved = AuthoritativeHelpResolver.ResolveToken(token, languageHelp, functionRegistry);
+        if (resolved is not null)
+            return (AuthoritativeHelpResolver.ScaleDownHeaders(resolved.Content), resolved.Kind);
 
-        var keywordHelp = languageHelp.GetHelp(token);
-        if (!string.IsNullOrWhiteSpace(keywordHelp))
-            return (ScaleDownHeaders(keywordHelp), "keyword");
-
-        // Dotted tokens address a sub-topic, e.g. "CONNECTION.MSSQL" or "VISUAL.BAR".
-        if (token.Contains('.', StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(script))
         {
-            var parts = token.Split('.', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parts.Length == 2)
+            var declaration = ScriptDeclarationIndex.FindInScript(script, token);
+            if (declaration is not null)
             {
-                var subTopicHelp = languageHelp.GetHelp(parts[0], parts[1]);
-                if (!string.IsNullOrWhiteSpace(subTopicHelp))
-                    return (ScaleDownHeaders(subTopicHelp), "help");
+                var markdown = $"#### Declaration `{declaration.Name}`\n- **Line**: {declaration.Line}";
+                return (markdown, "declaration");
             }
         }
 
         return (null, null);
-    }
-
-    // Reference docs are authored as standalone pages starting at "#". Demote them three levels so
-    // they read as a tooltip fragment rather than a page title.
-    private static string ScaleDownHeaders(string markdown)
-    {
-        if (string.IsNullOrEmpty(markdown))
-            return markdown;
-
-        var lines = markdown.Split(["\r\n", "\r", "\n"], StringSplitOptions.None);
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            if (!line.StartsWith("#", StringComparison.Ordinal))
-                continue;
-
-            var hashCount = 0;
-            while (hashCount < line.Length && line[hashCount] == '#')
-                hashCount++;
-
-            if (hashCount > 0 && hashCount < line.Length && line[hashCount] == ' ')
-                lines[i] = new string('#', Math.Min(6, hashCount + 3)) + line[hashCount..];
-        }
-
-        return string.Join("\n", lines);
     }
 }

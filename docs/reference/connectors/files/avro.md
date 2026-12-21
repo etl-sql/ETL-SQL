@@ -43,6 +43,7 @@ SELECT * FROM avro_secure.FILE;
 
 - **Schema Evolution Failure**: Verify writer schema is compatible with reader schema.
 - **Corrupt File**: Ensure file was not truncated during transfer.
+- **Empty files**: An Avro file with no records keeps the columns of the schema in its header; a column it does not have fails (in a `SELECT` or `SELECT … INTO` that reads only files and temporary tables; see [FLATFILE troubleshooting](flatfile.md#troubleshooting)). Reading a missing file is an error.
 
 ## References
 

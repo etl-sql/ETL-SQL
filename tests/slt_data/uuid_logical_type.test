@@ -1,0 +1,191 @@
+# Bounded SLT-D: Canonical UUID (UNIQUEIDENTIFIER / GUID) logical-type regression suite.
+# Strictly canonical hyphenated lowercase UUID literals only (per PO contract boundary).
+# Does NOT assert alternate brace/URN/uppercase formats or UUID-to-BLOB byte order.
+# Ordering note: Test UUIDs increase monotonically across .NET Guid, lexical string, and SQL Server
+# orderings, so no specific UUID byte-ordering contract is pinned by ORDER BY assertions here.
+# Excluded paths (Q4): Uses regular tables (uuid_a, uuid_b) rather than #temp tables because #temp
+# window queries with a UUID partition key currently return NULL under referred defect SLT-D-DEFECT-2.
+# Covers equality, inequality, NULL 3VL, IS [NOT] DISTINCT FROM, ORDER BY, DISTINCT,
+# GROUP BY, INNER/LEFT JOIN, set operations, WINDOW PARTITION BY, and malformed UUID rejection.
+
+statement ok
+CREATE TABLE uuid_a (id INT, u UNIQUEIDENTIFIER, amt INT);
+
+statement ok
+INSERT INTO uuid_a VALUES
+  (1, CAST('00000000-0000-0000-0000-000000000001' AS UNIQUEIDENTIFIER), 10),
+  (2, CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER), 20),
+  (3, CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER), 30),
+  (4, CAST('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' AS UNIQUEIDENTIFIER), 40),
+  (5, CAST('ffffffff-ffff-ffff-ffff-ffffffffffff' AS UNIQUEIDENTIFIER), 50),
+  (6, NULL, 60),
+  (7, NULL, 70);
+
+statement ok
+CREATE TABLE uuid_b (bid INT, u UNIQUEIDENTIFIER, tag VARCHAR);
+
+statement ok
+INSERT INTO uuid_b VALUES
+  (100, CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER), 'mid'),
+  (200, CAST('ffffffff-ffff-ffff-ffff-ffffffffffff' AS UNIQUEIDENTIFIER), 'max'),
+  (300, NULL, 'null_row');
+
+# 1. Canonical equality (=) and inequality (<>) with 3VL NULL exclusion
+query I rowsort
+SELECT id FROM uuid_a WHERE u = CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER);
+----
+2
+3
+
+query I rowsort
+SELECT id FROM uuid_a WHERE u <> CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER);
+----
+1
+4
+5
+
+# 2. IS [NOT] DISTINCT FROM with NULL
+query I rowsort
+SELECT id FROM uuid_a WHERE u IS NOT DISTINCT FROM NULL;
+----
+6
+7
+
+query I rowsort
+SELECT id FROM uuid_a WHERE u IS DISTINCT FROM CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER);
+----
+1
+4
+5
+6
+7
+
+# 3. Ascending and descending ORDER BY on non-null canonical UUIDs
+query IT nosort
+SELECT id, u FROM uuid_a WHERE u IS NOT NULL ORDER BY u ASC, id ASC;
+----
+1
+00000000-0000-0000-0000-000000000001
+2
+11111111-2222-3333-4444-555555555555
+3
+11111111-2222-3333-4444-555555555555
+4
+aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+5
+ffffffff-ffff-ffff-ffff-ffffffffffff
+
+query I nosort
+SELECT id FROM uuid_a WHERE u IS NOT NULL ORDER BY u DESC, id DESC;
+----
+5
+4
+3
+2
+1
+
+# 4. DISTINCT collapses duplicate UUIDs and duplicate NULLs
+query I
+SELECT COUNT(*) FROM (SELECT DISTINCT u FROM uuid_a) d;
+----
+5
+
+# 5. GROUP BY aggregates by canonical UUID and NULL
+query TII rowsort
+SELECT u, COUNT(*), SUM(amt) FROM uuid_a GROUP BY u;
+----
+00000000-0000-0000-0000-000000000001
+1
+10
+11111111-2222-3333-4444-555555555555
+2
+50
+NULL
+2
+130
+aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+1
+40
+ffffffff-ffff-ffff-ffff-ffffffffffff
+1
+50
+
+# 6. INNER JOIN matches equal UUIDs and never joins NULL = NULL
+query IT rowsort
+SELECT a.id, b.tag FROM uuid_a a INNER JOIN uuid_b b ON a.u = b.u;
+----
+2
+mid
+3
+mid
+5
+max
+
+# 7. LEFT JOIN preserves unmatched UUIDs and NULL rows
+query IT rowsort
+SELECT a.id, b.tag FROM uuid_a a LEFT JOIN uuid_b b ON a.u = b.u WHERE b.tag IS NULL;
+----
+1
+NULL
+4
+NULL
+6
+NULL
+7
+NULL
+
+# 8. Set operations: UNION, INTERSECT, EXCEPT over UUIDs
+query I
+SELECT COUNT(*) FROM (
+  SELECT u FROM uuid_a
+  UNION
+  SELECT u FROM uuid_b
+) s;
+----
+5
+
+query I
+SELECT COUNT(*) FROM (
+  SELECT u FROM uuid_a
+  INTERSECT
+  SELECT u FROM uuid_b
+) s;
+----
+3
+
+query T rowsort
+SELECT u FROM uuid_a
+EXCEPT
+SELECT u FROM uuid_b;
+----
+00000000-0000-0000-0000-000000000001
+aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+
+# 9. WINDOW PARTITION BY UUID
+query II rowsort
+SELECT id, SUM(amt) OVER (PARTITION BY u) AS part_sum FROM uuid_a WHERE id IN (1, 2, 3, 6);
+----
+1
+10
+2
+50
+3
+50
+6
+60
+
+# 10. Positive control for malformed-UUID rejection (same SELECT CAST(...) form without FROM; Q2)
+query T
+SELECT CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER);
+----
+11111111-2222-3333-4444-555555555555
+
+# 11. Malformed UUID literals fail closed
+statement error
+SELECT CAST('not-a-valid-uuid' AS UNIQUEIDENTIFIER);
+
+statement error
+SELECT CAST('11111111-2222-3333-4444-55555555555' AS UNIQUEIDENTIFIER);
+
+statement error
+SELECT CAST('11111111-2222-3333-4444-55555555555g' AS UNIQUEIDENTIFIER);

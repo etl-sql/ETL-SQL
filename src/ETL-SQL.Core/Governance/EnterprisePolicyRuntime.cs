@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using ETL_SQL.Common;
 using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Core.Governance;
@@ -39,6 +40,22 @@ public sealed record EffectiveEnterprisePolicy(
     IReadOnlyDictionary<string, string?> ConfigurationValues,
     string? Error = null)
 {
+    /// <summary>
+    /// The authoritative policy hash, computed from the full verified document by whoever held it. A worker
+    /// view has no document, so it carries the parent's hash here.
+    /// </summary>
+    public string? PolicyHash { get; init; }
+
+    /// <summary>For a <c>Cached</c> policy, the time its offline allowance ends (cached at + MaxOfflineHours).</summary>
+    public DateTimeOffset? OfflineDeadlineUtc { get; init; }
+
+    /// <summary>
+    /// True only for the view a parent projected for a job worker (<see cref="WorkerPolicyProjector"/>).
+    /// Its operation-boundary freshness also enforces <see cref="OfflineDeadlineUtc"/>, because a worker
+    /// cannot reload policy; a parent's freshness rules are unchanged.
+    /// </summary>
+    public bool IsWorkerView { get; init; }
+
     public static EffectiveEnterprisePolicy Standalone { get; } = new(
         false, false, "Standalone", null, null, null, null, null, null,
         new Dictionary<string, string?>());
@@ -71,6 +88,7 @@ public static class EnterprisePolicySignature
         {
             using var key = RSA.Create();
             key.ImportFromPem(publicKeyPem);
+            if (KeyStrengthPolicy.ClassifyRsa(key.KeySize) == RsaKeyStrength.Refused) return false;
             return key.VerifyData(GetSigningPayload(envelope), Convert.FromBase64String(envelope.Signature),
                 HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         }
@@ -78,6 +96,17 @@ public static class EnterprisePolicySignature
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Enrollment refuses a policy-signing key under 2048 bits, but the enrollment file can be edited
+    /// afterwards, so verification checks again (TODO CR03).
+    /// </summary>
+    public static void RequirePolicySigningKeySize(RSA key)
+    {
+        if (KeyStrengthPolicy.ClassifyRsa(key.KeySize) == RsaKeyStrength.Refused)
+            throw new InvalidOperationException(
+                $"Enterprise policy-signing key is {key.KeySize} bits; RSA keys must be at least {KeyStrengthPolicy.MinimumRsaBits} bits.");
     }
 
     public static OrganizationPolicyDocument VerifyAndParse(
@@ -104,6 +133,7 @@ public static class EnterprisePolicySignature
         {
             throw new InvalidOperationException("Enterprise enrollment signing key cannot be loaded.", ex);
         }
+        RequirePolicySigningKeySize(key);
         if (!key.VerifyData(GetSigningPayload(envelope), signature,
                 HashAlgorithmName.SHA256, RSASignaturePadding.Pss))
             throw new InvalidOperationException("Enterprise policy signature verification failed.");
@@ -276,7 +306,8 @@ public sealed class EnterprisePolicyLoader(
                     $"Live policy retrieval failed; verified cache is in use. {liveFailure.Message}",
                     cacheAvailable: true, cached.Envelope.PolicyVersion);
                 return CreateEffective(cached.Envelope, document, "Cached", "Protected cache", now,
-                    $"Live retrieval failed: {liveFailure.Message}");
+                    $"Live retrieval failed: {liveFailure.Message}") with
+                { OfflineDeadlineUtc = offlineExpiry };
             }
             catch (Exception cacheUseFailure) when (cacheUseFailure is not OperationCanceledException)
             {
@@ -294,7 +325,10 @@ public sealed class EnterprisePolicyLoader(
         OrganizationPolicyDocument document, string status, string source, DateTimeOffset loadedAt,
         string? warning = null) => new(true, true, status, envelope.PolicyVersion, source,
         envelope.IssuedAtUtc, envelope.ExpiresAtUtc, loadedAt, document,
-        EnterprisePolicyConfiguration.Flatten(document.ToPolicyValues()), warning);
+        EnterprisePolicyConfiguration.Flatten(document.ToPolicyValues()), warning)
+        {
+            PolicyHash = ExecutionPolicySnapshot.ComputePolicyHash(document),
+        };
 }
 
 public static class EnterprisePolicyConfiguration
@@ -327,28 +361,38 @@ public static class EnterprisePolicyConfiguration
         EffectiveEnterprisePolicy? policy = null)
     {
         var effective = policy ?? EnterprisePolicyRuntime.Current;
-        builder.Add(new EnterprisePolicyConfigurationSource(effective));
+        // A worker has one frozen view (PA, P5): configuration is built from that same object and never
+        // follows a later change, because a worker has no later change.
+        var frozen = EnterprisePolicyRuntime.IsFrozenWorkerView;
+        if (frozen && !ReferenceEquals(effective, EnterprisePolicyRuntime.Current))
+            throw new InvalidOperationException(
+                "A worker's configuration must use its frozen enterprise policy view, not another policy.");
+        builder.Add(new EnterprisePolicyConfigurationSource(effective, subscribe: !frozen));
         return builder;
     }
 }
 
-internal sealed class EnterprisePolicyConfigurationSource(EffectiveEnterprisePolicy initial)
+internal sealed class EnterprisePolicyConfigurationSource(EffectiveEnterprisePolicy initial, bool subscribe = true)
     : IConfigurationSource
 {
     public IConfigurationProvider Build(IConfigurationBuilder builder) =>
-        new EnterprisePolicyConfigurationProvider(initial);
+        new EnterprisePolicyConfigurationProvider(initial, subscribe);
 }
 
 internal sealed class EnterprisePolicyConfigurationProvider : ConfigurationProvider, IDisposable
 {
     private readonly object _providerSync = new();
+    private readonly bool _subscribed;
     private bool _disposed;
 
-    public EnterprisePolicyConfigurationProvider(EffectiveEnterprisePolicy initial)
+    public EnterprisePolicyConfigurationProvider(EffectiveEnterprisePolicy initial, bool subscribe = true)
     {
         Replace(initial);
-        EnterprisePolicyRuntime.PolicyChanged += ReplaceAndReload;
+        _subscribed = subscribe;
+        if (subscribe) EnterprisePolicyRuntime.PolicyChanged += ReplaceAndReload;
     }
+
+    internal bool IsSubscribed => _subscribed;
 
     private void ReplaceAndReload(EffectiveEnterprisePolicy policy)
     {
@@ -373,7 +417,7 @@ internal sealed class EnterprisePolicyConfigurationProvider : ConfigurationProvi
         {
             if (_disposed) return;
             _disposed = true;
-            EnterprisePolicyRuntime.PolicyChanged -= ReplaceAndReload;
+            if (_subscribed) EnterprisePolicyRuntime.PolicyChanged -= ReplaceAndReload;
         }
     }
 }
@@ -384,10 +428,46 @@ public static class EnterprisePolicyRuntime
     private static readonly SemaphoreSlim InitializationSync = new(1, 1);
     private static readonly SemaphoreSlim TransportSync = new(1, 1);
     private static EffectiveEnterprisePolicy _current = EffectiveEnterprisePolicy.Standalone;
+    private static bool _frozenWorkerView;
     private static SecurityEventTransportWorker? _securityEventWorker;
     private static HttpClient? _securityEventHttp;
     public static EffectiveEnterprisePolicy Current { get { lock (Sync) return _current; } }
     public static event Action<EffectiveEnterprisePolicy>? PolicyChanged;
+
+    /// <summary>True once a job worker has installed its parent-supplied view (PA, P5).</summary>
+    public static bool IsFrozenWorkerView { get { lock (Sync) return _frozenWorkerView; } }
+
+    /// <summary>
+    /// Installs the job worker's one enterprise policy view, which the parent projected at dispatch. Called
+    /// once, before dependency injection. From then on the process never reads machine enrollment, fetches
+    /// or refreshes policy, or changes <see cref="Current"/>: those calls throw, and
+    /// <see cref="PolicyChanged"/> is never raised. A tightened policy reaches a running job only through
+    /// its parent, which cancels the job.
+    /// </summary>
+    public static void InstallFrozenWorkerView(EffectiveEnterprisePolicy view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        lock (Sync)
+        {
+            if (_frozenWorkerView)
+                throw new InvalidOperationException("The worker's enterprise policy view is installed once.");
+            _current = view;
+            _frozenWorkerView = true;
+        }
+    }
+
+    /// <summary>Test-only: leaves frozen worker mode so the serial test host can continue.</summary>
+    internal static void ResetFrozenWorkerViewForTests()
+    {
+        lock (Sync)
+        {
+            _frozenWorkerView = false;
+            _current = EffectiveEnterprisePolicy.Standalone;
+        }
+    }
+
+    private static InvalidOperationException FrozenViewViolation(string operation) => new(
+        $"A job worker uses the enterprise policy view its parent supplied; {operation} is not available.");
 
     public static async Task<EffectiveEnterprisePolicy> InitializeFromMachineAsync(
         EnterpriseEnrollmentStore? enrollmentStore = null,
@@ -401,6 +481,7 @@ public static class EnterprisePolicyRuntime
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(policyHttpClientFactory);
+        if (IsFrozenWorkerView) throw FrozenViewViolation("machine policy initialization");
         await InitializationSync.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -454,7 +535,11 @@ public static class EnterprisePolicyRuntime
 
     public static EffectiveEnterprisePolicy SetCurrent(EffectiveEnterprisePolicy policy)
     {
-        lock (Sync) _current = policy;
+        lock (Sync)
+        {
+            if (_frozenWorkerView) throw FrozenViewViolation("policy refresh");
+            _current = policy;
+        }
         PolicyChanged?.Invoke(policy);
         return policy;
     }
@@ -465,6 +550,7 @@ public static class EnterprisePolicyRuntime
         ArgumentNullException.ThrowIfNull(apply);
         lock (Sync)
         {
+            if (_frozenWorkerView) throw FrozenViewViolation("applying a policy change");
             if (ReferenceEquals(_current, policy)) apply();
         }
     }

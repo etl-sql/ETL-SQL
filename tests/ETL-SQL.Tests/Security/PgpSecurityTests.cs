@@ -77,7 +77,7 @@ namespace ETL_SQL.Tests.Security
             // 3. Decrypt File using Private Key and Passphrase
             string script = $@"
                 CREATE PGP_KEY_PAIR '{keyDirEsc}' 
-                    WITH (BITS = 2048, IDENTITY = 'Test Identity <test@example.com>', PASSPHRASE = 'TestPass123');
+                    WITH (BITS = 3072, IDENTITY = 'Test Identity <test@example.com>', PASSPHRASE = 'TestPass123');
                 
                 ENCRYPT FILE '{sourceFileEsc}' TO '{encryptedFileEsc}' PGP_KEY '{pubKeyEsc}';
                 
@@ -117,7 +117,7 @@ namespace ETL_SQL.Tests.Security
             string decryptedFileEsc = decryptedFile.Replace("\\", "\\\\");
 
             string script = $@"
-                CREATE PGP_KEY_PAIR '{keyDirEsc}' WITH (BITS = 2048);
+                CREATE PGP_KEY_PAIR '{keyDirEsc}' WITH (BITS = 3072);
                 
                 ENCRYPT FILE '{sourceFileEsc}' TO '{encryptedFileEsc}' PGP_KEY '{pubKeyEsc}';
                 

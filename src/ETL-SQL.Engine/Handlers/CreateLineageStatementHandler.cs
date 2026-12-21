@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Lineage;
@@ -25,7 +26,7 @@ public class CreateLineageStatementHandler : IStatementHandler
         var stmt = (CreateLineageStatement)statement;
         var row = new Row();
 
-        var source = (await context.EvaluateValue(stmt.Source, row))?.ToString();
+        var source = (await context.EvaluateOperand(stmt.Source, row))?.ToString();
         if (string.IsNullOrWhiteSpace(source))
             throw new ExecutionException("INSERT LINEAGE: the FROM source evaluated to null or empty.");
 
@@ -91,7 +92,7 @@ public class CreateLineageStatementHandler : IStatementHandler
         var tableCount = entries.Select(e => e.TargetTable).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         context.Log($"Imported lineage for {tableCount} table(s), {entries.Count} entry(ies).");
 
-        var focus = (await context.EvaluateValue(stmt.TableName, row))?.ToString();
+        var focus = (await context.EvaluateOperand(stmt.TableName, row))?.ToString();
         if (!string.IsNullOrWhiteSpace(focus) &&
             !entries.Any(e => string.Equals(e.TargetTable, focus, StringComparison.OrdinalIgnoreCase)))
         {

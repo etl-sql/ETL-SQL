@@ -16,9 +16,8 @@ Types:
 - **LIST** — list of items; text becomes items, from a JSON array (`'["East, Coast", "West"]'`) or else comma-separated (`'East, West'`)
 - **PATH** — file system path (validated and resolved via ResolvePath)
 - **MINMAX** — numeric range pair (low, high)
-- **SENSITIVE** — string masked in logs
-- **SECRET** — like SENSITIVE; also suppressed from `eng.variables` output
-- **ENCRYPTED** — value stored encrypted at rest
+- **ENCRYPTED** — a protected value such as a password, token or API key. See "Protected variables" below.
+- **SECRET**, **SENSITIVE** — aliases of ENCRYPTED. They behave exactly the same; existing scripts keep working, but new scripts should write ENCRYPTED.
 
 Modifiers:
 - **INPUT** — value can be overridden from the CLI (--var @Name=value) or a calling script (RUN SCRIPT ... WITH)
@@ -37,6 +36,52 @@ DECLARE @result_count INT OUTPUT;
 ```
 
 Use HELP RELDATE for the full relative-date expression syntax.
+
+## Protected variables
+
+Declare a credential as ENCRYPTED. The `PASSWORD` modifier (`DECLARE @pw VARCHAR PASSWORD = '...'`), SECRET and SENSITIVE give the same protection.
+
+- **In the saved script** — a literal is encrypted to `ENC:...` with the script password when the script is saved (CLI, Portal, VS Code) or first run, and saving asks for that password. `SET NO_SAVE_SENSITIVE ON` writes `<secret>` instead. A declaration inside a comment is left as written. In VS Code, sealing runs right after the file is written, so the plaintext is on disk briefly, and stays there if the password prompt is cancelled or the language server is unavailable.
+- **On a first run with no password** — if a file still holds a plaintext protected literal and no password is available (no `ETL_SQL_MASTER_PASSWORD`, no `USE PASSWORD`, nobody to answer a prompt), the script stops before its first statement and the file is unchanged. Give the password, or keep the plaintext on purpose with the host setting `Engine:AllowPlaintextSecrets` (or `SET ALLOW_PLAINTEXT_SECRETS ON` where governance allows it); `SET NO_SAVE_SENSITIVE ON` scrubs the literal instead.
+- **While the script runs** — DECLARE decrypts the value, so every use sees the real value: connections, comparisons, building strings.
+- **On display** — `PRINT @var`, `eng.variables` and the variables panel show `********`. So does `SELECT @var`, an error message that contains the value, and anything built from it. Nothing turns this off; `SET SHOW_SECRETS ON` was removed in v0.24.0.
+- **In diagnostics** — statement text in `eng.profile`, the CLI `--json`/`--perf` output, the REPL and TUI performance views and the verbose log shows `'********'` for the value of a protected DECLARE, of a SET to a protected variable, and of `USE PASSWORD`.
+- **Across `RUN SCRIPT`** — a value the child declared protected stays protected in the caller, through `WITH (@child = @caller OUTPUT)` or an implicit `OUTPUT`. A caller variable that was not protected becomes protected and keeps its type; one the child creates gets the child's type.
+- **In session checkpoints** — saved only when the host has a key provider to encrypt it with. Otherwise the value is not saved, and `--resume` asks for it again with `--var`.
+- **When the session ends** — the value is cleared.
+
+Protection belongs to the value, not to the variable. Anything computed from a protected value is protected too: a copy in another variable, `UPPER(@var)`, a longer string, a value returned through `OUTPUT`. No function or declaration removes it. Giving a protected value to a variable that isn't declared protected logs `PROTECTION_CONFLICT_RETAINED`, and the value stays protected.
+
+A protected value can authenticate a connection, and it can be an encryption key or password. In `CREATE CONNECTION` that means a credential option such as `PASSWORD` or `API_KEY`, or a connection string or URL that contains one. A path, host, database or user name must be public. The engine refuses it where it would leave the engine or become code:
+
+| Error | When |
+| --- | --- |
+| `PROTECTED_VALUE_TO_DESTINATION` | Writing it to a file, a table (including a `#temp` table), an API body or a message, or using it as a path, host or user name |
+| `PROTECTED_VALUE_TO_NATIVE` | Passing it to native SQL, a database procedure or an external program, also as a bound parameter |
+| `PROTECTED_VALUE_AS_CODE` | Running text that was built from it with `EXEC` |
+
+None of these messages contains the value. To store or show a value, don't declare it protected.
+
+Masking hides the value, not every fact about it. A script can still compare a protected value, test its length or branch on it, and show the result of that. Review scripts that take protected inputs the way you review code that handles passwords.
+
+A value that arrives at run time (an `INPUT` from the CLI, Portal, Orchestrator or `RUN SCRIPT`, or a later `SET`) has no literal to encrypt and never stops a first run; it is protected in the other ways. An `ENC:` value passed in is decrypted the same way. The `ENC:` prefix is recognized in any case.
+
+The script password must be known before an `ENC:` value is declared: put `USE PASSWORD` above the DECLARE, or set `ETL_SQL_MASTER_PASSWORD` for a CLI run. A wrong or missing password stops at the DECLARE with an error that names the variable.
+
+Checkpoints written before v0.24.0 stored protected values as plain JSON. They can't be resumed. Delete old session folders after upgrading.
+
+```sql
+USE PASSWORD PROMPT;
+
+-- Written as plaintext; saved as DECLARE @apiKey ENCRYPTED = 'ENC:...';
+DECLARE @apiKey ENCRYPTED = 'tok-example-123';
+
+-- Supplied at run time: nothing to encrypt in the file, still masked and cleared
+DECLARE @dbPassword ENCRYPTED INPUT;
+
+CREATE CONNECTION wh AS POSTGRES('Host=db;Username=etl;Database=sales;', PASSWORD = @dbPassword);
+PRINT @apiKey;  -- prints ********
+```
 
 References:
 - [Variables and Parameters](README.md)

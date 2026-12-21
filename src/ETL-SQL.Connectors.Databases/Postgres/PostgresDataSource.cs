@@ -248,8 +248,16 @@ namespace ETL_SQL.Connectors.Postgres
                     {
                         // A broken connection cannot commit the COPY either. Keep the original
                         // failure as the one the caller sees.
+                        _logger.Debug("PostgreSQL COPY cancel after a failed write: {Message}", cancelEx.Message);
                     }
-                    await writer.DisposeAsync();
+                    try { await writer.DisposeAsync(); }
+                    catch (Exception disposeEx) when (disposeEx is NpgsqlException or InvalidOperationException)
+                    {
+                        // #234: after the cancel the COPY has already ended, and disposing reports it. Thrown
+                        // from this finally, that replaced the failure that stopped the write (in a CATCH
+                        // block, ERROR_MESSAGE() showed "The COPY operation has already ended").
+                        _logger.Debug("PostgreSQL COPY cleanup after a failed write: {Message}", disposeEx.Message);
+                    }
                 }
                 if (!isShared) await conn.DisposeAsync();
             }
@@ -262,14 +270,42 @@ namespace ETL_SQL.Connectors.Postgres
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(AllowBareQuestionMark: true), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            bool allowBareQuestionMark,
+            CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(AllowBareQuestionMark: allowBareQuestionMark), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.AllowBareQuestionMark, options.TimeoutSeconds, cancellationToken),
                 "PostgreSQL",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                ClassifyTransientException);
+
+        private static TransientFailureKind ClassifyTransientException(Exception ex)
+        {
+            if (ex is PostgresException pgEx)
+            {
+                if (pgEx.SqlState == "40001") return TransientFailureKind.SerializationFailure;
+                if (pgEx.SqlState != null && pgEx.SqlState.StartsWith("08", StringComparison.Ordinal))
+                    return TransientFailureKind.ConnectionLost;
+            }
+            return ConnectorExceptionWrapper.ClassifyTransportLoss(ex);
+        }
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            bool allowBareQuestionMark = true,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -285,6 +321,7 @@ namespace ETL_SQL.Connectors.Postgres
             try
             {
                 await using var cmd = CreateCommand(sql, conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
 
                 int paramCount = 0;
@@ -314,7 +351,7 @@ namespace ETL_SQL.Connectors.Postgres
                 if (paramCount > 0)
                 {
                     cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
-                        cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.Postgres, paramCount);
+                        cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.Postgres, paramCount, allowBareQuestionMark);
                 }
 
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
@@ -417,16 +454,15 @@ namespace ETL_SQL.Connectors.Postgres
 
             try
             {
-                await using var conn = new NpgsqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)} LIMIT 0", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
+                return await ReadMetadataAsync($"SELECT * FROM {QuoteIdentifier(_tableName)} LIMIT 0", (reader, _) =>
                 {
-                    columns.Add(reader.GetName(i));
-                }
-                return columns;
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+                    return Task.FromResult<IEnumerable<string>>(columns);
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -442,18 +478,17 @@ namespace ETL_SQL.Connectors.Postgres
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             try
             {
-                await using var conn = new NpgsqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand("SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog') AND table_type = 'BASE TABLE'", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var tables = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
+                return await ReadMetadataAsync("SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog') AND table_type = 'BASE TABLE'", async (reader, ct) =>
                 {
-                    var schema = reader.GetString(0);
-                    var table = reader.GetString(1);
-                    tables.Add(schema == "public" ? table : $"{schema}.{table}");
-                }
-                return tables.Distinct();
+                    var tables = new List<string>();
+                    while (await reader.ReadAsync(ct))
+                    {
+                        var schema = reader.GetString(0);
+                        var table = reader.GetString(1);
+                        tables.Add(schema == "public" ? table : $"{schema}.{table}");
+                    }
+                    return tables.Distinct();
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -469,18 +504,17 @@ namespace ETL_SQL.Connectors.Postgres
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             try
             {
-                await using var conn = new NpgsqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand("SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog') AND table_type = 'VIEW'", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var views = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
+                return await ReadMetadataAsync("SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog') AND table_type = 'VIEW'", async (reader, ct) =>
                 {
-                    var schema = reader.GetString(0);
-                    var table = reader.GetString(1);
-                    views.Add(schema == "public" ? table : $"{schema}.{table}");
-                }
-                return views.Distinct();
+                    var views = new List<string>();
+                    while (await reader.ReadAsync(ct))
+                    {
+                        var schema = reader.GetString(0);
+                        var table = reader.GetString(1);
+                        views.Add(schema == "public" ? table : $"{schema}.{table}");
+                    }
+                    return views.Distinct();
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -496,16 +530,15 @@ namespace ETL_SQL.Connectors.Postgres
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             try
             {
-                await using var conn = new NpgsqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(tableName)} LIMIT 0", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
+                return await ReadMetadataAsync($"SELECT * FROM {QuoteIdentifier(tableName)} LIMIT 0", (reader, _) =>
                 {
-                    columns.Add(reader.GetName(i));
-                }
-                return columns;
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+                    return Task.FromResult<IEnumerable<string>>(columns);
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -608,6 +641,9 @@ namespace ETL_SQL.Connectors.Postgres
             }
         }
 
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _activeTransaction;
+
         public async Task CommitAsync()
         {
             if (_activeTransaction == null) return;
@@ -647,6 +683,49 @@ namespace ETL_SQL.Connectors.Postgres
                 _transactionalConnection = null;
             }
         }
+
+        // #234: inside a transaction, metadata reads (columns, tables, views) use the transaction's connection.
+        // A second connection would wait on locks the transaction itself holds (TRUNCATE takes ACCESS
+        // EXCLUSIVE), until the command timed out. A savepoint keeps a failed read, such as a table that does
+        // not exist yet, from aborting the transaction, which PostgreSQL does on any failed statement.
+        private async Task<T> ReadMetadataAsync<T>(
+            string sql,
+            Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> read,
+            CancellationToken cancellationToken)
+        {
+            var (conn, isShared) = await GetConnectionAsync(cancellationToken);
+            try
+            {
+                await using var cmd = CreateCommand(sql, conn);
+                if (!isShared || _activeTransaction is null)
+                {
+                    await using var plainReader = await cmd.ExecuteReaderAsync(cancellationToken);
+                    return await read(plainReader, cancellationToken);
+                }
+
+                cmd.Transaction = _activeTransaction;
+                await _activeTransaction.SaveAsync(MetadataSavepoint, cancellationToken);
+                T result;
+                try
+                {
+                    await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+                        result = await read(reader, cancellationToken);
+                }
+                catch
+                {
+                    await _activeTransaction.RollbackAsync(MetadataSavepoint, CancellationToken.None);
+                    throw;
+                }
+                await _activeTransaction.ReleaseAsync(MetadataSavepoint, cancellationToken);
+                return result;
+            }
+            finally
+            {
+                if (!isShared) await conn.DisposeAsync();
+            }
+        }
+
+        private const string MetadataSavepoint = "etlsql_metadata";
 
         private async Task<(NpgsqlConnection, bool isShared)> GetConnectionAsync(CancellationToken cancellationToken = default)
         {

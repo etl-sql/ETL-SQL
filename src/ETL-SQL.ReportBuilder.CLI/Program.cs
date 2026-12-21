@@ -361,6 +361,10 @@ namespace ETL_SQL.ReportBuilder.CLI
             var evaluator = provider.GetRequiredService<Evaluator>();
             evaluator.RedirectOutput = true;
             evaluator.IsMockMode = isMock;
+            evaluator.AllowInteractivePasswordPrompt = false;
+            var masterPassword = Environment.GetEnvironmentVariable("ETL_SQL_MASTER_PASSWORD");
+            if (!string.IsNullOrEmpty(masterPassword))
+                evaluator.MasterPassword = masterPassword;
             // Relative paths inside the report resolve against the script's folder, not the shell's.
             evaluator.CurrentScriptPath = Path.GetFullPath(scriptPath);
 

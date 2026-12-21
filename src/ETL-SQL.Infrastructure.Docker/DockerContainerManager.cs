@@ -100,7 +100,7 @@ public class DockerContainerManager : IDockerManager
         if (_activeContainers.TryGetValue(key, out var activeContainer) && activeContainer.State.ToString() == "Running")
         {
             _logger.Info("Using existing session Docker container for {Key}.", name);
-            string activeConnStr = _connectionStrings.TryGetValue(key, out var cached) ? cached : GetConnectionString(activeContainer, imageName, null);
+            string activeConnStr = _connectionStrings.TryGetValue(key, out var cached) && cached.Length > 0 ? cached : GetConnectionString(activeContainer, imageName, null);
             _connectionStrings[key] = activeConnStr;
             _containerImages[key] = imageName;
             Remember(scope, name, activeConnStr);

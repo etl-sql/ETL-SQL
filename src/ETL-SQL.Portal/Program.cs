@@ -65,10 +65,13 @@ if (!string.IsNullOrWhiteSpace(portalConfig.Dataset.AtRestKey))
         ETL_SQL.Core.Common.EncryptionOptions.PortalAtRestKeyEnvVar, portalConfig.Dataset.AtRestKey);
 
 // ── Engine services (centralized in Orchestrator extension) ─────────
+// Query values never reach a log, whatever their classification or the configured level.
+var requestAccessor = new Microsoft.AspNetCore.Http.HttpContextAccessor();
+string? CurrentQuery() => requestAccessor.HttpContext?.Request.QueryString.Value;
 builder.Services.AddSingleton<LoggerService>(services =>
 {
     var configuration = services.GetRequiredService<IConfiguration>();
-    var logger = new LoggerService();
+    var logger = new LoggerService { RequestQuery = CurrentQuery };
     logger.InitializeAppLogger(configuration, "logs/portal");
     return logger;
 });
@@ -76,10 +79,13 @@ builder.Services.AddSingleton<ETL_SQL.Common.ILogger>(services => services.GetRe
 builder.Services.AddSingleton<ETL_SQL.Common.ILoggerService>(services => services.GetRequiredService<LoggerService>());
 builder.Logging.ClearProviders();
 builder.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider, ApplicationLoggerProvider>();
+builder.Services.AddRequestQueryLogProtection(CurrentQuery);
 
 builder.Services.AddEtlSqlEngine(builder.Configuration,
     requireToolUseGrants: portalConfig.SharedTenancy.Enabled
         || !string.IsNullOrWhiteSpace(portalConfig.Orchestrator.IdentitySigningSecret));
+builder.Services.AddSingleton<ETL_SQL.Engine.Services.IPasswordPromptProvider>(
+    ETL_SQL.Engine.Services.NonInteractivePasswordPromptProvider.Instance);
 
 // Shared connection-diagnostic core behind the admin "Test connection" button. Stateless; depends
 // only on the IConnectorRegistry registered by AddEtlSqlEngine.
@@ -785,6 +791,14 @@ if (!string.IsNullOrEmpty(portalConfig.Orchestrator.ApiUrl))
     })
         .AddHttpMessageHandler<ETL_SQL.Portal.Services.OrchestratorJobChannelIdentityHandler>()
         .ConfigurePrimaryHttpMessageHandler(_ => ETL_SQL.Core.Governance.PolicyBoundHttp.CreateHandler());
+    builder.Services.AddHttpClient<ETL_SQL.Core.Execution.Effects.IRemoteAdmissionChannel, ETL_SQL.Orchestrator.Channels.HttpRemoteAdmissionChannel>(client =>
+    {
+        client.BaseAddress = new Uri(portalConfig.Orchestrator.ApiUrl);
+        if (!string.IsNullOrWhiteSpace(portalConfig.Orchestrator.ApiKey))
+            client.DefaultRequestHeaders.Add("X-Orchestrator-Key", portalConfig.Orchestrator.ApiKey);
+    })
+        .AddHttpMessageHandler<ETL_SQL.Portal.Services.OrchestratorJobChannelIdentityHandler>()
+        .ConfigurePrimaryHttpMessageHandler(_ => ETL_SQL.Core.Governance.PolicyBoundHttp.CreateHandler());
 }
 else
 {
@@ -792,6 +806,7 @@ else
     builder.Services.AddTransient<IScriptExecutor, ETL_SQL.Orchestrator.Execution.ScriptExecutorAdapter>();
     builder.Services.AddSingleton<IJobChannel, InProcessJobChannel>();
 }
+builder.Services.AddSingleton<ETL_SQL.Portal.Services.PortalRemoteAdmissionBridge>();
 
 // Clock abstraction for background maintenance loops; the hosted-service test lane overrides it.
 builder.Services.AddSingleton(TimeProvider.System);
@@ -881,6 +896,15 @@ builder.Services.AddHostedService<ETL_SQL.Portal.Services.RefreshTokenMaintenanc
 // Dataset at-rest key validation: fail closed if Portal:Dataset:AtRestKey is missing/weak in production
 // (unless Portal:Dataset:AllowMachineFallback is deliberately set for dev/standalone).
 AddPortalModuleHostedService<ETL_SQL.Portal.Services.DatasetAtRestKeyValidationService>(
+    builder.Services,
+    "Reporting",
+    modules => modules.IsEnabled("Reporting"));
+AddPortalModuleHostedService<ETL_SQL.Portal.Services.DatasetAtRestRotationRecoveryHostedService>(
+    builder.Services,
+    "Reporting",
+    modules => modules.IsEnabled("Reporting"));
+
+AddPortalModuleHostedService<ETL_SQL.Portal.Services.DatasetFileMaintenanceService>(
     builder.Services,
     "Reporting",
     modules => modules.IsEnabled("Reporting"));

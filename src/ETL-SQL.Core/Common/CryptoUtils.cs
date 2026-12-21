@@ -58,13 +58,21 @@ public static class CryptoUtils
     }
 
     /// <summary>
+    /// True when <paramref name="value"/> is <c>ENC:</c> ciphertext from <see cref="Encrypt"/>. The prefix
+    /// matches in any case, as script sealing has always matched it, so a value that sealing leaves
+    /// alone is also one that decryption accepts.
+    /// </summary>
+    public static bool IsEncrypted(string? value) =>
+        value is not null && value.StartsWith("ENC:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Decrypts a string that was encrypted using <see cref="Encrypt"/>.
     /// </summary>
     public static string Decrypt(string cipherText, string password, HashAlgorithmName? algo = null)
     {
         if (string.IsNullOrWhiteSpace(password)) throw new ArgumentException("Password cannot be null or empty.", nameof(password));
         if (string.IsNullOrEmpty(cipherText)) return cipherText;
-        if (!cipherText.StartsWith("ENC:")) return cipherText;
+        if (!IsEncrypted(cipherText)) return cipherText;
 
         try
         {
@@ -244,7 +252,8 @@ public static class CryptoUtils
             byte[] lenBytes = new byte[4];
             fsIn.ReadExactly(lenBytes, 0, 4);
             int keyLen = BitConverter.ToInt32(lenBytes, 0);
-            if (keyLen <= 0)
+            // The wrapped key is exactly one RSA block; check before allocating (TODO CR06).
+            if (keyLen != rsa.KeySize / 8)
                 throw new ExecutionException("Invalid SSH encrypted file format.");
 
             byte[] encryptedKey = new byte[keyLen];
@@ -428,7 +437,8 @@ public static class CryptoUtils
         string outputFile,
         string keyFile,
         bool overwrite,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onWarning = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -436,6 +446,9 @@ public static class CryptoUtils
         string pem = await File.ReadAllTextAsync(keyFile, cancellationToken).ConfigureAwait(false);
         using var rsa = RSA.Create();
         rsa.ImportFromPem(pem);
+        // Refuse a key under 2048 bits before anything is written; warn below 3072 (TODO CR03).
+        var keyWarning = KeyStrengthPolicy.CheckRsaForNewOutput(rsa, $"KEYFILE '{Path.GetFileName(keyFile)}'");
+        if (keyWarning != null) onWarning?.Invoke(keyWarning);
 
         byte[] aesKey = RandomNumberGenerator.GetBytes(KeySize / 8);
         byte[] hmacKey = RandomNumberGenerator.GetBytes(32);
@@ -477,7 +490,8 @@ public static class CryptoUtils
         string keyFile,
         bool overwrite,
         string? passphrase = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onWarning = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -486,6 +500,10 @@ public static class CryptoUtils
         using var rsa = RSA.Create();
         if (string.IsNullOrEmpty(passphrase)) rsa.ImportFromPem(pem);
         else rsa.ImportFromEncryptedPem(pem, passphrase);
+        // Old files stay readable whatever the key size; a small key is only reported (TODO CR03).
+        if (KeyStrengthPolicy.ClassifyRsa(rsa.KeySize) == RsaKeyStrength.Refused)
+            onWarning?.Invoke($"KEYFILE '{Path.GetFileName(keyFile)}' is a {rsa.KeySize}-bit RSA key, which can be broken. " +
+                "The file was decrypted; re-encrypt what it protects to a key of 3072 bits or more.");
 
         await using (var fsIn = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
         {
@@ -494,7 +512,8 @@ public static class CryptoUtils
                 byte[] lenBytesV2 = new byte[4];
                 await fsIn.ReadExactlyAsync(lenBytesV2, cancellationToken).ConfigureAwait(false);
                 int keyLenV2 = BitConverter.ToInt32(lenBytesV2, 0);
-                if (keyLenV2 <= 0)
+                // The wrapped key is exactly one RSA block; check before allocating (TODO CR06).
+                if (keyLenV2 != rsa.KeySize / 8)
                     throw new ExecutionException("Invalid SSH encrypted file format.");
 
                 byte[] encryptedKeyV2 = new byte[keyLenV2];
@@ -639,7 +658,8 @@ public static class CryptoUtils
 
     /// <summary>
     /// Machine-scoped variant of <see cref="Protect"/>: any account on this machine can decrypt
-    /// (DPAPI LocalMachine on Windows, machine-id-derived AES-256-GCM elsewhere). Use when an
+    /// (DPAPI LocalMachine on Windows; elsewhere AES-256-CBC with HMAC-SHA256 under keys derived from
+    /// the machine key file, see <see cref="GetMachineKey"/>). Use when an
     /// administrator writes data that a differently privileged service account must read back,
     /// e.g. the OS secret store. Pair with restrictive filesystem ACLs.
     /// </summary>
@@ -905,7 +925,7 @@ public static class CryptoUtils
     /// with that private key in the same pass (ROADMAP FO11).
     /// </summary>
     public static async Task EncryptFileWithPgp(string inputFile, string outputFile, string keyFile, bool overwrite,
-        string? signingKeyFile = null, string? signingPassphrase = null)
+        string? signingKeyFile = null, string? signingPassphrase = null, PgpProfile? profile = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -917,16 +937,16 @@ public static class CryptoUtils
         {
             if (signingKeyFile == null)
             {
-                using var pgp = new PGP(new EncryptionKeys(new FileInfo(keyFile)));
-                await pgp.EncryptFileAsync(new FileInfo(inputFile), new FileInfo(tempFile));
+                using var pgp = PgpFactory.Create(new EncryptionKeys(new FileInfo(keyFile)), profile);
+                await pgp.EncryptAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true);
             }
             else
             {
                 try
                 {
                     var keys = new EncryptionKeys(new FileInfo(keyFile), new FileInfo(signingKeyFile), signingPassphrase ?? string.Empty);
-                    using var pgp = new PGP(keys);
-                    await pgp.EncryptAndSignAsync(new FileInfo(inputFile), new FileInfo(tempFile));
+                    using var pgp = PgpFactory.Create(keys, profile);
+                    await pgp.EncryptAndSignAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true);
                 }
                 catch (Exception ex) when (ex is not ExecutionException and not IOException and not OperationCanceledException)
                 {
@@ -960,8 +980,8 @@ public static class CryptoUtils
     /// Decrypts a file using a PGP private key. With <paramref name="verifyKeyFile"/>, the file must be
     /// signed by that public key; an unsigned file, another signer or a changed file fails (ROADMAP FO11).
     /// </summary>
-    public static async Task DecryptFileWithPgp(string inputFile, string outputFile, string keyFile, string? passphrase, bool overwrite,
-        string? verifyKeyFile = null)
+    public static async Task<PgpDecryptResult> DecryptFileWithPgp(string inputFile, string outputFile, string keyFile, string? passphrase, bool overwrite,
+        string? verifyKeyFile = null, bool requireIntegrity = false)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -971,18 +991,28 @@ public static class CryptoUtils
         // partial output (ROADMAP FO06, FO11). PgpCore writes the plaintext before it checks.
         var tempFile = outputFile + ".etlsql-decrypt-" + Guid.NewGuid().ToString("N")[..12];
         var name = Path.GetFileName(inputFile);
+        // Old files without an integrity packet still open; the caller warns. Refuse first when asked,
+        // so nothing unauthenticated is written (TODO CR01).
+        // When the check can't tell, "required" fails closed.
+        var detected = PgpFactory.IsIntegrityProtected(inputFile);
+        if (requireIntegrity && detected != true)
+            throw new ExecutionException(detected == false
+                ? $"Could not decrypt '{name}': it has no integrity check (an old PGP format), so a change to it cannot be detected. " +
+                  "No output was written."
+                : $"Could not decrypt '{name}': its integrity check could not be read, and integrity is required. No output was written.");
+        var integrityProtected = detected ?? true;
         try
         {
             try
             {
                 if (verifyKeyFile == null)
                 {
-                    using var pgp = new PGP(new EncryptionKeys(new FileInfo(keyFile), passphrase ?? string.Empty));
+                    using var pgp = PgpFactory.Create(new EncryptionKeys(new FileInfo(keyFile), passphrase ?? string.Empty));
                     await pgp.DecryptFileAsync(new FileInfo(inputFile), new FileInfo(tempFile));
                 }
                 else
                 {
-                    using var pgp = new PGP(new EncryptionKeys(new FileInfo(verifyKeyFile), new FileInfo(keyFile), passphrase ?? string.Empty));
+                    using var pgp = PgpFactory.Create(new EncryptionKeys(new FileInfo(verifyKeyFile), new FileInfo(keyFile), passphrase ?? string.Empty));
                     await pgp.DecryptAndVerifyAsync(new FileInfo(inputFile), new FileInfo(tempFile));
                 }
             }
@@ -1008,6 +1038,7 @@ public static class CryptoUtils
                     "or it was changed after it was signed. No output was written.");
             }
             File.Move(tempFile, outputFile, overwrite);
+            return new PgpDecryptResult(integrityProtected);
         }
         finally
         {
@@ -1025,7 +1056,8 @@ public static class CryptoUtils
         string outputFile,
         string signingKeyFile,
         string? passphrase,
-        bool overwrite)
+        bool overwrite,
+        PgpProfile? profile = null)
     {
         if (!File.Exists(inputFile))
             throw new ExecutionException($"Source file for SIGN FILE does not exist: {Path.GetFileName(inputFile)}");
@@ -1040,10 +1072,10 @@ public static class CryptoUtils
             try
             {
                 var keys = new EncryptionKeys(new FileInfo(signingKeyFile), passphrase ?? string.Empty);
-                using var pgp = new PGP(keys);
+                using var pgp = PgpFactory.Create(keys, profile);
                 await using var input = File.OpenRead(inputFile);
                 await using var output = File.Create(tempFile);
-                await pgp.SignDetachedAsync(input, output, armor: true, headers: null);
+                await pgp.SignDetachedAsync(input, output, armor: profile?.Armor ?? true, headers: null);
             }
             catch (Exception ex) when (ex is not ExecutionException and not IOException and not OperationCanceledException)
             {
@@ -1092,7 +1124,7 @@ public static class CryptoUtils
         bool verified;
         try
         {
-            using var pgp = new PGP(keys);
+            using var pgp = PgpFactory.Create(keys);
             await using var input = File.OpenRead(inputFile);
             await using var signature = File.OpenRead(signatureFile);
             verified = await pgp.VerifyDetachedAsync(input, signature);

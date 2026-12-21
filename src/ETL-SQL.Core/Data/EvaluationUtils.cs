@@ -13,6 +13,8 @@ public static class EvaluationUtils
 {
     public static bool IsSoftEqual(object? a, object? b, ILogger? logger = null, bool caseSensitive = false)
     {
+        a = ProtectedValue.Reveal(a, RevealCapability.Computation);
+        b = ProtectedValue.Reveal(b, RevealCapability.Computation);
         if (a.IsNull() && b.IsNull()) return true;
         if (a.IsNull() || b.IsNull()) return false;
 
@@ -45,6 +47,12 @@ public static class EvaluationUtils
 
             if (a.IsNull() || b.IsNull())
                 return a.IsNull() && b.IsNull();
+
+            // FND-024 (#235): a duration is equal to exactly what it compares as zero against. The
+            // text fallback below made TIME '-02:00:00' equal the text '-02:00:00' although the two
+            // order apart; such text needs CAST(... AS TIME) to compare as a duration.
+            if (a is TimeSpan || b is TimeSpan)
+                return CompareConstants(a, b, caseSensitive) == 0;
 
             if (a is decimal da && b is decimal db) return da == db;
             if (a is int ia && b is int ib) return ia == ib;
@@ -79,6 +87,8 @@ public static class EvaluationUtils
 
     public static int CompareConstants(object? a, object? b, bool caseSensitive = false)
     {
+        a = ProtectedValue.Reveal(a, RevealCapability.Computation);
+        b = ProtectedValue.Reveal(b, RevealCapability.Computation);
         if (a.IsNull() && b.IsNull()) return 0;
         if (a.IsNull()) return -1;
         if (b.IsNull()) return 1;
@@ -107,6 +117,7 @@ public static class EvaluationUtils
         if (a is long la && b is long lb) return la.CompareTo(lb);
         if (a is int ia && b is int ib) return ia.CompareTo(ib);
         if (a is DateOnly daOnly && b is DateOnly dbOnly) return daOnly.CompareTo(dbOnly);
+        if (a is TimeSpan spanA && b is TimeSpan spanB) return spanA.CompareTo(spanB);
 
         // Numeric comparison via decimal (handles mixed numeric types and numeric-looking strings).
         // TryParse instead of Parse-in-try/catch avoids throwing and catching a FormatException on
@@ -120,8 +131,8 @@ public static class EvaluationUtils
         if (aNumber && bNumber) return da.CompareTo(db);
         if (aNumber != bNumber) return aNumber ? -1 : 1;
 
-        bool aDate = TryOrderAsDate(a, out var dta);
-        bool bDate = TryOrderAsDate(b, out var dtb);
+        bool aDate = TryGetTemporalOrder(a, out var dta);
+        bool bDate = TryGetTemporalOrder(b, out var dtb);
         if (aDate && bDate) return dta.CompareTo(dtb);
         if (aDate != bDate) return aDate ? -1 : 1;
 
@@ -137,12 +148,32 @@ public static class EvaluationUtils
             System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out number);
     }
 
-    private static bool TryOrderAsDate(object? value, out DateTime date)
+    /// <summary>
+    /// Where a value orders among dates, times of day and durations (FND-024, #235). A duration
+    /// from zero up to 24 hours is that time of day on the statement's date (<see cref="StatementDate"/>),
+    /// so a TIME value still
+    /// compares with text such as '10:30:00' and with dates as before. A negative duration orders
+    /// before every date and a 24-hour-plus duration after every date, each band by exact length;
+    /// neither band depends on the current date, is clamped or equals a date.
+    /// </summary>
+    public static bool TryGetTemporalOrder(object? value, out TemporalOrder order)
     {
-        date = default;
+        if (value is TimeSpan span)
+        {
+            if (span < TimeSpan.Zero) { order = new TemporalOrder(TemporalBand.NegativeDuration, span.Ticks); return true; }
+            if (span >= OneDay) { order = new TemporalOrder(TemporalBand.LongDuration, span.Ticks); return true; }
+            order = new TemporalOrder(TemporalBand.Calendar, StatementDate.Today.Ticks + span.Ticks);
+            return true;
+        }
+
+        order = default;
         if (value is string text && !HasDigit(text)) return false;
-        return TryToDateTime(value, out date);
+        if (!TryToDateTime(value, out var date)) return false;
+        order = new TemporalOrder(TemporalBand.Calendar, date.Ticks);
+        return true;
     }
+
+    private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
 
     // Text with no digit is neither a number nor a date. Checking first keeps the parsers off the
     // plain-text sort path.
@@ -201,6 +232,12 @@ public static class EvaluationUtils
         if (s.Contains('/') && SafeTryParseDate(s, out var slashDate))
         {
             dto = new DateTimeOffset(slashDate);
+            return true;
+        }
+
+        if (TryParseTimeOfDay(s, out var timeOfDay))
+        {
+            dto = new DateTimeOffset(timeOfDay);
             return true;
         }
 
@@ -269,7 +306,34 @@ public static class EvaluationUtils
         string[] otherFormats = { "yyyyMMdd", "yyyy/MM/dd", "yyyy-MM-dd HH:mm:ss" };
         if (DateTime.TryParseExact(s, otherFormats, invariant, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out dt)) return true;
 
+        if (TryParseTimeOfDay(s, out dt)) return true;
+
         if (DateTime.TryParse(s, invariant, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out dt)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Time-of-day text with no date (<c>10:30:00</c>) read as that time on the statement's date.
+    /// The general parsers below would take the date from the system clock on every call, which
+    /// could split one statement across midnight (FND-024 D-6).
+    /// Text with a date part is never time-of-day: <see cref="TimeOnly.TryParse(string, IFormatProvider, System.Globalization.DateTimeStyles, out TimeOnly)"/>
+    /// accepts ISO <c>2026-02-05T12:00:00</c> and drops the date (#243), so the test is that the
+    /// invariant parse, given no current date to fill in, leaves the date unset. <c>24:00:00</c> rolls
+    /// to the next day there, so it stays with the general parsers as before.
+    /// </summary>
+    private static bool TryParseTimeOfDay(string s, out DateTime dt)
+    {
+        if (DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AllowWhiteSpaces | System.Globalization.DateTimeStyles.NoCurrentDateDefault,
+                out var parsed)
+            && parsed.Kind == DateTimeKind.Unspecified
+            && parsed.Date == DateTime.MinValue
+            && s.IndexOfAny(['-', '/']) < 0)
+        {
+            dt = StatementDate.Today + parsed.TimeOfDay;
+            return true;
+        }
+        dt = default;
         return false;
     }
 

@@ -550,6 +550,33 @@ public partial class ExpressionParser
             _parser.Consume(TokenType.RPAREN, "Expected ')' at end of CAST/TRY_CAST");
             return new FunctionCallExpression(funcName, new List<Expression> { expr, new LiteralExpression(targetType, TokenType.STRING_LITERAL) }) { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
+        if (_parser.Match(TokenType.CONVERT) ||
+            (_parser.Current.Type == TokenType.IDENTIFIER &&
+             string.Equals(_parser.Current.Value, "TRY_CONVERT", StringComparison.OrdinalIgnoreCase) &&
+             _parser.Match(TokenType.IDENTIFIER)))
+        {
+            var t = _parser.Previous;
+            var isTry = t.Type != TokenType.CONVERT;
+            _parser.Consume(TokenType.LPAREN, "Expected '(' after CONVERT/TRY_CONVERT");
+            string targetType = _parser.ParseType();
+            _parser.Consume(TokenType.COMMA, "Expected ',' after target type in CONVERT/TRY_CONVERT");
+            var expr = _parser.ParseExpression();
+            Expression? style = null;
+            if (_parser.Match(TokenType.COMMA))
+                style = _parser.ParseExpression();
+            _parser.Consume(TokenType.RPAREN, "Expected ')' at end of CONVERT/TRY_CONVERT");
+
+            var typeLiteral = new LiteralExpression(targetType, TokenType.STRING_LITERAL);
+            if (style == null)
+            {
+                // Lower 2-arg CONVERT/TRY_CONVERT to CAST/TRY_CAST so engine, pushdown, lineage,
+                // and formatter all handle it uniformly (#187).
+                return new FunctionCallExpression(isTry ? "TRY_CAST" : "CAST", new List<Expression> { expr, typeLiteral })
+                { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
+            }
+            return new FunctionCallExpression(isTry ? "TRY_CONVERT" : "CONVERT", new List<Expression> { typeLiteral, expr, style })
+            { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
+        }
         if (_parser.Match(TokenType.CASE))
         {
             var t = _parser.Previous;

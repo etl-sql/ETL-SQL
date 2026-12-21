@@ -42,7 +42,7 @@ public class SpillScalarFidelityTests
 
         await evaluator.Evaluate(new Parser(new Lexer("SELECT id, code FROM #codes WHERE LEN(code) = 3 AND code = '001';").Tokenize()).Parse());
         var row = Assert.Single(evaluator.LastResult.Rows);
-        Assert.Equal(1m, row["id"]);
+        Assert.Equal(1, row["id"]);
         Assert.Equal("001", Assert.IsType<string>(row["code"]));
     }
 

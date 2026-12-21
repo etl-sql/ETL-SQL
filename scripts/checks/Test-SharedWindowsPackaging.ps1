@@ -7,6 +7,7 @@ $global:SharedWindowsFixtureHosts = & $global:SharedWindowsFixtureNodeExecutable
 $global:SharedWindowsFixturePublishes = 0
 $global:SharedWindowsFixtureRestores = 0
 $global:SharedWindowsFixtureFailRestore = 0
+$global:SharedWindowsFixtureVulnerablePack = 0
 $global:SharedWindowsFixtureExpectedReadyToRun = 'true'
 $global:SharedWindowsFixtureFailPublish = 0
 $global:SharedWindowsFixtureDrift = $false
@@ -40,6 +41,12 @@ function dotnet {
             if ($normalized -notcontains $option) { throw "Restore omitted publish input $option" }
         }
         if ($args[[Array]::IndexOf($args, '-r') + 1] -cne 'win-x64') { throw 'Restore used the wrong RID.' }
+        # Record the runtime packs a self-contained restore selects, as restore does in obj/project.assets.json.
+        $runtime = if ($global:SharedWindowsFixtureRestores -eq $global:SharedWindowsFixtureVulnerablePack) { '10.0.15' } else { '10.0.16' }
+        $obj = Join-Path (Split-Path -Parent $args[1]) 'obj'
+        $null = [IO.Directory]::CreateDirectory($obj)
+        @{ project = @{ frameworks = @{ 'net10.0' = @{ frameworkReferences = @{ 'Microsoft.NETCore.App' = @{} }; downloadDependencies = @(@{ name = 'Microsoft.NETCore.App.Runtime.win-x64'; version = "[$runtime, $runtime]" }) } } } } |
+            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $obj 'project.assets.json')
         if ($global:SharedWindowsFixtureRestores -eq $global:SharedWindowsFixtureFailRestore) { $global:LASTEXITCODE = 19 }
         return
     }
@@ -93,7 +100,7 @@ function Invoke-FakeWix {
 try {
     . (Join-Path $repo 'scripts/ReleasePublish.Helpers.ps1')
     $null = [IO.Directory]::CreateDirectory($fixture)
-    foreach ($relative in @('Publish-WindowsPayload.ps1', 'Build-WindowsNativePackages.ps1', 'windows-payload.mjs', 'ReleaseOutput.Helpers.ps1', 'ReleasePublish.Helpers.ps1', 'ReleaseEvidence.Helpers.ps1', 'DeploymentCertification.Contracts.ps1', 'DeploymentTestEvidence.Helpers.ps1', 'publish-release.ps1', 'lib/package-runtime-state.patterns', 'lib/node-toolchain.mjs')) {
+    foreach ($relative in @('Publish-WindowsPayload.ps1', 'Build-WindowsNativePackages.ps1', 'windows-payload.mjs', 'ReleaseOutput.Helpers.ps1', 'ReleasePublish.Helpers.ps1', 'runtime-pack-policy.json', 'ReleaseEvidence.Helpers.ps1', 'DeploymentCertification.Contracts.ps1', 'DeploymentTestEvidence.Helpers.ps1', 'publish-release.ps1', 'lib/package-runtime-state.patterns', 'lib/node-toolchain.mjs')) {
         Write-Fixture "scripts/$relative" (Get-Content -LiteralPath (Join-Path $repo "scripts/$relative") -Raw)
     }
     Write-Fixture '.node-version' (Get-Content -LiteralPath (Join-Path $repo '.node-version') -Raw)
@@ -207,6 +214,12 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
         if (-not $rejected -or $global:SharedWindowsFixturePublishes -ne 0 -or $global:SharedWindowsFixtureRestores -ne $failedRestore -or (Test-Path -LiteralPath $restoreFailurePayload)) { throw 'Restore failure started publishing or created accepted input.' }
     }
     $global:SharedWindowsFixtureRestores = 0; $global:SharedWindowsFixtureFailRestore = 0
+    $global:SharedWindowsFixturePublishes = 0; $global:SharedWindowsFixtureVulnerablePack = 8
+    $rejected = $false
+    $vulnerablePayload = Join-Path $fixture 'artifacts/vulnerable-runtime/bundle'
+    try { & (Join-Path $fixture 'scripts/Publish-WindowsPayload.ps1') -OutputDirectory $vulnerablePayload } catch { $rejected = $_.Exception.Message -like '*Runtime pack check failed*Microsoft.NETCore.App.Runtime.win-x64 10.0.15 is below the patched minimum 10.0.16*' }
+    if (-not $rejected -or $global:SharedWindowsFixturePublishes -ne 0 -or $global:SharedWindowsFixtureRestores -ne 8 -or (Test-Path -LiteralPath $vulnerablePayload)) { throw 'A vulnerable runtime pack started publishing or created accepted input.' }
+    $global:SharedWindowsFixtureRestores = 0; $global:SharedWindowsFixtureVulnerablePack = 0
     $global:SharedWindowsFixturePublishes = 0; $global:SharedWindowsFixtureFailPublish = 3
     $rejected = $false
     $failedPayload = Join-Path $fixture 'artifacts/failed/bundle'

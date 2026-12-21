@@ -35,8 +35,8 @@ public sealed class SharedTenantStoreIsolationTests : IDisposable
             .OrderBy(row => row.TenantId)
             .Select(row => row.EncryptedValue)
             .ToListAsync();
-        Assert.StartsWith("km1:v1:", envelopes[0], StringComparison.Ordinal);
-        Assert.StartsWith("km1:v9:", envelopes[1], StringComparison.Ordinal);
+        Assert.StartsWith("ps2:v1:", envelopes[0], StringComparison.Ordinal);
+        Assert.StartsWith("ps2:v9:", envelopes[1], StringComparison.Ordinal);
         Assert.Equal(["tenant-alpha", "tenant-beta"],
             await db.PortalSecrets.OrderBy(row => row.TenantId).Select(row => row.TenantId).ToListAsync());
         Assert.Single(await alpha.ListAsync());

@@ -120,8 +120,8 @@ Lowest risk first. Each is a roadmap task, and CI is green before the next start
 2. Finished working notes: `docs/superpowers/`, `review/`.
 3. Committed run output: `tests/**/TestResults/`, result CSVs in `testdata/`, and raw
    `certification-results/` folders, which become baselines plus one summary page.
-4. Large media: `docs/assets/*.gif` and `*.mp4`, removed when the "README demo GIFs" item in
-   `TODO.md` replaces them.
+4. Large media: `docs/assets/*.gif` and `*.mp4`, removed when the README demo GIFs issue (#221)
+   replaces them.
 5. Scripts that only docs or a check mention, then scripts that duplicate a GitHub workflow.
 6. Analyzer and `knip` findings.
 7. `COMPAT_BREAK` paths from v0.19 and older.
@@ -144,9 +144,9 @@ Three mechanisms stop the clutter from returning:
 3. **The deprecation window (HY01).** Every deprecation carries its removal version, so the
    release after a deprecation removes it instead of letting it linger.
 
-The [work item lifecycle](../../../AGENTS.md#work-item-lifecycle--roadmap-todo-changelog) applies:
-each slice moves from the roadmap to `TODO.md`, is checked with a changelog fragment, reviewed by a
-second agent, and removed once that review is accepted.
+[Work management](../../../AGENTS.md#work-management--github-issues-and-the-project) applies:
+each selected slice becomes a GitHub issue on the Project, ships with a changelog fragment, is
+reviewed by a second agent, and is closed once its acceptance and verification are met.
 
 ## Measures
 

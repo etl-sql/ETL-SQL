@@ -213,14 +213,22 @@ namespace ETL_SQL.Connectors.Oracle
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "Oracle",
                 ShouldWrapProviderException);
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -243,6 +251,7 @@ namespace ETL_SQL.Connectors.Oracle
             foreach (var stmtSql in statements)
             {
                 using var cmd = CreateCommand(stmtSql, conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 // Bound by name, so each statement gets only the values it names: ODP.NET rejects
                 // a command that carries a parameter its text does not use.
                 foreach (var index in ReferencedParameterIndexes(stmtSql, paramList.Count))
@@ -256,7 +265,17 @@ namespace ETL_SQL.Connectors.Oracle
                     cmd.Parameters.Add(p);
                 }
 
-                using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
+                OracleDataReader reader;
+                try
+                {
+                    reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
+                }
+                catch (OperationCanceledException ex) when (!effectiveCancellationToken.IsCancellationRequested)
+                {
+                    throw new ExecutionException(
+                        $"Oracle command timed out after {timeoutSeconds ?? _commandTimeout} second(s).", ex);
+                }
+                using var readerScope = reader;
                 var columns = new List<string>();
                 for (int i = 0; i < reader.FieldCount; i++)
                     columns.Add(reader.GetName(i));

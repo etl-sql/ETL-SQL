@@ -69,7 +69,7 @@ public sealed class TenantImportLineageTests : IDisposable
 
     private Task<TenantImportResult> ImportAsync(string bundle, FakePortal portal, string? operatorBase = null) =>
         TenantBundleImporter.ImportAsync(bundle,
-            new TenantImportOptions(new Dictionary<string, string>(), ExpectedBaseConsistencyPointDigest: operatorBase),
+            new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false, ExpectedBaseConsistencyPointDigest: operatorBase),
             portal, orchestrator: null, CancellationToken.None, new TenantImportLineageTarget(_store, Target));
 
     [Fact]

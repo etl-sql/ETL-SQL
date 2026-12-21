@@ -19,7 +19,7 @@ using MiniExcelLibs;
 
 namespace ETL_SQL.Connectors.Excel
 {
-    public class ExcelDataSource : IDataSource
+    public class ExcelDataSource : IDataSource, IFileBackedDataSource
     {
         private readonly string _filePath;
         private readonly string? _sheetName;
@@ -128,7 +128,7 @@ namespace ETL_SQL.Connectors.Excel
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             if (batchSize <= 0) throw new ArgumentOutOfRangeException(nameof(batchSize));
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
 
             var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
             using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
@@ -288,6 +288,7 @@ namespace ETL_SQL.Connectors.Excel
             var nullFilledMissingColumnCount = sourceMapping.Count(i => i < 0);
             var emitResilienceDiagnostics = ignoredExtraColumnCount > 0 || nullFilledMissingColumnCount > 0;
             var affectedRowCount = 0;
+            var yielded = false;
 
             for (int r = dataStartRow; r <= endRow; r++)
             {
@@ -315,12 +316,15 @@ namespace ETL_SQL.Connectors.Excel
                 if (etlBatch.Rows.Count >= batchSize)
                 {
                     yield return etlBatch;
+                    yielded = true;
                     etlBatch = new ETL_SQL.Data.DataTable();
                     etlBatch.SetColumns(actualHeaders);
                 }
             }
 
-            if (etlBatch.Rows.Count > 0)
+            // #181: a sheet with a header and no data rows is an empty table with known columns. Yield
+            // the header as an empty batch so the columns survive and unknown names fail.
+            if (etlBatch.Rows.Count > 0 || !yielded)
                 yield return etlBatch;
 
             if (emitResilienceDiagnostics)
@@ -397,6 +401,44 @@ namespace ETL_SQL.Connectors.Excel
             }
         }
 
+        private async Task<object> BuildSheetValueAsync(
+            List<Dictionary<string, object?>> existingRows,
+            List<string> existingColumns,
+            IAsyncEnumerable<ETL_SQL.Data.DataTable> batches,
+            CancellationToken cancellationToken)
+        {
+            // Peek the first row so a zero-row write with known columns can hand MiniExcel an empty
+            // DataTable, preserving the header row (#252). Non-empty writes still stream row-by-row.
+            var columns = existingColumns;
+            var enumerator = SheetRows(existingRows, columns, batches, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            if (await enumerator.MoveNextAsync())
+            {
+                return PrependAndContinue(enumerator.Current, enumerator);
+            }
+
+            await enumerator.DisposeAsync();
+            if (_hasHeader && columns.Count > 0)
+            {
+                var empty = new System.Data.DataTable();
+                foreach (var col in columns)
+                    empty.Columns.Add(col, typeof(object));
+                return empty;
+            }
+            return Array.Empty<Dictionary<string, object?>>();
+        }
+
+        private static async IAsyncEnumerable<Dictionary<string, object?>> PrependAndContinue(
+            Dictionary<string, object?> first,
+            IAsyncEnumerator<Dictionary<string, object?>> rest)
+        {
+            await using (rest)
+            {
+                yield return first;
+                while (await rest.MoveNextAsync())
+                    yield return rest.Current;
+            }
+        }
+
         private async IAsyncEnumerable<Dictionary<string, object?>> SheetRows(
             List<Dictionary<string, object?>> existingRows,
             List<string> existingColumns,
@@ -420,7 +462,7 @@ namespace ETL_SQL.Connectors.Excel
             await foreach (var batch in batches.WithCancellation(cancellationToken))
             {
                 if (columns.Count == 0 && batch.ColumnNames.Count > 0)
-                    columns = batch.ColumnNames.ToList();
+                    columns.AddRange(batch.ColumnNames);
                 var inBatch = new HashSet<string>(batch.ColumnNames, StringComparer.OrdinalIgnoreCase);
 
                 foreach (var row in batch.Rows)
@@ -492,7 +534,7 @@ namespace ETL_SQL.Connectors.Excel
 
                         var singleSheetBook = new Dictionary<string, object>
                         {
-                            [sheetName] = SheetRows(existingRows, existingColumns, batches, effectiveCancellationToken)
+                            [sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken)
                         };
                         using var generatedStream = new MemoryStream();
                         effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -564,7 +606,7 @@ namespace ETL_SQL.Connectors.Excel
                                 {
                                     ExtractSheetRows(table, existingColumns, existingRows, effectiveCancellationToken);
                                 }
-                                book[sheetName] = SheetRows(existingRows, existingColumns, batches, effectiveCancellationToken);
+                                book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken);
                                 targetInserted = true;
                             }
                             else if (table != null)
@@ -581,7 +623,7 @@ namespace ETL_SQL.Connectors.Excel
                     {
                         // New rows go to the workbook as they arrive. Only an append holds rows in memory, and
                         // only the sheet it has to rewrite.
-                        book[sheetName] = SheetRows(existingRows, existingColumns, batches, effectiveCancellationToken);
+                        book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken);
                     }
 
                     using (var stream = new FileStream(tempFile, FileMode.Create, FileAccess.Write))
@@ -623,7 +665,7 @@ namespace ETL_SQL.Connectors.Excel
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -632,7 +674,7 @@ namespace ETL_SQL.Connectors.Excel
                 TempFileHelper.SafeDelete(zippedTemp, _logger);
                 if (System.IO.File.Exists(tempFile))
                 {
-                    try { System.IO.File.Delete(tempFile); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(tempFile, _logger);
                 }
             }
         }
@@ -1224,6 +1266,17 @@ namespace ETL_SQL.Connectors.Excel
             options.Remove("RANGE");
             return await new ExcelDataSource(_context, _filePath, options, _templateSchema).GetColumnsAsync(cancellationToken);
         }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+        }
+
+        bool IFileBackedDataSource.ReplacesByStaging => true; // #254: a non-append write is staged and published after the last row
+
+        Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
 
         public async ValueTask DisposeAsync() => await Task.CompletedTask;
 

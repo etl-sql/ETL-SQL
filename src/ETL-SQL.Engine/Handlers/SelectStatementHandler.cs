@@ -8,6 +8,7 @@ using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Core.Quality;
@@ -85,102 +86,40 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             if (context.VarContext.TryGetView(intoName, out _))
                 throw new ExecutionException($"View {intoName} is read-only and cannot be used as a SELECT INTO target.");
 
+            // #181: every file the query reads is acquired before the destination is created or
+            // emptied, so a missing, directory or locked source fails with the destination untouched.
+            EnsureFileSourcesReadable(statement, context);
+
+            var createdHere = !context.Connections.ContainsKey(intoName);
             var destination = await context.ResolveDataSourceAsync(intoTable);
-            await destination.TruncateAsync();
 
-            // Import DB catalog metadata first so source comments inherit onto derived columns.
-            await context.EnsureCatalogMetadataImportedAsync(statement.GetSourceTables());
-            new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
-
-            if (statement is SelectStatement nativeSelect
-                && !context.DataQuality.TracksNullCounts
-                && await TryNativeSelectInto(nativeSelect, destination, context) is { } nativeRowCount)
+            // #234 C-5: a preview runs the destination checks, then stops before the destination is emptied or
+            // written, and removes a temp table it created only to resolve the destination.
+            if (context.IsWhatIf)
             {
-                RecordSelectIntoCompletion(intoTable, context, nativeRowCount);
+                SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
+                await DestinationReplacement.StopForWhatIfAsync(context, intoName, createdHere);
+                context.Logger.Info($"WHAT IF: Would replace {intoTable.TableName} with the query result.");
                 return;
             }
 
-            IAsyncEnumerable<DataTable> batches;
-            if (statement is SelectStatement selectQuery &&
-                !HasDataQualityRules(selectQuery) &&
-                _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName))
+            try
             {
-                RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
-                batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context);
-                if (wmConfig != null)
-                    batches = WatermarkManager.TrackWatermarkStream(batches, wmConfig, context, _logger);
+                await SelectIntoAsync(statement, intoTable, destination, forClause, wmConfig, context);
             }
-            else
+            catch
             {
-                if (statement is SelectStatement fallbackSelect)
-                    RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect);
-                batches = EvaluateQuery(statement, context);
-            }
-
-            var targetCols = (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
-            if (targetCols.Count > 0) batches = context.AlignColumns(batches, targetCols);
-            if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
-
-            var boundBatches = context.InterceptProgress(batches);
-            long totalRows = 0;
-            async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)
-            {
-                // Sink-side metrics: row count always, per-column null counts only for columns an
-                // ASSERT JOB NULL_PERCENT predicate registered (zero predicates ⇒ zero per-cell work).
-                // Resolve each tracked column's recorder once. Everything except the per-cell
-                // Record call is loop-invariant, so it stays out of the row loop — this runs for
-                // every row of every sink write when an ASSERT JOB names a column.
-                var trackedColumns = context.DataQuality.TracksColumnMetrics
-                    ? context.DataQuality.ColumnMetricRegistrations
-                        .Select(r => r.ColumnName)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Select(column => (Column: column,
-                            Recorder: context.DataQuality.ResolveRecorder(intoTable.TableName, column)))
-                        .Where(t => t.Recorder != null)
-                        .ToList()
-                    : null;
-                var sinkRecorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                await foreach (var batch in source)
+                // A temp table this statement created must not outlive its failure: EXPECT SCHEMA
+                // would otherwise find an empty table with the query's columns and pass.
+                if (createdHere && DestinationReplacement.IsTempTable(destination)
+                    && context.Connections.TryGetValue(intoName, out var registered) && ReferenceEquals(registered, destination))
                 {
-                    totalRows += batch.Rows.Count;
-                    if (trackedColumns is { Count: > 0 })
-                    {
-                        foreach (var (column, recorder) in trackedColumns)
-                        {
-                            if (batch.Schema?.GetIndex(column) is not >= 0) continue;
-                            if (sinkRecorded.Add(column)) recorder!.MarkSinkSeen();
-
-                            bool needsValue = recorder!.NeedsValue;
-                            foreach (var row in batch.Rows)
-                            {
-                                var cell = row[column];
-                                recorder.Record(cell is null or DBNull, needsValue ? cell : null);
-                            }
-                        }
-                    }
-                    yield return batch;
+                    context.Connections.Remove(intoName);
+                    try { await destination.DisposeAsync(); }
+                    catch (Exception disposeError) { _logger.Debug("[SELECT INTO] Disposing failed target {Target}: {Message}", intoName, disposeError.Message); }
                 }
+                throw;
             }
-
-            if (destination is InMemoryDataSource rowStore)
-            {
-                try
-                {
-                    await rowStore.WriteOwnedBatches(CountBatches(boundBatches), append: true);
-                }
-                catch
-                {
-                    // The target was emptied above. Leave it empty, not partly loaded: the extents
-                    // completed before the failure would otherwise hold disk until the session ends.
-                    try { await rowStore.TruncateAsync(); }
-                    catch { /* preserve the original exception */ }
-                    throw;
-                }
-            }
-            else
-                await destination.WriteBatches(context.Buffer(CountBatches(boundBatches)), append: true);
-            RecordSelectIntoCompletion(intoTable, context, totalRows);
         }
         // 3. Handle Standard SELECT (Extract -> Display)
         else
@@ -188,6 +127,150 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             var batches = EvaluateQuery(statement, context);
             if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
             await _resultProcessor.ProcessStream(batches, context, forClause != null);
+        }
+    }
+
+    /// <summary>
+    /// #181: fails before any destination is touched when a file the statement reads cannot be
+    /// acquired. Reading still fails closed on its own; this only moves the failure ahead of
+    /// destination preparation.
+    /// </summary>
+    internal static void EnsureFileSourcesReadable(Statement statement, IExecutionContext context)
+    {
+        foreach (var name in statement.GetSourceTables())
+        {
+            var connectionName = name.Split('.')[0];
+            if (context.Connections.TryGetValue(connectionName, out var source) && source is IFileBackedDataSource file)
+                file.EnsureReadable();
+        }
+    }
+
+    private async Task SelectIntoAsync(
+        Statement statement, TableReference intoTable, IDataSource destination, ForClause? forClause,
+        WatermarkConfig? wmConfig, IExecutionContext context)
+    {
+        {
+            // GitHub #188, amendment 11 §5: the destination is emptied before the query runs, so a SELECT
+            // INTO a persistent destination from a query that reads SQLite is refused here, untouched.
+            SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
+
+            // #181, #259: staged file targets and temp tables are not emptied first.
+            // Temp tables write into an unregistered empty copy and swap only on success.
+            var stagedReplace = destination is IFileBackedDataSource { ReplacesByStaging: true };
+            var tempReplace = DestinationReplacement.IsTempTable(destination);
+            var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;
+            var swapped = false;
+            try
+            {
+                if (!stagedReplace && !tempReplace)
+                    await MutationGuard.TruncateAsync(destination);
+
+                // Import DB catalog metadata first so source comments inherit onto derived columns.
+                await context.EnsureCatalogMetadataImportedAsync(statement.GetSourceTables());
+                new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
+
+                if (!stagedReplace
+                    && !tempReplace
+                    && statement is SelectStatement nativeSelect
+                    && !context.DataQuality.TracksNullCounts
+                    && await TryNativeSelectInto(nativeSelect, destination, context) is { } nativeRowCount)
+                {
+                    RecordSelectIntoCompletion(intoTable, context, nativeRowCount);
+                    return;
+                }
+
+                IAsyncEnumerable<DataTable> batches;
+                if (statement is SelectStatement selectQuery &&
+                    !HasDataQualityRules(selectQuery) &&
+                    _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName))
+                {
+                    RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
+                    batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context);
+                    if (wmConfig != null)
+                        batches = WatermarkManager.TrackWatermarkStream(batches, wmConfig, context, _logger);
+                }
+                else
+                {
+                    if (statement is SelectStatement fallbackSelect)
+                        RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect);
+                    batches = EvaluateQuery(statement, context);
+                }
+
+                // A staged replacement takes the query's columns, as truncating first did: the existing file's columns
+                // belong to the contents being replaced and must not reshape the new rows (#181 review F-1).
+                if (!stagedReplace)
+                {
+                    var targetCols = (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
+                    if (targetCols.Count > 0) batches = context.AlignColumns(batches, targetCols);
+                }
+                if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
+
+                var boundBatches = context.InterceptProgress(batches);
+                long totalRows = 0;
+                async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)
+                {
+                    // Sink-side metrics: row count always, per-column null counts only for columns an
+                    // ASSERT JOB NULL_PERCENT predicate registered (zero predicates â‡’ zero per-cell work).
+                    // Resolve each tracked column's recorder once. Everything except the per-cell
+                    // Record call is loop-invariant, so it stays out of the row loop â€” this runs for
+                    // every row of every sink write when an ASSERT JOB names a column.
+                    var trackedColumns = context.DataQuality.TracksColumnMetrics
+                        ? context.DataQuality.ColumnMetricRegistrations
+                            .Select(r => r.ColumnName)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Select(column => (Column: column,
+                                Recorder: context.DataQuality.ResolveRecorder(intoTable.TableName, column)))
+                            .Where(t => t.Recorder != null)
+                            .ToList()
+                        : null;
+                    var sinkRecorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    await foreach (var batch in source)
+                    {
+                        totalRows += batch.Rows.Count;
+                        if (trackedColumns is { Count: > 0 })
+                        {
+                            foreach (var (column, recorder) in trackedColumns)
+                            {
+                                if (batch.Schema?.GetIndex(column) is not >= 0) continue;
+                                if (sinkRecorded.Add(column)) recorder!.MarkSinkSeen();
+
+                                bool needsValue = recorder!.NeedsValue;
+                                foreach (var row in batch.Rows)
+                                {
+                                    var cell = row[column];
+                                    recorder.Record(cell is null or DBNull, needsValue ? cell : null);
+                                }
+                            }
+                        }
+                        yield return batch;
+                    }
+                }
+
+                if (writeTarget is InMemoryDataSource rowStore)
+                {
+                    await rowStore.WriteOwnedBatches(CountBatches(boundBatches), append: true);
+                }
+                else
+                    await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: !stagedReplace);
+
+                if (tempReplace)
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
+                    swapped = true;
+                }
+                RecordSelectIntoCompletion(intoTable, context, totalRows);
+            }
+            catch
+            {
+                if (tempReplace && !swapped)
+                {
+                    try { await writeTarget.DisposeAsync(); }
+                    catch (Exception disposeError) { _logger.Debug("[SELECT INTO] Disposing failed temp copy for {Target}: {Message}", intoTable, disposeError.Message); }
+                }
+                throw;
+            }
         }
     }
 
@@ -277,7 +360,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         {
             RecordPlanDecision(context, "select.join", "ColumnarJoin", PlanDecisionOutcome.Fallback,
                 PlanDecisionReasonCodes.ConnectorCapabilityMissing,
-                "Columnar join candidate could not open all sources as replayable columnar inputs.",
+                "Columnar join candidate could not open all sources as replayable columnar inputs with join keys of one physical type.",
                 ("fallbackDestination", "row-engine"));
         }
 
@@ -776,7 +859,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             || !hasOnlyStreamingRowNumber && (stmt.Offset != null || stmt.LimitCount != null)
             || stmt.IsDistinct || stmt.QualifyClause != null
             // UNIQUE data-quality rules need to see the whole stream before any row's fate is
-            // known, which the single-pass streaming engine cannot do — route to the pipeline,
+            // known, which the single-pass streaming engine cannot do â€” route to the pipeline,
             // where the spill-once two-pass scan lives.
             || HasUniqueDataQualityRule(stmt);
 
@@ -784,13 +867,13 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (!isComplex)
         {
             _logger.Debug("[SELECT] Execution Strategy: Fast Streaming");
-            output = streamingEngine.ExecuteStreamingSelect(stmt, effectiveBatches, finalColumns, colNames);
+            output = streamingEngine.ExecuteStreamingSelect(stmt, effectiveBatches, finalColumns, colNames, batchColumns);
         }
         else
         {
             _logger.Debug("[SELECT] Execution Strategy: Multi-Pass Pipeline");
             var executionEngine = new SelectExecutionEngine(context, _logger);
-            output = executionEngine.ExecuteHeavyPipeline(stmt, effectiveBatches, finalColumns, colNames);
+            output = executionEngine.ExecuteHeavyPipeline(stmt, effectiveBatches, finalColumns, colNames, batchColumns);
         }
 
         if (stmt.Sample != null) output = ApplySample(output, stmt.Sample);
@@ -1023,7 +1106,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         try
         {
-            await sink.WriteColumnBatches(CountAndTransfer(), append: true, context.CancellationToken);
+            await MutationGuard.WriteColumnBatches(sink, CountAndTransfer(), append: true, context.CancellationToken);
             RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
                 PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
                 "Columnar SELECT INTO path accepted.");
@@ -1103,7 +1186,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     /// Statements carrying <c>EXPECT</c> data-quality rules are pinned to the local row pipeline:
     /// the columnar/native fast paths bypass local projection entirely, which is where rules are
     /// enforced and where the pre-projection input row for QUARANTINE capture is available.
-    /// Upstream predicate/semi-join pushdown is unaffected — it moves filters, and rules validate
+    /// Upstream predicate/semi-join pushdown is unaffected â€” it moves filters, and rules validate
     /// output rows. A regression test guards this pin.
     /// </summary>
     private static bool HasDataQualityRules(SelectStatement stmt)
@@ -1125,6 +1208,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
             && !HasLateralColumnAlias(stmt.Columns)
+            && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
 
     private static bool IsGlobalColumnarAggregateCandidate(SelectStatement stmt)
@@ -1134,6 +1218,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+            && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
 
     private static bool IsGroupedColumnarAggregateCandidate(SelectStatement stmt)
@@ -1143,7 +1228,13 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+            && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
+
+    // #255: the columnar islands and their row-streaming replay do not compute window functions; a
+    // statement with one must take the row pipeline, which does.
+    private static bool HasWindowFunction(SelectStatement stmt)
+        => stmt.Columns.Any(column => WindowEngine.ContainsWindowFunction(column.Expression));
 
     private static bool HasAggregateProjection(SelectStatement stmt)
         => stmt.Columns.Any(column => column.Expression is FunctionCallExpression function
@@ -1259,7 +1350,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     {
         var table = stmt.FromTable;
         if (table == null || table.Subquery != null || table.FunctionCall != null || table.TableOperators.Count > 0
-            || (stmt.Joins != null && stmt.Joins.Count > 0)
+            || (stmt.Joins is { Count: > 0 } && !SelectExecutionEngine.OnlyInnerOrLeftJoins(stmt))
             || table.ConnectionName != null || table.DatabaseName != null || table.SchemaName != null
             || string.IsNullOrEmpty(table.TableName))
             return null;

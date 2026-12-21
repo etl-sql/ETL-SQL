@@ -7,6 +7,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -102,7 +103,7 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
                 null, stmt.Line, stmt.Column);
         }
 
-        var allocatedRow = false;
+        int? allocatedId = null;
         try
         {
             // Register first to allocate the stable Id the at-rest filename is keyed on.
@@ -118,10 +119,10 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
                 LastRefresh = DateTime.UtcNow,
                 RowCount = 0                          // unknown for an imported snapshot
             };
-            var id = await registry.RegisterOrUpdate(metadata);
-            allocatedRow = true;
-            var atRestPath = registry.BuildDatasetFilePath(id, stmt.DatasetName);
-            using var fileTransaction = DatasetFileTransaction.Create(atRestPath);
+            var id = await MutationGuard.RegisterDatasetAsync(registry, metadata);
+            allocatedId = id;
+            var atRestPath = registry.NewDatasetFilePath(id, stmt.DatasetName);
+            using var fileTransaction = DatasetFileTransaction.Create(atRestPath, "PUBLISH DATASET");
 
             var transport = new EncryptionOptions(BuildTransportOptions(stmt, keyFile));
             using var datasetKey = await DatasetKeyResolution.ResolveAsync(context);
@@ -143,16 +144,16 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
             metadata.Id = id;
             metadata.ParquetFilePath = atRestPath;
             metadata.AtRestKeyVersion = datasetKey.Version;
-            await registry.RegisterOrUpdate(metadata);
+            await MutationGuard.RegisterDatasetAsync(registry, metadata);
             fileTransaction.Complete();
         }
         catch
         {
-            if (allocatedRow)
+            if (allocatedId is int unfinished)
             {
                 try
                 {
-                    await registry.Delete(stmt.DatasetName);
+                    await MutationGuard.DeleteUnfinishedDatasetAsync(registry, unfinished, stmt.DatasetName);
                 }
                 catch
                 {

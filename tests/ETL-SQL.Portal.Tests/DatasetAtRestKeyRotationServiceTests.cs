@@ -60,8 +60,9 @@ public sealed class DatasetAtRestKeyRotationServiceTests : IDisposable
 
         Assert.Equal(1, result.Rotated);
         Assert.Equal("v2", result.TargetVersion);
-        Assert.Equal("provider-dataset-payload", await ReadEncryptedAsync(path, newKey));
-        await Assert.ThrowsAnyAsync<Exception>(async () => await ReadEncryptedAsync(path, oldKey));
+        var rotatedPath = (await db.Datasets.SingleAsync()).ParquetFilePath;
+        Assert.Equal("provider-dataset-payload", await ReadEncryptedAsync(rotatedPath, newKey));
+        await Assert.ThrowsAnyAsync<Exception>(async () => await ReadEncryptedAsync(rotatedPath, oldKey));
 
         var artifactOnly = new ResolvedKeyMaterialProvider("vault",
         [
@@ -101,8 +102,10 @@ public sealed class DatasetAtRestKeyRotationServiceTests : IDisposable
         Assert.Empty(first.FailedDatasets);
         Assert.Equal("v2", (await db.Datasets.SingleAsync()).AtRestKeyVersion);
         Assert.Equal(DatasetEncryptionMode.MachineBound, (await db.Datasets.SingleAsync()).EncryptionMode);
-        Assert.Equal("old-key-payload", await ReadEncryptedAsync(path, newKey));
-        await Assert.ThrowsAnyAsync<Exception>(async () => await ReadEncryptedAsync(path, oldKey));
+        var rotatedPath = (await db.Datasets.SingleAsync()).ParquetFilePath;
+        Assert.NotEqual(path, rotatedPath);
+        Assert.Equal("old-key-payload", await ReadEncryptedAsync(rotatedPath, newKey));
+        await Assert.ThrowsAnyAsync<Exception>(async () => await ReadEncryptedAsync(rotatedPath, oldKey));
 
         var second = await service.RotateAsync();
         Assert.Equal(0, second.Rotated);

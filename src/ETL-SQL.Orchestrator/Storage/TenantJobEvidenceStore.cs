@@ -236,21 +236,37 @@ public partial class RelationalJobHistoryStore
         await EnsureInitializedAsync();
         using var connection = _dialect.CreateConnection();
         await connection.OpenAsync();
-        using var command = connection.CreateCommand();
-        command.CommandText = @"
+        // The write and the job's state_revision advance commit together.
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = @"
             INSERT INTO job_state (job_id, state_key, state_value, updated_at)
             SELECT j.id, @key, @value, @updatedAt
             FROM jobs j
             WHERE j.tenant_id = @tenant AND j.name = @job COLLATE NOCASE
             ON CONFLICT (job_id, state_key)
             DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at;";
-        command.AddParam("@tenant", tenantId);
-        command.AddParam("@job", jobName);
-        command.AddParam("@key", key);
-        command.AddParam("@value", value);
-        command.AddParam("@updatedAt", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
-        if (await command.ExecuteNonQueryAsync() == 0)
-            throw new KeyNotFoundException("The tenant-bound job was not found.");
+            command.AddParam("@tenant", tenantId);
+            command.AddParam("@job", jobName);
+            command.AddParam("@key", key);
+            command.AddParam("@value", value);
+            command.AddParam("@updatedAt", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+            if (await command.ExecuteNonQueryAsync() == 0)
+                throw new KeyNotFoundException("The tenant-bound job was not found.");
+        }
+
+        using (var advance = connection.CreateCommand())
+        {
+            advance.Transaction = transaction;
+            advance.CommandText = "UPDATE jobs SET state_revision = state_revision + 1 WHERE tenant_id = @tenant AND name = @job COLLATE NOCASE;";
+            advance.AddParam("@tenant", tenantId);
+            advance.AddParam("@job", jobName);
+            await advance.ExecuteNonQueryAsync();
+        }
+
+        await transaction.CommitAsync();
     }
 
     public async Task<IReadOnlyList<JobStateEntry>> GetJobStatesAsync(

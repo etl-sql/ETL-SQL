@@ -7,6 +7,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Engines;
 using ETL_SQL.Engine.Services;
@@ -28,7 +29,6 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (InsertStatement)statement;
-
 
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         // Lineage target must be the fully-qualified table name ("hospital.dbo.Patient") so the
@@ -105,6 +105,8 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             throw new ExecutionException($"Unknown connection: {connName} at Line {stmt.Line}");
         _logger.Debug("Destination resolved as {DestinationType}", destination.GetType().Name);
         await GuardDataQualityEvidenceInsertAsync(stmt, connName, destination, context);
+        // GitHub #188, amendment 11 §5: refused before the destination is written, WHAT_IF included.
+        SqliteExecutionProfile.EnsureInsertAllowed(stmt, destination, context);
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await destination.GetColumnsAsync(context.CancellationToken));
 
         if (destination is AppendOnlyColumnDataSource && stmt.IsReplace && !context.IsWhatIf)
@@ -115,20 +117,25 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             memSource.ReplaceOnConflict = stmt.IsReplace;
         }
 
-        if (destination is IDatabaseSource sqlDest && sqlDest.SupportsSqlPushdown)
+        // GitHub #188, amendment 11: SQLite takes no native INSERT; the engine evaluates the rows and the
+        // connector writes them.
+        if (destination is IDatabaseSource sqlDest && sqlDest.SupportsSqlPushdown && !SqliteExecutionProfile.Applies(destination))
         {
-            if (stmt.SelectQuery != null && stmt.SelectQuery is SelectStatement sel && sel.FromTable != null && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase))
+            if (stmt.SelectQuery is SelectStatement sel && sel.FromTable != null
+                && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.Debug("Strategy: Remote SQL Pushdown (Insert from Select)");
-                var compiledSelect = context.CompileQuery(stmt.SelectQuery, sqlDest.Dialect);
-                var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}\n{compiledSelect.Sql}";
+                var compiledSelect = context.CompileQuery(stmt.SelectQuery!, sqlDest.Dialect);
+                // The column list the statement names, as the engine's own write path would use it.
+                var columnList = stmt.Columns is { Count: > 0 } ? $" ({string.Join(", ", stmt.Columns)})" : string.Empty;
+                var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}{columnList}\n{compiledSelect.Sql}";
                 if (context.IsWhatIf)
                 {
                     _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiledSelect.ToEscapedSql(sqlDest.Dialect)}", ConsoleColor.Yellow);
                 }
                 else
                 {
-                    await foreach (var batch in sqlDest.ExecuteRawSql(sql, compiledSelect.Parameters.Values))
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, compiledSelect.Parameters.Values)))
                     {
                         if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                     }
@@ -186,7 +193,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 }
                 else
                 {
-                    await foreach (var batch in sqlDest.ExecuteRawSql(sql, allParams.Count > 0 ? allParams : null))
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, allParams.Count > 0 ? allParams : null)))
                     {
                         if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                     }
@@ -257,7 +264,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     context.SecurityService.ValidateWriteAccess(destination.Path);
                 }
 
-                await destination.WriteBatches(context.Buffer(CountBatches(boundBatches)), append: true);
+                await MutationGuard.WriteBatches(destination, context.Buffer(CountBatches(boundBatches)), append: true);
             }
 
             if (context.IsWhatIf)
@@ -299,7 +306,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     string? colName = stmt.Columns != null ? stmt.Columns[i] : (i < destinationCols.Count ? destinationCols[i] : null);
                     if (colName != null)
                     {
-                        row[colName] = await context.EvaluateValue(rowExprs[i], new Row());
+                        row[colName] = await context.EvaluateOperand(rowExprs[i], new Row());
                     }
                 }
 
@@ -319,7 +326,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
 
                         if (!isProvided && colDef.DefaultExpression != null)
                         {
-                            row[colDef.ColumnName] = await context.EvaluateValue(colDef.DefaultExpression, new Row());
+                            row[colDef.ColumnName] = await context.EvaluateOperand(colDef.DefaultExpression, new Row());
                         }
                     }
                 }
@@ -333,7 +340,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             }
             else
             {
-                await destination.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true);
+                await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true);
             }
             context.IncrementOperationCount(OperationType.EngineInternal, count: stmt.Values.Count);
             context.Telemetry.RowsProcessed += stmt.Values.Count;

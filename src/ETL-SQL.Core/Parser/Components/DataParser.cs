@@ -1851,6 +1851,7 @@ public class DataParser : ParserComponent
         Expression? algorithm = null;
         Expression? passphrase = null;
         Expression? comment = null;
+        Expression? sshOverwrite = null;
 
         if (Match(TokenType.LPAREN))
         {
@@ -1888,6 +1889,7 @@ public class DataParser : ParserComponent
                         case "ALGORITHM": algorithm = val; break;
                         case "PASSPHRASE": passphrase = val; break;
                         case "COMMENT": comment = val; break;
+                        case "OVERWRITE": sshOverwrite = val; break;
                         default: throw new SyntaxException($"Unknown SSH_KEY_PAIR option: {key}", keyToken.Line, keyToken.Column);
                     }
                     if (!Match(TokenType.COMMA)) { Consume(TokenType.RPAREN, "Expected ')' or ','"); break; }
@@ -1896,7 +1898,7 @@ public class DataParser : ParserComponent
         }
 
         Match(TokenType.SEMICOLON);
-        return new CreateSshKeyPairStatement(path!, bits, algorithm, passphrase, comment) { Line = startToken.Line, Column = startToken.Column };
+        return new CreateSshKeyPairStatement(path!, bits, algorithm, passphrase, comment) { Overwrite = sshOverwrite, Line = startToken.Line, Column = startToken.Column };
     }
 
     private CreateJobStatement ParseCreateJob(Token startToken, ObjectCreationMode mode)
@@ -2039,7 +2041,7 @@ public class DataParser : ParserComponent
     private Statement ParseCreatePgpKeyPair(Token startToken)
     {
         var startPos = _parser.Current;
-        Expression? path = null, bits = null, identity = null, passphrase = null;
+        Expression? path = null, bits = null, identity = null, passphrase = null, pgpOverwrite = null;
 
         bool isFunctionStyle = Match(TokenType.LPAREN);
         if (isFunctionStyle)
@@ -2067,6 +2069,7 @@ public class DataParser : ParserComponent
                         case "BITS": bits = val; break;
                         case "IDENTITY": identity = val; break;
                         case "PASSPHRASE": passphrase = val; break;
+                        case "OVERWRITE": pgpOverwrite = val; break;
                         default: throw new SyntaxException($"Unknown PGP_KEY_PAIR option: {key}", keyToken.Line, keyToken.Column);
                     }
                     if (!Match(TokenType.COMMA)) { Consume(TokenType.RPAREN, "Expected ')' or ','"); break; }
@@ -2075,6 +2078,6 @@ public class DataParser : ParserComponent
         }
 
         Match(TokenType.SEMICOLON);
-        return new CreatePgpKeyPairStatement(path!, bits, identity, passphrase) { Line = startToken.Line, Column = startToken.Column };
+        return new CreatePgpKeyPairStatement(path!, bits, identity, passphrase) { Overwrite = pgpOverwrite, Line = startToken.Line, Column = startToken.Column };
     }
 }

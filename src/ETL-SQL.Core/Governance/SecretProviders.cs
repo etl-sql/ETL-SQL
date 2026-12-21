@@ -53,6 +53,9 @@ public sealed class EnvironmentSecretProvider(
     public Task<SecretResolutionResult> ResolveAsync(string name, CancellationToken cancellationToken = default)
     {
         var key = BuildEnvironmentKey(name);
+        // Checked on the final variable name, after prefix and normalization, so a dotted,
+        // hyphenated, lower-case or prefix-assembled reference cannot reach a reserved variable.
+        ReservedEnvironmentNames.EnsureNotReserved(key, "SECRET");
         var value = _getEnvironmentVariable(key);
         if (value == null)
             throw new KeyNotFoundException($"Secret '{name}' was not found in environment variable '{key}'.");

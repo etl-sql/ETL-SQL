@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,7 +23,7 @@ namespace ETL_SQL.Connectors.Parquet
     /// Data source implementation for Apache Parquet files.
     /// Supports high-performance columnar reading and writing.
     /// </summary>
-    public class ParquetDataSource : IDatabaseSource
+    public class ParquetDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
         private readonly string _compression;
@@ -72,7 +73,7 @@ namespace ETL_SQL.Connectors.Parquet
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
 
             string effectivePath = _filePath;
             string? tempFile = null;
@@ -96,10 +97,12 @@ namespace ETL_SQL.Connectors.Parquet
             try
             {
                 using var stream = System.IO.File.OpenRead(effectivePath);
-                await using var reader = await ParquetReader.CreateAsync(stream);
-                var dataFields = reader.Schema.GetDataFields();
+                var readOptions = new ParquetOptions { UseBigDecimal = true };
+                await using var reader = await ParquetReader.CreateAsync(stream, readOptions, cancellationToken: effectiveCancellationToken);
+                var dataFields = ValidateSupportedReadSchema(reader.Schema);
                 var colNames = dataFields.Select(f => f.Name).ToList();
                 long targetBytes = _context?.EffectiveBatchTargetBytes ?? ETL_SQL.Core.Spill.SpillFanOut.DefaultTargetBatchBytes;
+                var yieldedAny = false;
 
                 for (int i = 0; i < reader.RowGroupCount; i++)
                 {
@@ -135,6 +138,7 @@ namespace ETL_SQL.Connectors.Parquet
 
                         if (currentBatch.Rows.Count >= batchSize || (targetBytes > 0 && currentBatchBytes >= targetBytes))
                         {
+                            yieldedAny = true;
                             yield return currentBatch;
                             currentBatch = null;
                             currentBatchBytes = 0;
@@ -143,8 +147,17 @@ namespace ETL_SQL.Connectors.Parquet
 
                     if (currentBatch != null && currentBatch.Rows.Count > 0)
                     {
+                        yieldedAny = true;
                         yield return currentBatch;
                     }
+                }
+
+                // #181: a file with no rows still has the schema in its metadata. One empty batch carries it.
+                if (!yieldedAny)
+                {
+                    var empty = new DataTable();
+                    empty.SetColumns(colNames);
+                    yield return empty;
                 }
             }
             finally
@@ -260,14 +273,136 @@ namespace ETL_SQL.Connectors.Parquet
 
         public async Task TruncateAsync()
         {
-            // Deleting the file is a write: the same guard WriteBatches applies.
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
-            if (System.IO.File.Exists(_filePath))
+            if (!System.IO.File.Exists(_filePath)) return;
+            // COMPAT_BREAK: 0.24 — TRUNCATE used to delete the file.
+            try
             {
-                System.IO.File.Delete(_filePath);
+                await TruncateToEmptyFileAsync(EffectiveCancellationToken(CancellationToken.None));
             }
-            await Task.CompletedTask;
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ParquetException or InvalidDataException)
+            {
+                throw ConnectorExceptionWrapper.Wrap("Parquet", ex);
+            }
         }
+
+        /// <summary>
+        /// #181: a truncated Parquet file is an empty table, not a missing one, because reading a
+        /// missing file is an error. The file is rewritten with its own schema and no rows, through
+        /// the same staging, encryption and publication as a write. DELETE FILE still removes it.
+        /// </summary>
+        private async Task TruncateToEmptyFileAsync(CancellationToken cancellationToken)
+        {
+            string? plainCopy = null;
+            string? publicationFile = null;
+            string stagedFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            try
+            {
+                string schemaSource = _filePath;
+                if (_encryption.Enabled)
+                {
+                    plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    await _encryption.DecryptFileAsync(_filePath, plainCopy, cancellationToken);
+                    schemaSource = plainCopy;
+                }
+
+                ParquetSchema schema;
+                await using (var existing = System.IO.File.OpenRead(schemaSource))
+                await using (var reader = await ParquetReader.CreateAsync(existing, cancellationToken: cancellationToken))
+                {
+                    schema = reader.Schema;
+                }
+
+                var options = new ParquetOptions();
+                if (Enum.TryParse<CompressionMethod>(_compression, true, out var comp))
+                    options.CompressionMethod = comp;
+                using (var stream = System.IO.File.Create(stagedFile))
+                await using (await ParquetWriter.CreateAsync(schema, stream, options, append: false, cancellationToken))
+                {
+                    // No row groups: the footer alone carries the schema.
+                }
+
+                string fileToPublish = stagedFile;
+                if (_encryption.Enabled)
+                {
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    await _encryption.EncryptFileAsync(stagedFile, publicationFile, cancellationToken);
+                    fileToPublish = publicationFile;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToPublish, _filePath, _transactional);
+            }
+            finally
+            {
+                TempFileHelper.SafeDelete(plainCopy, _logger);
+                TempFileHelper.SafeDelete(publicationFile, _logger);
+                TempFileHelper.SafeDelete(stagedFile, _logger);
+            }
+        }
+
+        private static readonly BigInteger MaxDecimalMantissa = (BigInteger.One << 96) - 1;
+
+        private static DataField[] ValidateSupportedReadSchema(ParquetSchema schema)
+        {
+            foreach (var topField in schema.Fields)
+            {
+                if (topField is not DataField)
+                {
+                    throw new ExecutionException(
+                        $"Parquet column '{topField.Name}' is a nested or complex column, which is not supported by the Parquet connector.");
+                }
+            }
+
+            var dataFields = schema.GetDataFields();
+            if (dataFields.Length != schema.Fields.Count)
+            {
+                throw new ExecutionException(
+                    "Parquet file contains nested or complex columns, which are not supported by the Parquet connector.");
+            }
+
+            foreach (var field in dataFields)
+            {
+                if (field.IsArray || field.MaxRepetitionLevel > 0)
+                {
+                    throw new ExecutionException(
+                        $"Parquet column '{field.Name}' is a nested or repeated column, which is not supported by the Parquet connector.");
+                }
+
+                var clrType = Nullable.GetUnderlyingType(field.ClrType) ?? field.ClrType;
+                if (!IsSupportedReadClrType(clrType))
+                {
+                    throw new ExecutionException(
+                        $"Parquet column '{field.Name}' uses unsupported type '{clrType.Name}'.");
+                }
+            }
+
+            return dataFields;
+        }
+
+        private static bool IsSupportedReadClrType(Type clrType) =>
+            clrType == typeof(string)
+            || clrType == typeof(byte[])
+            || clrType == typeof(bool)
+            || clrType == typeof(sbyte)
+            || clrType == typeof(byte)
+            || clrType == typeof(short)
+            || clrType == typeof(ushort)
+            || clrType == typeof(int)
+            || clrType == typeof(uint)
+            || clrType == typeof(long)
+            || clrType == typeof(ulong)
+            || clrType == typeof(Half)
+            || clrType == typeof(float)
+            || clrType == typeof(double)
+            || clrType == typeof(decimal)
+            || clrType == typeof(BigDecimal)
+            || clrType == typeof(DateOnly)
+            || clrType == typeof(DateTime)
+            || clrType == typeof(DateTimeOffset)
+            || clrType == typeof(TimeSpan)
+            || clrType == typeof(TimeOnly)
+            || clrType == typeof(Guid);
 
         private static async Task<object?[]> ReadColumnAsObjectsAsync(
             ParquetRowGroupReader rgReader,
@@ -275,7 +410,7 @@ namespace ETL_SQL.Connectors.Parquet
             int rowCount,
             CancellationToken cancellationToken)
         {
-            var rawData = await rgReader.ReadRawColumnDataBaseAsync(field, cancellationToken);
+            using var rawData = await rgReader.ReadRawColumnDataBaseAsync(field, cancellationToken);
             var prop = rawData.GetType().GetProperty("NullableValues");
             if (prop != null)
             {
@@ -288,7 +423,7 @@ namespace ETL_SQL.Connectors.Parquet
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (idx >= rowCount) break;
-                        result[idx++] = v;
+                        result[idx++] = NormalizeParquetValue(v, field);
                     }
                     return result;
                 }
@@ -297,14 +432,122 @@ namespace ETL_SQL.Connectors.Parquet
                     // Column has no definition levels (non-nullable); fall through to typed read
                 }
             }
-            return await ReadNonNullableColumnAsync(rgReader, field, rowCount, cancellationToken);
+
+            var nonNullable = await ReadNonNullableColumnAsync(rgReader, field, rowCount, cancellationToken);
+            for (int i = 0; i < nonNullable.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                nonNullable[i] = NormalizeParquetValue(nonNullable[i], field);
+            }
+            return nonNullable;
+        }
+
+        /// <summary>
+        /// Normalizes connector-native Parquet.Net representations into engine-supported CLR values
+        /// without silent coercion or precision loss.
+        /// </summary>
+        internal static object? NormalizeParquetValue(object? value, DataField field)
+        {
+            if (value is null || value is DBNull)
+                return null;
+
+            return value switch
+            {
+                string s => s,
+                ReadOnlyMemory<char> chars => chars.ToString(),
+                Memory<char> chars => new string(chars.Span),
+                char[] chars => new string(chars),
+                char ch => ch.ToString(),
+                byte[] bytes => bytes,
+                ReadOnlyMemory<byte> bytes => bytes.ToArray(),
+                Memory<byte> bytes => bytes.ToArray(),
+                bool b => b,
+                byte u8 => u8,
+                sbyte i8 => (short)i8,
+                short i16 => i16,
+                ushort u16 => (int)u16,
+                int i32 => i32,
+                uint u32 => (long)u32,
+                long i64 => i64,
+                ulong u64 => (decimal)u64,
+                Half f16 => (double)f16,
+                float f32 => f32,
+                double f64 => f64,
+                decimal dec => dec,
+                BigDecimal bigDec => ConvertBigDecimalExact(bigDec, field.Name),
+                DateOnly dateOnly => dateOnly,
+                DateTime dateTime => dateTime,
+                DateTimeOffset dateTimeOffset => dateTimeOffset,
+                TimeSpan timeSpan => timeSpan,
+                TimeOnly timeOnly => timeOnly.ToTimeSpan(),
+                Guid guid => guid,
+                _ => throw new ExecutionException(
+                    $"Parquet column '{field.Name}' contains unsupported value type '{value.GetType().Name}'.")
+            };
+        }
+
+        private static decimal ConvertBigDecimalExact(BigDecimal value, string columnName)
+        {
+            BigInteger unscaled = value.UnscaledValue;
+            int scale = value.Scale;
+
+            if (unscaled.IsZero)
+            {
+                int zeroScale = Math.Clamp(scale, 0, 28);
+                return new decimal(0, 0, 0, isNegative: false, (byte)zeroScale);
+            }
+
+            if (scale < 0)
+            {
+                unscaled *= BigInteger.Pow(10, -scale);
+                scale = 0;
+            }
+
+            // Strip only exact trailing fractional zeros when scale exceeds .NET decimal's 28-digit limit.
+            while (scale > 28)
+            {
+                var divRem = BigInteger.DivRem(unscaled, 10);
+                if (!divRem.Remainder.IsZero)
+                {
+                    throw new ExecutionException(
+                        $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale})) has fractional precision beyond the 28-digit decimal limit and cannot be represented without precision loss.");
+                }
+                unscaled = divRem.Quotient;
+                scale--;
+            }
+
+            bool isNegative = unscaled.Sign < 0;
+            BigInteger abs = BigInteger.Abs(unscaled);
+
+            // If a high-precision schema pads trailing fractional zeros beyond 96 bits, strip only exact zeros.
+            while (scale > 0 && abs > MaxDecimalMantissa)
+            {
+                var divRem = BigInteger.DivRem(abs, 10);
+                if (!divRem.Remainder.IsZero)
+                    break;
+                abs = divRem.Quotient;
+                scale--;
+            }
+
+            if (abs > MaxDecimalMantissa)
+            {
+                throw new ExecutionException(
+                    $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale})) exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
+            }
+
+            int lo = unchecked((int)(uint)(abs & 0xFFFFFFFF));
+            int mid = unchecked((int)(uint)((abs >> 32) & 0xFFFFFFFF));
+            int hi = unchecked((int)(uint)((abs >> 64) & 0xFFFFFFFF));
+            return new decimal(lo, mid, hi, isNegative, (byte)scale);
         }
 
         /// <summary>
         /// The column type for a new file: every non-null value in the first batch is considered,
-        /// not just row 0, so a leading null no longer makes a numeric column a string. Mixed
-        /// integer and decimal values widen to decimal; integer or decimal with double widen to
-        /// double; anything else mixed is written as text.
+        /// not just row 0, so a leading null no longer makes a numeric column a string. Integers keep
+        /// their width (#233: CAST(x AS INT) is an INT32 column, BIGINT an INT64, SMALLINT an INT16
+        /// and TINYINT an unsigned INT8); mixed widths widen to the widest, and unsigned or signed-byte
+        /// values to INT64. Mixed integer and decimal values widen to decimal; integer or decimal with
+        /// double widen to double; anything else mixed is written as text.
         /// </summary>
         internal static Type InferColumnType(IEnumerable<Row> rows, string column)
         {
@@ -315,7 +558,10 @@ namespace ETL_SQL.Connectors.Parquet
                 if (value is null || value is DBNull) continue;
                 Type kind = value switch
                 {
-                    int or long or short or byte or sbyte or uint or ushort => typeof(long),
+                    byte => typeof(byte),
+                    short => typeof(short),
+                    int => typeof(int),
+                    long or sbyte or uint or ushort => typeof(long),
                     decimal => typeof(decimal),
                     double or float => typeof(double),
                     bool => typeof(bool),
@@ -324,7 +570,9 @@ namespace ETL_SQL.Connectors.Parquet
                     _ => typeof(string)
                 };
                 if (inferred is null || inferred == kind) { inferred = kind; continue; }
-                if (IsNumeric(inferred) && IsNumeric(kind))
+                if (IntegerRank(inferred) > 0 && IntegerRank(kind) > 0)
+                    inferred = IntegerRank(inferred) >= IntegerRank(kind) ? inferred : kind;
+                else if (IsNumeric(inferred) && IsNumeric(kind))
                     inferred = inferred == typeof(double) || kind == typeof(double) ? typeof(double) : typeof(decimal);
                 else if (IsDateOrDateTime(inferred) && IsDateOrDateTime(kind))
                     inferred = typeof(DateTime);
@@ -333,12 +581,17 @@ namespace ETL_SQL.Connectors.Parquet
             }
             return inferred ?? typeof(string);
 
-            static bool IsNumeric(Type t) => t == typeof(long) || t == typeof(decimal) || t == typeof(double);
+            static bool IsNumeric(Type t) => IntegerRank(t) > 0 || t == typeof(decimal) || t == typeof(double);
+            static int IntegerRank(Type t) =>
+                t == typeof(byte) ? 1 : t == typeof(short) ? 2 : t == typeof(int) ? 3 : t == typeof(long) ? 4 : 0;
             static bool IsDateOrDateTime(Type t) => t == typeof(DateOnly) || t == typeof(DateTime);
         }
 
         private static DataField CreateField(string name, Type type) =>
             type == typeof(long) ? new DataField<long>(name, nullable: true)
+            : type == typeof(int) ? new DataField<int>(name, nullable: true)
+            : type == typeof(short) ? new DataField<short>(name, nullable: true)
+            : type == typeof(byte) ? new DataField<byte>(name, nullable: true)
             : type == typeof(decimal) ? new DataField<decimal>(name, nullable: true)
             : type == typeof(double) ? new DataField<double>(name, nullable: true)
             : type == typeof(bool) ? new DataField<bool>(name, nullable: true)
@@ -347,7 +600,7 @@ namespace ETL_SQL.Connectors.Parquet
             : new DataField<string>(name, nullable: true);
 
         private static readonly HashSet<Type> AppendableTypes =
-            [typeof(long), typeof(decimal), typeof(double), typeof(bool), typeof(DateOnly), typeof(DateTime), typeof(string)];
+            [typeof(long), typeof(int), typeof(short), typeof(byte), typeof(decimal), typeof(double), typeof(bool), typeof(DateOnly), typeof(DateTime), typeof(string)];
 
         /// <summary>
         /// The existing file's schema, when this connector can add row groups to it: flat nullable
@@ -390,6 +643,17 @@ namespace ETL_SQL.Connectors.Parquet
             return Convert.ToInt64(value);
         }
 
+        // #233: a narrower integer column (an INT32, INT16 or INT8 column of a file being appended to,
+        // or of a new file) refuses a value outside its range instead of wrapping it.
+        private static long ToIntegerExact(object value, string column, long min, long max)
+        {
+            var number = ToInt64Exact(value, column);
+            if (number < min || number > max)
+                throw new ExecutionException(
+                    $"Parquet column '{column}' holds integers from {min} to {max}; value {number} is outside that range.");
+            return number;
+        }
+
         private static Task<object?[]> ReadNonNullableColumnAsync(
             ParquetRowGroupReader rgReader,
             DataField field,
@@ -406,7 +670,9 @@ namespace ETL_SQL.Connectors.Parquet
             if (clrType == typeof(ushort)) return ReadValuesAsync<ushort>(rgReader, field, rowCount, cancellationToken);
             if (clrType == typeof(uint)) return ReadValuesAsync<uint>(rgReader, field, rowCount, cancellationToken);
             if (clrType == typeof(ulong)) return ReadValuesAsync<ulong>(rgReader, field, rowCount, cancellationToken);
+            if (clrType == typeof(Half)) return ReadValuesAsync<Half>(rgReader, field, rowCount, cancellationToken);
             if (clrType == typeof(float)) return ReadValuesAsync<float>(rgReader, field, rowCount, cancellationToken);
+            if (clrType == typeof(BigDecimal)) return ReadValuesAsync<BigDecimal>(rgReader, field, rowCount, cancellationToken);
             if (clrType == typeof(Guid)) return ReadValuesAsync<Guid>(rgReader, field, rowCount, cancellationToken);
             if (clrType == typeof(DateTimeOffset)) return ReadValuesAsync<DateTimeOffset>(rgReader, field, rowCount, cancellationToken);
             if (clrType == typeof(TimeSpan)) return ReadValuesAsync<TimeSpan>(rgReader, field, rowCount, cancellationToken);
@@ -476,9 +742,13 @@ namespace ETL_SQL.Connectors.Parquet
                 await rgReader.ReadAsync(field, buf.AsMemory(), null, cancellationToken);
                 return Array.ConvertAll(buf, v => (object?)v);
             }
-            var sBuf = new string?[rowCount];
-            await rgReader.ReadAsync(field, sBuf.AsMemory(), null, cancellationToken);
-            return Array.ConvertAll(sBuf, v => (object?)v);
+            if (clrType == typeof(string))
+            {
+                var sBuf = new string?[rowCount];
+                await rgReader.ReadAsync(field, sBuf.AsMemory(), null, cancellationToken);
+                return Array.ConvertAll(sBuf, v => (object?)v);
+            }
+            throw new ExecutionException($"Parquet column '{field.Name}' uses unsupported type '{clrType.Name}'.");
         }
 
         private static async Task WriteColumnToGroupAsync(
@@ -494,6 +764,24 @@ namespace ETL_SQL.Connectors.Parquet
                 var buf = new long?[count];
                 for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null && v is not DBNull ? ToInt64Exact(v, field.Name) : (long?)null; }
                 await rgWriter.WriteAsync(field, new ReadOnlyMemory<long?>(buf), null, null, cancellationToken);
+            }
+            else if (clrType == typeof(int))
+            {
+                var buf = new int?[count];
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null && v is not DBNull ? (int)ToIntegerExact(v, field.Name, int.MinValue, int.MaxValue) : (int?)null; }
+                await rgWriter.WriteAsync(field, new ReadOnlyMemory<int?>(buf), null, null, cancellationToken);
+            }
+            else if (clrType == typeof(short))
+            {
+                var buf = new short?[count];
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null && v is not DBNull ? (short)ToIntegerExact(v, field.Name, short.MinValue, short.MaxValue) : (short?)null; }
+                await rgWriter.WriteAsync(field, new ReadOnlyMemory<short?>(buf), null, null, cancellationToken);
+            }
+            else if (clrType == typeof(byte))
+            {
+                var buf = new byte?[count];
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null && v is not DBNull ? (byte)ToIntegerExact(v, field.Name, byte.MinValue, byte.MaxValue) : (byte?)null; }
+                await rgWriter.WriteAsync(field, new ReadOnlyMemory<byte?>(buf), null, null, cancellationToken);
             }
             else if (clrType == typeof(decimal))
             {
@@ -610,6 +898,17 @@ namespace ETL_SQL.Connectors.Parquet
 
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+        }
+
+        bool IFileBackedDataSource.ReplacesByStaging => false;
+
+        Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

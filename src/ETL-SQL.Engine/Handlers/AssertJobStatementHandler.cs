@@ -9,6 +9,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -480,7 +481,7 @@ public class AssertJobStatementHandler(
 
             await table.AddRowAsync(row);
 
-            await sink.WriteBatches(SingleBatch(table), append: true, context.CancellationToken);
+            await MutationGuard.WriteBatches(sink, SingleBatch(table), append: true, context.CancellationToken);
             logger.Info(
                 "ASSERT JOB {JobName}: notification '{Notification}' delivered through connection '{Connection}'.",
                 stmt.JobName, stmt.FailureNotification, notification.ConnectionName);

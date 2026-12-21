@@ -7,6 +7,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 using ETL_SQL.Engine.Storage;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -26,7 +27,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         _logger.Debug("Executing GENERATE for target {Target}", stmt.Target.TableName);
 
         // 1. Evaluate Row Count
-        var rowCountObj = await context.EvaluationContext.EvaluateValue(stmt.RowCount, new Row());
+        var rowCountObj = await context.EvaluationContext.EvaluateOperand(stmt.RowCount, new Row());
         if (rowCountObj == null || !int.TryParse(rowCountObj.ToString(), out int rowCount) || rowCount < 0)
         {
             throw new ExecutionException($"Invalid or negative row count for GENERATE: {rowCountObj}");
@@ -41,7 +42,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         int? seed = null;
         if (stmt.Options != null && stmt.Options.TryGetValue("SEED", out var seedExpr))
         {
-            var seedVal = await context.EvaluationContext.EvaluateValue(seedExpr, new Row());
+            var seedVal = await context.EvaluationContext.EvaluateOperand(seedExpr, new Row());
             if (seedVal != null && int.TryParse(seedVal.ToString(), out int s)) seed = s;
         }
 
@@ -52,6 +53,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         // 4. Resolve Target DataSource
         // For GENERATE, we always overwrite the target (like SELECT INTO)
         IDataSource destination;
+        var createdHere = false;
         if (stmt.Target.TableName.StartsWith("@"))
         {
             // Ensure variable exists as a table if it doesn't already
@@ -59,6 +61,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         }
         else
         {
+            createdHere = !context.Connections.ContainsKey(stmt.Target.TableName);
             // Ensure temp table exists if it starts with #
             if (stmt.Target.TableName.StartsWith("#") && !context.Connections.ContainsKey(stmt.Target.TableName))
             {
@@ -77,41 +80,51 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException($"Could not resolve target data source: {stmt.Target.TableName}");
         }
 
-        // 5. Truncate/Reset Target (overwrite behavior)
-        await destination.TruncateAsync();
+        // PD-9 (#188): a persistent SQLite destination is refused before it is emptied.
+        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureNotReplaced("GENERATE", stmt.Target, destination, context);
 
-        // 6. Write Data in Batches
-        var batch = new DataTable();
+        // #234 C-5: a preview stops here, before the destination is emptied or written.
+        if (await DestinationReplacement.StopForWhatIfAsync(context, stmt.Target.TableName, createdHere))
+        {
+            _logger.WriteLine($"WHAT IF: Would replace {stmt.Target.TableName} with the generated rows.", ConsoleColor.Yellow);
+            return;
+        }
+
+        // 5-6. Replace the target in batches (#234 C-1: a staged file destination keeps its old contents until the
+        // whole result is written).
         var colNames = stmt.Rules.Select(r => r.ColumnName).ToList();
-        batch.SetColumns(colNames);
-
-        int currentBatchCount = 0;
         int totalWritten = 0;
 
-        foreach (var rowDict in generatedRows)
+        async IAsyncEnumerable<DataTable> Batches()
         {
-            var row = batch.NewRow();
-            foreach (var kvp in rowDict)
+            var batch = new DataTable();
+            batch.SetColumns(colNames);
+            var yielded = false;
+            foreach (var rowDict in generatedRows)
             {
-                row[kvp.Key] = kvp.Value;
-            }
-            await batch.AddRowAsync(row);
-            currentBatchCount++;
-            totalWritten++;
+                var row = batch.NewRow();
+                foreach (var kvp in rowDict)
+                {
+                    row[kvp.Key] = kvp.Value;
+                }
+                await batch.AddRowAsync(row);
+                totalWritten++;
 
-            if (currentBatchCount >= context.EffectiveBatchSize)
-            {
-                await destination.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true);
-                batch = new DataTable();
-                batch.SetColumns(colNames);
-                currentBatchCount = 0;
+                if (batch.Rows.Count >= context.EffectiveBatchSize)
+                {
+                    yield return batch;
+                    yielded = true;
+                    batch = new DataTable();
+                    batch.SetColumns(colNames);
+                }
             }
+
+            // A staged replacement with no rows still publishes the columns.
+            if (batch.Rows.Count > 0 || (!yielded && DestinationReplacement.IsStaged(destination)))
+                yield return batch;
         }
 
-        if (batch.Rows.Count > 0)
-        {
-            await destination.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true);
-        }
+        await DestinationReplacement.ReplaceAsync(context, stmt.Target.TableName, destination, createdHere, Batches(), context.CancellationToken);
 
         context.Telemetry.RowsProcessed += totalWritten;
         context.IncrementOperationCount(OperationType.MockData, count: totalWritten);

@@ -6,6 +6,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using Microsoft.Extensions.Configuration;
 
@@ -42,7 +43,7 @@ public class ShowLineageHistoryForTableStatementHandler : IStatementHandler
             if (!context.Connections.ContainsKey(stmt.IntoTable))
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(dest, new[] { table }.ToAsyncEnumerable());
         }
         else
         {
@@ -84,7 +85,7 @@ public class ShowLineageHistoryForTagStatementHandler : IStatementHandler
             if (!context.Connections.ContainsKey(stmt.IntoTable))
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(dest, new[] { table }.ToAsyncEnumerable());
         }
         else
         {
@@ -126,7 +127,7 @@ public class ShowLineageHistoryForJobStatementHandler : IStatementHandler
             if (!context.Connections.ContainsKey(stmt.IntoTable))
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(dest, new[] { table }.ToAsyncEnumerable());
         }
         else
         {
@@ -170,7 +171,7 @@ public class ShowLineageHistoryForMissingTagsStatementHandler : IStatementHandle
             if (!context.Connections.ContainsKey(stmt.IntoTable))
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(dest, new[] { table }.ToAsyncEnumerable());
         }
         else
         {
@@ -218,7 +219,7 @@ public class ShowProtectedDataStatementHandler : IStatementHandler
             if (!context.Connections.ContainsKey(stmt.IntoTable))
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(dest, new[] { table }.ToAsyncEnumerable());
         }
         else
         {

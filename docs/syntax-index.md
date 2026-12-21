@@ -765,8 +765,9 @@ Used in `DECLARE` to define behavior.
 | `LIST` / `LIST(t)` | Ordered collection | [Grammar.md#L137] |
 | `MINMAX(t)` | Pair of values (.MIN, .MAX) | [Grammar.md#L151] |
 | `RELDATE` | Relative date expression (e.g. 'D-7') | [RelativeDate_Parameters.md](reference/functions/datetime/reldate.md) |
-| `SENSITIVE` | Masked in output, auto-decrypts `ENC:` | [Grammar.md#L195] |
-| `SECRET` | Same as SENSITIVE, purged at session end | [Grammar.md#L213] |
+| `ENCRYPTED` | Protected value: sealed to `ENC:` on save, decrypted when declared, masked, cleared at session end | [declare.md](reference/variables-parameters/declare.md#protected-variables) |
+| `SENSITIVE` | Alias of `ENCRYPTED` | [declare.md](reference/variables-parameters/declare.md#protected-variables) |
+| `SECRET` | Alias of `ENCRYPTED` | [declare.md](reference/variables-parameters/declare.md#protected-variables) |
 | `MARKDOWN` | Hint for Portal rendering | [Grammar.md#L125] |
 
 ---
@@ -779,8 +780,8 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | :--- | :--- | :--- | :--- |
 | `WHAT_IF` | Execution | OFF | [SET WHAT_IF](reference/set-commands/set-what-if.md) |
 | `PROFILING` | Execution | OFF | [SET PROFILING](reference/set-commands/set-profiling.md) |
-| `SHOW_SECRETS` | Security | OFF | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
-| `SHOW_PASSWORD` | Security | OFF — alias for `SHOW_SECRETS` | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `SHOW_SECRETS` | Security | Removed in v0.24.0 — `ON` rejected, `OFF` deprecated no-op | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
+| `SHOW_PASSWORD` | Security | Removed in v0.24.0 — alias for `SHOW_SECRETS` | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
 | `ALLOW_PLAINTEXT_SECRETS` | Security | OFF | [SET ALLOW_PLAINTEXT_SECRETS](reference/set-commands/set-allow-plaintext-secrets.md) |
 | `NO_SAVE_SENSITIVE` | Security | OFF | [SET NO_SAVE_SENSITIVE](reference/set-commands/set-no-save-sensitive.md) |
 | `NO_SAVE_CONNECTION` | Security | OFF | [SET NO_SAVE_CONNECTION](reference/set-commands/set-no-save-connection.md) |
@@ -815,7 +816,6 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | `REGEX_MATCH_TIMEOUT` | Flow | 1,000ms | [SET REGEX_MATCH_TIMEOUT](reference/set-commands/set-regex-match-timeout.md) |
 | `SPILL_COMPRESSION` | Performance | ON | [SET SPILL_COMPRESSION](reference/set-commands/set-spill-compression.md) |
 | `SPILL_ENCRYPTION` | Performance | ON | [SET SPILL_ENCRYPTION](reference/set-commands/set-spill-encryption.md) |
-| `SPILL_FORMAT` | Performance | AUTO | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
 | `WINDOW_SPILL_THRESHOLD` | Performance | 100,000 | [SET WINDOW_SPILL_THRESHOLD](reference/set-commands/set-window-spill-threshold.md) |
 | `MAX_LAST_RESULT_ROWS` | Performance | 1,000 | [SET MAX_LAST_RESULT_ROWS](reference/set-commands/set-max-last-result-rows.md) |
 | `MAX_INTERNAL_OPERATIONS`| Performance | 1,000,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
@@ -2292,6 +2292,12 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `PARENTS` | General | Canonical language token |
 | `PERCENT_MODE` | General | Canonical language token |
 | `PERSIST` | General | Canonical language token |
+| `PGP_ALLOW_LEGACY` | General | Canonical language token |
+| `PGP_ARMOR` | General | Canonical language token |
+| `PGP_CIPHER` | General | Canonical language token |
+| `PGP_COMPRESSION` | General | Canonical language token |
+| `PGP_HASH` | General | Canonical language token |
+| `PGP_REQUIRE_INTEGRITY` | General | Canonical language token |
 | `PLACING` | General | Canonical language token |
 | `PLOT_BACKGROUND` | General | Canonical language token |
 | `PLOT_BORDER` | General | Canonical language token |

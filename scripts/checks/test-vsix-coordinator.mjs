@@ -124,6 +124,21 @@ setInterval(() => {}, 1000);
         }
         if (options.label === failAt) throw new Error(`Injected failure: ${failAt}.`);
         if (options.label === 'npm version') return { stdout: '11.16.0\n' };
+        if (options.label.startsWith('restore tool ')) {
+            const projectName = path.basename(args[1], '.csproj');
+            const rid = args[args.indexOf('-r') + 1];
+            const artifacts = args[args.indexOf('--artifacts-path') + 1];
+            const minimum = JSON.parse(fs.readFileSync(path.join(repository, 'scripts/runtime-pack-policy.json'), 'utf8')).minimums['10.0'];
+            const assetsFile = path.join(artifacts, 'obj', projectName, 'project.assets.json');
+            fs.mkdirSync(path.dirname(assetsFile), { recursive: true });
+            fs.writeFileSync(assetsFile, JSON.stringify({
+                project: { frameworks: { 'net10.0': {
+                    frameworkReferences: { 'Microsoft.NETCore.App': {} },
+                    downloadDependencies: [{ name: `Microsoft.NETCore.App.Runtime.${rid}`, version: `[${minimum}, ${minimum}]` }],
+                } } },
+            }));
+            return { stdout: '' };
+        }
         if (options.label.startsWith('restore ') || options.label.includes('browser assets')) return { stdout: '' };
         if (options.label === 'build UI' || options.label === 'compile extension') {
             const output = args[args.indexOf('--outDir') + 1];

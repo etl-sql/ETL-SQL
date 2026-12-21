@@ -40,6 +40,10 @@ public static class WorkstationEditorApp
 
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole();
+        // The editor URL carries the session token as ?token=, and no log may hold it or any other query value.
+        builder.Services.AddHttpContextAccessor();
+        var requestAccessor = new HttpContextAccessor();
+        builder.Services.AddRequestQueryLogProtection(() => requestAccessor.HttpContext?.Request.QueryString.Value);
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, options.Port));
 
         var configuration = new ConfigurationBuilder()
@@ -53,6 +57,8 @@ public static class WorkstationEditorApp
         builder.Services.AddSingleton<IConfiguration>(configuration);
         builder.Services.AddSingleton<ETL_SQL.Common.ILogger>(NullLogger.Instance);
         builder.Services.AddEtlSqlEngine(configuration);
+        builder.Services.AddSingleton<ETL_SQL.Engine.Services.IPasswordPromptProvider>(
+            ETL_SQL.Engine.Services.NonInteractivePasswordPromptProvider.Instance);
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(new WorkstationWorkspace(options.WorkspaceRoot, options.ReadOnly));
         builder.Services.AddSingleton(provider => new WorkstationDraftStore(

@@ -965,6 +965,76 @@ public class OrchestratorProxyService(
         return await http.SendAsync(request, cancellationToken);
     }
 
+    // ── Default-off durable dispatch operator proxy methods ───────────────────
+
+    public Task<HttpResponseMessage?> GetDispatchHealthAsync(CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Get, "api/dispatch/health", cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> ListDispatchHoldsAsync(
+        string? jobId = null, string? reason = null, int? limit = null, CancellationToken ct = default)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(jobId)) query.Add($"jobId={Uri.EscapeDataString(jobId)}");
+        if (!string.IsNullOrWhiteSpace(reason)) query.Add($"reason={Uri.EscapeDataString(reason)}");
+        if (limit is { } n) query.Add($"limit={n}");
+        var path = query.Count == 0 ? "api/dispatch/holds" : "api/dispatch/holds?" + string.Join("&", query);
+        return SendDispatchAsync(HttpMethod.Get, path, cancellationToken: ct);
+    }
+
+    public Task<HttpResponseMessage?> GetDispatchHoldAsync(string holdId, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Get, $"api/dispatch/holds/{Uri.EscapeDataString(holdId)}", cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> SettleDispatchHoldAsync(string holdId, object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, $"api/dispatch/holds/{Uri.EscapeDataString(holdId)}/settle", request, cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> AttestDispatchHoldAsync(string holdId, object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, $"api/dispatch/holds/{Uri.EscapeDataString(holdId)}/attest", request, cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> ReleaseDispatchHoldsAsync(object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, "api/dispatch/holds/release", request, cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> ListHeldDispatchDeliveriesAsync(
+        string? consumerId = null, int? limit = null, CancellationToken ct = default)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(consumerId)) query.Add($"consumerId={Uri.EscapeDataString(consumerId)}");
+        if (limit is { } n) query.Add($"limit={n}");
+        var path = query.Count == 0 ? "api/dispatch/deliveries/held" : "api/dispatch/deliveries/held?" + string.Join("&", query);
+        return SendDispatchAsync(HttpMethod.Get, path, cancellationToken: ct);
+    }
+
+    public Task<HttpResponseMessage?> SettleHeldDispatchDeliveryAsync(object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, "api/dispatch/deliveries/held/settle", request, cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> AttestDispatchDeliverySenderLostAsync(object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, "api/dispatch/deliveries/held/attest-sender-lost", request, cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> ListDispatchLivenessAsync(CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Get, "api/dispatch/admin/liveness", cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> ClearDispatchLivenessAsync(object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, "api/dispatch/admin/liveness/clear", request, cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> GetDispatchRecoveryAsync(CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Get, "api/dispatch/admin/recovery", cancellationToken: ct);
+
+    public Task<HttpResponseMessage?> ReleaseDispatchQuarantineAsync(object request, CancellationToken ct = default) =>
+        SendDispatchAsync(HttpMethod.Post, "api/dispatch/admin/quarantine/release", request, cancellationToken: ct);
+
+    private async Task<HttpResponseMessage?> SendDispatchAsync(
+        HttpMethod method, string path, object? body = null, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await SendAsync(method, path, body, cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Orchestrator dispatch request failed: {Method} {Path}.", method, path);
+            return null;
+        }
+    }
+
     // ── Private raw-deserialization types ─────────────────────────────────────
 
     private sealed class RawMetrics

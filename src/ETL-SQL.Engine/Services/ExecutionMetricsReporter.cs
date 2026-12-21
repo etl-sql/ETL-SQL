@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Formatting;
 
 namespace ETL_SQL.Engine.Services;
 /// <summary>
@@ -12,6 +13,9 @@ namespace ETL_SQL.Engine.Services;
 public class ExecutionMetricsReporter(IExecutionContext context)
 {
     private readonly IExecutionContext _context = context;
+
+    private bool IsProtectedVariable(string name) =>
+        _context.VarContext.TryGetVariableMetadata(name, out var meta) && meta.IsProtected;
 
     private long _lastMemoryUsage;
     private long _lastSpilledBytes;
@@ -97,7 +101,9 @@ public class ExecutionMetricsReporter(IExecutionContext context)
 
         _context.Telemetry.ProfileMetrics.Add(new ExecutionMetrics
         {
-            Sql = s.ToSql(),
+            // Protected DECLARE, SET and USE PASSWORD values never reach SHOW PROFILE, eng.profile,
+            // the --json/--perf packets or the REPL/TUI performance views.
+            Sql = StatementDiagnosticFormatter.Format(s, IsProtectedVariable),
             DurationMs = ms,
             MemoryDeltaBytes = currentMemory - _lastMemoryUsage,
             RowsProcessed = rowsProcessed,

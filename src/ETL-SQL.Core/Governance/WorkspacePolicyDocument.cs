@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using ETL_SQL.Core.Governance.WorkerProtocol;
 
 namespace ETL_SQL.Core.Governance;
 
@@ -78,8 +79,45 @@ public static class WorkspacePolicyLoader
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
+    // ── Protocol worker admission (this subsystem, policy) ────────────────────────────────────
+
+    private static readonly AsyncLocal<WorkspacePolicyAdmission?> AdmittedPolicy = new();
+    private static int _confinedToAdmission;
+    private const string UnavailableLabel = "(workspace policy unavailable to this worker)";
+
+    /// <summary>
+    /// For the rest of the calling asynchronous flow, <see cref="Find"/> and <see cref="Load"/>
+    /// return only <paramref name="admission"/> and never touch the file system. A protocol worker
+    /// installs the policy it admitted from its run directory before it runs the script, so every
+    /// reader (the run, the linter, stewardship scoring) sees that one policy. Disposing ends it.
+    /// </summary>
+    public static IDisposable InstallAdmitted(WorkspacePolicyAdmission admission)
+    {
+        ArgumentNullException.ThrowIfNull(admission);
+        var previous = AdmittedPolicy.Value;
+        AdmittedPolicy.Value = admission;
+        return new AdmissionScope(previous);
+    }
+
+    /// <summary>
+    /// Makes this process fail closed for any lookup outside an installed admission: such a lookup
+    /// finds an unavailable policy instead of reading the file system. Set once by a protocol worker
+    /// process; never cleared.
+    /// </summary>
+    public static void ConfineProcessToAdmission() => Interlocked.Exchange(ref _confinedToAdmission, 1);
+
+    private sealed class AdmissionScope(WorkspacePolicyAdmission? previous) : IDisposable
+    {
+        public void Dispose() => AdmittedPolicy.Value = previous;
+    }
+
+    private static WorkspacePolicyLoadResult Unavailable() =>
+        new(UnavailableLabel, null, [new(UnavailableLabel, 1, 1, "Workspace policy is not available to this worker.")]);
+
     public static string? Find(string startDirectory)
     {
+        if (AdmittedPolicy.Value is { } admitted) return admitted.Path;
+        if (Volatile.Read(ref _confinedToAdmission) == 1) return UnavailableLabel;
         var directory = new DirectoryInfo(Path.GetFullPath(startDirectory));
         while (directory != null)
         {
@@ -92,8 +130,22 @@ public static class WorkspacePolicyLoader
 
     public static WorkspacePolicyLoadResult Load(string path)
     {
+        if (AdmittedPolicy.Value is { } admitted)
+        {
+            return admitted.Policy is not null && string.Equals(path, admitted.Path, StringComparison.Ordinal)
+                ? new(admitted.Path!, admitted.Policy, [])
+                : Unavailable();
+        }
+        if (Volatile.Read(ref _confinedToAdmission) == 1) return Unavailable();
         var fullPath = Path.GetFullPath(path);
-        var json = File.ReadAllText(fullPath);
+        return Parse(fullPath, File.ReadAllText(fullPath));
+    }
+
+    /// <summary>Parses and validates policy text already read from <paramref name="fullPath"/>.</summary>
+    public static WorkspacePolicyLoadResult Parse(string fullPath, string json)
+    {
+        ArgumentNullException.ThrowIfNull(fullPath);
+        ArgumentNullException.ThrowIfNull(json);
         WorkspacePolicyDocument? policy;
         try
         {
@@ -119,6 +171,12 @@ public static class WorkspacePolicyLoader
         string path, string json, WorkspacePolicyDocument policy)
     {
         var diagnostics = new List<WorkspacePolicyDiagnostic>();
+        // An explicit JSON null replaces a member's default; nothing below may then dereference it.
+        if (HasMissingValue(policy))
+        {
+            Add("null", "Policy contains null where a value is required.");
+            return diagnostics;
+        }
         AddIf(policy.SchemaVersion != WorkspacePolicyDocument.CurrentSchemaVersion, "schemaVersion",
             $"Unsupported workspace policy schema version '{policy.SchemaVersion}'. Expected '{WorkspacePolicyDocument.CurrentSchemaVersion}'.");
 
@@ -188,6 +246,20 @@ public static class WorkspacePolicyLoader
             diagnostics.Add(new(path, line, column, message));
         }
     }
+
+    private static bool HasMissingValue(WorkspacePolicyDocument policy) =>
+        policy.SchemaVersion is null
+        || policy.RequiredTags is null
+        || policy.RequiredTags.Any(rule => rule is null || rule.Tag is null || rule.Scopes is null || rule.Exclude is null
+                                           || rule.Scopes.Any(scope => scope is null) || rule.Exclude.Any(pattern => pattern is null))
+        || policy.ProtectedDataPatterns is null
+        || policy.ProtectedDataPatterns.Any(pattern => pattern is null || pattern.Name is null || pattern.Regex is null
+                                                       || pattern.Classification is null || pattern.Scopes is null || pattern.Exclude is null
+                                                       || pattern.Scopes.Any(scope => scope is null) || pattern.Exclude.Any(exclusion => exclusion is null))
+        || policy.QualityThresholds is null
+        || policy.QualityThresholds.Warning is null
+        || policy.QualityThresholds.Failure is null
+        || policy.StewardshipWeights is null;
 
     private static void ValidateScopes(
         IReadOnlyList<string> scopes,

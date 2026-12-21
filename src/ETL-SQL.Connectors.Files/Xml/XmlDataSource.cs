@@ -20,7 +20,7 @@ namespace ETL_SQL.Connectors.Xml
     /// Data source implementation for reading and writing XML files.
     /// Supports XPath-style root selection, file compression (ZIP), and encryption.
     /// </summary>
-    public class XmlDataSource : IDatabaseSource
+    public class XmlDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
         private readonly string? _rootPath;
@@ -82,7 +82,7 @@ namespace ETL_SQL.Connectors.Xml
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
 
             Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xml");
 
@@ -407,7 +407,7 @@ namespace ETL_SQL.Connectors.Xml
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -473,6 +473,17 @@ namespace ETL_SQL.Connectors.Xml
         {
             await WriteBatches(AsyncEnumerable.Empty<DataTable>());
         }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+        }
+
+        bool IFileBackedDataSource.ReplacesByStaging => false;
+
+        Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Storage
@@ -14,7 +15,7 @@ namespace ETL_SQL.Engine.Storage
     /// A data source that wraps a session variable, allowing data to be written to
     /// and read from @Variables using SELECT INTO and standard SELECT FROM syntax.
     /// </summary>
-    public class VariableDataSource : IDataSource
+    public class VariableDataSource : IDataSource, IEngineLocalDataSource
     {
         private readonly string _variableName;
         private readonly IExecutionContext _context;
@@ -46,7 +47,7 @@ namespace ETL_SQL.Engine.Storage
                 var val = _context.VarContext.GetVariable(_variableName);
                 if (val is DataTable dt)
                 {
-                    await _inner.WriteBatches(new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken);
+                    await MutationGuard.WriteWorkTable(_inner, new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken);
                 }
             }
             _loaded = true;
@@ -73,7 +74,7 @@ namespace ETL_SQL.Engine.Storage
         public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            await _inner.WriteBatches(batches, append, effectiveCancellationToken);
+            await MutationGuard.WriteWorkTable(_inner, batches, append, effectiveCancellationToken);
 
             // Consolidate into a single DataTable for the variable.
             // This ensures that @Variables behave like standard DataTables for all other engine operations.
@@ -105,7 +106,7 @@ namespace ETL_SQL.Engine.Storage
 
         }
 
-        public Task TruncateAsync() => _inner.TruncateAsync();
+        public Task TruncateAsync() => MutationGuard.TruncateAsync(_inner);
         public async Task<IEnumerable<string>> GetColumnsAsync()
         {
             await EnsureLoaded();

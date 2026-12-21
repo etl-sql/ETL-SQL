@@ -71,7 +71,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-validate",
-            new CliContext { TenantBundleRoot = _root });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
 
         Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
         Assert.Contains("Bundle valid.", output, StringComparison.Ordinal);
@@ -87,10 +87,38 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "artifacts", "daily_load.etlsql"), "DROP TABLE x;");
 
         var (code, output) = await RunAsync("admin-tenant-validate",
-            new CliContext { TenantBundleRoot = _root });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
 
         Assert.Equal((int)TenantPortabilityExitCode.BundleInvalid, code);
         Assert.Contains("do not import it", output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Signature checking is the default (TODO CR05); --allow-unsigned is the logged way out.</summary>
+    [Theory]
+    [InlineData("admin-tenant-validate")]
+    [InlineData("admin-tenant-preflight")]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task AnUnsignedBundleIsRefusedByDefault(string command)
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+
+        var (code, output) = await RunAsync(command, new CliContext { TenantBundleRoot = _root, TenantBindings = ["SECRET:sales=SECRET:sales"] });
+
+        Assert.Equal((int)TenantPortabilityExitCode.SignatureUnverified, code);
+        Assert.Contains("--allow-unsigned", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task AllowUnsignedValidatesAndSaysSo()
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+
+        var (code, output) = await RunAsync("admin-tenant-validate",
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
+
+        Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
+        Assert.Contains("--allow-unsigned", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -99,7 +127,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-preflight",
-            new CliContext { TenantBundleRoot = _root });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
 
         Assert.Equal((int)TenantPortabilityExitCode.BindingsRequired, code);
         Assert.Contains("SECRET:sales", output, StringComparison.Ordinal);
@@ -113,7 +141,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-preflight",
-            new CliContext { TenantBundleRoot = _root, TenantBindings = ["SECRET:sales"] });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true, TenantBindings = ["SECRET:sales"] });
 
         Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
         Assert.Contains("Preflight clean", output, StringComparison.Ordinal);
@@ -125,7 +153,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-preflight",
-            new CliContext { TenantBundleRoot = _root, TenantBindings = ["SECRET:sales=SECRET:prod-sales"] });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true, TenantBindings = ["SECRET:sales=SECRET:prod-sales"] });
 
         Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
         Assert.Contains("Preflight clean", output, StringComparison.Ordinal);

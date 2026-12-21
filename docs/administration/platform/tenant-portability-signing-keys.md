@@ -39,7 +39,7 @@ because its private key has been destroyed.
    digests in the change record.
 4. At activation, change the index state to `active`, deploy the private key to the export worker,
    and create a canary bundle. Verify it offline with the downloaded public keyring using
-   `etl-sql admin tenant validate --require-signature --operator-key <keyring>`.
+   `etl-sql admin tenant validate --operator-key <keyring>`.
 5. Keep the prior key available for signing rollback for no more than seven days, but never select it
    for a new export after the new key is accepted. Then destroy or cryptographically erase the prior
    private key and mark its public entry `retired`.
@@ -73,9 +73,13 @@ the independently checked fingerprint, and the key-index snapshot. Validation is
 ```text
 etl-sql admin tenant validate \
   --bundle <bundle-directory> \
-  --operator-key tenant-export-signing-keys.asc \
-  --require-signature
+  --operator-key tenant-export-signing-keys.asc
 ```
+
+Since 0.24, `validate`, `preflight` and `import` require a verified signature by default, and so does
+`etl-sql-tenant-validator`. A bundle with no signature, or no `--operator-key` to check it, fails.
+`--require-signature` is still accepted and changes nothing. For a bundle you moved yourself between
+your own systems, `--allow-unsigned` skips the check and logs a warning each time.
 
 Customers must not replace their retained keyring solely because a bundle contains or links to a
 different key. The bundle is untrusted until verification succeeds. On rotation, add a key only

@@ -1,4 +1,4 @@
-﻿# Autocomplete Snippets
+# Autocomplete Snippets
 
 This folder is the source of truth for built-in ETL-SQL autocomplete snippets.
 
@@ -28,11 +28,15 @@ description: Shared, optionally cached report dataset referenced by multiple vis
 
 Required fields:
 
-- **trigger** - Autocomplete trigger. It must start with `$`.
+- **trigger** - Autocomplete trigger. A single token: `$`, then a letter, then letters, digits, `_` or `-` (for example `$csv` or `$transform-dedup`). Triggers with spaces or other characters are rejected.
 - **label** - Short display label shown in completion lists.
 - **description** - Brief help text shown with the completion item.
 
-The body after the frontmatter is inserted when the snippet is accepted.
+The body after the frontmatter is inserted when the snippet is accepted. Placeholders are `«name»` pairs: they must be balanced, never nested, and never empty or whitespace-only. A snippet that breaks these rules is not loaded.
+
+## Packaging Verification
+
+`SnippetCatalogPackagingTests` compares three inventories: the `*.md` files in this folder (except this README), the embedded resources in `ETL-SQL.Core`, and the snippets the loader admits. A file missing from the embedded set, an unexpected embedded entry, or an embedded entry that fails to load fails the test. The expected set comes from this folder, not from a fixed count.
 
 ```sql
 CREATE DATASET &«name» TTL = '«1h»' AS (

@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -63,7 +65,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var opt in stmt.Options)
         {
-            var val = (await context.EvaluateValue(opt.Value, new Row(), decryptSensitive: true))?.ToString() ?? "";
+            var val = (await context.EvaluateConnectionOption(opt.Key, opt.Value, new Row()))?.ToString() ?? "";
             options[opt.Key] = val;
         }
 
@@ -252,13 +254,21 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                             context.SecurityService.ValidateWriteAccess(destination.Path);
                         }
 
-                        await destination.WriteBatches(new[] { mappedBatch }.ToAsyncEnumerable(), append: true, cancellationToken: context.CancellationToken);
+                        await MutationGuard.WriteBatches(destination, new[] { mappedBatch }.ToAsyncEnumerable(), append: true, cancellationToken: context.CancellationToken);
                     }
                     count += mappedBatch.Rows.Count;
                 }
                 catch (Exception ex)
                 {
                     if (context.IsWhatIf) throw;
+                    if (errorCount < maxErrors && !MutationGuard.MayBisect)
+                    {
+                        // the failed batch may have been applied in part,
+                        // and no destination declares an atomic-batch contract, so it is not resent in halves.
+                        throw new ExecutionException(
+                            $"Bulk insert into '{stmt.TargetTable.TableName}' failed on batch #{batchIndex}, which may have been applied " +
+                            $"in part; MAXERRORS does not resend it while the run records its effects. Error: {ex.Message}", ex);
+                    }
                     if (errorCount < maxErrors)
                     {
                         int rowStart = count + 1;
@@ -289,8 +299,9 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
             }
 
 
+            var verb = context.IsWhatIf ? "would load" : "loaded";
             _logger.WriteLine(
-                $"Bulk insert completed. {count} rows loaded. {errorCount} errors skipped. "
+                $"Bulk insert completed. {count} rows {verb}. {errorCount} errors skipped. "
                 + $"{mappingWarningCount} mapping warnings.");
         }
         finally
@@ -371,7 +382,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
         try
         {
-            await destination.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true, cancellationToken: cancellationToken);
+            await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true, cancellationToken: cancellationToken);
             return (rows.Count, 0);
         }
         catch (Exception ex) when (rows.Count == 1)

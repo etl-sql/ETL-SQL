@@ -12,6 +12,7 @@ etl-sql admin tenant import [options]
 
 | Option | Description |
 | :--- | :--- |
+| `--allow-unsigned` | Accept a bundle without a verified operator signature. Logged as a warning; use only for a bundle you moved yourself. |
 | `--base-consistency-point` | Optional check: the consistency digest the target last applied. The target's own record of applied bundles decides whether a delta is in order; this only adds an assertion. |
 | `--binding` | Target binding as SOURCE=TARGET (repeatable); preflight also accepts a supplied logical id. |
 | `--bundle` | Path to the tenant portability bundle directory. |
@@ -20,7 +21,7 @@ etl-sql admin tenant import [options]
 | `--operator-key` | Published operator public key used to verify the bundle signature. |
 | `--portal-url` | Portal base URL. Defaults to the ETLSQL_PORTAL_URL environment variable. |
 | `--recipient-key` | Recipient public key for export or tenant private key for import. |
-| `--require-signature` | Fail unless the bundle carries a signature that verifies against --operator-key. |
+| `--require-signature` | Fail unless the bundle carries a signature that verifies against --operator-key. This is the default; the flag is kept for existing scripts. |
 | `--tenant` | Target tenant for the imported Orchestrator objects. Omit on a single-tenant (Solo, Team or Enterprise) target. |
 
 ## References

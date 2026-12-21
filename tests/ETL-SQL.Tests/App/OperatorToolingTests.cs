@@ -276,6 +276,21 @@ namespace ETL_SQL.Tests.CliCommands
         }
 
         [Fact]
+        public async Task Init_StarterScriptParsesAndRuns()
+        {
+            // #196: the starter named its connection 'sample', a reserved word, so it failed to parse.
+            await InitScaffolder.RunAsync(new CliContext { Command = "init", InitDirectory = _baseDir }, NullLogger.Instance);
+            var script = File.ReadAllText(Path.Combine(_baseDir, "hello.etlsql"));
+
+            var evaluator = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                .GetRequiredService<ETL_SQL.Engine.Evaluator>(DependencyInjectionSetup.BuildServiceProvider());
+            await evaluator.Evaluate(new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(script).Tokenize(), script).Parse());
+
+            Assert.NotNull(evaluator.LastResult);
+            Assert.Equal(["1", "2", "3", "4", "5"], evaluator.LastResult!.Rows.Select(r => Convert.ToString(r["UserID"]) ?? "").ToArray());
+        }
+
+        [Fact]
         public async Task Init_IsIdempotent_DoesNotOverwriteWithoutForce()
         {
             var ctx = new CliContext { Command = "init", InitDirectory = _baseDir };

@@ -10,9 +10,12 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
+using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Observability;
 using ETL_SQL.Core.Profiling;
 using ETL_SQL.Engine;
+using ETL_SQL.Orchestrator.Governance.CredentialAdmission;
 using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Orchestrator.Execution
@@ -45,6 +48,42 @@ namespace ETL_SQL.Orchestrator.Execution
             _catalog = catalog;
         }
 
+        /// <summary>
+        /// The run's admission for catalog entries without an access list, decided for its tenant
+        /// partition exactly as for a worker. An invalid tenant or no configuration admits none.
+        /// </summary>
+        internal LegacyCatalogAdmission DecideLegacyAdmission(ETL_SQL.Core.Governance.ExecutionIdentity? identity, DateTimeOffset now) =>
+            ProcessJobExecutor.TryResolveTenantPartition(identity, out var partition)
+                ? LegacyCatalogAdmissionPolicy.Decide(
+                    _serviceProvider.GetService(typeof(IConfiguration)) as IConfiguration, partition, now).Admission
+                : LegacyCatalogAdmission.Deny;
+
+        /// <summary>
+        /// Refuses the run unless in-process execution is eligible for its tenant partition now.
+        /// </summary>
+        internal void EnsureInProcessEligible(ETL_SQL.Core.Governance.ExecutionIdentity? identity, DateTimeOffset now)
+        {
+            var decision = InProcessExecutionEligibility.Evaluate(
+                _serviceProvider.GetService(typeof(IConfiguration)) as IConfiguration, identity, now);
+            if (decision.IsEligible)
+                return;
+
+            var reason = decision.Reason ?? TrustDomain.Reasons.Shared;
+            var actor = string.IsNullOrWhiteSpace(identity?.RealUser) ? "unscoped" : identity.RealUser;
+            SecurityEventRuntime.Emit(SecurityEventContract.Create(
+                SecurityEventSeverity.Error,
+                SecurityEventType.OperationDenied,
+                actor,
+                string.IsNullOrWhiteSpace(identity?.EffectiveUser) ? actor : identity.EffectiveUser,
+                "IN_PROCESS_EXECUTION",
+                SecurityEventDecision.Denied,
+                $"IN_PROCESS_EXECUTION_REFUSED: Reason={reason}") with
+            {
+                HostName = Environment.MachineName
+            });
+            throw new InvalidOperationException(InProcessExecutionEligibility.RefusalMessage(reason));
+        }
+
         public async Task<ScriptExecutionResult> ExecuteTextAsync(string scriptText, string? sessionId = null, CancellationToken cancellationToken = default, string? jobName = null, long queueWaitMs = 0, ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity = null)
             => await ExecuteTextCoreAsync(scriptText, sessionId, cancellationToken, jobName, queueWaitMs, executionIdentity, null, resume: false);
 
@@ -69,6 +108,43 @@ namespace ETL_SQL.Orchestrator.Execution
                 scriptText, sessionId, cancellationToken, jobName, queueWaitMs,
                 executionIdentity, null, resume: true);
 
+        /// <summary>
+        /// Runs a hosted attempt that records its effects in <paramref name="register"/>. The register is attached for the run and again while the run's session, its connections
+        /// and transactions are disposed, then sealed; the result carries the sealed summary. The adapter's
+        /// own bookkeeping (the lineage catalog) runs detached, so it is never counted as a script effect.
+        /// Unlike an ordinary run, the session is not kept for a later run. Dormant: only the DD admission
+        /// path may call this, and nothing does yet.
+        /// </summary>
+        internal Task<ScriptExecutionResult> ExecuteRecordedAsync(
+            string scriptText,
+            string? sessionId,
+            EffectRegister register,
+            CancellationToken cancellationToken,
+            string? jobName,
+            long queueWaitMs,
+            ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity,
+            IReadOnlyDictionary<string, string>? variableOverrides)
+        {
+            ArgumentNullException.ThrowIfNull(register);
+            return ExecuteTextCoreAsync(scriptText, sessionId, cancellationToken, jobName, queueWaitMs,
+                executionIdentity, variableOverrides, resume: false, register);
+        }
+
+        /// <summary>Disposes the run's session with the register attached, then seals it.</summary>
+        private async Task<EffectRegisterSummary> ReleaseAndSealAsync(EffectRegister register)
+        {
+            try
+            {
+                using (MutationGuard.Attach(register))
+                    await ReleaseSessionAsync();
+            }
+            finally
+            {
+                register.Seal();
+            }
+            return register.Summary();
+        }
+
         private async Task<ScriptExecutionResult> ExecuteTextCoreAsync(
             string scriptText,
             string? sessionId,
@@ -77,7 +153,8 @@ namespace ETL_SQL.Orchestrator.Execution
             long queueWaitMs,
             ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity,
             IReadOnlyDictionary<string, string>? variableOverrides,
-            bool resume)
+            bool resume,
+            EffectRegister? register = null)
         {
             var process = System.Diagnostics.Process.GetCurrentProcess();
             var startCpu = process.TotalProcessorTime.TotalSeconds;
@@ -99,12 +176,22 @@ namespace ETL_SQL.Orchestrator.Execution
 
             try
             {
+                // COMPAT_BREAK: 0.24 — a job runs inside the service only on a host declared as one
+                // trusted domain, verified for its partition now; otherwise it never starts here.
+                EnsureInProcessEligible(executionIdentity, DateTimeOffset.UtcNow);
                 await ReleaseSessionAsync();
                 var session = new ExecutionSession(_serviceProvider, runContext, _logger);
                 _session = session;
-                var result = await session.ExecuteAsync(
-                    scriptText, cancellationToken, jobName, queueWaitMs, executionIdentity,
-                    variableOverrides, resume);
+                // COMPAT_BREAK: 0.24 — a run inside the service resolves catalog entries without an
+                // access list only as the parent would admit them for a worker in its partition.
+                ExecutionResult result;
+                using (LegacyCatalogAdmission.EnterRunScope(DecideLegacyAdmission(executionIdentity, DateTimeOffset.UtcNow)))
+                using (register is null ? null : MutationGuard.Attach(register))
+                {
+                    result = await session.ExecuteAsync(
+                        scriptText, cancellationToken, jobName, queueWaitMs, executionIdentity,
+                        variableOverrides, resume);
+                }
                 LastEvaluator = session.LastEvaluator;
 
                 // Persist lineage to the cross-run catalog (fire-and-forget errors so they never fail the job)
@@ -157,6 +244,8 @@ namespace ETL_SQL.Orchestrator.Execution
                     LastEvaluator?.Telemetry.TotalSpilledBytes ?? 0,
                     LastEvaluator?.Telemetry.SpillReadBytes ?? 0);
 
+                if (register is not null)
+                    output = output with { EffectSummary = await ReleaseAndSealAsync(register) };
                 return output;
             }
             catch (Exception ex)
@@ -177,6 +266,9 @@ namespace ETL_SQL.Orchestrator.Execution
                     output.CpuTimeSeconds,
                     LastEvaluator?.Telemetry.TotalSpilledBytes ?? 0,
                     LastEvaluator?.Telemetry.SpillReadBytes ?? 0);
+                // A failed recorded run is sealed too: what it began and never concluded becomes uncertain.
+                if (register is not null)
+                    output = output with { EffectSummary = await ReleaseAndSealAsync(register) };
                 return output;
             }
         }

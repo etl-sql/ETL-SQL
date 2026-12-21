@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
 
@@ -83,7 +84,7 @@ public class AlterTableStatementHandler : IStatementHandler
                         sql += $"RENAME COLUMN {stmt.OldColumnName} TO {stmt.NewColumnName}";
                     break;
             }
-            await foreach (var _ in sqlDest.ExecuteRawSql(sql)) { }
+            await foreach (var _ in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql))) { }
         }
         else
         {

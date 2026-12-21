@@ -158,6 +158,7 @@ These connectors do not implement `IDatabaseSource`. All SQL is evaluated by the
 ### SQLite Notes
 - Uses local file or memory databases via Microsoft.Data.Sqlite. Rule 4 (ResolvePath) is applied on the Database File path context at construction time to respect the security boundaries.
 - Dialect exclusions such as `TOP` and pushdown keywords (`LIMIT`, `OFFSET`) are fully declared.
+- Rule 8: the connector implements `IDatabaseSource` with `SupportsSqlPushdown = true`, but the engine runs it with the [minimal execution profile](../../reference/connectors/databases/sqlite.md#minimal-execution-profile) (#188): no compiled query, `UPDATE` or `DELETE` is sent to SQLite; explicit `EXECUTE` is. Certification of native pushdown semantics is deferred to the connector conformance work.
 - Verified via `SqliteAndS3ConnectorTests` asserting in-memory and temp-file table execution, data batch streams, and transactional rollback/commit.
 
 ### S3 Compatible Notes

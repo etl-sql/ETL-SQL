@@ -1123,6 +1123,9 @@ namespace ETL_SQL.Connectors.Neo4j
             }
         }
 
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _activeTransaction;
+
         public async Task CommitAsync()
         {
             if (_activeTransaction == null) return;

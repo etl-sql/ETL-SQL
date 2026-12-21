@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -31,7 +32,7 @@ public class SetSecurityOverrideStatementHandler(ILogger logger) : IStatementHan
             case SecurityOverride.FileTypeExtension:
                 if (stmt.Value != null)
                 {
-                    var extObj = await context.EvaluationContext.EvaluateValue(stmt.Value, new Row());
+                    var extObj = await context.EvaluationContext.EvaluateOperand(stmt.Value, new Row());
                     string ext = extObj?.ToString() ?? "";
                     if (!string.IsNullOrEmpty(ext))
                     {

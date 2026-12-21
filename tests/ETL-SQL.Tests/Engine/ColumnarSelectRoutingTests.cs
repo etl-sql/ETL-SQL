@@ -339,7 +339,7 @@ public sealed class ColumnarSelectRoutingTests
         var results = await handler.EvaluateQuery(statement, evaluator).ToListAsync();
 
         Assert.Equal(new[] { "ResultId" }, results.Single().ColumnNames);
-        Assert.Equal(new object?[] { 3m }, results.Single().Rows.Select(row => row["ResultId"]).ToArray());
+        Assert.Equal(new object?[] { 3 }, results.Single().Rows.Select(row => row["ResultId"]).ToArray());
         Assert.Equal(0, source.RowReadAttempts);
         var decision = Assert.Single(evaluator.Telemetry.PlanDecisions,
             d => d.CandidatePath == "ColumnarProjection");
@@ -479,8 +479,8 @@ public sealed class ColumnarSelectRoutingTests
         Assert.Equal(5m, row["n"]);
         Assert.Equal(4m, row["ni"]);
         Assert.Equal(4_294_967_298m, row["s"]);
-        Assert.Equal(1m, row["mn"]);
-        Assert.Equal((decimal)int.MaxValue, row["mx"]);
+        Assert.Equal(1, row["mn"]);
+        Assert.Equal(int.MaxValue, row["mx"]);
         Assert.Equal(1_073_741_824.5m, row["av"]);
         Assert.Equal(0, source.RowReadAttempts);
         var decision = Assert.Single(evaluator.Telemetry.PlanDecisions,
@@ -594,16 +594,16 @@ public sealed class ColumnarSelectRoutingTests
 
         var rows = Assert.Single(results).Rows.OrderBy(row => row["GroupId"]?.ToString()).ToList();
         Assert.Equal(2, rows.Count);
-        Assert.Equal(1m, rows[0]["GroupId"]);
+        Assert.Equal(1, rows[0]["GroupId"]);
         Assert.Equal(3m, rows[0]["RowCount"]);
         Assert.Equal(2m, rows[0]["ValueCount"]);
         Assert.Equal(30m, rows[0]["Total"]);
         Assert.Equal(15m, rows[0]["MeanValue"]);
-        Assert.Equal(10m, rows[0]["Minimum"]);
-        Assert.Equal(20m, rows[0]["Maximum"]);
+        Assert.Equal(10, rows[0]["Minimum"]);
+        Assert.Equal(20, rows[0]["Maximum"]);
         Assert.Equal(300m, rows[0]["OtherTotal"]);
         Assert.Equal(150m, rows[0]["OtherMean"]);
-        Assert.Equal(2m, rows[1]["GroupId"]);
+        Assert.Equal(2, rows[1]["GroupId"]);
         Assert.Equal(2m, rows[1]["RowCount"]);
         Assert.Equal(12m, rows[1]["Total"]);
         Assert.Equal(120m, rows[1]["OtherTotal"]);

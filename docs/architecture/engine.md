@@ -478,14 +478,14 @@ Currently 39 rules:
 | `LayerOrderRule` | Incorrect structural ordering in Report-SQL scripts (e.g., creating visuals after page bindings) |
 | `PageVisualReferencedRule` | A page referring to a visual component that does not exist in the script |
 | `PivotColumnValidationRule` | Invalid or mismatching column lists in PIVOT and UNPIVOT transformations |
-| `PushdownValidationRule` | Basic syntactic parsing errors inside native SQL blocks (`EXECUTE ... BEGIN ... END`) |
+| `PushdownValidationRule` | Basic syntactic parsing errors inside native SQL blocks (`EXECUTE ... BEGIN ... END`), and unknown `?name` markers or unused named `WITH` entries in those blocks and literal `EXEC (...) AT` strings |
 | `ReportKeywordLintRule` | Visual or report elements declared within standard non-Report-SQL scripts |
 | `SafeDeleteUpdateRule` | `DELETE` or `UPDATE` statements running without a `WHERE` filter or WHAT_IF option enabled |
 | `SchemaValidationRule` | References to columns/tables that do not match the parsed/declared schemas |
 | `SpillSecurityRule` | Temporary SpillStore configurations with disabled encryption or unsafe paths |
 | `UndeclaredVariableRule` | Attempting to read/write a variable before its `DECLARE` statement |
 | `UnknownTagLintRule` | Inline tag comments (`/* @tag: ... */`) using unrecognized keys or tags |
-| `UnusedConnectionRule` | Stale connection definitions that are never referenced in script queries or commands |
+| `UnusedConnectionRule` | Stale connection definitions that are never referenced in script queries, commands, or another connection's options (such as `PATH = target_dir + '/file.csv'`) |
 | `UseBeforeCreateRule` | Statements referencing a connection or dataset before its creation statement |
 | `UseDatasetRedundantRule` | Unnecessary or duplicate `USE DATASET` statements in the script |
 | `VisualMappingColumnExistsRule` | Visual component mappings referring to fields not produced by the underlying dataset |

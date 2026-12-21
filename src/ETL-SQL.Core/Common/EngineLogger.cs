@@ -39,6 +39,32 @@ public class EngineLogger : ILogger
         WriteToConsole("INFO", message, color);
     }
 
+    public void WriteStaticDocumentation(ETL_SQL.Core.Common.TrustedDocumentation content, ConsoleColor color = ConsoleColor.White)
+    {
+        var sid = SessionId != null ? $" [{SessionId}]" : "";
+        var safeContent = ETL_SQL.Core.Common.SecretRedactor.RedactRuntimeSecrets(content.Text) ?? string.Empty;
+        string formattedMessage = $"[INFO] [{_category}]{sid} {safeContent}";
+
+        if (OnMessage != null)
+        {
+            OnMessage.Invoke(formattedMessage, SessionId, color);
+            return;
+        }
+
+        if (IsJsonMode)
+        {
+            var msg = new { type = "message", level = "info", text = safeContent };
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(msg));
+            return;
+        }
+
+        if (SuppressConsole) return;
+
+        if (color != ConsoleColor.White) Console.ForegroundColor = color;
+        Console.WriteLine(formattedMessage);
+        if (color != ConsoleColor.White) Console.ResetColor();
+    }
+
     private void WriteToConsole(string level, string message, ConsoleColor color, Exception? ex = null)
     {
         var sid = SessionId != null ? $" [{SessionId}]" : "";

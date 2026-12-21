@@ -314,8 +314,15 @@ namespace ETL_SQL.Connectors.Snowflake
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "Snowflake",
                 IsSnowflakeProviderException);
 
@@ -344,6 +351,7 @@ namespace ETL_SQL.Connectors.Snowflake
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -352,6 +360,7 @@ namespace ETL_SQL.Connectors.Snowflake
             try
             {
                 using var cmd = CreateCommand(conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 cmd.CommandText = commandText;
                 if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
 
@@ -521,6 +530,9 @@ namespace ETL_SQL.Connectors.Snowflake
                 throw ConnectorExceptionWrapper.Wrap("Snowflake", ex);
             }
         }
+
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _transactionState.Transaction;
 
         public Task CommitAsync() => EndTransactionAsync(commit: true);
 

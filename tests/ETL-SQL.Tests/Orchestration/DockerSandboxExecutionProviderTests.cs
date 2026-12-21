@@ -149,6 +149,8 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
 
         Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
         Assert.Equal(143, outcome.ExitCode);
+        // DD TTE-1 needs the workload's own envelope; an exit code alone is not one.
+        Assert.False(outcome.EnvelopeRead);
         var result = Assert.IsType<ScriptExecutionResult>(outcome.Result);
         Assert.False(result.Success);
         Assert.False(result.CountersAvailable);
@@ -181,6 +183,7 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         await attempt.DestroyAsync(default);
 
         Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.True(outcome.EnvelopeRead);
         Assert.True(outcome.Result!.CountersAvailable);
         Assert.Equal(9000, outcome.Result.TotalSpillReadBytes);
         Assert.Equal(12000, outcome.Result.TotalSpilledBytes);
@@ -591,9 +594,10 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
 
         var create = commands.Calls.Single(call => call.Arguments.FirstOrDefault() == "create").Arguments;
         Assert.Contains(create, argument =>
-            argument.Contains("/run/secrets/capabilities", StringComparison.Ordinal)
+            argument.Contains("/var/lib/etl-sql/capabilities", StringComparison.Ordinal)
             && argument.Contains("readonly", StringComparison.Ordinal));
-        Assert.Contains("ETLSQL_CAPABILITY_ROOT=/run/secrets/capabilities", create);
+        Assert.Contains("Security__ApprovedSafeZones__2=/var/lib/etl-sql/capabilities", create);
+        Assert.Contains("ETLSQL_CAPABILITY_ROOT=/var/lib/etl-sql/capabilities", create);
         // argv and the environment are readable by anything that can see the process, so only the
         // location may travel there — never the material.
         Assert.DoesNotContain(create, argument => argument.Contains("s3cret-material", StringComparison.Ordinal));

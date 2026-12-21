@@ -13,6 +13,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -23,7 +24,7 @@ namespace ETL_SQL.Connectors.Webhook
     /// The URL is a credential (Slack/Teams webhook URLs embed their auth token): it never
     /// appears in logs, exceptions, <c>GetConfig()</c>, or <c>ToString()</c> — only the host does.
     /// </summary>
-    public partial class WebhookDataSource : IDataSource
+    public partial class WebhookDataSource : IDataSource, IRecordsOwnSends, IEffectKindDeclaring
     {
         // Auto-redirect is disabled so redirects are followed explicitly and every target hop is
         // re-validated against the egress policy (SSRF hardening). UseProxy is disabled so an
@@ -32,6 +33,9 @@ namespace ETL_SQL.Connectors.Webhook
         private static readonly HttpClient _httpClient = PolicyBoundHttp.CreateClient();
 
         private const int DefaultMaxRedirects = 5;
+        /// <summary>Each POST attempt, and each redirect hop, is one HTTP effect (route HTTP-WEBHOOK).</summary>
+        public EffectKind WriteEffectKind => EffectKind.Http;
+
         private const int DefaultRetryCount = 2;
         private const int DefaultRetryBackoffMs = 500;
         private const int MaxRetryAfterSeconds = 60;
@@ -142,6 +146,8 @@ namespace ETL_SQL.Connectors.Webhook
 
             for (int attempt = 0; ; attempt++)
             {
+                // route HTTP-WEBHOOK: no safe-retry contract; with a register, no resend after a send began.
+                var mark = MutationGuard.RetryMark();
                 HttpResponseMessage response;
                 try
                 {
@@ -160,7 +166,8 @@ namespace ETL_SQL.Connectors.Webhook
                     int status = (int)response.StatusCode;
                     if (status is >= 200 and < 300) return;
 
-                    if (attempt < retryCount && retryStatuses.Contains(status))
+                    if (attempt < retryCount && retryStatuses.Contains(status) && MutationGuard.MayRetry(mark)
+                        && MayRetryOnThisRun(status))
                     {
                         int delayMs = GetRetryAfterMs(response) ?? backoffMs * (1 << attempt);
                         _logger.Debug("WEBHOOK: {Host} responded {Status}; retrying in {Delay} ms (attempt {Attempt}/{Max}).",
@@ -202,7 +209,9 @@ namespace ETL_SQL.Connectors.Webhook
                 HttpResponseMessage response;
                 try
                 {
-                    response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token);
+                    response = await MutationGuard.SendAsync(EffectKind.Http, this,
+                        () => _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeoutCts.Token),
+                        MutationGuard.HttpConclusion);
                 }
                 catch (TaskCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -320,6 +329,20 @@ namespace ETL_SQL.Connectors.Webhook
             if (_options.TryGetValue(key, out var raw) && int.TryParse(raw, out var parsed) && parsed >= min)
                 return parsed;
             return fallback;
+        }
+
+        /// <summary>
+        /// PO RG10: an unattended hosted run retries only on positive evidence that the endpoint did not act on the
+        /// request: 408 (the request never arrived complete) and 429 (refused before processing). Any other status
+        /// added through RETRY_STATUS, such as a 5xx, can follow processing, so a hosted run fails instead of resending.
+        /// Standalone runs keep the configured statuses.
+        /// </summary>
+        private bool MayRetryOnThisRun(int status)
+        {
+            if (!HostedExecution.IsActive || status is 408 or 429) return true;
+            _logger.Warning("WEBHOOK: {Host} responded {Status}; hosted runs do not resend after a status that may follow processing.",
+                _uri.Host, status);
+            return false;
         }
 
         private HashSet<int> GetRetryStatuses()

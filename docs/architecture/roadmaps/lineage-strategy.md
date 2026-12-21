@@ -23,6 +23,140 @@ Closing these gaps turns ETL-SQL lineage from a developer convenience into an en
 
 ---
 
+## Product Intent — Metadata and Lineage as ETL Deliverables (Product Owner, 2026-12-16)
+
+**Status:** Product architectural intent. Not an implementation plan. The detailed architecture and any new public syntax need Product Owner design approval, under the same gate as [Open Question 5](#5-enterprise-data-source-identity-and-disclosure-product-owner-direction-2026-12-16) ([#266](https://github.com/etl-sql/ETL-SQL/issues/266)). No release committed.
+
+Metadata and lineage are first-class ETL deliverables, not just documentation inside one script or diagnostics from one run. ETL-SQL moves, transforms and loads business data, and it must equally carry the knowledge about that data: move it, transform it, preserve it and pass it on to downstream consumers.
+
+**Intended workflow.**
+1. An upstream ETL developer publishes a warehouse dataset together with its business metadata, data quality information and lineage.
+2. A downstream ETL developer or report writer, who may not have access to the original scripts, retrieves the authorized metadata and lineage for that dataset. They extend it with further transformations and publish it for later consumers.
+3. A business report user can see where the displayed data came from, what transformations happened, which business definitions apply and what limitations matter, subject to the disclosure policies that apply.
+
+**Principles.**
+- Metadata and lineage stay meaningful after the run that produced them.
+- Scripts written independently can add to one connected lineage history.
+- Stable enterprise dataset identities connect upstream knowledge to downstream knowledge (see Open Question 5).
+- Metadata supports inheritance, transformation, extension and conflict resolution.
+- Data, metadata and lineage stay correctly linked to the versions and execution outcomes they apply to.
+- Security and disclosure policies apply at every stage: publication, storage, import, composition and presentation.
+- Downstream consumers can understand authorized provenance without access to the original scripts or to protected infrastructure details.
+- Upstream metadata and lineage are not duplicated unnecessarily.
+
+**Existing mechanisms to assess and reuse first.** Any design must assess these against the workflow before proposing anything new:
+- `EXPORT LINEAGE` / `IMPORT LINEAGE` (OpenLineage handoff between scripts; [end-to-end two-script cookbook](../../cookbooks/etl/end-to-end-lineage.md));
+- curated tag and lineage import ([cookbook](../../cookbooks/etl/importing-curated-lineage.md));
+- tag inheritance, `eng.tags` and the tag functions;
+- cross-run `eng.lineage_history` and the Portal lineage catalog;
+- data quality rules and the stewardship views.
+
+This list is not a gap assessment, and none has been done.
+
+**Relationship to existing tracking.**
+- Correct inheritance and propagation within a run is a prerequisite. #159 (MERGE tag propagation, alias datasets) and #267–#269 (physical identity in runtime, export and restore) stay bounded corrections under their current ownership.
+- Durable identity, persistence and disclosure belong to #266 and stay gated.
+
+**Documentation and QA expectation (future).** Tutorials, guides and independent QA for this capability should show complete multi-script workflows from producer to consumer, not only isolated metadata and lineage commands. This adds no scope to v0.24.0 release gates.
+
+---
+
+## Open Metadata and Lineage Ecosystem (Product Owner, 2026-12-16)
+
+**Status:** Product principle and architectural direction. It supplements [Product Intent](#product-intent--metadata-and-lineage-as-etl-deliverables-product-owner-2026-12-16) and [Open Question 5](#5-enterprise-data-source-identity-and-disclosure-product-owner-direction-2026-12-16) and sits under the same Product Owner design gate ([#266](https://github.com/etl-sql/ETL-SQL/issues/266)). It does not authorize a new issue, a release commitment, a design initiative or implementation work. Mandatory security remediation continues without interruption.
+
+**Principle.** ETL-SQL takes part in an open metadata and lineage ecosystem. Organizations do not have to run all their data processing through ETL-SQL, and they do not have to adopt an ETL-SQL-specific metadata repository. They keep ownership of their pipelines, database objects, metadata storage, governance processes and stewardship solutions.
+
+**Interoperability.**
+- OpenLineage is the preferred external lineage exchange standard. This is subject to detailed design and a compatibility assessment.
+- The architecture should support these concepts:
+  - native ETL-SQL metadata and lineage capture;
+  - import and export of standardized external lineage records;
+  - user-defined translation of metadata and lineage kept in relational tables, files, catalogs or other supported sources;
+  - composition of native and externally produced knowledge;
+  - downstream consumption by ETL pipelines, reports, dashboards and external systems.
+- Prefer standard OpenLineage facets where they fit. Consider documented extensions only where they are needed.
+- Organizations are not required to rewrite stored procedures, views or external pipelines in ETL-SQL (compare [Phase 7](#phase-7--view--stored-procedure-transparency): best-effort transparency, never a requirement).
+- External metadata producers are not required to use OpenLineage internally. Translation into the exchange form is the integration point.
+
+**Stewardship models.** Portal Stewardship stays the native, integrated stewardship solution for ETL-SQL ([data stewardship strategy](data-stewardship-strategy.md)). The future architecture should also consider authorized imports of external metadata and OpenLineage into Portal, so that organizations can build a broader enterprise stewardship view if they want one. These three deployment models are equally valid:
+1. native ETL-SQL stewardship through Portal;
+2. extended Portal stewardship that combines native and external knowledge;
+3. stewardship solutions owned by the organization or a third party, with no Portal dependency.
+
+Portal stays optional for engine-level metadata and lineage interoperability.
+
+**Stewardship and deployment profile independence.** Metadata, lineage and stewardship are ETL-SQL capabilities. They are not exclusive to Portal.
+- Preserve the existing [deployment profile architecture](../deployment-profiles.md) and the functionality available through the CLI. In particular, Solo/Workstation does not need Portal for correct lineage (§7.1), and lineage and governance semantics stay common across profiles (§3.1).
+- External metadata and OpenLineage import, identity resolution, composition, storage integration and authorized disclosure are shared capabilities. They are reached through the interfaces and deployment profiles where they belong.
+- Portal provides a web experience for these capabilities. It is not a separate metadata and lineage implementation.
+- Do not add an unnecessary Portal dependency or an artificial deployment profile restriction. Keep the legitimate security, administration and infrastructure boundaries of each deployment profile, such as server-derived authority and separately authorized control and data planes (§6).
+
+**Existing deployment profile contract (Product Owner clarification, 2026-12-16).** This is an existing architectural constraint, not a new initiative. The #266 architecture must conform to:
+- [Deployment profiles](../deployment-profiles.md): §3.1 (common semantics), §6 (invariants), §7.1 (Solo needs no Portal), and §15 (feature-work questions, including that "portable evidence and script semantics must not become Portal-only without an explicit architectural reason");
+- [Deployment profile standards](../standards/deployment-profile-standards.md): the [smallest safe capability form](../standards/deployment-profile-standards.md#smallest-safe-capability-form) (the quality/stewardship row) and the [feature-design portability review](../standards/deployment-profile-standards.md#feature-design-portability-review) questions;
+- [Deployment profile strategy](deployment-profile-strategy.md): [§4.3 One Semantic Model](deployment-profile-strategy.md#43-one-semantic-model) and [§4.4 Smallest Safe Surface](deployment-profile-strategy.md#44-smallest-safe-surface).
+
+Metadata, lineage, quality, reporting and stewardship semantics are shared ETL-SQL capabilities. Future external metadata and OpenLineage import, composition, identity resolution and authorized export keep the smallest safe deployment profile principle. Portal may add visualization, collaboration and administration on top, without becoming an unnecessary prerequisite for the underlying metadata and lineage operations. No additional assessment or implementation is authorized.
+
+**Architectural boundaries.**
+- Prefer one shared internal metadata and lineage representation, with common identity resolution, composition, validation and disclosure enforcement. This is the same centralization that Open Question 5 requires for identity and security.
+- Avoid separate, incompatible lineage implementations across the engine, Portal, Studio ([#209](https://github.com/etl-sql/ETL-SQL/issues/209)) and the reporting surfaces.
+- Distinguish declared, inferred, observed and unknown provenance. Preserve source attribution, the version associations that apply, and trust boundaries.
+- Assess existing capabilities before proposing new commands, interfaces or storage requirements.
+
+**Existing capabilities to verify in the #266 design review.** Verify CLI and Portal coverage before proposing anything new. This list is a starting inventory, not a gap assessment, and no assessment has been done:
+- OpenLineage exchange: [`EXPORT LINEAGE ... AS OPENLINEAGE`](../../reference/statements/session-control/export-lineage.md) and [`IMPORT LINEAGE`](../../reference/statements/session-control/import-lineage.md). Import accepts a file or a JSON variable, records seed rows as `IMPORTED`, and matches on the canonical connection URI rather than the script alias.
+- User-defined translation: the [curated lineage and tag import pattern](../../cookbooks/etl/importing-curated-lineage.md), which projects relational catalog rows into tags with `INSERT TAG`.
+- Catalog enrichment: connector `GetCatalogProvider()` / `ICatalogMetadataProvider` ([connector architecture](../connectors.md); [Phase 6](#phase-6--database-catalog-metadata-import)), coordinated with #207 and #208.
+- Cross-run storage and query: `ILineageCatalogStore`, `eng.lineage_history`, and remote catalog queries through an Orchestrator connection ([lineage architecture §4](../lineage.md)).
+- CLI stewardship: [`etl-sql scan`](../../reference/cli/scan.md) for stewardship gaps.
+- Portal stewardship: `/api/catalog/stewardship`, `/api/catalog/impact` and the Portal stewardship views ([data stewardship strategy](data-stewardship-strategy.md), [Portal architecture](../portal.md)).
+- Deployment profile conformance: the three deployment profile documents listed above, including the standards matrix row for quality and stewardship.
+- Provenance kinds today: static analysis (inferred), runtime recording (observed) and `IMPORTED` seed rows. How these map to declared, inferred, observed and unknown has not been assessed.
+
+**Relationship to existing tracking.** Bounded corrections are unchanged: #159 (v0.24.0), #267, #268 and #269 (including OpenLineage export identity in #269). [Data stewardship strategy Phase 7](data-stewardship-strategy.md#phase-7---external-catalog-sync) (external catalog sync: stable external IDs, conflict rules, reconciliation) is the stewardship-side counterpart and should be designed together with #266, not separately.
+
+---
+
+## Metadata and Lineage Security Boundaries (Product Owner, 2026-12-16)
+
+**Status:** Product Owner direction. It supplements [Product Intent](#product-intent--metadata-and-lineage-as-etl-deliverables-product-owner-2026-12-16), [Open Metadata and Lineage Ecosystem](#open-metadata-and-lineage-ecosystem-product-owner-2026-12-16) and [Open Question 5](#5-enterprise-data-source-identity-and-disclosure-product-owner-direction-2026-12-16), under the same Product Owner design gate ([#266](https://github.com/etl-sql/ETL-SQL/issues/266)). It does not authorize a new security initiative, implementation work or any expansion of the current release scope. Existing mandatory security corrections and release gates are unchanged.
+
+**Responsibility boundary.**
+- ETL-SQL protects metadata and lineage within its own execution, storage, processing, presentation and publication boundaries.
+- Organizations are responsible for the classification and appropriateness of metadata their users write, for the security of external repositories, and for storing and distributing authorized exports once they are outside ETL-SQL's control.
+- ETL-SQL is not intended to provide comprehensive data loss prevention or automatic discovery of sensitive content.
+
+**Security requirements the future design must account for.**
+- Business data, metadata, lineage and technical provenance can be authorized independently where that applies.
+- Reports, dashboards and external consumers receive metadata and lineage projections that fit their audience.
+- Authorization and sanitization happen before information is delivered. Client-side visibility controls are not a protection.
+- Applicable protection requirements are preserved through capture, import, transformation, composition, persistence and export.
+- Existing connection, secret, identity and disclosure protection contracts are enforced consistently on every surface.
+- External metadata is untrusted. It needs safe rendering, schema validation and bounded resource consumption.
+- Dataset identity reconciliation is authorized, and external producer attribution is preserved.
+- Information is not disclosed across organizations, tenants or workspaces without authorization, where those boundaries apply.
+- Security-relevant metadata management and publication operations are audited appropriately.
+
+**Architectural constraints.**
+- Reuse existing authorization, governance, classification and protection mechanisms wherever they fit. Do not introduce a separate metadata security architecture without demonstrated need and Product Owner approval.
+- Keep the smallest safe deployment profile principle ([existing deployment profile contract](#open-metadata-and-lineage-ecosystem-product-owner-2026-12-16)). Portal must not become a prerequisite for metadata security or interoperability.
+- **Hosted enforcement and portable publication are different.** ETL-SQL enforces access to information it hosts. Once an authorized artifact (for example an OpenLineage export or a published report) has left ETL-SQL's control, ETL-SQL does not claim ongoing access control over it. Protection for a portable artifact is decided at the time it is produced: what it includes, sanitizes or omits.
+
+**Existing protection mechanisms to assess first.** Before any additional permissions, commands or configuration are proposed, the #266 design assesses what already exists. This is a starting inventory, not a gap assessment, and no assessment has been done:
+- Connection and secret protection: `SECRET:name` references, masked connection catalog detail and rejection of raw credentials in shared connections ([Portal architecture](../portal.md)); path, egress and execution-limit controls ([security configuration](../../administration/platform/config/security-configuration.md)).
+- Identity and disclosure: [Open Question 5](#5-enterprise-data-source-identity-and-disclosure-product-owner-direction-2026-12-16) (alias versus physical versus enterprise identity, authorized disclosure); [verified viewer context](../decisions/verified-viewer-context.md).
+- Authorization: Portal folder, report, dataset and shared connection ACLs, and tenant-scoped catalog ACL resolution ([Portal architecture](../portal.md)).
+- Tenant and workspace boundaries: server-derived tenant context and tenant storage scope ([SaaS tenant isolation](../saas-tenant-isolation.md) §6.1, §10); deployment profile invariants ([deployment profiles](../deployment-profiles.md) §6).
+- Classification: the [Phase 1](#phase-1--standard-tag-library) security and privacy tags, tag inheritance, and [Open Question 2](#2-pii-enforcement--lint-rules).
+- Safe rendering of untrusted content: the [constrained HTML visuals](../decisions/constrained-html-visuals.md) threat model and sanitizer.
+- Auditing: the Portal `AuditLog` and the fail-closed remote audit outbox ([Portal architecture](../portal.md)).
+
+**Work management.** Security takes part in the eventual #266 architectural design review. These principles are recorded here and in #266. Nothing else is tracked separately.
+
+---
+
 ## Current State
 
 ### What Exists and Works Well
@@ -530,6 +664,28 @@ When a user views a report in the Portal, that is a data access event — potent
 ### 4. Lineage in the Portal UI
 
 The Portal currently has no lineage UI. A "Data Lineage" tab on the report detail page — showing a visual lineage graph from database sources through to the report's visuals — would be a compelling selling feature. The data is all there after Phase 4; it's a front-end rendering question. Worth planning alongside Phase 4.
+
+### 5. Enterprise Data Source Identity and Disclosure (Product Owner direction, 2026-12-16)
+
+**Status:** Architectural direction only. Gated by Product Owner design approval. No release version committed. Tracked in [#266](https://github.com/etl-sql/ETL-SQL/issues/266).
+
+A script-local connection alias is not an authoritative enterprise lineage identity, and exposing physical connection details automatically may violate an organization's security requirements. The future lineage design must keep these apart:
+
+- script-local connection alias;
+- canonical physical connection identity;
+- stable enterprise or logical connection identity;
+- optional human-readable description;
+- qualified dataset or object identity;
+- authorized disclosure of identity information.
+
+Direction for the design:
+
+- Structured physical identity descriptors should come from the common connector architecture (`IDataSource.GetLineageLocation()` and its successors, coordinated with #207/#208). Lineage identity resolution and security enforcement should be centralized and should not be repeated in each export surface.
+- Optional `CONNECTION` properties such as `LINEAGE_NAME` and `LINEAGE_DESCRIPTION` and a lineage disclosure policy are candidates. **They are preliminary and are not approved grammar.**
+- Automatic lineage generation stays the default. Ordinary usage must not require enterprise identity configuration.
+- Existing security and protection requirements (credential masking, redaction, Zero-Trust controls) take precedence over any lineage configuration.
+
+**Design gate.** No broader lineage identity, configuration or disclosure semantics are implemented before the Product Owner approves the design. The design will be reviewed after security stabilization. These may continue independently of the gate: mandatory security remediation, and bounded correctness corrections against established contracts (#159, #267, #268, #269). A correction that needs a new disclosure decision or a new identity model stops at the gate and does not decide it.
 
 ---
 

@@ -15,17 +15,17 @@ RAISEERROR('Record not found for ID ' + @id);
 
 ## Inside a TRY/CATCH block
 ```sql
-TRY BEGIN
+BEGIN TRY
   RUN SCRIPT 'load_data.etlsql';
-END;
-CATCH BEGIN
+END TRY
+BEGIN CATCH
   PRINT 'Load failed: ' + ERROR_MESSAGE();
   THROW;  -- re-raise the original error
-END;
+END CATCH;
 ```
 
 ## Notes
-- `THROW` with no arguments inside a `CATCH` block re-raises the caught error (preserving original message and stack).
+- `THROW` with no arguments inside a `CATCH` block re-raises the error that block is handling, with its original message, error number and state, however many statements run before it. In a nested `CATCH` it re-raises the inner error; after the inner `CATCH` ends, it re-raises the outer one again. Outside a `CATCH` block it raises a generic error (number 50000).
 - `THROW <number>, <message>, <severity>` mirrors T-SQL THROW; the number and severity are recorded in execution logs.
 - `RAISEERROR` is a single-argument alias for simple message-only throws.
 - Uncaught errors abort the script and mark the execution session as FAILED in Orchestrator history.

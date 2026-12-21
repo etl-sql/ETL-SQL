@@ -46,7 +46,7 @@ internal class FuzzyJoinEngine(IExecutionContext context, ILogger logger)
         }
         else
         {
-            logger.WriteLine($"[yellow]FUZZY JOIN: no SIMILARITY column detected in ON expression — falling back to full nested-loop scan ({leftRows.Count} × {rightRows.Count}).[/]");
+            logger.WriteLine($"FUZZY JOIN: no SIMILARITY column detected in ON expression — falling back to full nested-loop scan ({leftRows.Count} × {rightRows.Count}).", ConsoleColor.Yellow);
         }
 
         var result = new List<Row>(leftRows.Count);

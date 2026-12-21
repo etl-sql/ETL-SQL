@@ -102,6 +102,30 @@ public sealed class WorkloadIdentityFederationTests : IDisposable
             new MemoryReplayStore(), new TestApprovals(), new FixedTimeProvider(_now));
     }
 
+    /// <summary>A private_key_jwt key under 2048 bits is refused; 2048 still works (TODO CR03).</summary>
+    [Theory]
+    [InlineData(1024, false)]
+    [InlineData(2048, true)]
+    [InlineData(3072, true)]
+    public async Task PrivateKeyJwt_KeySizeFloor(int bits, bool accepted)
+    {
+        using var rsa = RSA.Create(bits);
+        var binding = Binding("private_key_jwt", "https://scheduler.example.test");
+        binding.PublicKeyPem = rsa.ExportSubjectPublicKeyInfoPem();
+        var provider = new WorkloadIdentitySigningKeyProvider(new NoHttp());
+
+        if (accepted)
+            Assert.Single(await provider.GetAsync(binding, CancellationToken.None));
+        else
+            Assert.Equal("workload_key_too_small",
+                (await Assert.ThrowsAsync<WorkloadIdentityException>(() => provider.GetAsync(binding, CancellationToken.None))).Message);
+    }
+
+    private sealed class NoHttp : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw new InvalidOperationException("private_key_jwt needs no HTTP.");
+    }
+
     private static WorkloadIdentityBindingConfig Binding(string provider, string issuer) => new()
     {
         Id = provider + "-binding",

@@ -23,6 +23,7 @@ This order guides how we introduce ETL-SQL. The [Priority Principles](#priority-
 - **Capture knowledge while developing.** Put data quality rules, meaning, ownership, classification, and provenance close to the queries where developers understand them best.
 - **Make safer development easier.** Build in ways to identify potentially sensitive data, govern capabilities, use secure defaults, and choose safer alternatives for risky operations.
 - **Use the same foundations for ETL and reporting.** Share the work of extracting, preparing, transforming, and validating data. Report-SQL adds the requirements of presenting results to the same script-first approach.
+- **Discoverability by Design.** Developers should be able to discover, understand, and use ETL-SQL capabilities where they work, supported by authoritative documentation, contextual help, autocomplete, and Money Commands. You already know SQL. Discover the rest as you work.
 
 ### Reasons to explore further
 

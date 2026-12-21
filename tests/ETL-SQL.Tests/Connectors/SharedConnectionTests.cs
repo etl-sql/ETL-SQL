@@ -394,6 +394,50 @@ public class SharedConnectionTests
             && e.Reason.Contains(reason, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task SharedReference_FileConnectorRejectsAnOptionTheCatalogEntrySuppliesButItDoesNotHonor()
+    {
+        // #181 review item 4: a file connector checks every option the connection will carry, including the ones a
+        // catalog entry supplies, not only the ones written in the script.
+        var rejecting = Catalog(new SharedConnectionDefinition(
+            "landing", "CAPTURE", null, Options(("DELIMITER", "PIPE"), ("HEADDER", "ON")), Disabled: false));
+        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+            FileHandler(new FlatFileNamedConnector(), rejecting).Execute(SharedCreate("l", "SHARED:landing"), ConnectionTestDoubles.Context()));
+        Assert.Contains("'HEADDER'", error.Message);
+        Assert.DoesNotContain("'DELIMITER' is", error.Message);
+
+        var connector = new FlatFileNamedConnector();
+        var accepting = Catalog(new SharedConnectionDefinition(
+            "landing", "CAPTURE", null, Options(("DELIMITER", "PIPE")), Disabled: false));
+        await FileHandler(connector, accepting).Execute(SharedCreate("l", "SHARED:landing"), ConnectionTestDoubles.Context());
+        Assert.Equal("PIPE", connector.Inner.LastOptions?["DELIMITER"]);
+    }
+
+    private static CreateConnectionStatementHandler FileHandler(IConnector connector, IConnectionCatalogProvider catalog) =>
+        new(ConnectionTestDoubles.Registry(connector).Object, new Mock<ILogger>().Object, connectionCatalog: catalog);
+
+    /// <summary>A capturing connector that answers to FLATFILE and honors DELIMITER only.</summary>
+    private sealed class FlatFileNamedConnector : IConnector
+    {
+        public CapturingConnector Inner { get; } = new();
+        public string Name => "FLATFILE";
+        public IReadOnlyList<string> Aliases => Array.Empty<string>();
+        public Task<string> GetVersionAsync(IExecutionContext context, string connectionString) => Inner.GetVersionAsync(context, connectionString);
+        public HashSet<string> GetSupportedFunctions() => Inner.GetSupportedFunctions();
+        public HashSet<string> GetSupportedKeywords() => Inner.GetSupportedKeywords();
+        public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase) { ["DELIMITER"] = [] };
+        public Dictionary<string, string[]> GetOptionValues() => Inner.GetOptionValues();
+        public string GetHelp() => Inner.GetHelp();
+        public string BuildConnectionString(Dictionary<string, string> properties) => Inner.BuildConnectionString(properties);
+        public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null) =>
+            Inner.CreateDataSource(context, connectionString, options);
+        public Task<IEnumerable<string>> GetTablesAsync(IExecutionContext context, string connectionString) => Inner.GetTablesAsync(context, connectionString);
+        public Task<IEnumerable<string>> GetViewsAsync(IExecutionContext context, string connectionString) => Inner.GetViewsAsync(context, connectionString);
+        public Task<IEnumerable<string>> GetColumnsAsync(IExecutionContext context, string connectionString, string tableName) =>
+            Inner.GetColumnsAsync(context, connectionString, tableName);
+        public Task<IEnumerable<string>> GetProceduresAsync(IExecutionContext context, string connectionString) => Inner.GetProceduresAsync(context, connectionString);
+    }
+
     private sealed class FakeCatalogProvider(SharedConnectionDefinition[] definitions) : IConnectionCatalogProvider
     {
         private readonly Dictionary<string, SharedConnectionDefinition> _entries =

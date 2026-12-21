@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -18,45 +22,84 @@ public class ExecStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ExecStatement)statement;
+        // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
+        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXEC", stmt.IntoTable, context);
 
-        var sqlObj = await context.EvaluateValue(stmt.SqlExpression, new Row());
+        var sqlObj = ProtectionBoundary.ForCode(await context.EvaluateValue(stmt.SqlExpression, new Row()));
         if (sqlObj == null) return;
         string sql = sqlObj.ToString() ?? "";
 
         if (stmt.ConnectionName != null)
         {
-            var connNameObj = await context.EvaluateValue(stmt.ConnectionName, new Row());
+            var connNameObj = await context.EvaluateOperand(stmt.ConnectionName, new Row());
             string connName = connNameObj?.ToString() ?? "";
 
             if (context.Connections.TryGetValue(connName, out var source) && source is IDatabaseSource db)
             {
+                var dialect = ParameterUtility.DialectOf(db.Dialect);
+                bool hasNamed = stmt.NamedParameters.Count > 0;
+                string displaySql = sql;
+                string sqlToExecute = sql;
                 var parameters = new List<object?>();
-                foreach (var paramExpr in stmt.Parameters)
+                if (hasNamed)
                 {
-                    var value = await context.EvaluateValue(paramExpr, new Row());
-                    parameters.Add(db is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
+                    var paramNames = stmt.NamedParameters.Select(p => p.Name).ToList();
+                    sqlToExecute = ParameterUtility.ResolveNamedParameters(sqlToExecute, paramNames, dialect);
+                    foreach (var namedParam in stmt.NamedParameters)
+                    {
+                        var value = ProtectionBoundary.ForNative(await context.EvaluateValue(namedParam.Value, new Row()));
+                        parameters.Add(db is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
+                    }
+                }
+                else
+                {
+                    foreach (var paramExpr in stmt.Parameters)
+                    {
+                        var value = ProtectionBoundary.ForNative(await context.EvaluateValue(paramExpr, new Row()));
+                        parameters.Add(db is INativeParameterBinding binding ? binding.ToNativeParameter(value) : value);
+                    }
                 }
 
-                context.Log($"Executing remote SQL on {connName}...");
+                var resolvedOptions = await NativeBlockOptionResolver.ResolveAsync(
+                    stmt.Options,
+                    allowBareQuestionMark: !hasNamed,
+                    context);
+
+                string paramSummary = hasNamed
+                    ? $" with parameters ({string.Join(", ", stmt.NamedParameters.Select(p => p.Name))})"
+                    : "";
+
+                context.Log($"Executing remote SQL on {connName}{paramSummary}...");
                 if (context.IsWhatIf)
                 {
-                    context.Log($"WHAT IF: Would execute remote SQL on {connName}:\n{sql}", ConsoleColor.Yellow);
+                    context.Log($"WHAT IF: Would execute remote SQL on {connName}{paramSummary}:\n{displaySql}", ConsoleColor.Yellow);
                     return;
                 }
 
-                await NativeTransaction.JoinAsync(context, db, connName, sql);
+                await NativeTransaction.JoinAsync(context, db, connName, sqlToExecute);
 
                 context.LastResultSets.Clear();
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var batches = db.ExecuteRawSql(sql, parameters, context.CancellationToken);
-
-                var results = new List<DataTable>();
-                await foreach (var batch in batches.WithCancellation(context.CancellationToken))
-                {
-                    results.Add(batch);
-                }
+                var results = await NativeBlockOptionResolver.ExecuteWithRetryAsync(
+                    resolvedOptions.RetryCount,
+                    connName,
+                    context,
+                    async markRowReceived =>
+                    {
+                        var attemptResults = new List<DataTable>();
+                        var batches = MutationGuard.Statement(db, () => db.ExecuteRawSql(
+                            sqlToExecute, parameters, resolvedOptions.RawOptions, context.CancellationToken));
+                        await foreach (var batch in batches.WithCancellation(context.CancellationToken))
+                        {
+                            if (batch.Rows.Count > 0) markRowReceived();
+                            attemptResults.Add(batch);
+                        }
+                        return attemptResults;
+                    });
 
                 sw.Stop();
+                // @@ROWCOUNT: the rows loaded INTO the target, otherwise the rows the database changed.
+                if (stmt.IntoTable == null) context.Telemetry.RowsProcessed += ResultCapture.AffectedRows(results);
                 if (results.Count > 0)
                 {
                     // One entry per rowset, not per batch: a rowset over 10,000 rows arrives in
@@ -80,6 +123,7 @@ public class ExecStatementHandler : IStatementHandler
                         var captured = ResultCapture.Select(resultSets, stmt.IntoTable.TableName,
                             message => context.Log(message, ConsoleColor.Yellow));
                         await LoadIntoTable(stmt.IntoTable, [captured], context);
+                        context.Telemetry.RowsProcessed += captured.Rows.Count;
                     }
                 }
             }
@@ -90,6 +134,9 @@ public class ExecStatementHandler : IStatementHandler
         }
         else
         {
+            if (stmt.NamedParameters.Count > 0)
+                throw new ExecutionException("Named WITH parameters on EXEC require an AT <connection> target.");
+
             var parser = new Parser(new Lexer(sql).Tokenize(), sql);
             var script = parser.Parse();
             // A nested level: at depth 0 Evaluate starts a new run, re-capturing the execution
@@ -138,6 +185,7 @@ public class ExecStatementHandler : IStatementHandler
             return;
 
         string tableName = target.TableName;
+        bool createdHere = false;
 
         if (tableName.StartsWith("#") && !context.Connections.ContainsKey(tableName))
         {
@@ -152,20 +200,19 @@ public class ExecStatementHandler : IStatementHandler
                 var columns = firstBatch.ColumnNames.Select(c => new ColumnDefinition(c, "ANY", false));
                 mem.SetSchema(columns);
                 context.Connections[tableName] = mem;
+                createdHere = true;
             }
         }
 
         if (context.Connections.TryGetValue(tableName, out var targetSource))
         {
-            await targetSource.TruncateAsync();
-
             async IAsyncEnumerable<DataTable> GetBatches()
             {
                 foreach (var b in results) yield return b;
                 await Task.CompletedTask;
             }
 
-            await targetSource.WriteBatches(GetBatches(), append: false, cancellationToken: context.CancellationToken);
+            await DestinationReplacement.ReplaceAsync(context, tableName, targetSource, createdHere, GetBatches(), context.CancellationToken);
             int totalRows = results.Sum(r => r.Rows.Count);
             context.Log($"Loaded {totalRows} rows into {tableName}.");
         }

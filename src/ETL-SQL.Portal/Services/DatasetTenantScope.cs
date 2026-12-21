@@ -24,6 +24,19 @@ public sealed class DatasetTenantScope
             string.IsNullOrWhiteSpace(config.TenantId) ? "portal-host" : config.TenantId);
     }
 
+    /// <summary>
+    /// Constructs a tenant-scoped dataset boundary for trusted host startup maintenance (such as
+    /// interrupted rotation recovery before requests are served). Never used for caller requests.
+    /// </summary>
+    internal static DatasetTenantScope ForTrustedStartupTenant(PortalConfig config, string tenantId)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var normalized = ETL_SQL.Core.Multitenancy.TenantId.FromTrustedSource(tenantId);
+        return new DatasetTenantScope(TenantContext.FromHostConfiguration(normalized.Value));
+    }
+
+    private DatasetTenantScope(TenantContext trustedContext) => _context = trustedContext;
+
     private DatasetTenantScope(RequestTenantContextAccessor accessor) => _deferredAccessor = accessor;
 
     /// <summary>

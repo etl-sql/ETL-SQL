@@ -306,7 +306,7 @@ public class PivotEngine
             yield break;
         }
 
-        _logger.WriteLine($"[yellow]HYPER-SCALE: PIVOT input exceeded {threshold:N0} rows. Switching to spill-backed filtered aggregation.[/]");
+        _logger.WriteLine($"HYPER-SCALE: PIVOT input exceeded {threshold:N0} rows. Switching to spill-backed filtered aggregation.", ConsoleColor.Yellow);
         var groupingCols = GetGroupingColumns(buffered[0], pivot);
         var groupBy = groupingCols.Select(c => (Expression)new IdentifierExpression(c)).ToList();
         var finalColumns = groupingCols

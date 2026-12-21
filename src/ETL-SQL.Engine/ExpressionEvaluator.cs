@@ -11,6 +11,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -298,7 +299,9 @@ public class ExpressionEvaluator
 
         if (expr is VariableExpression v)
         {
-            var val = EvaluateVariable(v);
+            var stored = EvaluateVariable(v);
+            var isProtected = stored is ProtectedValue;
+            var val = ProtectedValue.Reveal(stored, RevealCapability.Computation);
             if (val is DataTable dt)
             {
                 foreach (var row in dt.Rows) yield return row;
@@ -309,12 +312,12 @@ public class ExpressionEvaluator
                 {
                     if (item is Row r) yield return r;
                     else if (item is DataTable dtItem) foreach (var dtr in dtItem.Rows) yield return dtr;
-                    else yield return new Row(_scalarSchema, new[] { item });
+                    else yield return new Row(_scalarSchema, new[] { isProtected ? ProtectedValue.Protect(item) : item });
                 }
             }
             else if (val != null)
             {
-                yield return new Row(_scalarSchema, new[] { val });
+                yield return new Row(_scalarSchema, new[] { stored });
             }
             yield break;
         }
@@ -339,7 +342,9 @@ public class ExpressionEvaluator
             }
         }
 
-        var singleVal = await EvaluateInternal(expr, context);
+        var single = await EvaluateInternal(expr, context);
+        var singleProtected = single is ProtectedValue;
+        var singleVal = ProtectedValue.Reveal(single, RevealCapability.Computation);
         if (singleVal is DataTable dt2)
         {
             foreach (var row in dt2.Rows) yield return row;
@@ -350,12 +355,12 @@ public class ExpressionEvaluator
             {
                 if (item is Row r) yield return r;
                 else if (item is DataTable dtItem) foreach (var dtr in dtItem.Rows) yield return dtr;
-                else yield return new Row(_scalarSchema, new[] { item });
+                else yield return new Row(_scalarSchema, new[] { singleProtected ? ProtectedValue.Protect(item) : item });
             }
         }
         else if (singleVal != null)
         {
-            yield return new Row(_scalarSchema, new[] { singleVal });
+            yield return new Row(_scalarSchema, new[] { single });
         }
     }
 
@@ -373,12 +378,10 @@ public class ExpressionEvaluator
                 {
                     return new ValueTask<object?>(ParseHex(s.Substring(12)));
                 }
-                var val = (decryptSensitive && s.StartsWith("ENC:")) ? _context.DecryptValue(s) : s;
-                if (val is string strVal && strVal.Contains("${"))
-                {
-                    val = InterpolateStringVariables(strVal, decryptSensitive);
-                }
-                return new ValueTask<object?>(val);
+                // A sealed literal is a protected value, so what it decrypts to is one too.
+                if (decryptSensitive && ETL_SQL.Common.CryptoUtils.IsEncrypted(s))
+                    return new ValueTask<object?>(ProtectedValue.Protect(_context.DecryptValue(s)));
+                return new ValueTask<object?>(s.Contains("${") ? InterpolateStringVariables(s, decryptSensitive) : s);
             }
             return new ValueTask<object?>(lit.Value);
         }
@@ -387,7 +390,7 @@ public class ExpressionEvaluator
             return EvaluateIdentifier(id, context);
 
         if (expr is VariableExpression v)
-            return new ValueTask<object?>(EvaluateVariable(v, decryptSensitive));
+            return new ValueTask<object?>(EvaluateVariable(v));
 
         if (expr is ParameterExpression p)
             return new ValueTask<object?>(EvaluateParameter(p));
@@ -397,43 +400,60 @@ public class ExpressionEvaluator
 
     private async ValueTask<object?> EvaluateInternalAsync(Expression expr, Row context, bool decryptSensitive)
     {
+        var scope = new ProtectionScope(decryptSensitive);
+        try
+        {
+            return scope.Close(await EvaluateCompound(expr, context, scope));
+        }
+        catch (Exception ex) when (scope.MustReplace(ex))
+        {
+            throw ProtectedValueException.Failed(ex);
+        }
+    }
+
+    /// <summary>An operand's real value. The scope remembers that it was protected.</summary>
+    private async ValueTask<object?> Operand(Expression? expr, Row context, ProtectionScope scope)
+        => scope.Open(await EvaluateInternal(expr, context, scope.OpenSealed));
+
+    private async ValueTask<object?> EvaluateCompound(Expression expr, Row context, ProtectionScope scope)
+    {
         return expr switch
         {
-            MemberAccessExpression ma => await EvaluateMemberAccess(ma, context, decryptSensitive),
-            BinaryExpression bin => await EvaluateBinary(bin, context, decryptSensitive),
-            LikeExpression like => await EvaluateLikeExpr(like, context, decryptSensitive),
-            IsNullExpression isNull => await EvaluateIsNull(isNull, context, decryptSensitive),
-            IsDistinctFromExpression idf => await EvaluateIsDistinctFrom(idf, context, decryptSensitive),
-            CaseExpression c => await EvaluateCase(c, context, decryptSensitive),
-            InExpression inExp => await EvaluateIn(inExp, context, decryptSensitive),
-            BetweenExpression bet => await EvaluateBetween(bet, context, decryptSensitive),
+            MemberAccessExpression ma => await EvaluateMemberAccess(ma, context, scope),
+            BinaryExpression bin => await EvaluateBinary(bin, context, scope),
+            LikeExpression like => await EvaluateLikeExpr(like, context, scope),
+            IsNullExpression isNull => await EvaluateIsNull(isNull, context, scope),
+            IsDistinctFromExpression idf => await EvaluateIsDistinctFrom(idf, context, scope),
+            CaseExpression c => await EvaluateCase(c, context, scope),
+            InExpression inExp => await EvaluateIn(inExp, context, scope),
+            BetweenExpression bet => await EvaluateBetween(bet, context, scope),
             ExistsExpression ex => await EvaluateExists(ex, context),
-            ListExpression listExpr => await EvaluateList(listExpr, context, decryptSensitive),
-            AtTimeZoneExpression atTz => await EvaluateAtTimeZone(atTz, context, decryptSensitive),
-            SubstringExpression sub => await EvaluateSubstring(sub, context, decryptSensitive),
-            PositionExpression pos => await EvaluatePosition(pos, context, decryptSensitive),
-            ExtractExpression ext => await EvaluateExtract(ext, context, decryptSensitive),
-            OverlayExpression ovl => await EvaluateOverlay(ovl, context, decryptSensitive),
-            TrimExpression trim => await EvaluateTrim(trim, context, decryptSensitive),
-            FunctionCallExpression f => await EvaluateFunction(f, context, decryptSensitive),
+            ListExpression listExpr => await EvaluateList(listExpr, context, scope),
+            AtTimeZoneExpression atTz => await EvaluateAtTimeZone(atTz, context, scope),
+            SubstringExpression sub => await EvaluateSubstring(sub, context, scope),
+            PositionExpression pos => await EvaluatePosition(pos, context, scope),
+            ExtractExpression ext => await EvaluateExtract(ext, context, scope),
+            OverlayExpression ovl => await EvaluateOverlay(ovl, context, scope),
+            TrimExpression trim => await EvaluateTrim(trim, context, scope),
+            FunctionCallExpression f => await EvaluateFunction(f, context, scope),
             SubqueryExpression subq => await EvaluateSubquery(subq, context),
-            UnaryExpression un => await EvaluateUnary(un, context, decryptSensitive),
+            UnaryExpression un => await EvaluateUnary(un, context, scope),
             _ => null
         };
     }
 
-    private async ValueTask<object?> EvaluateUnary(UnaryExpression un, Row context, bool decryptSensitive)
+    private async ValueTask<object?> EvaluateUnary(UnaryExpression un, Row context, ProtectionScope scope)
     {
         if (un.Operator == TokenType.NOT)
         {
-            var inner = await EvaluateInternal(un.Expression, context, decryptSensitive);
+            var inner = await Operand(un.Expression, context, scope);
             if (inner == null || inner == DBNull.Value) return null;
             if (inner is bool b) return (object?)!b;
             try { return (object?)!Convert.ToBoolean(inner); } catch { return null; }
         }
         if (un.Operator == TokenType.MINUS)
         {
-            var inner = await EvaluateInternal(un.Expression, context, decryptSensitive);
+            var inner = await Operand(un.Expression, context, scope);
             if (inner == null || inner == DBNull.Value) return null;
             try
             {
@@ -450,7 +470,7 @@ public class ExpressionEvaluator
         }
         if (un.Operator == TokenType.PLUS)
         {
-            var inner = await EvaluateInternal(un.Expression, context, decryptSensitive);
+            var inner = await Operand(un.Expression, context, scope);
             if (inner == null || inner == DBNull.Value) return null;
             try
             {
@@ -465,9 +485,9 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates an IN expression (list or subquery).</summary>
-    private async ValueTask<object?> EvaluateIn(InExpression inExp, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateIn(InExpression inExp, Row context, ProtectionScope scope)
     {
-        var l = await EvaluateInternal(inExp.Left, context, decryptSensitive);
+        var l = await Operand(inExp.Left, context, scope);
         bool hasElements = false;
         bool found = false;
         bool hasNullRight = false;
@@ -480,8 +500,9 @@ public class ExpressionEvaluator
                 throw new ExecutionException($"A subquery used with IN must return one column; this one returns {columnCount}.");
 
             // Use cached stream evaluation for subqueries in IN clauses
-            await foreach (var rowVal in EvaluateStreamSubquery(subq, context))
+            await foreach (var streamed in EvaluateStreamSubquery(subq, context))
             {
+                var rowVal = scope.Open(streamed);
                 hasElements = true;
                 if (rowVal.IsNull())
                 {
@@ -498,7 +519,7 @@ public class ExpressionEvaluator
             foreach (var item in list.Items)
             {
                 hasElements = true;
-                var itemVal = await EvaluateInternal(item, context, decryptSensitive);
+                var itemVal = await Operand(item, context, scope);
                 if (itemVal.IsNull())
                 {
                     hasNullRight = true;
@@ -511,11 +532,12 @@ public class ExpressionEvaluator
         }
         else
         {
-            var rightVal = await EvaluateInternal(inExp.Right, context, decryptSensitive);
+            var rightVal = await Operand(inExp.Right, context, scope);
             if (rightVal is System.Collections.IEnumerable listVal && !(rightVal is string))
             {
-                foreach (var item in listVal)
+                foreach (var listed in listVal)
                 {
+                    var item = scope.Open(listed);
                     hasElements = true;
                     if (item.IsNull())
                     {
@@ -559,13 +581,13 @@ public class ExpressionEvaluator
         return inExp.IsNot ? true : false;
     }
 
-    private async ValueTask<object?> EvaluateBetween(BetweenExpression bet, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateBetween(BetweenExpression bet, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(bet.Left, context, decryptSensitive);
+        var val = await Operand(bet.Left, context, scope);
         if (val.IsNull()) return null;
 
-        var start = await EvaluateInternal(bet.Start, context, decryptSensitive);
-        var end = await EvaluateInternal(bet.End, context, decryptSensitive);
+        var start = await Operand(bet.Start, context, scope);
+        var end = await Operand(bet.End, context, scope);
 
         // Three-valued logic for: val >= start AND val <= end
         bool? leftCond = null;
@@ -614,15 +636,15 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates a list of expressions.</summary>
-    private async ValueTask<object?> EvaluateList(ListExpression listExpr, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateList(ListExpression listExpr, Row context, ProtectionScope scope)
     {
         var result = new List<object?>();
-        foreach (var item in listExpr.Items) result.Add(await EvaluateInternal(item, context, decryptSensitive));
+        foreach (var item in listExpr.Items) result.Add(await Operand(item, context, scope));
         return result;
     }
 
     /// <summary>Evaluates a scalar or aggregate function call.</summary>
-    public async ValueTask<object?> EvaluateFunction(FunctionCallExpression f, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateFunction(FunctionCallExpression f, Row context, ProtectionScope scope)
     {
         if (f.Window != null)
         {
@@ -643,14 +665,14 @@ public class ExpressionEvaluator
                 int offset = 1;
                 if (f.Arguments.Count > 1)
                 {
-                    var offsetVal = await EvaluateInternal(f.Arguments[1], context, decryptSensitive);
+                    var offsetVal = await Operand(f.Arguments[1], context, scope);
                     offset = Convert.ToInt32(offsetVal);
                 }
                 int prevIndex = mrRow.Index - offset;
                 if (prevIndex >= 0 && prevIndex < mrRow.Rows.Count)
                 {
                     var prefixedPrevRow = new MatchRecognizeRow(mrRow.Rows, prevIndex, mrRow.Variable);
-                    return await EvaluateInternal(f.Arguments[0], prefixedPrevRow, decryptSensitive);
+                    return await Operand(f.Arguments[0], prefixedPrevRow, scope);
                 }
                 return null;
             }
@@ -660,7 +682,7 @@ public class ExpressionEvaluator
         // ANSI String length aliases
         if (fn == "CHARACTER_LENGTH" || fn == "CHAR_LENGTH" || fn == "OCTET_LENGTH")
         {
-            var val = await EvaluateInternal(f.Arguments.FirstOrDefault(), context ?? Row.Empty, decryptSensitive);
+            var val = await Operand(f.Arguments.FirstOrDefault(), context ?? Row.Empty, scope);
             if (val.IsNull()) return null;
             var s = val!.ToString() ?? "";
             return fn == "OCTET_LENGTH" ? System.Text.Encoding.UTF8.GetByteCount(s) : s.Length;
@@ -671,16 +693,20 @@ public class ExpressionEvaluator
         if (fn == "CURRENT_TIME") return DateTime.Now.TimeOfDay;
 
         var args = new List<object?>(f.Arguments.Count);
+        var carried = new List<object?>(f.Arguments.Count);
         for (int i = 0; i < f.Arguments.Count; i++)
         {
             var arg = f.Arguments[i];
             if (i == 0 && (fn == "DATEPART" || fn == "DATEDIFF" || fn == "DATENAME" || fn == "DATEADD" || fn == "DATE_TRUNC" || fn == "DATE_PART") && arg is IdentifierExpression idArg)
             {
                 args.Add(idArg.Name);
+                carried.Add(idArg.Name);
             }
             else
             {
-                args.Add(await EvaluateInternal(arg, context ?? Row.Empty, decryptSensitive));
+                var value = await EvaluateInternal(arg, context ?? Row.Empty, scope.OpenSealed);
+                carried.Add(value);
+                args.Add(scope.Open(value));
             }
         }
 
@@ -696,7 +722,9 @@ public class ExpressionEvaluator
             throw new ExecutionException($"Aggregate function '{fn}' could not be resolved. Ensure it is used in a SELECT clause with grouping, or check if the query should have been pushed down.");
         }
 
-        return await _context.EvaluateUserDefinedFunction(f, args, context ?? Row.Empty);
+        // The body of a user-defined function is script code, so it gets the protected arguments
+        // themselves: a PRINT inside it must mask them too.
+        return await _context.EvaluateUserDefinedFunction(f, carried, context ?? Row.Empty);
     }
 
     private FunctionLookupKeys GetFunctionLookupKeys(FunctionCallExpression f)
@@ -708,10 +736,10 @@ public class ExpressionEvaluator
         });
     }
 
-    private async ValueTask<object?> EvaluateAtTimeZone(AtTimeZoneExpression atTz, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateAtTimeZone(AtTimeZoneExpression atTz, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(atTz.Left, context, decryptSensitive);
-        var zone = await EvaluateInternal(atTz.TimeZone, context, decryptSensitive);
+        var val = await Operand(atTz.Left, context, scope);
+        var zone = await Operand(atTz.TimeZone, context, scope);
         if (val is null or DBNull || zone is null or DBNull) return null;
 
         DateTimeOffset dto;
@@ -882,7 +910,7 @@ public class ExpressionEvaluator
 
             if (spillBatch.Rows.Count >= _context.EffectiveBatchSize)
             {
-                await spillStore.WriteBatches(AsyncEnumerable.ToAsyncEnumerable(new[] { spillBatch }), append: true);
+                await MutationGuard.WriteWorkTable(spillStore, AsyncEnumerable.ToAsyncEnumerable(new[] { spillBatch }), append: true);
                 spillBatch = null;
             }
         }
@@ -891,7 +919,7 @@ public class ExpressionEvaluator
         {
             if (spillStore != null && spillBatch != null && spillBatch.Rows.Count > 0)
             {
-                await spillStore.WriteBatches(AsyncEnumerable.ToAsyncEnumerable(new[] { spillBatch }), append: true);
+                await MutationGuard.WriteWorkTable(spillStore, AsyncEnumerable.ToAsyncEnumerable(new[] { spillBatch }), append: true);
                 spillBatch = null;
             }
         }
@@ -1002,10 +1030,10 @@ public class ExpressionEvaluator
     public bool EvaluateLike(object? input, object? pattern, string? escapeChar = null) => EvaluationUtils.EvaluateLike(input, pattern, escapeChar);
 
     /// <summary>Casts a value to a specific data type.</summary>
-    public object? CastToType(object? value, string type) => EvaluationUtils.CastToType(value, type);
+    public object? CastToType(object? value, string type) => ProtectedValue.Lift(value, v => EvaluationUtils.CastToType(v, type));
 
     /// <summary>Evaluates a variable reference (@var or #temp).</summary>
-    private object? EvaluateVariable(VariableExpression v, bool decryptSensitive = false)
+    private object? EvaluateVariable(VariableExpression v)
     {
         if (v.Name.Equals("@@TRANCOUNT", StringComparison.OrdinalIgnoreCase)) return _context.TranCount;
         if (v.Name.Equals("@@RESULTSETS", StringComparison.OrdinalIgnoreCase)) return _context.LastResultSets;
@@ -1036,28 +1064,20 @@ public class ExpressionEvaluator
         var val = RelDateResolver.ResolveVariable(
             _context.VarContext, v.Name, _context.VarContext.GetVariable(v.Name), _context.WeekStartDay);
 
-        if (decryptSensitive && val is string s && s.StartsWith("ENC:"))
-        {
-            if (_context.VarContext.TryGetVariableMetadata(v.Name, out var meta) && meta.IsSensitive)
-            {
-                return _context.DecryptValue(s);
-            }
-        }
-
         return val;
     }
 
     /// <summary>
-    /// Performs inline variable interpolation for string literals containing ${@var} or ${var}.
-    /// An <c>ENC:</c> value of a sensitive variable is decrypted only when the caller is a
-    /// credential consumer (<paramref name="decryptSensitive"/>), the same rule a bare
-    /// <c>@var</c> reference follows; otherwise <c>PRINT '${@pw}'</c> would print plaintext.
+    /// Performs inline variable interpolation for string literals containing ${@var} or ${var}. The
+    /// text is protected when any variable in it is, so <c>PRINT '${@pw}'</c> prints the mask.
+    /// <paramref name="openSealed"/> also decrypts a protected variable that still holds <c>ENC:</c> text.
     /// </summary>
-    private string InterpolateStringVariables(string input, bool decryptSensitive)
+    private object? InterpolateStringVariables(string input, bool openSealed)
     {
         if (string.IsNullOrEmpty(input) || !input.Contains("${")) return input;
 
-        return _interpolationRegex.Replace(input, match =>
+        var scope = new ProtectionScope();
+        var text = _interpolationRegex.Replace(input, match =>
         {
             var varName = match.Groups[1].Value;
             if (!varName.StartsWith("@", StringComparison.Ordinal))
@@ -1065,25 +1085,15 @@ public class ExpressionEvaluator
                 varName = "@" + varName;
             }
 
-            if (_context.VarContext.ContainsVariable(varName))
-            {
-                var val = RelDateResolver.ResolveVariable(
-                    _context.VarContext, varName, _context.VarContext.GetVariable(varName), _context.WeekStartDay);
-                if (val != null)
-                {
-                    if (decryptSensitive && _context.VarContext.TryGetVariableMetadata(varName, out var meta) && meta.IsSensitive)
-                    {
-                        if (val is string enc && enc.StartsWith("ENC:", StringComparison.Ordinal))
-                        {
-                            return _context.DecryptValue(enc) ?? string.Empty;
-                        }
-                    }
-                    return val.ToString() ?? string.Empty;
-                }
-                return string.Empty;
-            }
-            return match.Value;
+            if (!_context.VarContext.ContainsVariable(varName)) return match.Value;
+            var carried = RelDateResolver.ResolveVariable(
+                _context.VarContext, varName, _context.VarContext.GetVariable(varName), _context.WeekStartDay);
+            var value = scope.Open(carried);
+            if (openSealed && carried is ProtectedValue && value is string sealedText && ETL_SQL.Common.CryptoUtils.IsEncrypted(sealedText))
+                return _context.DecryptValue(sealedText) ?? string.Empty;
+            return value?.ToString() ?? string.Empty;
         });
+        return scope.Close(text);
     }
 
     /// <summary>Evaluates a parameter reference (? or ?n).</summary>
@@ -1106,9 +1116,9 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates a member access expression (e.g., row.Member or object.Property).</summary>
-    private async ValueTask<object?> EvaluateMemberAccess(MemberAccessExpression ma, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateMemberAccess(MemberAccessExpression ma, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(ma.Expression, context, decryptSensitive);
+        var val = await Operand(ma.Expression, context, scope);
         if (val == null) return null;
 
         // Handle Row or IDictionary
@@ -1156,11 +1166,14 @@ public class ExpressionEvaluator
         {
             var alias = id.Name.Replace(".CONNECTION_STRING", "", StringComparison.OrdinalIgnoreCase);
             var connStr = _context.DockerManager.GetConnectionString(DockerScope.For(_context), alias);
-            if (connStr != null) return connStr;
 
             // Direct fallback for plain DOCKER.CONNECTION_STRING
-            if (alias.Equals("DOCKER", StringComparison.OrdinalIgnoreCase))
-                return _context.DockerManager.GetLastConnectionString(DockerScope.For(_context));
+            var isDocker = alias.Equals("DOCKER", StringComparison.OrdinalIgnoreCase);
+            if (isDocker) connStr ??= _context.DockerManager.GetLastConnectionString(DockerScope.For(_context));
+            if (connStr == "")
+                throw new ConnectionNotSavedException($"the Docker container that {id.Name} names",
+                    "this run has not started or attached to it; run USE DOCKER after the checkpoint label");
+            if (connStr != null || isDocker) return connStr;
         }
 
         // Existing connections
@@ -1189,15 +1202,15 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates a binary operation (arithmetic or logical).</summary>
-    private async ValueTask<object?> EvaluateBinary(BinaryExpression bin, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateBinary(BinaryExpression bin, Row context, ProtectionScope scope)
     {
         if (bin.Operator == TokenType.AND)
         {
-            var lVal = await EvaluateInternal(bin.Left, context, decryptSensitive);
+            var lVal = await Operand(bin.Left, context, scope);
             // IF L is FALSE, result is FALSE (Short-circuit)
             if (!lVal.IsNull() && !Convert.ToBoolean(lVal)) return false;
 
-            var rVal = await EvaluateInternal(bin.Right, context, decryptSensitive);
+            var rVal = await Operand(bin.Right, context, scope);
             // IF R is FALSE, result is FALSE
             if (!rVal.IsNull() && !Convert.ToBoolean(rVal)) return false;
 
@@ -1209,11 +1222,11 @@ public class ExpressionEvaluator
         }
         if (bin.Operator == TokenType.OR)
         {
-            var lVal = await EvaluateInternal(bin.Left, context, decryptSensitive);
+            var lVal = await Operand(bin.Left, context, scope);
             // IF L is TRUE, result is TRUE (Short-circuit)
             if (!lVal.IsNull() && Convert.ToBoolean(lVal)) return true;
 
-            var rVal = await EvaluateInternal(bin.Right, context, decryptSensitive);
+            var rVal = await Operand(bin.Right, context, scope);
             // IF R is TRUE, result is TRUE
             if (!rVal.IsNull() && Convert.ToBoolean(rVal)) return true;
 
@@ -1224,8 +1237,8 @@ public class ExpressionEvaluator
             return false;
         }
 
-        var leftVal = await EvaluateInternal(bin.Left, context, decryptSensitive);
-        var rightVal = await EvaluateInternal(bin.Right, context, decryptSensitive);
+        var leftVal = await Operand(bin.Left, context, scope);
+        var rightVal = await Operand(bin.Right, context, scope);
 
         if (bin.Operator == TokenType.CONCAT)
         {
@@ -1291,14 +1304,14 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates a LIKE expression.</summary>
-    private async ValueTask<object?> EvaluateLikeExpr(LikeExpression like, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateLikeExpr(LikeExpression like, Row context, ProtectionScope scope)
     {
-        var l = await EvaluateInternal(like.Left, context, decryptSensitive);
-        var r = await EvaluateInternal(like.Pattern, context, decryptSensitive);
+        var l = await Operand(like.Left, context, scope);
+        var r = await Operand(like.Pattern, context, scope);
         string? escapeStr = null;
         if (like.EscapeChar != null)
         {
-            var escVal = await EvaluateInternal(like.EscapeChar, context, decryptSensitive);
+            var escVal = await Operand(like.EscapeChar, context, scope);
             escapeStr = escVal?.ToString();
         }
         // COMPAT_BREAK: 0.22.0 — SQL three-valued logic: LIKE and NOT LIKE with a NULL operand are
@@ -1309,9 +1322,9 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates an IS NULL or IS NOT NULL expression.</summary>
-    private async ValueTask<object?> EvaluateIsNull(IsNullExpression isNull, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateIsNull(IsNullExpression isNull, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(isNull.Expression, context, decryptSensitive);
+        var val = await Operand(isNull.Expression, context, scope);
         bool res = val == null || val == DBNull.Value || (val is string s && string.IsNullOrEmpty(s) && _context.VarContext.GetVariable("NULL_AS_EMPTY")?.ToString() == "TRUE");
         return isNull.Not ? !res : res;
     }
@@ -1321,10 +1334,10 @@ public class ExpressionEvaluator
     /// (treating NULL as a value: both NULL = not distinct, exactly one NULL = distinct); <c>IS NOT
     /// DISTINCT FROM</c> returns its negation (null-safe equality). Never yields NULL.
     /// </summary>
-    private async ValueTask<object?> EvaluateIsDistinctFrom(IsDistinctFromExpression expr, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateIsDistinctFrom(IsDistinctFromExpression expr, Row context, ProtectionScope scope)
     {
-        var left = await EvaluateInternal(expr.Left, context, decryptSensitive);
-        var right = await EvaluateInternal(expr.Right, context, decryptSensitive);
+        var left = await Operand(expr.Left, context, scope);
+        var right = await Operand(expr.Right, context, scope);
         bool leftNull = left.IsNull();
         bool rightNull = right.IsNull();
         bool distinct = (leftNull || rightNull)
@@ -1335,48 +1348,48 @@ public class ExpressionEvaluator
     }
 
     /// <summary>Evaluates a CASE expression.</summary>
-    private async ValueTask<object?> EvaluateCase(CaseExpression c, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateCase(CaseExpression c, Row context, ProtectionScope scope)
     {
         object? inputVal = null;
         bool hasInput = c.InputExpression != null;
         if (hasInput)
         {
-            inputVal = await EvaluateInternal(c.InputExpression, context, decryptSensitive);
+            inputVal = await Operand(c.InputExpression, context, scope);
             // SQL standard: if simple CASE operand is NULL, no WHEN can match — go straight to ELSE
             if (inputVal.IsNull())
-                return await EvaluateInternal(c.ElseResult, context, decryptSensitive);
+                return await Operand(c.ElseResult, context, scope);
         }
 
         foreach (var clause in c.WhenClauses)
         {
             if (hasInput)
             {
-                var whenVal = await EvaluateInternal(clause.Condition, context, decryptSensitive);
-                if (IsSoftEqual(inputVal, whenVal)) return await EvaluateInternal(clause.Result, context, decryptSensitive);
+                var whenVal = await Operand(clause.Condition, context, scope);
+                if (IsSoftEqual(inputVal, whenVal)) return await Operand(clause.Result, context, scope);
             }
             else
             {
-                var cond = await EvaluateInternal(clause.Condition, context, decryptSensitive);
-                if (cond != null && Convert.ToBoolean(cond)) return await EvaluateInternal(clause.Result, context, decryptSensitive);
+                var cond = await Operand(clause.Condition, context, scope);
+                if (cond != null && Convert.ToBoolean(cond)) return await Operand(clause.Result, context, scope);
             }
         }
-        return await EvaluateInternal(c.ElseResult, context, decryptSensitive);
+        return await Operand(c.ElseResult, context, scope);
     }
 
-    private async ValueTask<object?> EvaluateSubstring(SubstringExpression sub, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateSubstring(SubstringExpression sub, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(sub.String, context, decryptSensitive);
+        var val = await Operand(sub.String, context, scope);
         if (val.IsNull()) return null;
         var s = val!.ToString() ?? "";
 
-        var startVal = await EvaluateInternal(sub.Start, context, decryptSensitive);
+        var startVal = await Operand(sub.Start, context, scope);
         if (startVal.IsNull()) return null;
         int start = Convert.ToInt32(startVal);
 
         int? len = null;
         if (sub.Length != null)
         {
-            var lenVal = await EvaluateInternal(sub.Length, context, decryptSensitive);
+            var lenVal = await Operand(sub.Length, context, scope);
             if (lenVal.IsNull()) return null;
             len = Convert.ToInt32(lenVal);
             if (len <= 0) return "";
@@ -1394,10 +1407,10 @@ public class ExpressionEvaluator
         return sb.ToString();
     }
 
-    private async ValueTask<object?> EvaluatePosition(PositionExpression pos, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluatePosition(PositionExpression pos, Row context, ProtectionScope scope)
     {
-        var substrVal = await EvaluateInternal(pos.Substring, context, decryptSensitive);
-        var strVal = await EvaluateInternal(pos.String, context, decryptSensitive);
+        var substrVal = await Operand(pos.Substring, context, scope);
+        var strVal = await Operand(pos.String, context, scope);
         if (substrVal is null or DBNull || strVal is null or DBNull) return null;
 
         var substr = substrVal.ToString() ?? "";
@@ -1408,9 +1421,9 @@ public class ExpressionEvaluator
         return (decimal)(index + 1);
     }
 
-    private async ValueTask<object?> EvaluateExtract(ExtractExpression ext, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateExtract(ExtractExpression ext, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(ext.Source, context, decryptSensitive);
+        var val = await Operand(ext.Source, context, scope);
         if (val == null) return null;
 
         if (val is DBNull) return null;
@@ -1442,11 +1455,11 @@ public class ExpressionEvaluator
         };
     }
 
-    private async ValueTask<object?> EvaluateOverlay(OverlayExpression ovl, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateOverlay(OverlayExpression ovl, Row context, ProtectionScope scope)
     {
-        var strVal = await EvaluateInternal(ovl.String, context, decryptSensitive);
-        var ovlVal = await EvaluateInternal(ovl.Overlay, context, decryptSensitive);
-        var startVal = await EvaluateInternal(ovl.Start, context, decryptSensitive);
+        var strVal = await Operand(ovl.String, context, scope);
+        var ovlVal = await Operand(ovl.Overlay, context, scope);
+        var startVal = await Operand(ovl.Start, context, scope);
 
         if (strVal.IsNull() || ovlVal.IsNull() || startVal.IsNull()) return null;
 
@@ -1460,7 +1473,7 @@ public class ExpressionEvaluator
         int len = o.Length;
         if (ovl.Length != null)
         {
-            var lenVal = await EvaluateInternal(ovl.Length, context, decryptSensitive);
+            var lenVal = await Operand(ovl.Length, context, scope);
             // A NULL length used to mean "the length of the replacement".
             if (lenVal.IsNull()) return null;
             len = Convert.ToInt32(lenVal);
@@ -1474,16 +1487,16 @@ public class ExpressionEvaluator
         return prefix + o + suffix;
     }
 
-    private async ValueTask<object?> EvaluateTrim(TrimExpression trim, Row context, bool decryptSensitive = false)
+    private async ValueTask<object?> EvaluateTrim(TrimExpression trim, Row context, ProtectionScope scope)
     {
-        var val = await EvaluateInternal(trim.String, context, decryptSensitive);
+        var val = await Operand(trim.String, context, scope);
         if (val.IsNull()) return null;
         var s = val!.ToString() ?? "";
 
         char[]? chars = null;
         if (trim.Characters != null)
         {
-            var cVal = await EvaluateInternal(trim.Characters, context, decryptSensitive);
+            var cVal = await Operand(trim.Characters, context, scope);
             // NULL trim characters used to mean "trim white space".
             if (cVal.IsNull()) return null;
             chars = cVal!.ToString()?.ToCharArray();

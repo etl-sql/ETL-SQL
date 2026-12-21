@@ -23,7 +23,7 @@ namespace ETL_SQL.Tests.Architecture;
 ///   <item><description><b>guarded</b> — escalates only when the caller already holds a grant.</description></item>
 ///   <item><description><b>ownership</b> — a deliberate ownership rule, documented at the call site.</description></item>
 ///   <item><description><b>not a permission decision</b> — counting, reassigning, or scoping a listing down.</description></item>
-///   <item><description><b>unconditional</b> — a real short-circuit, tied to an open TODO.md item.</description></item>
+///   <item><description><b>unconditional</b> — a real short-circuit, tied to an open GitHub issue.</description></item>
 /// </list>
 ///
 /// The assertion is set equality, so the inventory can only shrink or change deliberately: removing

@@ -39,6 +39,15 @@ function dotnet {
         foreach($option in @('-p:Configuration=Release','-p:SelfContained=true','-p:PublishSingleFile=true',"-p:PublishReadyToRun=$global:ExpectedReadyToRun",'-p:IncludeNativeLibrariesForSelfExtract=true')) {
             if($normalized -notcontains $option){throw "Restore did not request publish inputs: $option"}
         }
+        # Record the runtime packs a self-contained restore selects, as restore does in obj/project.assets.json.
+        $rid=$args[[Array]::IndexOf($args,'-r')+1]
+        $aspnet=if($Case -eq 'pack-vulnerable' -and $global:RestoreCount -eq 8){'10.0.15'}else{'10.0.16'}
+        $packs=@(@{name="Microsoft.AspNetCore.App.Runtime.$rid";version="[$aspnet, $aspnet]"})
+        if(-not ($Case -eq 'pack-missing' -and $global:RestoreCount -eq 1)){$packs+=@{name="Microsoft.NETCore.App.Runtime.$rid";version='[10.0.16, 10.0.16]'}}
+        $obj=Join-Path (Split-Path -Parent $args[1]) 'obj'
+        $null=[IO.Directory]::CreateDirectory($obj)
+        @{project=@{frameworks=@{'net10.0'=@{frameworkReferences=@{'Microsoft.NETCore.App'=@{};'Microsoft.AspNetCore.App'=@{}};downloadDependencies=$packs}}}} |
+            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $obj 'project.assets.json')
         $global:LASTEXITCODE=if(($Case -eq 'restore-first-failure' -and $global:RestoreCount -eq 1) -or
             ($Case -eq 'restore-last-failure' -and $global:RestoreCount -eq 8)){19}else{0}
         return
@@ -163,7 +172,7 @@ try {
   for (const name of ['invalid-platform', 'unsupported-platform', 'duplicate-platform', 'empty-platforms', 'invalid-version',
     'archive-throw', 'archive-empty', 'archive-corrupt', 'archive-incomplete', 'archive-mismatch', 'archive-duplicate',
     'runtime-secret', 'runtime-sidecar', 'runtime-keyring', 'missing-binary', 'empty-binary', 'directory-binary',
-    'asset-failure', 'restore-first-failure', 'restore-last-failure', 'publish-first-failure', 'publish-last-failure', 'sbom-failure', 'sbom-missing',
+    'asset-failure', 'restore-first-failure', 'restore-last-failure', 'pack-missing', 'pack-vulnerable', 'publish-first-failure', 'publish-last-failure', 'sbom-failure', 'sbom-missing',
     'sbom-invalid', 'sbom-wrong-version', 'second-platform-failure', 'checksum-failure', 'certification-failure',
     'vsix-failure', 'vsix-nonzero', 'vsix-missing', 'vsix-empty', 'promotion-failure', 'rollback-failure', 'live-lock', 'linked-artifacts', 'linked-release',
     'caller-owned-failure', 'closed-transaction', 'forged-transaction',
@@ -184,6 +193,7 @@ try {
     }
     write(root, 'scripts/ReleaseOutput.Helpers.ps1', helper);
     write(root, 'scripts/ReleasePublish.Helpers.ps1', readFileSync(new URL('../ReleasePublish.Helpers.ps1', import.meta.url), 'utf8'));
+    write(root, 'scripts/runtime-pack-policy.json', readFileSync(new URL('../runtime-pack-policy.json', import.meta.url), 'utf8'));
     write(root, 'scripts/publish-vsix.ps1', String.raw`param($Platform,$BinSourceDir,$OutputDir)
 if($Case -eq 'vsix-failure'){throw 'Synthetic VSIX failure'}
 if($Case -eq 'vsix-missing'){$global:LASTEXITCODE=0;return}
@@ -234,6 +244,14 @@ $file
         assert.equal(outcome.calls.includes('dotnet'), false, 'A host was compiled before restore failure');
         assert.equal(outcome.stagedZipCount, 0, 'Restore failure created a replacement archive');
         assert.match(outcome.problem, /Publish input restore failed/);
+      }
+      if (name.startsWith('pack-')) {
+        assert.equal(outcome.calls.filter(call => call === 'restore').length, name === 'pack-missing' ? 1 : 8);
+        assert.equal(outcome.calls.includes('dotnet'), false, 'A host was compiled with a missing or vulnerable runtime pack');
+        assert.equal(outcome.stagedZipCount, 0, 'Runtime pack failure created a replacement archive');
+        assert.match(outcome.problem, name === 'pack-missing'
+          ? /Runtime pack check failed for \S+ \(linux-x64\): net10\.0 restored no Microsoft\.NETCore\.App\.Runtime\.linux-x64 pack/
+          : /Runtime pack check failed for \S+ \(linux-x64\): Microsoft\.AspNetCore\.App\.Runtime\.linux-x64 10\.0\.15 is below the patched minimum 10\.0\.16/);
       }
       if (['invalid-platform', 'unsupported-platform', 'duplicate-platform', 'empty-platforms', 'invalid-version'].includes(name)) {
         assert.equal(outcome.failed, true, `${name}: invalid input accepted`);

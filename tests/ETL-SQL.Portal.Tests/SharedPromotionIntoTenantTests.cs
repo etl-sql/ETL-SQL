@@ -53,10 +53,12 @@ public sealed partial class SharedPromotionIntoTenantTests : IDisposable
     public async Task AnEnterprisePromotionLandsInASagaProvisionedTenantDisabledAndOnlyThatTenantCanActivateIt()
     {
         var (bootstrap, package) = await EnterpriseSourceAsync();
-        using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
-        using var orchestratorClient = orchestrator.CreateClient();
+        // The Portal is declared first so it is disposed last: the federated Orchestrator runs jobs in
+        // worker processes, which must stop before the Portal removes the directory they write to.
         using var portal = new SharedPortalFactory();
         _ = portal.CreateClient();
+        using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
+        using var orchestratorClient = orchestrator.CreateClient();
         var store = orchestrator.Services.GetRequiredService<SQLiteJobHistoryStore>();
         await SeedOrchestratorTenantAsync(store, TenantB, MarkerB);
         var token = await ProvisionTenantAAndSeedBAsync(portal, orchestratorClient);
@@ -103,10 +105,12 @@ public sealed partial class SharedPromotionIntoTenantTests : IDisposable
     public async Task ABindingToBsConnectionRefusesWithNothingWrittenToEitherStore()
     {
         var (bootstrap, package) = await EnterpriseSourceAsync();
-        using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
-        using var orchestratorClient = orchestrator.CreateClient();
+        // The Portal is declared first so it is disposed last: the federated Orchestrator runs jobs in
+        // worker processes, which must stop before the Portal removes the directory they write to.
         using var portal = new SharedPortalFactory();
         _ = portal.CreateClient();
+        using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
+        using var orchestratorClient = orchestrator.CreateClient();
         var store = orchestrator.Services.GetRequiredService<SQLiteJobHistoryStore>();
         await SeedOrchestratorTenantAsync(store, TenantB, MarkerB);
         var token = await ProvisionTenantAAndSeedBAsync(portal, orchestratorClient);

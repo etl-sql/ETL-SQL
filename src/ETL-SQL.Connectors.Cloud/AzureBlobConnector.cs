@@ -9,6 +9,7 @@ using Azure.Storage.Blobs.Models;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors
@@ -16,8 +17,11 @@ namespace ETL_SQL.Connectors
     /// <summary>
     /// Connector for Azure Blob Storage, implementing remote file system and data source capabilities.
     /// </summary>
-    public class AzureBlobConnector : IRemoteFileSystem, IDataSource, IConnector
+    public class AzureBlobConnector : IRemoteFileSystem, IDataSource, IConnector, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route BLOB-AZURE).</summary>
+        public EffectKind WriteEffectKind => EffectKind.CloudWrite;
+
         private readonly IExecutionContext? _context;
 
         public string Name => "AZURE_BLOB";

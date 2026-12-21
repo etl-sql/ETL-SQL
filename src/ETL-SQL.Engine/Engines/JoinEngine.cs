@@ -135,8 +135,8 @@ public class JoinEngine
                 join.Condition, leftAlias, rightAlias, streamingLeftKeys, streamingRightKeys))
         {
             _logger.WriteLine(
-                $"[yellow]HYPER-SCALE: Right-side estimate ({estimatedRightRows} rows) exceeds threshold. " +
-                "Streaming both sides directly into ExternalJoinEngine.[/]");
+                $"HYPER-SCALE: Right-side estimate ({estimatedRightRows} rows) exceeds threshold. " +
+                "Streaming both sides directly into ExternalJoinEngine.", ConsoleColor.Yellow);
             var externalJoin = new ExternalJoinEngine(_context, _logger) { Shape = shape };
             await foreach (var row in externalJoin.ApplyHashJoinExternal(
                 leftStream,
@@ -248,7 +248,7 @@ public class JoinEngine
         // leftStream is still unconsumed here, so it can be passed directly.
         if (hasEquality && joinRows.Count > _context.JoinSpillThreshold)
         {
-            _logger.WriteLine($"[yellow]HYPER-SCALE: Right side ({joinRows.Count} rows) exceeds threshold. Using ExternalJoinEngine.[/]");
+            _logger.WriteLine($"HYPER-SCALE: Right side ({joinRows.Count} rows) exceeds threshold. Using ExternalJoinEngine.", ConsoleColor.Yellow);
             var externalJoin = new ExternalJoinEngine(_context, _logger) { Shape = shape };
             await foreach (var r in externalJoin.ApplyHashJoinExternal(
                 leftRows, joinRows.ToAsyncEnumerable(), join, hashKeysLeft, hashKeysRight,
@@ -300,7 +300,7 @@ public class JoinEngine
         {
             if (join.Hint != JoinHint.Loop && !hasEquality)
             {
-                _logger.WriteLine($"[yellow]WARNING: {join.Hint} JOIN requested but no equality condition found. Falling back to LOOP JOIN.[/]");
+                _logger.WriteLine($"WARNING: {join.Hint} JOIN requested but no equality condition found. Falling back to LOOP JOIN.", ConsoleColor.Yellow);
                 return JoinHint.Loop;
             }
             return join.Hint;
@@ -916,7 +916,8 @@ public class JoinEngine
         var values = new object?[keys.Count];
         for (int i = 0; i < keys.Count; i++)
         {
-            values[i] = row[keys[i]];
+            // A 0–24 h TIME keys as that time on the statement's date, as the comparator places it.
+            values[i] = ETL_SQL.Core.Data.StatementDate.ForJoinKey(row[keys[i]]);
         }
         return CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, values);
     }

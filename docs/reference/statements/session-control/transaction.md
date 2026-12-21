@@ -50,6 +50,25 @@ References:
 - [Statements](../README.md)
 
 
+## When a run ends with a transaction open
+
+A run can end with a transaction still open: it was cancelled, it failed outside `TRY`, or it never
+reached `COMMIT`. A cancelled run does not run `CATCH` blocks. When the run ends, ETL-SQL rolls back
+the open transaction:
+
+- every database connection the transaction used is rolled back, which releases its locks;
+- temporary tables and variables return to their values at `BEGIN TRANSACTION`;
+- `@@TRANCOUNT` is 0, so the next run starts a new transaction, not one nested inside the old one;
+- work committed before `BEGIN TRANSACTION` is kept.
+
+If one connection fails to roll back, the others are still rolled back and the failure is reported
+with the connection's name.
+
+A script started with `EXEC` or `RUN SCRIPT` runs inside its caller's transaction. It does not end
+that transaction when it returns, and cancelling the caller stops it too.
+
+An application that embeds the engine and turns `AutoRollbackOnFinish` off keeps transactions open
+across runs and owns them. A cancelled run then leaves the transaction open for it to commit or roll back.
 ## References
 
 - [Statements](../README.md)

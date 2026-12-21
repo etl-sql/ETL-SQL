@@ -40,6 +40,9 @@ public static class DateTextOrder
     /// </summary>
     public static void Bind(IExecutionContext? context) => Session.Value = context;
 
+    /// <summary>The session bound to this asynchronous flow, if any.</summary>
+    internal static IExecutionContext? BoundSession => Session.Value;
+
     /// <summary>Reads <c>MDY</c> or <c>DMY</c> (any case).</summary>
     public static bool TryParse(string? text, out DateOrder order)
     {

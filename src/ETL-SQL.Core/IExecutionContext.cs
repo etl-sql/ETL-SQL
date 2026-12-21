@@ -45,6 +45,14 @@ public interface IVariableContext
     /// <summary>Checks if a variable was declared in the current local scope only.</summary>
     bool ContainsVariableInCurrentScope(string name);
     void DeclareVariable(string name, object? value, VariableMetadata? metadata = null);
+    /// <summary>
+    /// Makes an existing variable protected (masked, checkpoint-protected, cleared at session end)
+    /// in the scope that holds it, keeping its other metadata. Protection is never removed.
+    /// </summary>
+    void MarkProtected(string name)
+    {
+        if (TryGetVariableMetadata(name, out var metadata)) metadata.IsSensitive = true;
+    }
     bool RemoveProcedure(string name);
     void SetProcedure(string name, CreateProcedureStatement stmt);
     bool TryGetProcedure(string name, out CreateProcedureStatement? stmt);
@@ -140,7 +148,6 @@ public interface ILoggingContext
 {
     ETL_SQL.Common.ILogger Logger { get; }
     bool IsVerbose { get; set; }
-    bool ShowPassword { get; set; }
     bool AllowPlaintextSecrets { get; set; }
     bool NoSaveSensitive { get; set; }
     bool NoSaveConnection { get; set; }
@@ -158,7 +165,21 @@ public interface ILoggingContext
 
 public interface IEvaluationContext
 {
+    /// <summary>
+    /// The value of an expression. One built from a protected value is a
+    /// <see cref="ETL_SQL.Core.Data.ProtectedValue"/>. <paramref name="decryptSensitive"/> is only for a
+    /// credential consumer (connector authentication, an encryption key or password): it opens
+    /// <c>ENC:</c> literals and returns the real value.
+    /// </summary>
     ValueTask<object?> EvaluateValue(Expression? expr, Row context, bool decryptSensitive = false);
+
+    /// <summary>
+    /// The value to store in a variable: protection is kept, and <paramref name="openSealed"/> decrypts
+    /// an <c>ENC:</c> literal, whose plaintext is then protected.
+    /// </summary>
+    ValueTask<object?> EvaluateForAssignment(Expression? expr, Row context, bool openSealed)
+        => EvaluateValue(expr, context);
+
     IAsyncEnumerable<Row> EvaluateStream(Expression? expr, Row context);
     ValueTask<bool> EvaluateCondition(Expression? expr, Row context);
     ValueTask<object?> EvaluateUserDefinedFunction(FunctionCallExpression f, List<object?> args, Row context);
@@ -312,6 +333,11 @@ public interface IDataContext
     DayOfWeek WeekStartDay { get; set; }
     /// <summary>How slash dates in text are read (MDY or DMY). Defaults to Engine:DateFormat (MDY). Settable at runtime via SET DATEFORMAT.</summary>
     ETL_SQL.Core.Data.DateOrder DateOrder { get; set; }
+    /// <summary>
+    /// The date the running statement fixed when it started, for date-relative temporal comparison
+    /// (<see cref="ETL_SQL.Core.Data.StatementDate"/>). Null outside a statement, where today is read.
+    /// </summary>
+    DateTime? StatementDate => null;
     /// <summary>Hash-mismatch policy for script integrity checks. "Warn" logs and continues; "Block" throws. Defaults to "Warn".</summary>
     string ScriptHashPolicy { get; set; }
     /// <summary>When true, string comparisons are case-sensitive. Defaults to false (SQL Server-style case-insensitive). Settable at runtime via SET CASE_SENSITIVE.</summary>
@@ -481,6 +507,13 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
 
     // Property-based access to sub-contexts for better interface segregation (TODO-91)
     IVariableContext VarContext { get; }
+
+    /// <summary>
+    /// Checks a child script against what was settled before the run and what its caller passes, and
+    /// returns the statements to run. Ends the run on a protection conflict or a changed file.
+    /// </summary>
+    System.Threading.Tasks.Task<Script> EnterChildScriptAsync(Statement call, string childPath, string source, Func<Script> parse,
+        IReadOnlyDictionary<string, (Expression Expression, object? Value)> bindings) => System.Threading.Tasks.Task.FromResult(parse());
     IReportContext ReportContext { get; }
     ITelemetryContext Telemetry { get; }
     IDatasetRegistry? DatasetRegistry { get; }

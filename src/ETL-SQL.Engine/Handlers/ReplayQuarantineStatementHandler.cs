@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
@@ -262,7 +263,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
 
                 if (pending.Rows.Count >= batchSize)
                 {
-                    await replaySource.WriteBatches(
+                    await MutationGuard.WriteBatches(replaySource,
                         SingleBatch(pending, context.CancellationToken), append: appended, context.CancellationToken);
                     appended = true;
                     pending = NewReplayBatch(manifest);
@@ -272,7 +273,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
 
         if (pending.Rows.Count > 0 || !appended)
         {
-            await replaySource.WriteBatches(
+            await MutationGuard.WriteBatches(replaySource,
                 SingleBatch(pending, context.CancellationToken), append: appended, context.CancellationToken);
         }
 

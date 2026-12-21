@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 
@@ -73,7 +74,7 @@ public class DropReportObjectStatementHandler(ILogger logger) : IStatementHandle
                                 .Authorize(context, resolvedPath, FileSystemAccessKind.Delete, validateFileType: false)
                                 .CanonicalPath;
                             context.IncrementOperationCount(OperationType.FileSystem, resolvedPath);
-                            File.Delete(resolvedPath);
+                            MutationGuard.LocalFile("DROP TEMPLATE", () => File.Delete(resolvedPath));
                             _logger.Debug("Deleted template file: {Path}", resolvedPath);
                         }
                     }
@@ -101,7 +102,7 @@ public class DropReportObjectStatementHandler(ILogger logger) : IStatementHandle
                                 .Authorize(context, filePath, FileSystemAccessKind.Delete, validateFileType: false)
                                 .CanonicalPath;
                             context.IncrementOperationCount(OperationType.FileSystem, filePath);
-                            File.Delete(filePath);
+                            MutationGuard.LocalFile("DROP THEME", () => File.Delete(filePath));
                             _logger.Debug("Deleted theme file: {Path}", filePath);
                         }
                     }

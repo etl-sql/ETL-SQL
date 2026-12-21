@@ -86,6 +86,7 @@ internal sealed class ColumnarJoinSelectPlan
             || leftSource is not IEstimatedCardinalityDataSource leftEstimate
             || rightSource is not IEstimatedCardinalityDataSource rightEstimate)
             return null;
+        if (!KeyTypesMatch(leftSource, _leftKeys, rightSource, _rightKeys)) return null;
 
         var estimatedBytes = checked((leftEstimate.EstimatedRowCount + rightEstimate.EstimatedRowCount) * 64L);
         var operatorBudget = (long)context.EffectiveOperatorMemoryGrantMB * 1024 * 1024;
@@ -120,6 +121,29 @@ internal sealed class ColumnarJoinSelectPlan
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The native kernels join only keys of one physical type. Keys of different types (a TIME
+    /// against a DATETIME or text, an INT against a BIGINT) compare under the row engine's rules,
+    /// so the plan falls back instead of reaching the kernel and failing there.
+    /// </summary>
+    private static bool KeyTypesMatch(
+        IDataSource leftSource, string[] leftKeys, IDataSource rightSource, string[] rightKeys)
+    {
+        // Only the columnar #temp store declares its schema up front; any other source is left to
+        // the kernel's own check, as before.
+        if (leftSource is not AppendOnlyColumnDataSource left || rightSource is not AppendOnlyColumnDataSource right)
+            return true;
+        for (var index = 0; index < leftKeys.Length; index++)
+        {
+            if (!left.LogicalSchema.TryGetValue(leftKeys[index], out var leftColumn)
+                || !right.LogicalSchema.TryGetValue(rightKeys[index], out var rightColumn)
+                || ColumnBatchAdapter.GetPhysicalType(leftColumn.DataType)
+                    != ColumnBatchAdapter.GetPhysicalType(rightColumn.DataType))
+                return false;
+        }
+        return true;
     }
 
     private static bool TryExtractKeys(

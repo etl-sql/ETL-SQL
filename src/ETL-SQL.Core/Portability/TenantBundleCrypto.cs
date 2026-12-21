@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using ETL_SQL.Common;
 using PgpCore;
 
 namespace ETL_SQL.Core.Portability;
@@ -21,7 +22,7 @@ public static class TenantBundleCrypto
     {
         RequireFile(recipientPublicKeyFile, "recipient public key");
         var keys = new EncryptionKeys(new FileInfo(recipientPublicKeyFile));
-        using var pgp = new PGP(keys);
+        using var pgp = PgpFactory.Create(keys);
         using var input = new MemoryStream(plaintext, writable: false);
         using var output = new MemoryStream();
         await pgp.EncryptAsync(input, output).ConfigureAwait(false);
@@ -34,7 +35,7 @@ public static class TenantBundleCrypto
     {
         RequireFile(privateKeyFile, "private key");
         var keys = new EncryptionKeys(new FileInfo(privateKeyFile), passphrase ?? string.Empty);
-        using var pgp = new PGP(keys);
+        using var pgp = PgpFactory.Create(keys);
         using var input = new MemoryStream(ciphertext, writable: false);
         using var output = new MemoryStream();
         await pgp.DecryptAsync(input, output).ConfigureAwait(false);
@@ -50,7 +51,7 @@ public static class TenantBundleCrypto
         ArgumentNullException.ThrowIfNull(plaintext);
         RequireFile(privateKeyFile, "private key");
         var keys = new EncryptionKeys(new FileInfo(privateKeyFile), passphrase ?? string.Empty);
-        using var pgp = new PGP(keys);
+        using var pgp = PgpFactory.Create(keys);
         await pgp.DecryptAsync(ciphertext, plaintext).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
     }
@@ -61,7 +62,7 @@ public static class TenantBundleCrypto
     {
         RequireFile(signingPrivateKeyFile, "operator signing key");
         var keys = new EncryptionKeys(new FileInfo(signingPrivateKeyFile), passphrase ?? string.Empty);
-        using var pgp = new PGP(keys);
+        using var pgp = PgpFactory.Create(keys);
         using var input = File.OpenRead(manifestPath);
         using var output = File.Create(signaturePath);
         await pgp.SignDetachedAsync(input, output, armor: true, headers: null).ConfigureAwait(false);
@@ -83,7 +84,7 @@ public static class TenantBundleCrypto
         try
         {
             var keys = new EncryptionKeys(new FileInfo(operatorPublicKeyFile));
-            using var pgp = new PGP(keys);
+            using var pgp = PgpFactory.Create(keys);
             using var input = File.OpenRead(manifestPath);
             using var signature = File.OpenRead(signaturePath);
             var verified = await pgp.VerifyDetachedAsync(input, signature).ConfigureAwait(false);

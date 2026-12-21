@@ -146,12 +146,26 @@ internal static class TenantPortabilityAdminService
         return (int)TenantPortabilityExitCode.Ok;
     }
 
+    /// <summary>
+    /// The operator signature is checked unless --allow-unsigned is given (TODO CR05). The opt-out is
+    /// logged every time it is used.
+    /// </summary>
+    // COMPAT_BREAK: 0.24. validate, preflight and import require a verified signature by default.
+    internal static bool RequireSignature(CliContext ctx, ILogger logger)
+    {
+        if (!ctx.TenantAllowUnsigned) return true;
+        if (ctx.TenantRequireSignature)
+            throw new ArgumentException("--allow-unsigned and --require-signature cannot be used together.");
+        logger.Warning("--allow-unsigned: the bundle's operator signature is not required. Nothing proves who made this bundle.");
+        return false;
+    }
+
     private static async Task<int> ValidateAsync(CliContext ctx, ILogger logger, CancellationToken ct)
     {
         var root = RequireBundle(ctx);
         var result = await Core.Portability.TenantBundleValidator.ValidateAsync(root,
             new Core.Portability.TenantBundleValidator.Options(
-                ctx.TenantOperatorKey, ctx.TenantRequireSignature), ct);
+                ctx.TenantOperatorKey, RequireSignature(ctx, logger)), ct);
 
         foreach (var finding in result.Findings)
         {
@@ -195,7 +209,7 @@ internal static class TenantPortabilityAdminService
         var root = RequireBundle(ctx);
         var supplied = ParseSuppliedBindings(ctx.TenantBindings);
         var preflight = await TenantPortabilityInspector.PreflightAsync(
-            root, ctx.TenantOperatorKey, ctx.TenantRequireSignature, supplied, ct);
+            root, ctx.TenantOperatorKey, RequireSignature(ctx, logger), supplied, ct);
 
         foreach (var finding in preflight.Findings.Where(f => f.Severity == "Error"))
             logger.WriteLine($"[Error] {finding.Code} — {finding.Message}", ConsoleColor.Red);
@@ -266,7 +280,7 @@ internal static class TenantPortabilityAdminService
             new TenantImportOptions(
                 bindings,
                 NullIfWhiteSpace(ctx.TenantOperatorKey),
-                ctx.TenantRequireSignature,
+                RequireSignature(ctx, logger),
                 NullIfWhiteSpace(ctx.TenantRecipientKey),
                 await ResolveOptionalPassphraseAsync("ETLSQL_TENANT_RECIPIENT_PASSPHRASE", ct).ConfigureAwait(false),
                 collision,

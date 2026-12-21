@@ -114,8 +114,12 @@ Jobs can be configured with a retry policy to handle transient failures (e.g., n
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MAX_RETRIES` | `0` | Number of times to retry a failed job attempt. |
+| `MAX_RETRIES` | `0` | Number of times to retry an attempt that failed before its script started (for example, when the run could not be queued or its identity could not be resolved). |
 | `RETRY_DELAY` | `30` | Initial delay in seconds between retries. |
+
+**What is retried:** An attempt that started its script is **not** retried automatically, because some of its writes or sends may already have happened. Check what it did, then rerun the job yourself. If the Orchestrator stops while a job is running, the run is
+marked `INTERRUPTED` and that occurrence is not run again automatically; the job runs at its next
+scheduled time.
 
 **Exponential Backoff:**
 The scheduler employs an exponential backoff strategy. The delay doubles with each subsequent attempt: $delay \times 2^{(attempt-1)}$, capped at 1 hour.

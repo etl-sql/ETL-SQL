@@ -3,64 +3,35 @@ using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
-using Microsoft.Extensions.DependencyInjection;
+using ETL_SQL.Core.Governance.WorkerProtocol;
+using ETL_SQL.Engine.Jobs;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
 /// Handles the DROP JOB statement, removing a scheduled ETL-SQL script job.
 /// </summary>
-public class DropJobStatementHandler : IStatementHandler
+public class DropJobStatementHandler(IJobHistoryStore store, IJobLifecycle? parent = null) : IStatementHandler
 {
     public Type SupportedStatementType => typeof(DropJobStatement);
-    private readonly IJobHistoryStore _store;
-
-    public DropJobStatementHandler(IJobHistoryStore store)
-    {
-        _store = store;
-    }
 
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (DropJobStatement)statement;
-
-        var existing = await _store.GetJobAsync(CatalogStatementSupport.ActingTenant(context), stmt.Name);
-        if (existing is null)
-        {
-            if (stmt.IfExists) return;
-            throw new ExecutionException($"DROP JOB failed: job '{stmt.Name}' not found.", null, stmt.Line, stmt.Column);
-        }
-        await CatalogStatementSupport.DemandAsync(context, stmt, OrchestratorObjectKind.Job,
-            stmt.Name, existing.Id, existing.TenantId,
-            OrchestratorObjectPermission.Manage, existing.CreatedBy);
-
-        if (context.IsWhatIf)
-        {
-            context.Log($"WHAT IF: Would drop job '{stmt.Name}'.", ConsoleColor.Yellow);
-            return;
-        }
-
         try
         {
-            // DeleteJobAsync deletes both the job and its history entries.
-            await _store.DeleteJobAsync(existing.Id);
-            // Retire grants by the id captured before the delete: a later job of the same name must
-            // start with none of them.
-            if (context.ServiceProvider.GetService<IOrchestratorAuthorizationStore>() is { } grants
-                && existing.Id.IsAssigned)
-                await grants.DeleteObjectGrantsAsync(existing.Id.Value, context.CancellationToken);
-            CatalogStatementSupport.AuditMutation(
-                context,
-                "DROP_JOB",
-                $"JOB:{stmt.Name}",
-                $"Job '{stmt.Name}' dropped.");
-            context.Log($"Job '{stmt.Name}' dropped successfully.", ConsoleColor.Yellow);
+            await JobStatementSupport.RunAsync(context, stmt, parent, store, null, null, jobs =>
+                jobs.DropAsync(new JobNameRequest(stmt.Name, context.IsWhatIf), context.CancellationToken));
         }
-        catch (Exception ex)
+        catch (ExecutionException ex) when (stmt.IfExists && ex.InnerException is JobLifecycleException { Code: JobLifecycleCodes.NotFound })
         {
-            if (!stmt.IfExists)
-            {
-                throw new ExecutionException($"Failed to drop job '{stmt.Name}': {ex.Message}", null, stmt.Line, stmt.Column);
-            }
+            return;
         }
+        catch (Exception ex) when (ex is not (ExecutionException or WorkerServiceChannelException))
+        {
+            throw new ExecutionException($"Failed to drop job '{stmt.Name}': {ex.Message}", null, stmt.Line, stmt.Column);
+        }
+
+        context.Log(context.IsWhatIf ? $"WHAT IF: Would drop job '{stmt.Name}'." : $"Job '{stmt.Name}' dropped successfully.",
+            ConsoleColor.Yellow);
     }
 }

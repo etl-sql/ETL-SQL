@@ -330,7 +330,7 @@ namespace ETL_SQL.Tests.App
 
             // Assert Quarantine Routing
             Assert.Contains("ON FAILURE QUARANTINE TO #rejected_data WITH (HANDLING = SCRIPT);", code);
-            Assert.Contains("SELECT * INTO outbound_dest FROM #cleaned_data;", code);
+            Assert.Contains("SELECT CustomerId, Email INTO outbound_dest FROM #cleaned_data;", code);
 
             // Assert final metadata tag statement.
             Assert.Contains("INSERT TAG FOR TABLE #cleaned_data (", code);
@@ -365,6 +365,7 @@ namespace ETL_SQL.Tests.App
     ""connector_type"": ""FLATFILE"",
     ""format"": ""EXCEL"",
     ""path"": ""target_folder"",
+    ""naming_pattern"": ""results.xlsx"",
     ""sheet_name"": ""Results""
   },
   ""schema"": [

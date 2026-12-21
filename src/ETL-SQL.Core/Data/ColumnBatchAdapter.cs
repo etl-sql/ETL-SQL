@@ -214,6 +214,8 @@ public static class ColumnBatchAdapter
         out Type physicalType)
     {
         physicalType = GetPhysicalType(logicalType);
+        // A typed column has no room for protection: the value would lose it or turn into the mask.
+        for (var i = 0; i < rows.Count; i++) ProtectionBoundary.ForSpill(rows[i][ordinal]);
         switch (BaseType(logicalType))
         {
             case "TINYINT":

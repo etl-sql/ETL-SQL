@@ -618,9 +618,13 @@ treated as a missing snapshot so the host can rebuild it, and startup cleanup ca
 snapshot temporary files.
 
 Dataset Parquet caches use a separate `DatasetFileTransaction`: writes go to a managed staging file,
-the previous complete cache is backed up before replacement, and failures restore the backup. Portal
-startup reconciliation removes abandoned dataset transaction/rotation files and catalog/filesystem
-orphans inside `DatasetRootPath`.
+and the staged file is renamed to a path that was never used before (`DatasetFileVersions`). The
+catalog row names the current file together with its key version, so one row update publishes both,
+and a file is never changed while someone may be reading it. A refresh, replacement or key rotation
+that finds the row changed since it was read does not store its result: `RegisterOrUpdate` throws
+`DatasetChangedException`, and a rotation starts again from the newer data. Replaced files are removed
+after a retention period by `DatasetFileMaintenanceService`. Portal startup reconciliation removes
+abandoned staging files and catalog rows whose file is missing.
 
 ---
 

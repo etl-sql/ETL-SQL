@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
 using Microsoft.Extensions.DependencyInjection;
@@ -105,6 +106,38 @@ namespace ETL_SQL.Tests.Statements
                 // large batches (O(N + M·log N) vs O(N)).
                 Assert.Equal(6, failingDs.FailedWrites);
                 Assert.Equal(5, (int)_evaluator.Telemetry.RowsProcessed);
+            }
+            finally
+            {
+                if (File.Exists(csvPath)) File.Delete(csvPath);
+            }
+        }
+
+        // with a register attached, a failed batch is not bisected,
+        // since it may have been applied in part; the statement fails and the batch stays uncertain.
+        [Fact]
+        public async Task WithARegisterAFailedBatchIsNotBisected()
+        {
+            string csvPath = System.IO.Path.GetTempFileName() + ".csv";
+            File.WriteAllLines(csvPath, new[] { "ID,Name", "1,Alice", "2,FAIL", "3,Bob" });
+            var failingDs = new FailingDataSource();
+            _evaluator.Connections["ErrorTable"] = failingDs;
+            try
+            {
+                string script = $@"
+                    BULK INSERT ErrorTable FROM '{csvPath.Replace("\\", "\\\\")}'
+                    WITH (FIELDTERMINATOR = ',', FIRSTROW = 2, MAXERRORS = 2, BATCHSIZE = 10);
+                ";
+                var register = new EffectRegister();
+                using (MutationGuard.Attach(register))
+                {
+                    var error = await Assert.ThrowsAnyAsync<Exception>(() => _evaluator.Evaluate(new Parser(new Lexer(script).Tokenize()).Parse()));
+                    Assert.Contains("may have been applied in part", error.ToString());
+                }
+
+                Assert.Equal(1, failingDs.FailedWrites);
+                Assert.Empty(failingDs.Rows);
+                Assert.Equal(EffectOutcome.Uncertain, Assert.Single(register.Entries()).Outcome);
             }
             finally
             {

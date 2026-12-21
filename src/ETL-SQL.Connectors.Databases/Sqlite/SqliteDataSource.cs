@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +14,8 @@ using Microsoft.Data.Sqlite;
 
 namespace ETL_SQL.Connectors.Sqlite
 {
-    public class SqliteDataSource : IDatabaseSource, ITransactionalDataSource, IDataQualityRetentionPruner, INativeParameterBinding
+    public class SqliteDataSource : IDatabaseSource, ITransactionalDataSource, IDataQualityRetentionPruner, INativeParameterBinding,
+        IPushdownSemanticsCapability
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -113,6 +115,14 @@ namespace ETL_SQL.Connectors.Sqlite
         public string Path => "SQLITE";
         public string Dialect => "SQLITE";
         public bool SupportsSqlPushdown => true;
+
+        /// <summary>
+        /// SQLite has no exact decimal type. Its casts, arithmetic and aggregates use 64-bit integers
+        /// or doubles, and a value's storage class decides how it compares, whatever the column
+        /// declares. The engine therefore runs SQLite with its minimal execution profile
+        /// (GitHub #188): it evaluates every query itself.
+        /// </summary>
+        public bool PreservesExactDecimal => false;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SQLITE";
 
@@ -267,11 +277,18 @@ namespace ETL_SQL.Connectors.Sqlite
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             SqliteTransaction? trans = null;
             SqliteCommand? insertCmd = null;
+            Dictionary<string, SqliteAffinity>? affinities = null;
+            SqliteAffinity[]? columnAffinity = null;
 
             try
             {
                 if (!isShared)
                     trans = conn.BeginTransaction();
+
+                // Integer fidelity (#188, PO P0): the declared types decide how each value is bound.
+                affinities = (await ReadTableInfoAsync(conn, trans ?? _transactionState.Transaction, _tableName, effectiveCancellationToken))
+                    .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => AffinityOf(g.First().DeclaredType), StringComparer.OrdinalIgnoreCase);
 
                 if (!append)
                 {
@@ -299,6 +316,9 @@ namespace ETL_SQL.Connectors.Sqlite
                         {
                             insertCmd.Parameters.Add(new SqliteParameter($"$p{idx}", null));
                         }
+                        columnAffinity = colNames
+                            .Select(c => affinities.TryGetValue(c, out var a) ? a : SqliteAffinity.Blob)
+                            .ToArray();
                     }
 
                     foreach (var row in batch.Rows)
@@ -308,7 +328,7 @@ namespace ETL_SQL.Connectors.Sqlite
                             var val = row[idx];
                             insertCmd.Parameters[idx].Value = val is DateOnly dateOnly
                                 ? dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                                : val ?? DBNull.Value;
+                                : BindForAffinity(val, columnAffinity![idx], batch.ColumnNames[idx]);
                         }
                         await insertCmd.ExecuteNonQueryAsync(effectiveCancellationToken);
                     }
@@ -436,16 +456,9 @@ namespace ETL_SQL.Connectors.Sqlite
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
-                // PRAGMA table_info returns columns: cid, name, type, notnull, dflt_value, pk
-                using var cmd = CreateCommand($"PRAGMA table_info(\"{tableName.Replace("\"", "\"\"")}\")", conn);
-                if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
-                using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var columns = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
-                {
-                    columns.Add(reader.GetString(1)); // name is the second column
-                }
-                return columns;
+                return (await ReadTableInfoAsync(conn, _transactionState.Transaction, tableName, effectiveCancellationToken))
+                    .Select(c => c.Name)
+                    .ToList();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -456,6 +469,82 @@ namespace ETL_SQL.Connectors.Sqlite
                 if (!isShared) await conn.DisposeAsync();
             }
         }
+
+        // PRAGMA table_info returns columns: cid, name, type, notnull, dflt_value, pk. Runs on the caller's
+        // connection and transaction, so a write sees the table it is about to write.
+        private async Task<List<(string Name, string DeclaredType)>> ReadTableInfoAsync(
+            SqliteConnection conn, SqliteTransaction? transaction, string tableName, CancellationToken cancellationToken)
+        {
+            using var cmd = CreateCommand($"PRAGMA table_info(\"{tableName.Replace("\"", "\"\"")}\")", conn);
+            if (transaction != null) cmd.Transaction = transaction;
+            using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            var columns = new List<(string, string)>();
+            while (await reader.ReadAsync(cancellationToken))
+                columns.Add((reader.GetString(1), reader.IsDBNull(2) ? string.Empty : reader.GetString(2)));
+            return columns;
+        }
+
+        internal enum SqliteAffinity { Integer, Text, Blob, Real, Numeric }
+
+        /// <summary>SQLite's column affinity for a declared type (SQLite "Datatypes", §3.1, rules 1-5 in order).</summary>
+        internal static SqliteAffinity AffinityOf(string declaredType)
+        {
+            var t = declaredType.ToUpperInvariant();
+            if (t.Contains("INT", StringComparison.Ordinal)) return SqliteAffinity.Integer;
+            if (t.Contains("CHAR", StringComparison.Ordinal) || t.Contains("CLOB", StringComparison.Ordinal)
+                || t.Contains("TEXT", StringComparison.Ordinal)) return SqliteAffinity.Text;
+            if (t.Length == 0 || t.Contains("BLOB", StringComparison.Ordinal)) return SqliteAffinity.Blob;
+            if (t.Contains("REAL", StringComparison.Ordinal) || t.Contains("FLOA", StringComparison.Ordinal)
+                || t.Contains("DOUB", StringComparison.Ordinal)) return SqliteAffinity.Real;
+            return SqliteAffinity.Numeric;
+        }
+
+        private const long MaxExactDoubleInteger = 1L << 53;
+
+        /// <summary>
+        /// GitHub #188 (PO P0, integer fidelity). Microsoft.Data.Sqlite binds a decimal as text with a
+        /// decimal point ('9007199254740993.0'). A column with INTEGER or NUMERIC affinity stores such text
+        /// as an integer when its value is one, but converts it through a double, so an integer above 2^53
+        /// came back as a different integer, and one beyond the 64-bit range as a REAL. The value's own
+        /// type is never changed here, only how the destination receives it:
+        /// <list type="bullet">
+        /// <item>INTEGER or NUMERIC affinity, decimal with an integer value: bound as the exact 64-bit
+        /// integer that SQLite's affinity rule says the column stores. The stored value and storage class
+        /// are the same as before for every value a double holds exactly; only the larger ones change, to
+        /// the exact value. Beyond the 64-bit range the column cannot hold the value exactly: refused.</item>
+        /// <item>REAL affinity: an integer value (decimal or 64-bit) that a double cannot hold exactly is
+        /// refused rather than rounded.</item>
+        /// <item>TEXT and no declared type: unchanged (the value is stored as given).</item>
+        /// </list>
+        /// Fractional decimals, text and every other type are bound as before.
+        /// </summary>
+        internal static object BindForAffinity(object? value, SqliteAffinity affinity, string column)
+        {
+            switch (value)
+            {
+                case null:
+                    return DBNull.Value;
+                case decimal d when (affinity is SqliteAffinity.Integer or SqliteAffinity.Numeric) && d == decimal.Truncate(d):
+                    if (d < long.MinValue || d > long.MaxValue)
+                        throw NotExact(value, column, "is outside SQLite's 64-bit integer range");
+                    return (long)d;
+                case decimal d when affinity == SqliteAffinity.Real && d == decimal.Truncate(d)
+                                    && (d > MaxExactDoubleInteger || d < -MaxExactDoubleInteger) && !ExactAsDouble(new BigInteger(d)):
+                    throw NotExact(value, column, "has more digits than a REAL column holds");
+                case long l when affinity == SqliteAffinity.Real && (l > MaxExactDoubleInteger || l < -MaxExactDoubleInteger)
+                                 && !ExactAsDouble(l):
+                    throw NotExact(value, column, "has more digits than a REAL column holds");
+                default:
+                    return value;
+            }
+        }
+
+        // Exact, unlike (decimal)(double)n, which keeps only 15 significant digits.
+        private static bool ExactAsDouble(BigInteger n) => new BigInteger((double)n) == n;
+
+        private static ExecutionException NotExact(object value, string column, string reason) => new(
+            $"SQLite column '{column}' cannot store the integer {Convert.ToString(value, CultureInfo.InvariantCulture)} exactly: "
+            + $"it {reason}. The write was not completed.");
 
         public Task<IEnumerable<string>> GetTablesAsync()
             => GetTablesAsync(CancellationToken.None);
@@ -534,18 +623,38 @@ namespace ETL_SQL.Connectors.Sqlite
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "SQLite",
                 ShouldWrapProviderException);
 
-        private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(string sql, IEnumerable<object?>? parameters,
+        private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
+            string sql,
+            IEnumerable<object?>? parameters,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            var callerToken = EffectiveCancellationToken(cancellationToken);
+            var effectiveTimeout = timeoutSeconds ?? _commandTimeout;
+            using var timeoutCts = effectiveTimeout > 0
+                ? CancellationTokenSource.CreateLinkedTokenSource(callerToken)
+                : null;
+            if (timeoutCts != null)
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(effectiveTimeout));
+            var execToken = timeoutCts?.Token ?? callerToken;
+
             var (conn, isShared) = await GetConnectionAsync();
             try
             {
                 using var cmd = CreateCommand(sql, conn);
+                cmd.CommandTimeout = effectiveTimeout;
                 if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
 
                 if (parameters != null)
@@ -568,7 +677,16 @@ namespace ETL_SQL.Connectors.Sqlite
                             cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.Sqlite, idx);
                 }
 
-                using var reader = await cmd.ExecuteReaderAsync(EffectiveCancellationToken(cancellationToken));
+                SqliteDataReader reader;
+                try
+                {
+                    reader = await cmd.ExecuteReaderAsync(execToken);
+                }
+                catch (OperationCanceledException) when (timeoutCts is { IsCancellationRequested: true } && !callerToken.IsCancellationRequested)
+                {
+                    throw new ExecutionException($"SQLite command timed out after {effectiveTimeout} second(s).");
+                }
+                using var readerScope = reader;
 
                 // Every rowset of the batch, in order, each with its own index, so a block's INTO
                 // can take the last one. The provider runs statements that return no columns
@@ -617,7 +735,7 @@ namespace ETL_SQL.Connectors.Sqlite
                 // A batch that returned no rowset at all (only INSERT/UPDATE/DDL) reports its count.
                 if (resultSetIndex == 0)
                 {
-                    var resultTable = new DataTable();
+                    var resultTable = new DataTable { RowsAffected = reader.RecordsAffected };
                     resultTable.SetColumns(new[] { "RowsAffected" });
                     var affectedRow = resultTable.NewRow();
                     affectedRow["RowsAffected"] = reader.RecordsAffected;
@@ -657,6 +775,9 @@ namespace ETL_SQL.Connectors.Sqlite
                 throw ConnectorExceptionWrapper.Wrap("SQLite", ex);
             }
         }
+
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _transactionState.Transaction;
 
         public async Task CommitAsync()
         {

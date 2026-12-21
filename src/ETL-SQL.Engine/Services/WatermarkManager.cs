@@ -77,8 +77,12 @@ public static class WatermarkManager
         if (context.SessionJobState != null && context.SessionJobState.TryGetValue(config.StateKey, out var sessionVal))
             return sessionVal;
 
-        // 3. Check persistent store or local state
-        if (context.JobId.IsAssigned)
+        // 3. Check the dispatch snapshot (a hosted run), the persistent store, or local state
+        if (context.JobId.IsAssigned && context.ServiceProvider.GetService(typeof(IAssignedJobState)) is IAssignedJobState assigned)
+        {
+            if (assigned.TryGet(config.StateKey, out var snapshotVal) && !string.IsNullOrEmpty(snapshotVal)) return snapshotVal;
+        }
+        else if (context.JobId.IsAssigned)
         {
             var store = context.ServiceProvider.GetService(typeof(IJobHistoryStore)) as IJobHistoryStore;
             if (store != null)

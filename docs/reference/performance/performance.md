@@ -77,7 +77,7 @@ Spill files are written to a temporary directory managed by `SpillStore`:
 - **Session mode** (`--session <id>`): spill files live under `<SessionRoot>/<id>/spill/` and are retained between runs for checkpoint-resume workflows. They are cleaned up when the session is cleared.
 - **Non-session mode**: spill files are written to `%TEMP%\ETL-SQL-Spill\<guid>\` and are deleted when the evaluator disposes.
 
-Spill format is Arrow IPC by default (binary, columnar). JSON spill is available as a fallback via `SET SPILL_FORMAT = JSON`.
+Spill format is Arrow IPC by default (binary, columnar). JSON spill is available as a fallback through the administrator setting `Security:SpillFormat` in appsettings.json (`Arrow`, the default, or `Json`); scripts cannot change it.
 
 ### 3.1 Encryption and compression
 

@@ -214,13 +214,17 @@ namespace ETL_SQL.Orchestrator.Service
             }).WithName("applySharedTenantLifecycle");
 
             // ── Ad-hoc job execution (authenticated — see ApiKeyDenied) ──────────
-            app.MapPost("/jobs", (HttpContext ctx, IConfiguration cfg, JobSubmitRequest request, IServiceScopeFactory scopeFactory, ILogger<Program> logger) =>
+            app.MapPost("/jobs", async (HttpContext ctx, IConfiguration cfg, JobSubmitRequest request, IServiceScopeFactory scopeFactory, ILogger<Program> logger) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (AdHocExecutionDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 EvictStaleAdHocJobs();
 
                 var caller = RequestCaller(ctx);
+                var executionIdentity = ToExecutionIdentity(caller);
+                if (await DispatchCutoverEndpoints.TryRouteAdHocAsync(ctx, request.ScriptText, request.Label, executionIdentity, ctx.RequestAborted) is { } cutoverResult)
+                    return cutoverResult;
+
                 // The id is the only handle to the run, so it is the whole GUID: eight hex digits
                 // could be guessed by another caller on a shared host.
                 var jobId = Guid.NewGuid().ToString("N");
@@ -230,7 +234,7 @@ namespace ETL_SQL.Orchestrator.Service
 
                 logger.LogInformation("Job {JobId} submitted by {Actor} (label={Label})", jobId,
                     caller.AuditActor, ETL_SQL.Core.Common.LogSanitizer.Clean(request.Label));
-                _ = RunJobAsync(entry, request, ToExecutionIdentity(caller), scopeFactory, logger, cts.Token)
+                _ = RunJobAsync(entry, request, executionIdentity, scopeFactory, logger, cts.Token)
                     .ContinueWith(t =>
                     {
                         if (t.IsFaulted)
@@ -1851,6 +1855,8 @@ namespace ETL_SQL.Orchestrator.Service
                                       caller.SubjectId.Equals("legacy-api-key", StringComparison.OrdinalIgnoreCase)
                     ? null
                     : ToExecutionIdentity(caller);
+                if (await DispatchCutoverEndpoints.TryRouteTriggerAsync(ctx, job.Id.Value, ToExecutionIdentity(caller), ctx.RequestAborted) is { } cutoverTrigger)
+                    return cutoverTrigger;
                 var triggerResult = await scheduler.TriggerJobWithOverridesAsync(job.Id, overrides, triggerIdentity);
                 if (triggerResult == ManualTriggerResult.JobNotFound)
                     return Results.NotFound(new { Error = $"Job '{name}' not found." });
@@ -1897,6 +1903,8 @@ namespace ETL_SQL.Orchestrator.Service
                         caller, OrchestratorObjectKind.Job, job.Id, job.TenantId,
                         OrchestratorObjectPermission.Manage, job.CreatedBy, ctx.RequestAborted))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
+                if (await DispatchCutoverEndpoints.TryRouteCancelAsync(ctx, job.Id.Value, ToExecutionIdentity(caller), ctx.RequestAborted) is { } cutoverCancel)
+                    return cutoverCancel;
                 var history = await store.GetHistoryAsync(job.Id, 10);
                 var running = history.FirstOrDefault(h => h.Status == "RUNNING" && h.EndTime == null);
                 if (running == null)
@@ -2527,7 +2535,7 @@ namespace ETL_SQL.Orchestrator.Service
             return actor.Length <= 192 ? actor : actor[..192];
         }
 
-        private static ExecutionIdentity ToExecutionIdentity(OrchestratorCaller caller) => new()
+        internal static ExecutionIdentity ToExecutionIdentity(OrchestratorCaller caller) => new()
         {
             EffectiveUser = caller.PrincipalKey,
             RealUser = caller.AuditActor,
@@ -2835,7 +2843,7 @@ namespace ETL_SQL.Orchestrator.Service
         /// executions here as themselves. A caller with no role, or only read-only roles, cannot.
         /// The engine still refuses each statement the caller's policy does not allow.
         /// </summary>
-        private static bool AdHocExecutionDenied(HttpContext ctx, IConfiguration cfg)
+        internal static bool AdHocExecutionDenied(HttpContext ctx, IConfiguration cfg)
         {
             if (OrchestratorAuthorizationMode.IsLegacy(cfg)) return false;
             var caller = RequestCaller(ctx);
@@ -3020,7 +3028,7 @@ namespace ETL_SQL.Orchestrator.Service
         private static bool RequiresVerifiedCaller(HttpContext ctx) =>
             ctx.Request.Headers.ContainsKey(OrchestratorIdentityAssertion.RequireVerifiedCallerHeader);
 
-        private static bool ApiKeyDenied(HttpContext ctx, IConfiguration cfg)
+        internal static bool ApiKeyDenied(HttpContext ctx, IConfiguration cfg)
         {
             InitializeCache(cfg);
             ctx.Request.Headers.TryGetValue("X-Orchestrator-Key", out var provided);
@@ -3329,6 +3337,8 @@ namespace ETL_SQL.Orchestrator.Service
             try
             {
                 activity = OrchestratorObservability.StartAdHocJobActivity(entry.JobId, entry.CorrelationId);
+                // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
+                using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
                 using var scope = scopeFactory.CreateScope();
                 var executor = scope.ServiceProvider.GetRequiredService<IScriptExecutor>();
                 var result = await executor.ExecuteTextAsync(

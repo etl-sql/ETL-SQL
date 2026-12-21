@@ -63,7 +63,22 @@ public sealed class TenantBundleImporterTests : IDisposable
 
     private static TenantImportOptions Options(
         TenantImportCollisionPolicy policy = TenantImportCollisionPolicy.Fail) =>
-        new(new Dictionary<string, string> { ["SECRET:sales"] = "provisioned" }, CollisionPolicy: policy);
+        new(new Dictionary<string, string> { ["SECRET:sales"] = "provisioned" }, RequireSignature: false, CollisionPolicy: policy);
+
+    /// <summary>Import checks the signature unless the caller opts out (TODO CR05).</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task AnUnsignedBundleIsRefusedByDefault()
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+        var portal = new FakePortal();
+
+        var result = await TenantBundleImporter.ImportAsync(_root,
+            new TenantImportOptions(new Dictionary<string, string> { ["SECRET:sales"] = "provisioned" }), portal);
+
+        Assert.Equal(TenantPortabilityExitCode.SignatureUnverified, result.ExitCode);
+        Assert.False(portal.Applied);
+    }
 
     [Fact]
     public async Task NothingIsAppliedWhenTheTargetHasNotSuppliedEveryBinding()
@@ -72,7 +87,7 @@ public sealed class TenantBundleImporterTests : IDisposable
         var portal = new FakePortal();
 
         var result = await TenantBundleImporter.ImportAsync(_root,
-            new TenantImportOptions(new Dictionary<string, string>()), portal);
+            new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false), portal);
 
         Assert.Equal(TenantPortabilityExitCode.BindingsRequired, result.ExitCode);
         Assert.False(result.Applied);

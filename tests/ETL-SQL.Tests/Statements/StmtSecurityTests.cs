@@ -42,32 +42,35 @@ namespace ETL_SQL.Tests.Statements.Statements
             Assert.Equal("secret_key", eval.ScriptPassword);
         }
 
-        [Fact]
-        public async Task TestSetShowPassword_SetsContext()
+        [Theory]
+        [Trait("CompatBreak", "0.24")]
+        [InlineData("SET SHOW_PASSWORD = ON;")]
+        [InlineData("SET SHOW_PASSWORD ON;")]
+        [InlineData("SET SHOW_SECRETS = ON;")]
+        [InlineData("SET SHOW_SECRETS ON;")]
+        public async Task SetShowSecretsOn_IsRejectedWhileParsing(string sql)
         {
-            var eval = CreateEvaluator();
-
-            var scriptOn = TestHelpers.Parse("SET SHOW_PASSWORD = ON;");
-            await eval.Evaluate(scriptOn);
-            Assert.True(eval.ShowPassword);
-
-            var scriptOff = TestHelpers.Parse("SET SHOW_PASSWORD OFF;");
-            await eval.Evaluate(scriptOff);
-            Assert.False(eval.ShowPassword);
+            // The parser records ON as an error and recovers; the engine then refuses the script.
+            var script = TestHelpers.Parse(sql);
+            Assert.Contains(script.Diagnostics, d =>
+                d.Severity == ETL_SQL.Core.Common.DiagnosticSeverity.Error
+                && d.Message.Contains("removed in v0.24.0", System.StringComparison.Ordinal));
+            await Assert.ThrowsAsync<ExecutionException>(() => CreateEvaluator().Evaluate(script));
         }
 
         [Fact]
-        public async Task TestSetShowSecrets_SetsContext()
+        [Trait("CompatBreak", "0.24")]
+        public async Task SetShowSecretsOn_StopsTheScriptBeforeAnyEarlierStatementRuns()
         {
             var eval = CreateEvaluator();
-
-            var scriptOn = TestHelpers.Parse("SET SHOW_SECRETS = ON;");
-            await eval.Evaluate(scriptOn);
-            Assert.True(eval.ShowPassword);
-
-            var scriptOff = TestHelpers.Parse("SET SHOW_SECRETS OFF;");
-            await eval.Evaluate(scriptOff);
-            Assert.False(eval.ShowPassword);
+            // The whole script is parsed first, and the engine refuses a script with any parse error
+            // before its first statement, so the variable assigned ahead of ON is never set.
+            var script = TestHelpers.Parse(
+                "DECLARE @before VARCHAR(40) = 'synthetic-before-show-secrets';\nSET SHOW_SECRETS ON;\nSELECT 1 AS after_on;");
+            Assert.Contains(script.Diagnostics, d => d.Severity == ETL_SQL.Core.Common.DiagnosticSeverity.Error);
+            await Assert.ThrowsAsync<ExecutionException>(() => eval.Evaluate(script));
+            Assert.False(eval.VarContext.CurrentVariables.ContainsKey("@before"));
+            await eval.Evaluate(TestHelpers.Parse("SET SHOW_SECRETS OFF;"));
         }
 
         [Fact]

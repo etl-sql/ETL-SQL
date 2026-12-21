@@ -23,7 +23,7 @@ SET SPILL_COMPRESSION ON;
 
 ## Notes
 - Corresponding `appsettings.json` key: `Security:SpillCompressionEnabled`.
-- See also: `SET SPILL_ENCRYPTION`, `SET SPILL_FORMAT`.
+- See also: `SET SPILL_ENCRYPTION`, the `Security:SpillFormat` administrator setting.
 - Default: ON.
 
 ## References

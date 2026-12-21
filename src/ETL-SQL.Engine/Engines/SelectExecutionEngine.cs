@@ -29,6 +29,21 @@ public class SelectExecutionEngine
     // Per-query lease into the process-wide memory grant pool. Set for the duration of the
     // pipeline so the spill helpers can force an early spill under global memory pressure.
     private IMemoryGrantLease _memLease = UnlimitedMemoryGrantArbiter.Instance.AcquireLease();
+    /// <summary>
+    /// The source's columns, kept only when the rows data-quality validation sees are the source's
+    /// rows: what an empty quarantine target is built from when no row arrives (#163).
+    /// </summary>
+    private IReadOnlyList<string>? _qualitySourceColumns;
+
+    internal static bool OnlyInnerOrLeftJoins(SelectStatement stmt) =>
+        stmt.Joins.All(j =>
+            j.JoinType.Equals("INNER", StringComparison.OrdinalIgnoreCase)
+            || j.JoinType.Equals("INNER JOIN", StringComparison.OrdinalIgnoreCase)
+            || j.JoinType.Equals("JOIN", StringComparison.OrdinalIgnoreCase)
+            || j.JoinType.Equals("LEFT", StringComparison.OrdinalIgnoreCase)
+            || j.JoinType.Equals("LEFT JOIN", StringComparison.OrdinalIgnoreCase)
+            || j.JoinType.Equals("LEFT OUTER", StringComparison.OrdinalIgnoreCase)
+            || j.JoinType.Equals("LEFT OUTER JOIN", StringComparison.OrdinalIgnoreCase));
 
     public SelectExecutionEngine(IExecutionContext context, ILogger logger)
     {
@@ -40,11 +55,16 @@ public class SelectExecutionEngine
         _externalWindowEngine = new ExternalWindowEngine(context, _windowEngine, logger);
     }
 
+    /// <param name="sourceColumns">
+    /// The source's declared columns, when known. They reach data-quality validation only where
+    /// the rows it validates are the source's rows (#163); see <see cref="_qualitySourceColumns"/>.
+    /// </param>
     public async IAsyncEnumerable<DataTable> ExecuteHeavyPipeline(
         SelectStatement stmt,
         IAsyncEnumerable<DataTable> sourceBatches,
         List<SelectColumn> finalColumns,
-        List<string> colNames)
+        List<string> colNames,
+        IReadOnlyList<string>? sourceColumns = null)
     {
         using var pipelineCursorScope = PipelineCursorScope.EnterDeferred();
         // Hold a grant-pool lease for the lifetime of in-memory probe/row buffers; released when
@@ -52,7 +72,7 @@ public class SelectExecutionEngine
         _memLease = _context.MemoryArbiter.AcquireLease();
         try
         {
-            await foreach (var batch in ExecuteHeavyPipelineCore(stmt, sourceBatches, finalColumns, colNames))
+            await foreach (var batch in ExecuteHeavyPipelineCore(stmt, sourceBatches, finalColumns, colNames, sourceColumns))
                 yield return batch;
         }
         finally
@@ -66,7 +86,8 @@ public class SelectExecutionEngine
         SelectStatement stmt,
         IAsyncEnumerable<DataTable> sourceBatches,
         List<SelectColumn> finalColumns,
-        List<string> colNames)
+        List<string> colNames,
+        IReadOnlyList<string>? sourceColumns)
     {
         // Keep Top-N's admitted bytes reserved through projection, or until its prefix spills.
         // Moving a reservation to another lease can fail under concurrent process pressure.
@@ -90,6 +111,12 @@ public class SelectExecutionEngine
         bool hasWindowInColumns = stmt.Columns.Any(c => _windowEngine.IsWindowFunction(c.Expression));
         bool hasGroupBy = stmt.GroupBy != null || stmt.GroupingSet != null;
         bool hasPreEvaluatedColumns = hasAggInColumns || hasWindowInColumns || hasGroupBy;
+        // A quarantined row is the row validation saw. Without joins, aggregation or windows that is
+        // the source row, so the source's columns are its columns. For INNER and LEFT joins (#253) the
+        // FROM-side source row is always the driving capture schema, so with no input rows we pass
+        // sourceColumns. RIGHT/FULL/CROSS joins, aggregates and windows have no fixed single-side
+        // schema without a row, so none is passed on.
+        _qualitySourceColumns = (stmt.Joins.Count == 0 || OnlyInnerOrLeftJoins(stmt)) && !hasPreEvaluatedColumns ? sourceColumns : null;
         bool distinctApplied = false;
         bool orderApplied = false;
 
@@ -738,7 +765,7 @@ public class SelectExecutionEngine
             }
             else if (ShouldSpillWindow(allRows))
             {
-                _logger.WriteLine($"[yellow]HYPER-SCALE: Switching to ExternalWindowEngine. Row count {allRows.Count} >= threshold {_context.WindowSpillThreshold}. Session: {_context.SessionId}[/]");
+                _logger.WriteLine($"HYPER-SCALE: Switching to ExternalWindowEngine. Row count {allRows.Count} >= threshold {_context.WindowSpillThreshold}. Session: {_context.SessionId}", ConsoleColor.Yellow);
                 var windowInput = canPruneBeforeWindow
                     ? ProjectRequiredStream(allRows.ToAsyncEnumerable(), postWhereRequired!)
                     : allRows.ToAsyncEnumerable();
@@ -946,7 +973,7 @@ public class SelectExecutionEngine
         // Data-quality rules (EXPECT clauses): null when no column carries them, so a rule-free
         // statement pays nothing. Rules validate the projected value; QUARANTINE captures the
         // pre-projection input row, which the pair stream keeps alongside it.
-        var qualityValidator = ColumnQualityValidator.TryCreate(_context, _logger, stmt, colNames);
+        var qualityValidator = ColumnQualityValidator.TryCreate(_context, _logger, stmt, colNames, _qualitySourceColumns);
         var pairs = ProjectPairs(
             rows, stmt, finalColumns, colNames, hasPreEvaluatedColumns, canDeferWhere,
             keepInput: qualityValidator != null);

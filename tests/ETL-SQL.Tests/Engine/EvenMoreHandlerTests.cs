@@ -187,14 +187,14 @@ namespace ETL_SQL.Tests.Engine
         }
 
         [Theory]
-        [InlineData("SET SHOW_PASSWORD ON;", true)]
-        [InlineData("SET SHOW_PASSWORD ON; SET SHOW_PASSWORD OFF;", false)]
-        [InlineData("SET SHOW_SECRETS ON;", true)]
-        [InlineData("SET SHOW_SECRETS ON; SET SHOW_SECRETS OFF;", false)]
-        public async Task SetShowPassword_AndItsShowSecretsAlias_SetTheFlag(string sql, bool expected)
+        [Trait("CompatBreak", "0.24")]
+        [InlineData("SET SHOW_PASSWORD OFF;")]
+        [InlineData("SET SHOW_SECRETS OFF;")]
+        [InlineData("SET SHOW_SECRETS = OFF;")]
+        public async Task SetShowSecretsOff_IsADeprecatedNoOp(string sql)
         {
             var eval = await RunAndGet(sql);
-            Assert.Equal(expected, eval.ShowPassword);
+            Assert.NotNull(eval);
         }
 
         // ── CREATE THEME / TEMPLATE ───────────────────────────────────────────

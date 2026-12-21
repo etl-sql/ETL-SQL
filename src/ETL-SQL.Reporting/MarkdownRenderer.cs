@@ -272,7 +272,7 @@ namespace ETL_SQL.Reporting
             void EmitSummaryRow()
             {
                 if (v.SummaryData?.GrandTotals == null) return;
-                var cells = v.Columns.Select(c => v.SummaryData.GrandTotals.TryGetValue(c, out var gt) ? $"**{EscapeCell(ReportCellFormatter.FormatCell(gt))}**" : "");
+                var cells = v.Columns.Select((c, ci) => v.SummaryData.GrandTotals.TryGetValue(c, out var gt) ? $"**{EscapeCell(ReportCellFormatter.FormatCell(gt, ReportCellFormatter.ColumnFormat(v, ci)))}**" : "");
                 sb.AppendLine("| " + string.Join(" | ", cells) + " |");
             }
 
@@ -291,7 +291,7 @@ namespace ETL_SQL.Reporting
                         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(micro.Svg));
                         return $"<img src=\"data:image/svg+xml;base64,{encoded}\" alt=\"{EscapeAttribute(micro.PlainText)}\">";
                     }
-                    return ci < row.Count ? EscapeCell(ReportCellFormatter.FormatCell(row[ci])) : "";
+                    return ci < row.Count ? EscapeCell(ReportCellFormatter.FormatCell(row[ci], ReportCellFormatter.ColumnFormat(v, ci))) : "";
                 });
                 sb.AppendLine("| " + string.Join(" | ", cells) + " |");
             }
@@ -313,27 +313,28 @@ namespace ETL_SQL.Reporting
 
         private void RenderCard(StringBuilder sb, VisualManifest v)
         {
-            // Use Mappings if available (VisualBuilder uses lowercase for these keys)
-            v.Options.TryGetValue("mapping:label", out var labelMapping);
-            v.Options.TryGetValue("mapping:value", out var valueMapping);
-
-            var row = v.Rows.FirstOrDefault();
-            string label = labelMapping ?? v.Name;
-            string value = "No data";
-
-            if (row != null)
+            // Shared with the PDF export so both show the mapped column with its FORMAT, DELTA and
+            // GOAL; a mapped column the source lacks is reported, not replaced by column 0 (#184).
+            var card = CardContent.Resolve(v);
+            if (card.Error != null)
             {
-                int labelIdx = v.Columns.FindIndex(c => string.Equals(c, labelMapping, StringComparison.OrdinalIgnoreCase));
-                int valueIdx = v.Columns.FindIndex(c => string.Equals(c, valueMapping, StringComparison.OrdinalIgnoreCase));
-
-                if (labelIdx >= 0 && row.Count > labelIdx)
-                    label = row[labelIdx] ?? label;
-
-                var rawValue = (valueIdx >= 0 && row.Count > valueIdx) ? row[valueIdx] : row.FirstOrDefault();
-                value = rawValue ?? "0";
+                sb.AppendLine($"> **Error:** {EscapeCell(card.Error)}");
+                sb.AppendLine();
+                return;
             }
 
+            v.Options.TryGetValue("mapping:label", out var labelMapping);
+            var row = v.Rows.FirstOrDefault();
+            string label = card.LabelFromData ?? labelMapping ?? v.Name;
+            string value = card.Value ?? (row != null ? "0" : "No data");
+
             sb.AppendLine($"> **{EscapeCell(label)}:** {EscapeCell(value)}");
+            if (card.Delta != null)
+                sb.AppendLine($"> {EscapeCell(card.DeltaLabel != null ? $"{card.Delta} {card.DeltaLabel}" : card.Delta)}");
+            if (card.Goal != null)
+                sb.AppendLine($"> {EscapeCell(card.Goal)}");
+            if (card.PercentOfGoal != null)
+                sb.AppendLine($"> {EscapeCell(card.PercentOfGoal)}");
             var micro = v.MicroCharts?.FirstOrDefault(item => item.Role == "card.sparkline");
             if (micro is not null)
             {

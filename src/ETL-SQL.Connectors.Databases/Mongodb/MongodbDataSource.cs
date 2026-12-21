@@ -8,13 +8,18 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace ETL_SQL.Connectors.Mongodb
 {
-    public class MongodbDataSource : IDatabaseSource
+    /// <remarks>
+    /// Records its own sends (route MONGODB): one entry per batch write, per collection drop,
+    /// and per aggregate the engine runs as an effect; a failed batch, which may have applied a prefix, is uncertain.
+    /// </remarks>
+    public class MongodbDataSource : IDatabaseSource, IRecordsOwnSends
     {
         private string _connectionString;
         private readonly string _databaseName;
@@ -311,7 +316,8 @@ namespace ETL_SQL.Connectors.Mongodb
             if (parsed.Pipeline != null)
             {
                 var pipelineDef = PipelineDefinition<BsonDocument, BsonDocument>.Create(parsed.Pipeline);
-                cursor = await coll.AggregateAsync(pipelineDef, options: null, cancellationToken: effectiveCancellationToken);
+                cursor = await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                    () => coll.AggregateAsync(pipelineDef, options: null, cancellationToken: effectiveCancellationToken));
             }
             else
             {
@@ -486,7 +492,7 @@ namespace ETL_SQL.Connectors.Mongodb
 
                 if (!append)
                 {
-                    await db.DropCollectionAsync(_tableName, effectiveCancellationToken);
+                    await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => db.DropCollectionAsync(_tableName, effectiveCancellationToken));
                 }
 
                 long rowOrdinal = 0;
@@ -507,7 +513,8 @@ namespace ETL_SQL.Connectors.Mongodb
                             docs.Add(doc);
                         }
 
-                        await coll.InsertManyAsync(docs, options: null, cancellationToken: effectiveCancellationToken);
+                        await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                            () => coll.InsertManyAsync(docs, options: null, cancellationToken: effectiveCancellationToken));
                     }
                     else
                     {
@@ -536,7 +543,8 @@ namespace ETL_SQL.Connectors.Mongodb
                             writes.Add(new ReplaceOneModel<BsonDocument>(filter, doc) { IsUpsert = true });
                         }
 
-                        await coll.BulkWriteAsync(writes, options: null, cancellationToken: effectiveCancellationToken);
+                        await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                            () => coll.BulkWriteAsync(writes, options: null, cancellationToken: effectiveCancellationToken));
                     }
                 }
             }

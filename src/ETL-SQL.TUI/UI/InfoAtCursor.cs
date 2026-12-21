@@ -40,9 +40,8 @@ namespace ETL_SQL.TUI.UI
             if (string.IsNullOrEmpty(word)) return null;
             title = word;
 
-            string? fn = functions?.GetHelp(word);
-            string? kw = fn == null ? help?.GetHelp(word) : null;
-            string? text = fn ?? kw;
+            var resolved = ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ResolveToken(word, help, functions);
+            string? text = resolved?.Content;
             return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         }
 

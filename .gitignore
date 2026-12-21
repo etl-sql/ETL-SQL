@@ -418,6 +418,7 @@ scripts/vsix/node_modules/
 /src/ETL-SQL.Portal/wwwroot/js/orchestrator-catalogs.js
 /src/ETL-SQL.Portal/wwwroot/js/orchestrator-create-job.js
 /src/ETL-SQL.Portal/wwwroot/js/orchestrator-detail-responses.js
+/src/ETL-SQL.Portal/wwwroot/js/orchestrator-dispatch-ui.js
 /src/ETL-SQL.Portal/wwwroot/js/orchestrator-job-actions.js
 /src/ETL-SQL.Portal/wwwroot/js/orchestrator-job-detail.js
 /src/ETL-SQL.Portal/wwwroot/js/orchestrator-job-table.js

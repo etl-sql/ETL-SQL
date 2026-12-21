@@ -61,19 +61,41 @@ Long-running Portal, Report Player, and Orchestrator hosts refresh policy every 
 
 ## Policy Payload Schema
 
-Policy documents inside `policyPayload` use schema version `1.0`. Execution limits govern parallelism, file/recursion operations, spill volume, SMTP sends, and maximum materialized string bytes:
+Policy documents inside `policyPayload` use schema version `1.0`. Execution limits govern parallelism, file/recursion operations, spill volume, SMTP sends, maximum materialized string bytes, and native-block timeout/retry ceilings (the lower of local config and signed policy wins):
 
 ```json
 {
   "schemaVersion": "1.0",
   "execution": {
-    "maxStringResultSize": 104857600
+    "maxStringResultSize": 104857600,
+    "maxNativeBlockTimeoutSeconds": 300,
+    "maxNativeBlockRetries": 1
   },
   "mutationGuardrails": {
     "requireRemoteAuditForMutations": true
   }
 }
 ```
+
+The `cryptography` section sets floors for the cryptography scripts produce. Both default to `false`:
+
+```json
+{
+  "schemaVersion": "1.0",
+  "cryptography": {
+    "forbidLegacyAlgorithms": true,
+    "requirePgpIntegrity": true
+  }
+}
+```
+
+- `forbidLegacyAlgorithms` (`Security:ForbidLegacyCrypto`) refuses legacy output a script opted into
+  with `PGP_ALLOW_LEGACY = ON`, such as TripleDES or SHA-1 PGP. Reading old files is not affected.
+- `requirePgpIntegrity` (`Security:RequirePgpIntegrity`) refuses to decrypt PGP files that carry no
+  integrity packet. Old partner software may still send those; check before turning it on.
+
+The same keys in local `appsettings.json` apply on unenrolled machines and can only make the rule
+stricter. See [ENCRYPT / DECRYPT FILE](../../reference/file-operations/encrypt-file.md#pgp-algorithms).
 
 ---
 

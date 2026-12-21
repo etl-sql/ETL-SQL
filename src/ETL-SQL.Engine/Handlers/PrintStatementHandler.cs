@@ -21,16 +21,8 @@ public class PrintStatementHandler : IStatementHandler
         foreach (var arg in stmt.Arguments)
         {
             var val = await context.EvaluateValue(arg, new Row());
+            // A protected value, or one derived from it, gives the mask. No option turns that off.
             string strVal = val?.ToString() ?? "NULL";
-
-            // Security: Mask sensitive variables if SHOW_PASSWORD is OFF
-            if (!context.ShowPassword && arg is VariableExpression varExpr)
-            {
-                if (context.VarContext.TryGetVariableMetadata(varExpr.Name, out var meta) && (meta.IsSensitive || meta.IsSecret))
-                {
-                    strVal = "*******";
-                }
-            }
 
             values.Add(strVal);
         }

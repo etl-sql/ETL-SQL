@@ -15,7 +15,7 @@ Aliases: `MARIADB`
 | `USER` / `UID` | Login username | Yes (structured) |
 | `PASSWORD` | Login password | Yes (structured) |
 | `PORT` | Listening port (default: `3306`) | No |
-| `SSL_MODE` | TLS mode: `None`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull` (default: `Preferred`) | No |
+| `SSL_MODE` | TLS mode: `None`, `Disabled`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull` (default: `Preferred`) | No |
 | `ALLOW_PUBLIC_KEY_RETRIEVAL` | Allow RSA public key retrieval from server (`TRUE`/`FALSE`, default: `FALSE`) | No |
 | `ALLOW_USER_VARIABLES` | Allow user-defined variables like `@var` inside queries (`TRUE`/`FALSE`, default: `FALSE`) | No |
 | `TIMEOUT_SECONDS` | Command timeout in seconds (default: `30`) | No |
@@ -35,7 +35,7 @@ Aliases: `MARIADB`
 
 MySQL supports standard user authentication and SSL:
 - **Standard Authentication**: Set `USER` (or `UID`) and `PASSWORD` options (supports `'ENC:...'`, `'SECRET:...'`, or `'${ENV}'` with `Security:AllowedEnvVars`).
-- **SSL / TLS**: Set `SSL_MODE` (`None`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull`).
+- **SSL / TLS**: Set `SSL_MODE` (`None`, `Disabled`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull`). Case, `-` and `_` don't matter. A value that isn't one of these fails the connection and lists the valid ones. Before 0.24 it was ignored and the driver default was used. `None`, `Disabled` and `Preferred` don't check the server's certificate, and the linter notes them. Use `VerifyFull` for anything that crosses a network you don't control.
 
 ## Examples
 
@@ -66,7 +66,7 @@ excluded (use MySQL's `IFNULL` or `COALESCE`).
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` and `COPY INTO` write through `MySqlBulkCopy` (`WriteToServerAsync`, using `TIMEOUT_SECONDS` as `BulkCopyTimeout`). Same-connection `INSERT INTO ... SELECT` pushes down as native MySQL SQL. `COPY INTO ... APPEND=FALSE` runs `TRUNCATE TABLE` first.
+- **Bulk / write path** — Cross-source `INSERT INTO` writes through `MySqlBulkCopy` (`WriteToServerAsync`, using `TIMEOUT_SECONDS` as `BulkCopyTimeout`). Same-connection `INSERT INTO ... SELECT` pushes down as native MySQL SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` first. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
 - **`MERGE` behavior** — Engine-emulated. `MERGE` against a `MYSQL` target evaluates in bounded engine memory and rewrites the target via `TRUNCATE TABLE` + `MySqlBulkCopy`. For large tables, load `#delta` into a staging table on the same MySQL connection and run native `INSERT INTO target ... SELECT ... FROM stage ON DUPLICATE KEY UPDATE ...` inside `EXECUTE mysql_db BEGIN ... END`.
 - **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists `MySqlBulkCopy`, pushed-down DML, and `EXECUTE ... BEGIN ... END` on the same `MySqlTransaction` (note that MySQL `TRUNCATE TABLE` and other DDL, such as `CREATE TABLE` or `DROP TABLE` in an `EXECUTE` block, cause an implicit commit on the server, so `ROLLBACK` cannot undo what ran before them).
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` are no-ops. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.

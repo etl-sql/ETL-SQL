@@ -31,8 +31,13 @@ public sealed record SecretKeyRingCheckResult(
 /// </summary>
 public sealed class PortalSecretStoreService
 {
-    private const string ProtectedPrefix = "dp:";
-    private const string ProviderPrefix = "km1:";
+    // Before 0.24: "dp:" bound nothing and "km1:" bound only the key version, so a row's ciphertext
+    // could be copied into another row. "km1:" also clashed with KeyMaterialEnvelope's own "km1:"
+    // format. Both still read; new values use "dp2:" and "ps2:", bound to tenant and name (TODO CR06).
+    private const string LegacyProtectedPrefix = "dp:";
+    private const string LegacyProviderPrefix = "km1:";
+    private const string ProtectedPrefix = "dp2:";
+    private const string ProviderPrefix = "ps2:";
     private readonly PortalDbContext db;
     private readonly IDataProtector protector;
     private readonly IKeyMaterialProvider? keyProvider;
@@ -61,7 +66,7 @@ public sealed class PortalSecretStoreService
         ArgumentException.ThrowIfNullOrEmpty(value);
 
         var now = DateTime.UtcNow;
-        var encrypted = await ProtectAsync(value, cancellationToken);
+        var encrypted = await ProtectAsync(name, value, cancellationToken);
         var existing = await db.PortalSecrets
             .SingleOrDefaultAsync(secret => secret.TenantId == TenantScope && secret.Name == name, cancellationToken);
 
@@ -103,7 +108,7 @@ public sealed class PortalSecretStoreService
         if (secret.Disabled)
             throw new InvalidOperationException($"Portal secret '{name}' is disabled.");
 
-        return await UnprotectAsync(secret.EncryptedValue, cancellationToken);
+        return await UnprotectAsync(name, secret.EncryptedValue, cancellationToken);
     }
 
     public async Task<bool> VerifyAsync(string name, CancellationToken cancellationToken = default)
@@ -201,7 +206,7 @@ public sealed class PortalSecretStoreService
         {
             try
             {
-                _ = await UnprotectAsync(secret.EncryptedValue, cancellationToken);
+                _ = await UnprotectAsync(secret.Name, secret.EncryptedValue, cancellationToken);
             }
             catch (InvalidOperationException ex)
             {
@@ -229,9 +234,15 @@ public sealed class PortalSecretStoreService
                 secret.Version))
             .ToListAsync(cancellationToken);
 
-    private async Task<string> ProtectAsync(string value, CancellationToken cancellationToken)
+    private IDataProtector BoundProtector(string name) => protector.CreateProtector(TenantScope, name);
+
+    private byte[] BoundAssociatedData(string name, string version) =>
+        Encoding.UTF8.GetBytes($"{TenantScope}\n{name}\n{version}");
+
+    // COMPAT_BREAK: 0.24. New secret values are bound to tenant and name ("dp2:", "ps2:").
+    private async Task<string> ProtectAsync(string name, string value, CancellationToken cancellationToken)
     {
-        if (keyProvider is null) return ProtectedPrefix + protector.Protect(value);
+        if (keyProvider is null) return ProtectedPrefix + BoundProtector(name).Protect(value);
 
         using var lease = await keyProvider.ResolveAsync(
             new KeyMaterialRequest(KeyScope, KeyPurpose.Credential), cancellationToken);
@@ -240,24 +251,25 @@ public sealed class PortalSecretStoreService
         var plaintext = Encoding.UTF8.GetBytes(value);
         var ciphertext = new byte[plaintext.Length];
         var tag = new byte[16];
-        var version = Encoding.UTF8.GetBytes(lease.Descriptor.Version);
         using var aes = new AesGcm(key, 16);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag, version);
+        aes.Encrypt(nonce, plaintext, ciphertext, tag, BoundAssociatedData(name, lease.Descriptor.Version));
         return $"{ProviderPrefix}{lease.Descriptor.Version}:" +
             Convert.ToBase64String([.. nonce, .. tag, .. ciphertext]);
     }
 
-    private async Task<string> UnprotectAsync(string encrypted, CancellationToken cancellationToken)
+    private async Task<string> UnprotectAsync(string name, string encrypted, CancellationToken cancellationToken)
     {
-        if (encrypted.StartsWith(ProviderPrefix, StringComparison.Ordinal))
+        var bound = encrypted.StartsWith(ProviderPrefix, StringComparison.Ordinal);
+        if (bound || encrypted.StartsWith(LegacyProviderPrefix, StringComparison.Ordinal))
         {
+            var prefixLength = bound ? ProviderPrefix.Length : LegacyProviderPrefix.Length;
             if (keyProvider is null)
                 throw new InvalidOperationException(
                     "Portal secret payload requires the configured key-material provider.");
-            var separator = encrypted.IndexOf(':', ProviderPrefix.Length);
-            if (separator <= ProviderPrefix.Length)
+            var separator = encrypted.IndexOf(':', prefixLength);
+            if (separator <= prefixLength)
                 throw new InvalidOperationException("Portal secret payload has an invalid provider envelope.");
-            var version = encrypted[ProviderPrefix.Length..separator];
+            var version = encrypted[prefixLength..separator];
             byte[] payload;
             try { payload = Convert.FromBase64String(encrypted[(separator + 1)..]); }
             catch (FormatException ex)
@@ -273,7 +285,7 @@ public sealed class PortalSecretStoreService
             {
                 using var aes = new AesGcm(SHA256.HashData(lease.Bytes.Span), 16);
                 aes.Decrypt(payload[..12], payload[28..], payload[12..28], plaintext,
-                    Encoding.UTF8.GetBytes(version));
+                    bound ? BoundAssociatedData(name, version) : Encoding.UTF8.GetBytes(version));
                 return Encoding.UTF8.GetString(plaintext);
             }
             catch (CryptographicException ex)
@@ -283,12 +295,16 @@ public sealed class PortalSecretStoreService
             }
         }
 
-        if (string.IsNullOrWhiteSpace(encrypted) || !encrypted.StartsWith(ProtectedPrefix, StringComparison.Ordinal))
+        var boundProtected = encrypted?.StartsWith(ProtectedPrefix, StringComparison.Ordinal) == true;
+        if (string.IsNullOrWhiteSpace(encrypted)
+            || !(boundProtected || encrypted.StartsWith(LegacyProtectedPrefix, StringComparison.Ordinal)))
             throw new InvalidOperationException("Portal secret payload is not encrypted with the expected store format.");
 
         try
         {
-            return protector.Unprotect(encrypted[ProtectedPrefix.Length..]);
+            return boundProtected
+                ? BoundProtector(name).Unprotect(encrypted[ProtectedPrefix.Length..])
+                : protector.Unprotect(encrypted[LegacyProtectedPrefix.Length..]);
         }
         catch (Exception ex)
         {

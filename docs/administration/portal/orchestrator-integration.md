@@ -110,7 +110,7 @@ Click **New Job** to open the Create Job modal.
 | **Script** | Pick from the Orchestrator's script browser (files in `Orchestrator:ScriptRoot`) or enter a path manually |
 | **Every / Unit** | Schedule interval: a number and `SECONDS`, `MINUTES`, `HOURS`, or `DAYS` |
 | **At Time** | Optional `HH:MM` wall-clock time, used with `DAYS` to pin to a specific time of day |
-| **Max Retries** | How many times to retry on failure (0 = no retries) |
+| **Max Retries** | How many times to retry an attempt that failed before its script started (0 = no retries). An attempt that started its script is not retried automatically |
 | **Retry Delay** | Initial delay in seconds between retries (doubles on each subsequent attempt) |
 | **Hash Policy** | `Warn` (log a warning if the script changed since creation), `Block` (refuse to run if the script changed), or `Off` |
 

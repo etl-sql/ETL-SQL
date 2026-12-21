@@ -225,14 +225,22 @@ namespace ETL_SQL.Connectors.Odbc
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "ODBC",
                 ShouldWrapProviderException);
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -241,6 +249,7 @@ namespace ETL_SQL.Connectors.Odbc
             {
                 var (commandText, ordered) = BindPositionally(sql, parameters?.ToList());
                 using var cmd = CreateCommand(commandText, conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
 
                 for (int paramCount = 0; paramCount < ordered.Count; paramCount++)
@@ -419,6 +428,9 @@ namespace ETL_SQL.Connectors.Odbc
                 throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
             }
         }
+
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _transactionState.Transaction;
 
         public Task CommitAsync()
         {

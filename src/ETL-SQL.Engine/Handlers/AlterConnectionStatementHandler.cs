@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -54,19 +55,21 @@ public class AlterConnectionStatementHandler(
             existingDs.Options ?? new Dictionary<string, string>(),
             StringComparer.OrdinalIgnoreCase);
 
+        var opened = ConnectionDeclarations.OpenedIn(existingDs);
+
         // Resolve and decrypt options
         if (stmt.Options != null)
         {
             foreach (var kvp in stmt.Options)
             {
-                var val = StringifyOption(await context.EvaluateValue(kvp.Value, new Row(), decryptSensitive: true));
+                var val = StringifyOption(await context.EvaluateConnectionOption(kvp.Key, kvp.Value, new Row(), opened));
                 options[kvp.Key] = Interpolate(val, context);
             }
         }
 
         // Replace target if a new one was provided
         if (stmt.TargetExpression != null)
-            target = (await context.EvaluateValue(stmt.TargetExpression, new Row(), decryptSensitive: true))?.ToString() ?? "";
+            target = (await context.EvaluateConnectionTarget(stmt.TargetExpression, new Row(), opened))?.ToString() ?? "";
 
         string declaredTarget = target ?? "";
 
@@ -74,14 +77,18 @@ public class AlterConnectionStatementHandler(
         if (target != null && target.StartsWith("ENC:"))
         {
             target = context.DecryptValue(target);
+            opened.Add(ProtectionBoundary.TargetSetting);
         }
         target = Interpolate(target ?? "", context);
+        var (unresolvedTarget, unresolvedOptions) = (target, options);
         target = await _secretResolver.ResolveTargetAsync(
             target, context.CancellationToken, connectionType,
             allowCatalogAuthorizedSecrets: false, identity: context.ExecutionIdentity, connectionCatalog: _connectionCatalog);
         options = await _secretResolver.ResolveOptionsAsync(
             options, context.CancellationToken, connectionType,
             allowCatalogAuthorizedSecrets: false, identity: context.ExecutionIdentity, connectionCatalog: _connectionCatalog);
+
+        ConnectionDeclarations.NoteResolved(opened, unresolvedTarget, target, unresolvedOptions, options);
 
         // Resolve path for file-based connectors
         if (FileConnectorTypes.Contains(connectionType ?? string.Empty))
@@ -99,6 +106,9 @@ public class AlterConnectionStatementHandler(
 
         var connector = _connectorRegistry.GetConnector(connectionType ?? string.Empty)
             ?? throw new ExecutionException($"Connection type '{connectionType}' is not registered.");
+
+        // #181 (D-6): a file connection rejects an option it does not honor, whichever statement supplies it.
+        FileConnectorOptionValidator.Validate(connector, options.Keys);
 
         if (string.IsNullOrEmpty(target) && options.Count > 0)
         {
@@ -120,7 +130,7 @@ public class AlterConnectionStatementHandler(
         }
 
         await existingDs.DisposeAsync();
-        ConnectionDeclarations.Record(newDs, declaredTarget);
+        ConnectionDeclarations.Record(newDs, declaredTarget, opened, stmt, existingDs);
         context.Connections[stmt.ConnectionName] = newDs;
         _logger.WriteLine($"Connection '{stmt.ConnectionName}' altered.", ConsoleColor.Green);
 

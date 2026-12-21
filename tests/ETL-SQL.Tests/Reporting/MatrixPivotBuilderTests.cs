@@ -83,6 +83,84 @@ public sealed class MatrixPivotBuilderTests
         Assert.Equal<string?>(["South", "30", null], rows[1].AsEnumerable());
     }
 
+    /// <summary>
+    /// MX01: totals kept six significant digits (G6), so 1,234,567.50 became 1.23457E+06 in the
+    /// browser and the static PDF. They keep every digit, as TABLE grand totals do.
+    /// </summary>
+    [Theory]
+    [InlineData("SUM", "1234567.5", "1234568.75")]
+    [InlineData("MAX", "1234567.25", "1234567.25")]
+    [InlineData("AVG", "617283.75", "411522.91666666666666666666667")]
+    public void Build_LargeTotals_KeepEveryDigit(string aggregate, string northTotal, string grandTotal)
+    {
+        var visual = new VisualManifest
+        {
+            Name = "big_matrix",
+            VisualType = "MATRIX",
+            Columns = ["Region", "Amount"],
+            Rows =
+            [
+                ["North", "1234567.25"],
+                ["North", "0.25"],
+                ["South", "1.25"]
+            ],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Region",
+                ["mapping:value"] = "Amount",
+                ["AGGREGATE"] = aggregate,
+                ["GRAND_TOTAL"] = "ON"
+            }
+        };
+
+        using var doc = JsonDocument.Parse(MatrixPivotBuilder.Build(visual));
+        var root = doc.RootElement;
+
+        var north = root.GetProperty("rows")[0].EnumerateArray().Select(c => c.GetString()).ToArray();
+        Assert.Equal<string?>(["North", northTotal], north.AsEnumerable());
+        Assert.Equal(grandTotal, root.GetProperty("grandTotals")[1].GetString());
+    }
+
+    /// <summary>
+    /// A number outside decimal's range is totaled in double, not read as 0, and sorting columns by
+    /// total does not overflow.
+    /// </summary>
+    [Fact]
+    public void Build_NumbersPastDecimalRange_AreTotaledNotDropped()
+    {
+        var visual = new VisualManifest
+        {
+            Name = "huge",
+            VisualType = "MATRIX",
+            Columns = ["Region", "Quarter", "Amount"],
+            Rows =
+            [
+                ["North", "Q1", "1e30"],
+                ["North", "Q1", "2"],
+                ["North", "Q2", "79228162514264337593543950335"],
+                ["South", "Q2", "79228162514264337593543950335"]
+            ],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Region",
+                ["mapping:col"] = "Quarter",
+                ["mapping:value"] = "Amount",
+                ["AXIS_SORT"] = "DESC",
+                ["GRAND_TOTAL"] = "ON"
+            }
+        };
+
+        using var doc = JsonDocument.Parse(MatrixPivotBuilder.Build(visual));
+        var root = doc.RootElement;
+
+        var north = root.GetProperty("rows")[0].EnumerateArray().Select(c => c.GetString()).ToArray();
+        Assert.Equal("North", north[0]);
+        Assert.Equal(1e30, double.Parse(north[1]!, System.Globalization.CultureInfo.InvariantCulture));
+        // Q2's grand total is past decimal's maximum, so it is totaled in double.
+        Assert.Equal(2 * 79228162514264337593543950335d,
+            double.Parse(root.GetProperty("grandTotals")[2].GetString()!, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     [Fact]
     public void Build_NoExplicitRoles_FallsBackToPositionalColumns()
     {

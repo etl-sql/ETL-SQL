@@ -4,6 +4,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Connectors.Postgres;
 using ETL_SQL.Connectors.SqlServer;
 using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Gateway;
@@ -149,7 +150,7 @@ internal static class GatewayRuntimeService
                 {
                     if (operation.Rows is null) throw new InvalidOperationException("A write requires rows.");
                     var columns = operation.Columns ?? throw new InvalidOperationException("A write requires columns.");
-                    await source.WriteBatches(ToBatches(columns, operation.Rows, cancellationToken), operation.Append, cancellationToken)
+                    await MutationGuard.WriteBatches(source, ToBatches(columns, operation.Rows, cancellationToken), operation.Append, cancellationToken)
                         .ConfigureAwait(false);
                     if (contextSource is not null) await contextSource.CommitAsync().ConfigureAwait(false);
                     return new GatewayExecutionResult(columns, [], false);

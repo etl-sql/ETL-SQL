@@ -29,7 +29,10 @@ public class TryCatchStatementHandler : IStatementHandler
         {
             await context.EvaluateStatement(stmt.TryBody);
         }
-        catch (Exception ex) when (ex is not BreakException && ex is not ContinueException && ex is not ReturnException && ex is not GotoException)
+        // A lost audit event or a protection conflict stops the run; a script's CATCH cannot absorb it.
+        catch (Exception ex) when (ex is not BreakException && ex is not ContinueException && ex is not ReturnException && ex is not GotoException
+                                   && ex is not Core.Governance.AuditUnavailableException
+                                   && !ETL_SQL.Core.Data.ProtectionRunEndedException.IsIn(ex))
         {
             _logger.Debug("Exception caught in TRY block: {Message}", ex.Message);
 

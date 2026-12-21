@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Test helper for this subsystem: exercises the production
+    WorkerControlChannel in a real child process, then starts a grandchild that inherits the
+    child's standard handles. Never shipped.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ETL_SQL.WorkerChannelProbe</RootNamespace>
+    <AssemblyName>etl-sql-worker-channel-probe</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ETL-SQL.Core\ETL-SQL.Core.csproj" />
+  </ItemGroup>
+</Project>

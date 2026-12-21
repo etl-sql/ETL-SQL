@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -44,7 +44,7 @@ namespace ETL_SQL.Tests.Connectors
                 
                 -- Alter options only (change delimiter - though this will fail reading existing file, but we test the merge)
                 -- Actually, let's test a harmless option first
-                ALTER CONNECTION test_conn WITH (TEST_OPT = 'ABC');
+                ALTER CONNECTION test_conn WITH (ENCODING = 'UTF8');
                 
                 -- Verify it still exists and has merged options
             ";
@@ -55,8 +55,8 @@ namespace ETL_SQL.Tests.Connectors
             Assert.NotNull(ds);
             Assert.Equal("FLATFILE", ds.ConnectorType);
             Assert.NotNull(ds.Options);
-            Assert.Contains("TEST_OPT", ds.Options!.Keys);
-            Assert.Equal("ABC", ds.Options!["TEST_OPT"]);
+            Assert.Contains("ENCODING", ds.Options!.Keys);
+            Assert.Equal("UTF8", ds.Options!["ENCODING"]);
             Assert.Equal("ON", ds.Options!["HEADER"]);
         }
 

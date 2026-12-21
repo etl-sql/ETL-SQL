@@ -1,0 +1,6 @@
+### Changed
+- **Orchestrator job workers**: a spawned job now receives its variable values on standard input instead of its command line, does not inherit `ETL_SQL_MASTER_PASSWORD` or other service secrets from the Orchestrator's environment or read the Portal and Orchestrator secret settings from its configuration files, and keeps sessions for a tenant in that tenant's own folder (`Session:TenantRoot`, by default beside `Session:Root`). Warm runner processes are kept per tenant and each runs one job before it is replaced. A job whose script holds values sealed with a script password stops with a message naming the alternatives (publish as a bundle, or use `SECRET:`/`SHARED:` references); a tenant job does not resume a session saved before v0.24.0 in the shared folder. See [BREAKING_CHANGES.md](../BREAKING_CHANGES.md).
+- **`SET SHOW_SECRETS ON` / `SET SHOW_PASSWORD ON` removed**: protected values can no longer be revealed in script output. `ON` is a syntax error raised before the script runs; protected values are always masked in `PRINT`, `SHOW VARIABLES`, `eng.variables` and the verbose log.
+
+### Deprecated
+- **`SET SHOW_SECRETS OFF` / `SET SHOW_PASSWORD OFF`**: accepted as a no-op with a warning in v0.24.x and rejected from v0.25.0. Remove the statement.

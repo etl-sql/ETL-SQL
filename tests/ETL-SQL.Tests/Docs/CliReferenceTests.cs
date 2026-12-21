@@ -75,5 +75,22 @@ public sealed class CliReferenceTests
             + string.Join("\n", problems.Select(p => "  " + p)));
     }
 
+    [Fact]
+    public void CliReferenceGenerator_ExcludesHiddenInternalOptionsAndRetainsVisibleOptions()
+    {
+        var expected = CliReferenceGenerator.Generate();
+
+        Assert.True(expected.TryGetValue("docs/reference/cli/run.md", out var runPage));
+        Assert.DoesNotContain("--inputs-stdin", runPage, StringComparison.Ordinal);
+        Assert.Contains("--json", runPage, StringComparison.Ordinal);
+        Assert.Contains("--var", runPage, StringComparison.Ordinal);
+        Assert.Contains("--session", runPage, StringComparison.Ordinal);
+        Assert.Contains("--output-json", runPage, StringComparison.Ordinal);
+
+        Assert.True(expected.TryGetValue("docs/reference/cli/encrypt.md", out var encryptPage));
+        Assert.Contains("ETL_SQL_MASTER_PASSWORD", encryptPage, StringComparison.Ordinal);
+        Assert.Contains("Orchestrator jobs do not inherit", encryptPage, StringComparison.Ordinal);
+    }
+
     private static string Normalize(string s) => s.Replace("\r\n", "\n").TrimEnd('\n');
 }

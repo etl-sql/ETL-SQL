@@ -1,4 +1,4 @@
-﻿# Snippets
+# Snippets
 
 Snippets are reusable autocomplete templates for ETL-SQL scripts and Report-SQL reports. They appear in the TUI, VS Code language server completions, and `HELP SNIPPETS`.
 
@@ -38,7 +38,7 @@ User snippets with the same trigger as a built-in override the built-in version.
 
 ## Frontmatter
 
-- **trigger** - Completion trigger. It must start with `$`.
+- **trigger** - Completion trigger. A single token: `$`, then a letter, then letters, digits, `_` or `-`. A user snippet with any other trigger is skipped, and `HELP SNIPPETS` lists the file with the reason.
 - **label** - Short title shown in completion lists.
 - **description** - One-line explanation shown with the completion.
 
@@ -53,7 +53,11 @@ CREATE CONNECTION «ConnName» AS MSSQL(
 );
 ```
 
-The editor cycles through `«placeholder»` fields when the snippet is accepted.
+The editor behavior after accepting a Money Command (`$trigger`) depends on the host:
+
+- **VS Code (ETL-SQL Tools)**: Converts `«placeholder»` markers into LSP snippet tab stops (`Tab` / `Shift+Tab` to cycle and overwrite).
+- **TUI**: Enters snippet mode, selects the first `«placeholder»`, and cycles with `Tab` / `Shift+Tab` (`Esc` to exit).
+- **ETL-SQL Studio (Desktop and Portal)**: Inserts the visible `«placeholder»` markers directly into the script for manual editing. Interactive tab-stop cycling in Studio is planned separately.
 
 ## Maintenance Notes
 

@@ -23,110 +23,119 @@ public class PushdownEngine(ILogger logger)
         "ERROR_NUMBER", "ERROR_MESSAGE", "ERROR_SEVERITY", "ERROR_STATE", "ERROR_LINE",
         "APPEND_TO_LIST", "ADD_TO_LIST", "REMOVE_FROM_LIST", "SORT_LIST",
         "GET_TAGS", "GET_TAG_VALUE", "HAS_TAG",
-        "CLEAN_TEXT", "STANDARDIZE"
+        "CLEAN_TEXT", "STANDARDIZE",
+        "CONVERT", "TRY_CONVERT"
     };
 
-    private bool ContainsLocalOnlyEngineFunctions(Expression? expr)
+    private static readonly HashSet<string> SqliteUnsupportedFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TRY_CAST", "CONVERT", "TRY_CONVERT"
+    };
+
+    private bool ContainsSqliteUnsupportedFunction(Statement? stmt) =>
+        ContainsLocalOnlyEngineFunctions(stmt, SqliteUnsupportedFunctions);
+
+    private bool ContainsLocalOnlyEngineFunctions(Expression? expr, HashSet<string>? extra = null)
     {
         if (expr == null) return false;
 
         if (expr is FunctionCallExpression f)
         {
-            if (LocalOnlyFunctions.Contains(f.FunctionName)) return true;
-            if (f.Arguments.Any(ContainsLocalOnlyEngineFunctions)) return true;
-            if (f.Filter != null && ContainsLocalOnlyEngineFunctions(f.Filter)) return true;
+            if (LocalOnlyFunctions.Contains(f.FunctionName) || (extra != null && extra.Contains(f.FunctionName))) return true;
+            if (f.Arguments.Any(a => ContainsLocalOnlyEngineFunctions(a, extra))) return true;
+            if (f.Filter != null && ContainsLocalOnlyEngineFunctions(f.Filter, extra)) return true;
         }
         else if (expr is BinaryExpression bin)
         {
-            return ContainsLocalOnlyEngineFunctions(bin.Left) || ContainsLocalOnlyEngineFunctions(bin.Right);
+            return ContainsLocalOnlyEngineFunctions(bin.Left, extra) || ContainsLocalOnlyEngineFunctions(bin.Right, extra);
         }
         else if (expr is CaseExpression c)
         {
-            if (c.InputExpression != null && ContainsLocalOnlyEngineFunctions(c.InputExpression)) return true;
-            if (c.WhenClauses.Any(w => ContainsLocalOnlyEngineFunctions(w.Condition) || ContainsLocalOnlyEngineFunctions(w.Result))) return true;
-            if (c.ElseResult != null && ContainsLocalOnlyEngineFunctions(c.ElseResult)) return true;
+            if (c.InputExpression != null && ContainsLocalOnlyEngineFunctions(c.InputExpression, extra)) return true;
+            if (c.WhenClauses.Any(w => ContainsLocalOnlyEngineFunctions(w.Condition, extra) || ContainsLocalOnlyEngineFunctions(w.Result, extra))) return true;
+            if (c.ElseResult != null && ContainsLocalOnlyEngineFunctions(c.ElseResult, extra)) return true;
         }
         else if (expr is InExpression inExp)
         {
-            if (ContainsLocalOnlyEngineFunctions(inExp.Left)) return true;
-            if (inExp.Right != null && ContainsLocalOnlyEngineFunctions(inExp.Right)) return true;
-            if (inExp.Subquery != null && ContainsLocalOnlyEngineFunctions(inExp.Subquery)) return true;
+            if (ContainsLocalOnlyEngineFunctions(inExp.Left, extra)) return true;
+            if (inExp.Right != null && ContainsLocalOnlyEngineFunctions(inExp.Right, extra)) return true;
+            if (inExp.Subquery != null && ContainsLocalOnlyEngineFunctions(inExp.Subquery, extra)) return true;
         }
         else if (expr is BetweenExpression bet)
         {
-            return ContainsLocalOnlyEngineFunctions(bet.Left) ||
-                   ContainsLocalOnlyEngineFunctions(bet.Start) ||
-                   ContainsLocalOnlyEngineFunctions(bet.End);
+            return ContainsLocalOnlyEngineFunctions(bet.Left, extra) ||
+                   ContainsLocalOnlyEngineFunctions(bet.Start, extra) ||
+                   ContainsLocalOnlyEngineFunctions(bet.End, extra);
         }
         else if (expr is LikeExpression like)
         {
-            return ContainsLocalOnlyEngineFunctions(like.Left) ||
-                   ContainsLocalOnlyEngineFunctions(like.Pattern) ||
-                   (like.EscapeChar != null && ContainsLocalOnlyEngineFunctions(like.EscapeChar));
+            return ContainsLocalOnlyEngineFunctions(like.Left, extra) ||
+                   ContainsLocalOnlyEngineFunctions(like.Pattern, extra) ||
+                   (like.EscapeChar != null && ContainsLocalOnlyEngineFunctions(like.EscapeChar, extra));
         }
         else if (expr is ExistsExpression ex)
         {
-            return ContainsLocalOnlyEngineFunctions(ex.Subquery);
+            return ContainsLocalOnlyEngineFunctions(ex.Subquery, extra);
         }
         else if (expr is UnaryExpression un)
         {
-            return ContainsLocalOnlyEngineFunctions(un.Expression);
+            return ContainsLocalOnlyEngineFunctions(un.Expression, extra);
         }
         else if (expr is IsNullExpression nullExpr)
         {
-            return ContainsLocalOnlyEngineFunctions(nullExpr.Expression);
+            return ContainsLocalOnlyEngineFunctions(nullExpr.Expression, extra);
         }
         else if (expr is IsDistinctFromExpression idf)
         {
-            return ContainsLocalOnlyEngineFunctions(idf.Left) || ContainsLocalOnlyEngineFunctions(idf.Right);
+            return ContainsLocalOnlyEngineFunctions(idf.Left, extra) || ContainsLocalOnlyEngineFunctions(idf.Right, extra);
         }
         else if (expr is ListExpression list)
         {
-            return list.Items.Any(ContainsLocalOnlyEngineFunctions);
+            return list.Items.Any(i => ContainsLocalOnlyEngineFunctions(i, extra));
         }
         else if (expr is SubqueryExpression sub)
         {
-            return ContainsLocalOnlyEngineFunctions(sub.Query);
+            return ContainsLocalOnlyEngineFunctions(sub.Query, extra);
         }
         else if (expr is AtTimeZoneExpression tz)
         {
-            return ContainsLocalOnlyEngineFunctions(tz.Left) || ContainsLocalOnlyEngineFunctions(tz.TimeZone);
+            return ContainsLocalOnlyEngineFunctions(tz.Left, extra) || ContainsLocalOnlyEngineFunctions(tz.TimeZone, extra);
         }
         else if (expr is MemberAccessExpression ma)
         {
-            return ContainsLocalOnlyEngineFunctions(ma.Expression);
+            return ContainsLocalOnlyEngineFunctions(ma.Expression, extra);
         }
 
         return false;
     }
 
-    private bool ContainsLocalOnlyEngineFunctions(Statement? stmt)
+    private bool ContainsLocalOnlyEngineFunctions(Statement? stmt, HashSet<string>? extra = null)
     {
         if (stmt == null) return false;
         if (stmt is SelectStatement sel)
         {
-            if (sel.Columns.Any(c => ContainsLocalOnlyEngineFunctions(c.Expression))) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.WhereClause)) return true;
-            if (sel.GroupBy != null && sel.GroupBy.Any(ContainsLocalOnlyEngineFunctions)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.HavingClause)) return true;
-            if (sel.OrderBy != null && sel.OrderBy.Any(o => ContainsLocalOnlyEngineFunctions(o.Expression))) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.LimitCount)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.Offset)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.TopCount)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.QualifyClause)) return true;
+            if (sel.Columns.Any(c => ContainsLocalOnlyEngineFunctions(c.Expression, extra))) return true;
+            if (ContainsLocalOnlyEngineFunctions(sel.WhereClause, extra)) return true;
+            if (sel.GroupBy != null && sel.GroupBy.Any(g => ContainsLocalOnlyEngineFunctions(g, extra))) return true;
+            if (ContainsLocalOnlyEngineFunctions(sel.HavingClause, extra)) return true;
+            if (sel.OrderBy != null && sel.OrderBy.Any(o => ContainsLocalOnlyEngineFunctions(o.Expression, extra))) return true;
+            if (ContainsLocalOnlyEngineFunctions(sel.LimitCount, extra)) return true;
+            if (ContainsLocalOnlyEngineFunctions(sel.Offset, extra)) return true;
+            if (ContainsLocalOnlyEngineFunctions(sel.TopCount, extra)) return true;
+            if (ContainsLocalOnlyEngineFunctions(sel.QualifyClause, extra)) return true;
 
             if (sel.Joins != null)
             {
                 foreach (var join in sel.Joins)
                 {
-                    if (ContainsLocalOnlyEngineFunctions(join.Condition)) return true;
-                    if (join.Table?.Subquery != null && ContainsLocalOnlyEngineFunctions(join.Table.Subquery)) return true;
+                    if (ContainsLocalOnlyEngineFunctions(join.Condition, extra)) return true;
+                    if (join.Table?.Subquery != null && ContainsLocalOnlyEngineFunctions(join.Table.Subquery, extra)) return true;
                 }
             }
         }
         else if (stmt is SetOperationStatement setOp)
         {
-            return ContainsLocalOnlyEngineFunctions(setOp.Left) || ContainsLocalOnlyEngineFunctions(setOp.Right);
+            return ContainsLocalOnlyEngineFunctions(setOp.Left, extra) || ContainsLocalOnlyEngineFunctions(setOp.Right, extra);
         }
         return false;
     }
@@ -166,6 +175,8 @@ public class PushdownEngine(ILogger logger)
         {
             if (context.Connections.TryGetValue(connectionName, out var ds) && ds is IDatabaseSource db)
             {
+                if (db.Dialect.Equals("SQLITE", StringComparison.OrdinalIgnoreCase) && ContainsSqliteUnsupportedFunction(stmt))
+                    return false;
                 context.CompileQuery(stmt, db.Dialect);
             }
             else

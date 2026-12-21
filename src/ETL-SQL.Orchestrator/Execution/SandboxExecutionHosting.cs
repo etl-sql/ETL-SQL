@@ -199,6 +199,7 @@ public static class SandboxExecutionServiceCollectionExtensions
         {
             if (!Enum.TryParse<SandboxIsolationTier>(child["IsolationTier"], true, out var tier))
                 throw new InvalidOperationException($"Sandbox profile '{child.Key}' has an invalid isolation tier.");
+            var exactCpus = RequireCpuBudget(child, "MaxCpuCores");
             profiles.Add(child.Key, new SandboxExecutionProfile
             {
                 PoolId = Require(child, "PoolId"),
@@ -209,7 +210,8 @@ public static class SandboxExecutionServiceCollectionExtensions
                     MaxMemoryBytes = RequirePositiveLong(child, "MaxMemoryBytes"),
                     MaxScratchBytes = RequirePositiveLong(child, "MaxScratchBytes"),
                     MaxProcesses = checked((int)RequirePositiveLong(child, "MaxProcesses")),
-                    MaxCpuCores = RequirePositiveDouble(child, "MaxCpuCores"),
+                    MaxCpuCores = (double)exactCpus,
+                    ExactMaxCpuCores = exactCpus,
                     MaxConnectorConcurrency = checked((int)RequirePositiveLong(child, "MaxConnectorConcurrency")),
                     MaxIops = OptionalPositiveInt(child, "MaxIops"),
                     MaxRows = OptionalPositiveLong(child, "MaxRows")
@@ -255,7 +257,8 @@ public static class SandboxExecutionServiceCollectionExtensions
     }
 
     private static long RequirePositiveLong(IConfigurationSection section, string key) =>
-        long.TryParse(section[key], out var value) && value > 0
+        long.TryParse(section[key], System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0
             ? value
             : throw new InvalidOperationException($"Sandbox execution configuration '{section.Path}:{key}' must be positive.");
 
@@ -263,7 +266,8 @@ public static class SandboxExecutionServiceCollectionExtensions
     {
         var raw = section[key];
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        return long.TryParse(raw, out var value) && value > 0
+        return long.TryParse(raw, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0
             ? value
             : throw new InvalidOperationException(
                 $"Sandbox execution configuration '{section.Path}:{key}' must be a positive integer when present.");
@@ -273,11 +277,19 @@ public static class SandboxExecutionServiceCollectionExtensions
     {
         var raw = section[key];
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        return int.TryParse(raw, out var value) && value > 0
+        return int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0
             ? value
             : throw new InvalidOperationException(
                 $"Sandbox execution configuration '{section.Path}:{key}' must be a positive integer when present.");
     }
+
+    private static decimal RequireCpuBudget(IConfigurationSection section, string key) =>
+        SandboxCpuBudget.TryParseExact(section[key], out var value)
+        && SandboxCpuBudget.TryQuantize(value, out _, out _)
+            ? value
+            : throw new InvalidOperationException(
+                $"Sandbox execution configuration '{section.Path}:{key}' must be a valid CPU budget between 0.01 and 9223372036.854775807 cores.");
 
     private static double RequirePositiveDouble(IConfigurationSection section, string key) =>
         double.TryParse(section[key], System.Globalization.NumberStyles.Float,

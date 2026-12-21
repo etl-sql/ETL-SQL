@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -11,8 +12,11 @@ internal sealed class GatewayBoundDataSource(
     ExecutionIdentity identity,
     GatewayResourceBinding binding,
     string connectorType,
-    string? tableName = null) : IDataSource
+    string? tableName = null) : IDataSource, IEffectKindDeclaring
 {
+    /// <summary>A write is submitted to the gateway as one typed operation.</summary>
+    public EffectKind WriteEffectKind => EffectKind.GatewayOperation;
+
     public string Path => $"GATEWAY:{binding.GatewayId}/{binding.ResourceId}";
     public Dictionary<string, string>? Options => null;
     public string ConnectorType => connectorType;

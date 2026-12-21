@@ -107,13 +107,20 @@ public static class ProcessCallerIdentityEnvelope
         return encodedPayload + "." + OrchestratorIdentityAssertion.Base64UrlEncode(signature);
     }
 
+    /// <param name="exactJobBinding">
+    /// The protocol worker's binding (AT-C3): <paramref name="expectedJobId"/> is the assignment's job
+    /// exactly as issued, compared ordinally and never trimmed. A named job must be a valid job name
+    /// and the envelope must carry that very name; a jobless run (null) accepts only an envelope
+    /// issued for no job. Without it the R1 comparison applies, which skips a blank expectation.
+    /// </param>
     public static ExecutionIdentity ValidateAndConsume(
         string? signedEnvelope,
         string signingSecret,
         string scriptHash,
         string? expectedJobId = null,
         DateTimeOffset? now = null,
-        ProcessCallerNonceReplayGuard? replayGuard = null)
+        ProcessCallerNonceReplayGuard? replayGuard = null,
+        bool exactJobBinding = false)
     {
         if (string.IsNullOrWhiteSpace(signedEnvelope))
             throw new UnauthorizedAccessException("Required caller identity envelope is missing or empty.");
@@ -188,8 +195,17 @@ public static class ProcessCallerIdentityEnvelope
             throw new UnauthorizedAccessException("Caller identity envelope does not match the target script.");
         }
 
-        if (!string.IsNullOrWhiteSpace(expectedJobId)
-            && !string.Equals(payload.JobId, expectedJobId.Trim(), StringComparison.Ordinal))
+        if (exactJobBinding)
+        {
+            // Both branches always apply: a named job matches exactly, a jobless run carries no job.
+            var bound = expectedJobId is null
+                ? payload.JobId is null
+                : WorkerProtocol.WorkerJobNames.IsValid(expectedJobId) && string.Equals(payload.JobId, expectedJobId, StringComparison.Ordinal);
+            if (!bound)
+                throw new UnauthorizedAccessException("Caller identity envelope does not match the scheduled job.");
+        }
+        else if (!string.IsNullOrWhiteSpace(expectedJobId)
+                 && !string.Equals(payload.JobId, expectedJobId.Trim(), StringComparison.Ordinal))
         {
             throw new UnauthorizedAccessException("Caller identity envelope does not match the scheduled job.");
         }

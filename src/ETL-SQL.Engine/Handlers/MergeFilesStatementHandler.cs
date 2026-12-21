@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -21,8 +22,8 @@ public class MergeFilesStatementHandler : IStatementHandler
     {
         var stmt = (MergeFilesStatement)statement;
 
-        var srcVal = await context.EvaluateValue(stmt.Source, new Row());
-        string destVal = (await context.EvaluateValue(stmt.Destination, new Row()))?.ToString() ?? "";
+        var srcVal = await context.EvaluateOperand(stmt.Source, new Row());
+        string destVal = (await context.EvaluateOperand(stmt.Destination, new Row()))?.ToString() ?? "";
         string dest = context.ResolvePath(destVal);
 
         // Security check
@@ -39,7 +40,7 @@ public class MergeFilesStatementHandler : IStatementHandler
         bool header = true;
         if (stmt.Header != null)
         {
-            var hVal = await context.EvaluateValue(stmt.Header, new Row());
+            var hVal = await context.EvaluateOperand(stmt.Header, new Row());
             if (hVal != null)
             {
                 if (hVal is bool b) header = b;
@@ -51,7 +52,7 @@ public class MergeFilesStatementHandler : IStatementHandler
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovr = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovr = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovr != null)
             {
                 if (ovr is bool b) overwrite = b;

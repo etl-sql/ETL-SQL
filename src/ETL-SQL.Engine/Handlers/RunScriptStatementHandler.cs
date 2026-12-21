@@ -7,9 +7,11 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -18,7 +20,6 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class RunScriptStatementHandler : IStatementHandler
 {
-    private static readonly ConcurrentDictionary<string, CachedScript> ScriptCache = new(StringComparer.Ordinal);
     private readonly ILogger _logger;
     public Type SupportedStatementType => typeof(RunScriptStatement);
 
@@ -30,6 +31,9 @@ public class RunScriptStatementHandler : IStatementHandler
     /// <summary>Executes the specified script, resolving parameters and managing the script's scope.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)
     {
+        // A run that records its effects includes only scripts bound into its authorization:
+        // without a manifest nothing is bound, so the include is refused before it is resolved.
+        MutationGuard.RefuseUnsupportedRoute(UnsupportedRoute.IncludedScript);
         context.CurrentRecursiveDepth++;
         string? oldPath = context.CurrentScriptPath;
         try
@@ -38,66 +42,18 @@ public class RunScriptStatementHandler : IStatementHandler
 
             var stmt = (RunScriptStatement)statement;
 
-            var pathObj = await context.EvaluateValue(stmt.PathExpression, new Row());
+            var pathObj = await context.EvaluateOperand(stmt.PathExpression, new Row());
             if (pathObj == null)
                 throw new ExecutionException("Script path expression evaluated to null.");
 
             string scriptPath = pathObj.ToString()!;
 
-            if (context.CurrentScriptPath != null &&
-                BundleUri.TryParse(context.CurrentScriptPath, out var currentUri) &&
-                currentUri != null &&
-                !BundleUri.TryParse(scriptPath, out _))
-            {
-                scriptPath = BundleUri.CombineRelative(currentUri, scriptPath);
-            }
+            var loaded = await ScriptSource.LoadAsync(context, scriptPath);
+            _logger.Debug("Running sub-script: {ScriptPath}", loaded.Path);
 
-            string source;
-            string currentPathForContext;
-            string cacheKey;
-            string cacheStamp;
-            if (BundleUri.TryParse(scriptPath, out var uri) && uri != null)
-            {
-                var store = context.ServiceProvider.GetService<IBundleStore>();
-                var tenantStore = context.ServiceProvider.GetService<ITenantBundleStore>();
-                if (store == null && tenantStore == null)
-                    throw new ExecutionException("RUN SCRIPT orch:// failed: no bundle store is registered.");
-                var version = uri.Version ?? (await BundleStoreAccessor.GetLatestVersionAsync(store, context, uri.BundleName))?.Version
-                    ?? throw new ExecutionException($"RUN SCRIPT orch:// failed: bundle '{uri.BundleName}' was not found.");
-                var file = await BundleStoreAccessor.GetFileAsync(store, context, uri.BundleName, version, uri.Path)
-                    ?? throw new ExecutionException($"RUN SCRIPT orch:// failed: script '{uri.Path}' was not found in bundle '{uri.BundleName}' version {version}.");
-                source = file.Content;
-                currentPathForContext = uri.ToPinnedString(version);
-                var tenant = BundleStoreAccessor.ResolveTenant(context);
-                cacheKey = tenant is not null
-                    ? tenant.ScopeKey(currentPathForContext)
-                    : currentPathForContext;
-                cacheStamp = $"{file.ContentHash}:{file.Content.Length}";
-            }
-            else
-            {
-                scriptPath = new FileSystemPolicyAuthorizer(context.SecurityService)
-                    .Authorize(context, context.ResolvePath(scriptPath), FileSystemAccessKind.Read, validateFileType: false)
-                    .CanonicalPath;
-
-                _logger.Debug("Running sub-script: {ScriptPath}", scriptPath);
-
-                if (!File.Exists(scriptPath))
-                    throw new ExecutionException($"Script file not found: {scriptPath}");
-
-                var fileInfo = new FileInfo(scriptPath);
-                source = await File.ReadAllTextAsync(scriptPath);
-                currentPathForContext = fileInfo.FullName;
-                var fileTenant = BundleStoreAccessor.ResolveTenant(context);
-                cacheKey = fileTenant is not null
-                    ? fileTenant.ScopeKey(currentPathForContext)
-                    : currentPathForContext;
-                cacheStamp = $"{fileInfo.LastWriteTimeUtc.Ticks}:{fileInfo.Length}";
-            }
-
-            context.CurrentScriptPath = currentPathForContext;
-
-            var script = GetOrParseScript(cacheKey, cacheStamp, source);
+            // B-3: a bound run verifies the exact text it is about to run; a changed or unlisted script fails here.
+            // The parse cache is then keyed on that verified text, so the statements that run are parsed from it.
+            ArtifactBinding.VerifyIncluded(loaded.Path, loaded.Text);
 
             var localVars = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             var localMetadata = new Dictionary<string, VariableMetadata>(StringComparer.OrdinalIgnoreCase);
@@ -105,12 +61,29 @@ public class RunScriptStatementHandler : IStatementHandler
             // Pass parameters from calling script
             foreach (var param in stmt.Parameters)
             {
-                var val = await context.EvaluateValue(param.Value, new Row());
+                var val = ScriptSource.OpenArgument(context, param.Name, await context.EvaluateValue(param.Value, new Row()));
                 localVars[param.Name] = val;
-                localMetadata[param.Name] = new VariableMetadata { IsSensitive = true, IsInput = true, IsOutput = param.IsOutput };
+                localMetadata[param.Name] = new VariableMetadata
+                {
+                    // The caller's value says whether it is protected, so a child that does not declare
+                    // the parameter sees a public value as public.
+                    IsSensitive = val is ProtectedValue,
+                    IsClassifiedNonSensitive = val is not ProtectedValue,
+                    IsInput = true,
+                    IsOutput = param.IsOutput
+                };
             }
 
+            // Before the child's first statement: what it protects may not come from a public value.
+            var script = await context.EnterChildScriptAsync(stmt, loaded.Path, loaded.Text, loaded.Parse,
+                stmt.Parameters.ToDictionary(p => p.Name, p => (p.Value, localVars[p.Name]), StringComparer.OrdinalIgnoreCase));
+            context.CurrentScriptPath = loaded.Path;
+
             context.VarContext.PushScope(localVars, localMetadata);
+            // COMPAT_BREAK: 0.24 — a child used its caller's script password, and its own USE PASSWORD replaced
+            // the caller's. Each script now has its own; pass one with a protected parameter and USE PASSWORD @p.
+            var callerPassword = context.ScriptPassword;
+            context.ScriptPassword = null;
             try
             {
                 await context.Evaluate(script);
@@ -121,6 +94,7 @@ public class RunScriptStatementHandler : IStatementHandler
             }
             finally
             {
+                context.ScriptPassword = callerPassword;
                 // Capture all variables from the nested scope BEFORE popping
                 var allVars = context.VarContext.GetVariablesWithMetadata(v => true);
                 var allMetadata = context.VarContext.CurrentMetadata;
@@ -142,12 +116,7 @@ public class RunScriptStatementHandler : IStatementHandler
                         }
 
                         if (targetVar != null)
-                        {
-                            if (!context.VarContext.ContainsVariable(targetVar))
-                                context.VarContext.DeclareVariable(targetVar, result.Value, new VariableMetadata { IsDeclared = true });
-                            else
-                                context.VarContext.SetVariable(targetVar, result.Value);
-                        }
+                            CopyBack(context, targetVar, result.Value, result.Metadata);
                     }
                 }
 
@@ -157,12 +126,19 @@ public class RunScriptStatementHandler : IStatementHandler
                     if (kvp.Value.IsOutput)
                     {
                         if (allVars.TryGetValue(kvp.Key, out var val))
-                        {
-                            if (!context.VarContext.ContainsVariable(kvp.Key))
-                                context.VarContext.DeclareVariable(kvp.Key, val.Value, new VariableMetadata { IsDeclared = true });
-                            else
-                                context.VarContext.SetVariable(kvp.Key, val.Value);
-                        }
+                            CopyBack(context, kvp.Key, val.Value, kvp.Value);
+                    }
+                }
+
+                // 3. A run input the child declared protected without taking it from WITH is the same input
+                // in the caller. Any other variable of that name is the caller's own and keeps its class.
+                foreach (var kvp in allMetadata)
+                {
+                    if (kvp.Value.IsDeclared && kvp.Value.IsProtected && kvp.Value.IsInput && !stmt.Parameters.Any(p => p.Name.Equals(kvp.Key, StringComparison.OrdinalIgnoreCase))
+                        && context.VarContext.TryGetVariableMetadata(kvp.Key, out var input) && input.IsInput
+                        && !input.IsProtected)
+                    {
+                        context.VarContext.MarkProtected(kvp.Key);
                     }
                 }
             }
@@ -174,17 +150,33 @@ public class RunScriptStatementHandler : IStatementHandler
         }
     }
 
-    private static Script GetOrParseScript(string cacheKey, string cacheStamp, string source)
+    /// <summary>
+    /// Writes a child variable back to the caller, for both <c>WITH (@child = @caller OUTPUT)</c> and an
+    /// implicit <c>OUTPUT</c> declared by the child. A value the child declared protected
+    /// (<c>ENCRYPTED</c>, <c>SECRET</c>, <c>SENSITIVE</c>, <c>PASSWORD</c>) stays protected in the caller:
+    /// a new caller variable is declared protected with the child's type, and an existing one is made
+    /// protected and keeps its own type. A parameter the child did not declare carries the caller's own
+    /// value back, so it changes no protection.
+    /// </summary>
+    private static void CopyBack(IExecutionContext context, string target, object? value, VariableMetadata childMetadata)
     {
-        if (ScriptCache.TryGetValue(cacheKey, out var cached) && cached.Stamp == cacheStamp)
-            return cached.Script;
+        // COMPAT_BREAK: 0.24 — explicit OUTPUT mappings declared the caller variable unprotected.
+        bool isProtected = childMetadata.IsDeclared && childMetadata.IsProtected;
+        if (!context.VarContext.ContainsVariable(target))
+        {
+            context.VarContext.DeclareVariable(target, value, new VariableMetadata
+            {
+                IsDeclared = true,
+                IsSensitive = isProtected,
+                IsSecret = isProtected && childMetadata.IsSecret,
+                DataType = isProtected ? childMetadata.DataType : null
+            });
+            return;
+        }
 
-        var tokens = new Lexer(source).Tokenize();
-        var script = new Parser(tokens, source).Parse();
-        ScriptCache[cacheKey] = new CachedScript(cacheStamp, script);
-        return script;
+        context.VarContext.SetVariable(target, value);
+        if (isProtected
+            && !(context.VarContext.TryGetVariableMetadata(target, out var existing) && existing.IsProtected))
+            context.VarContext.MarkProtected(target);
     }
-
-    private sealed record CachedScript(string Stamp, Script Script);
 }
-

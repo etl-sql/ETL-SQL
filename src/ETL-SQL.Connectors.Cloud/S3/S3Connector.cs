@@ -10,13 +10,17 @@ using Amazon.S3.Model;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using IExecutionContext = ETL_SQL.Core.IExecutionContext;
 
 namespace ETL_SQL.Connectors.S3
 {
-    public class S3Connector : IRemoteFileSystem, IDataSource, IConnector, IAsyncDisposable
+    public class S3Connector : IRemoteFileSystem, IDataSource, IConnector, IAsyncDisposable, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route S3).</summary>
+        public EffectKind WriteEffectKind => EffectKind.CloudWrite;
+
         private readonly IExecutionContext? _context;
         private IAmazonS3? _client;
 

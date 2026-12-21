@@ -116,6 +116,13 @@ public class UndeclaredVariableRule : ILintRule
         {
             AnalyzeExpression(exec.SqlExpression, declaredVariables, results);
             if (exec.ConnectionName != null) AnalyzeExpression(exec.ConnectionName, declaredVariables, results);
+            foreach (var p in exec.Parameters) AnalyzeExpression(p, declaredVariables, results);
+            foreach (var p in exec.NamedParameters) AnalyzeExpression(p.Value, declaredVariables, results);
+        }
+        else if (statement is ExecutePushdownStatement pushdown)
+        {
+            foreach (var p in pushdown.Parameters) AnalyzeExpression(p, declaredVariables, results);
+            foreach (var p in pushdown.NamedParameters) AnalyzeExpression(p.Value, declaredVariables, results);
         }
         else if (statement is RunScriptStatement run)
         {

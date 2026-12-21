@@ -231,6 +231,30 @@ public class SchemaValidationRule : ILintRule
             if (insert.Columns != null && tablesInScope.Any())
             {
                 var scope = tablesInScope[0];
+
+                // #180 (FND-013a): the discovery pass records a #temp table's CREATE TABLE columns under
+                // DEFAULT (the language server's metadata resolves a temp table by name under any
+                // connection, including one built by SELECT INTO). Unknown columns are not checked, as
+                // columns read from a temp table are not.
+                if (scope.Table.StartsWith('#'))
+                {
+                    var declared = (await context.Metadata!.GetColumnsAsync("DEFAULT", scope.Table))
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (declared.Count == 0) return;
+                    foreach (var col in insert.Columns.Where(c => !declared.Contains(c, StringComparer.OrdinalIgnoreCase)))
+                    {
+                        results.Add(new LintResult
+                        {
+                            RuleName = Name,
+                            Severity = LintSeverity.Warning,
+                            Message = $"Column '{col}' not found in target table '{scope.Table}'.",
+                            LineNumber = insert.Line,
+                            ColumnNumber = insert.Column
+                        });
+                    }
+                    return;
+                }
+
                 var cols = (await context.Metadata!.GetColumnsAsync(scope.Conn, scope.Table)).ToList();
 
                 // Relaxed validation for file connectors: if no columns are found, assume implied schema creation
@@ -334,6 +358,21 @@ public class SchemaValidationRule : ILintRule
         if (tableRef.Subquery != null)
         {
             // Recursive analysis for subqueries if needed
+            return;
+        }
+
+        if (tableRef.FunctionCall != null)
+        {
+            // Table-valued functions (DIRECTORY, FILE_LIST, REMOTE_FILE_LIST, etc.) are engine
+            // functions rather than tables on a connection. Add an opaque TVF scope so aliases and
+            // columns resolve without false table-not-found or column-not-found diagnostics.
+            tablesInScope.Add((string.Empty, $"#tvf:{tableRef.FunctionCall.FunctionName}", tableRef.Alias));
+            return;
+        }
+
+        if (tableRef.ValuesRows != null)
+        {
+            tablesInScope.Add((string.Empty, "#values", tableRef.Alias));
             return;
         }
 

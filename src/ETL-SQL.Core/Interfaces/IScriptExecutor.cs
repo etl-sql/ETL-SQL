@@ -86,4 +86,16 @@ public record ScriptExecutionResult(
     /// <summary>True when the runtime outcome or teardown detachment is ambiguous.</summary>
     bool IsAmbiguous = false,
     /// <summary>False when resource counters could not be captured (e.g. OOM, kill, timeout, or missing envelope).</summary>
-    bool CountersAvailable = true);
+    bool CountersAvailable = true,
+    /// <summary>
+    /// The sealed summary of the run's effect register, for a run that recorded its
+    /// effects; null otherwise. Produced in the executing process, never read from the run's output.
+    /// </summary>
+    ETL_SQL.Core.Execution.Effects.EffectRegisterSummary? EffectSummary = null,
+    /// <summary>
+    /// True only when the executor knows the script never began and nothing it does happened, for
+    /// example when the run was refused before its first statement. A scheduler retries a failed
+    /// attempt automatically only when this is true or when it failed before reaching the executor:
+    /// not knowing that the script started is not proof that it did not.
+    /// </summary>
+    bool ExecutionNotStarted = false);

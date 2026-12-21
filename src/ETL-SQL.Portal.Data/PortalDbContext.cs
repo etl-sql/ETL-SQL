@@ -39,6 +39,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options)
     public DbSet<NativeClientSession> NativeClientSessions => Set<NativeClientSession>();
     public DbSet<NativeClientRefreshToken> NativeClientRefreshTokens => Set<NativeClientRefreshToken>();
     public DbSet<StudioRunIdempotency> StudioRunIdempotencies => Set<StudioRunIdempotency>();
+    public DbSet<ReportRefreshTrigger> ReportRefreshTriggers => Set<ReportRefreshTrigger>();
     public DbSet<Dataset> Datasets => Set<Dataset>();
     public DbSet<DatasetAcl> DatasetAcls => Set<DatasetAcl>();
     public DbSet<DatasetUserAcl> DatasetUserAcls => Set<DatasetUserAcl>();
@@ -303,6 +304,16 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options)
             e.Property(x => x.OwnerInstanceId).HasMaxLength(64);
             e.HasIndex(x => new { x.TenantId, x.UserId, x.PipelineId, x.IdempotencyKey }).IsUnique();
             e.HasIndex(x => x.ExpiresAt);
+        });
+
+        builder.Entity<ReportRefreshTrigger>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TenantId).HasMaxLength(128);
+            e.Property(x => x.CompletionId).HasMaxLength(ReportRefreshLedger.MaxCompletionIdLength);
+            e.Property(x => x.State).HasMaxLength(16);
+            e.Property(x => x.AttemptId).HasMaxLength(64);
+            e.HasIndex(x => new { x.CompletionId, x.ReportId }).IsUnique();
         });
 
         builder.Entity<ServiceAccount>(e =>

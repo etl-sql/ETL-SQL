@@ -83,7 +83,7 @@ public class ExportDatasetStatementHandler(ILogger logger) : IStatementHandler
             .CanonicalPath;
 
         var tempPlain = DatasetTransport.CreatePlaintextStagingPath("__ds_export");
-        using var fileTransaction = DatasetFileTransaction.Create(targetPath);
+        using var fileTransaction = DatasetFileTransaction.Create(targetPath, "EXPORT DATASET");
         try
         {
             // Decrypt the at-rest cache to a transient plaintext parquet, then re-encrypt to the target.

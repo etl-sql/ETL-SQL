@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using ETL_SQL.Common;
+using ETL_SQL.Common.WorkerConfiguration;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
 using Microsoft.Extensions.Configuration;
@@ -52,8 +53,10 @@ public partial class SecurityService
 
     private readonly ILogger _logger;
     // Named groups number after the unnamed ones, so groups 1-3 stay prefix, content and ')'.
-    [GeneratedRegex(@"(CREATE\s+CONNECTION\s+\w+\s+AS\s+(?<type>\w+)\s*\()(.*?)(\))", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex(@"(CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(?<type>\w+)\s*\()(.*?)(\))", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex ConnRegex();
+    [GeneratedRegex(@"\bENCRYPT\s*=\s*OFF\b", RegexOptions.IgnoreCase)]
+    private static partial Regex EncryptOffOptionRegex();
     [GeneratedRegex(@"^[a-z][a-z0-9+.\-]*://[^/@\s]+:[^/@\s]*@", RegexOptions.IgnoreCase)]
     private static partial Regex UrlWithPasswordRegex();
 
@@ -66,21 +69,21 @@ public partial class SecurityService
     {
         "FLATFILE", "CSV", "EXCEL", "JSON", "XML", "PARQUET", "AVRO", "DIRECTORY"
     };
-    [GeneratedRegex(@"((?:PASSWORD|API_KEY|APIKEY)\s*=\s*)(['""])(.*?)\2", RegexOptions.IgnoreCase)]
-    private static partial Regex PasswordOptionRegex();
     [GeneratedRegex(@"(['""])ENC:[A-Za-z0-9+/=]*\1")]
     private static partial Regex EncRegex();
     [GeneratedRegex(@"\bUSE\s+PASSWORD\s*(?:=\s*)?(['""]).*?\1\s*;?", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex LiteralUsePasswordRegex();
     [GeneratedRegex(@"\bSET\s+([A-Z_]+)\s*(?:=\s*)?(ON|OFF)\b", RegexOptions.IgnoreCase)]
     private static partial Regex SettingOnOffRegex();
-    [GeneratedRegex(@"((?:PASSWORD|PWD|API_KEY|APIKEY|TOKEN|ACCESS_TOKEN|SECRET|CLIENT_SECRET|PASSPHRASE|PRIVATE_KEY)\s*=\s*)(['""])(.*?)\2", RegexOptions.IgnoreCase)]
-    private static partial Regex SensitiveOptionRegex();
-    [GeneratedRegex(@"\b(Password|Pwd)\s*=\s*([^;'\s]+)", RegexOptions.IgnoreCase)]
-    private static partial Regex ConnectionStringPasswordRegex();
-    [GeneratedRegex(@"\bDECLARE\s+(@\w+)\s+(SENSITIVE|ENCRYPTED)\s*=\s*(['""])(.*?)\3", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
-    private static partial Regex SensitiveDeclareRegex();
-    [GeneratedRegex(@"(\b[A-Z_][A-Z0-9_]*\s*=\s*)(['""])(.*?)\2", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    /// <summary>
+    /// A DECLARE whose whole initial value is one string literal. <c>words</c> holds the type and
+    /// modifiers between the name and <c>=</c> (e.g. <c>ENCRYPTED REQUIRED</c>, <c>VARCHAR(50) PASSWORD</c>);
+    /// the lookahead rejects expressions such as <c>'a' + @b</c>.
+    /// </summary>
+    [GeneratedRegex(@"\bDECLARE\s+(?<name>@\w+)(?<words>(?:\s+\w+(?:\s*\([^)]*\))?)*?)\s*=\s*(?<lit>'(?:[^']|'')*'|""(?:[^""]|"""")*"")(?=\s*(?:;|$|--|/\*|[A-Za-z_]))", RegexOptions.IgnoreCase | RegexOptions.Multiline, 1000)]
+    private static partial Regex DeclareLiteralRegex();
+    private static readonly string[] ProtectedDeclareWords = ["ENCRYPTED", "SECRET", "SENSITIVE", "PASSWORD"];
+    [GeneratedRegex(@"(\b(?<key>[A-Z_][A-Z0-9_]*)\s*=\s*)(['""])(.*?)\2", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex StringOptionRegex();
     // On case-sensitive filesystems (Linux), path prefix checks must be case-sensitive.
     private static readonly StringComparison PathComparison = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
@@ -134,40 +137,109 @@ public partial class SecurityService
         var section = configuration.GetSection("Security");
         if (section.Exists())
         {
-            // 0. Path Protection Mode
-            if (Enum.TryParse<PathProtectionMode>(section["PathProtectionMode"], true, out var mode))
+            // Validate the whole group before changing any process-wide fence settings.
+            var settings = section.GetChildren().ToDictionary(child => child.Key, StringComparer.OrdinalIgnoreCase);
+            static InvalidOperationException Invalid(string path) =>
+                new($"Invalid local configuration setting '{path}'.");
+
+            string[]? ReadList(string key)
             {
-                ProtectionMode = mode;
-                _logger.Info("Security: Path Protection Mode set to {Mode}.", mode);
+                if (!settings.TryGetValue(key, out var list)) return null;
+                var contract = WorkerSettingCatalog.Entries[list.Path];
+                var values = new SortedDictionary<int, string>();
+                void Add(string child, string? value, bool nested, bool installer = false)
+                {
+                    if (!int.TryParse(child, System.Globalization.NumberStyles.None,
+                            System.Globalization.CultureInfo.InvariantCulture, out var index) ||
+                        index.ToString(System.Globalization.CultureInfo.InvariantCulture) != child ||
+                        nested || value is null)
+                        throw Invalid(list.Path);
+                    var droppedWildcard = key == "EgressFenceExemptions" && value == "*";
+                    if (key != "ApprovedSafeZones" && !droppedWildcard &&
+                        !WorkerConfigurationProjector.IsValidValue(contract, value))
+                        throw Invalid(list.Path);
+                    values[index] = key == "ApprovedSafeZones" ? CanonicalZone(value, installer) : value;
+                }
+
+                // Match worker projection. An explicit empty list clears lower indices.
+                // Validate each layer even when a later provider replaces its value.
+                if (configuration is IConfigurationRoot root)
+                {
+                    foreach (var provider in root.Providers)
+                    {
+                        var children = provider.GetChildKeys([], list.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        if (provider.TryGet(list.Path, out var scalar))
+                        {
+                            if (!string.IsNullOrEmpty(scalar) || children.Length != 0) throw Invalid(list.Path);
+                            values.Clear();
+                        }
+                        foreach (var child in children)
+                        {
+                            var path = ConfigurationPath.Combine(list.Path, child);
+                            if (!provider.TryGet(path, out var value)) throw Invalid(list.Path);
+                            Add(child, value, provider.GetChildKeys([], path).Any(),
+                                InstallerRegistryConfigurationSource.IsInstallFolder(provider, path));
+                        }
+                    }
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(list.Value)) throw Invalid(list.Path);
+                    foreach (var item in list.GetChildren())
+                        Add(item.Key, item.Value, item.GetChildren().Any());
+                }
+                return values.Values.ToArray();
             }
 
-            // 1. Allowed Hosts (Egress Control)
-            var hosts = section.GetSection("AllowedHosts").Get<string[]>();
-            if (hosts != null && hosts.Length > 0)
+            var zones = ReadList("ApprovedSafeZones");
+            var hosts = ReadList("AllowedHosts");
+            var exemptions = ReadList("EgressFenceExemptions");
+            var ranges = ReadList("DeniedEgressRanges");
+            if (settings.TryGetValue("PathProtectionMode", out var mode))
+            {
+                if (configuration is IConfigurationRoot sources)
+                {
+                    foreach (var provider in sources.Providers)
+                    {
+                        if (provider.TryGet(mode.Path, out var raw) &&
+                            !WorkerConfigurationProjector.IsValidValue(WorkerSettingCatalog.Entries[mode.Path], raw))
+                            throw Invalid(mode.Path);
+                    }
+                }
+                if (mode.GetChildren().Any() || mode.Value is not string name ||
+                    !WorkerConfigurationProjector.IsValidValue(WorkerSettingCatalog.Entries[mode.Path], name))
+                    throw Invalid(mode.Path);
+                var requested = Enum.Parse<PathProtectionMode>(name, ignoreCase: true);
+                if (requested == PathProtectionMode.Unrestricted && EnterprisePolicyRuntime.Current.IsEnrolled)
+                    throw Invalid(mode.Path);
+                ProtectionMode = requested;
+            }
+
+            if (hosts is not null)
             {
                 AllowedHosts.Clear();
                 AllowedHosts.UnionWith(hosts);
                 _logger.Info("Security: Loaded {Count} allowed hosts.", hosts.Length);
             }
 
-            // 1a. Infrastructure egress fence exemptions. The fence itself is non-bypassable and
-            // needs no configuration; this only names the exact destinations an operator genuinely
-            // runs a service on. Server-owned configuration, never a script-reachable setting.
-            InfrastructureEgressFence.SetLocalExemptions(
-                section.GetSection("EgressFenceExemptions").Get<string[]>());
-            InfrastructureEgressFence.SetLocalDeniedRanges(
-                section.GetSection("DeniedEgressRanges").Get<string[]>());
+            InfrastructureEgressFence.SetLocalExemptions(exemptions);
+            InfrastructureEgressFence.SetLocalDeniedRanges(ranges);
 
-            // 2. Approved Safe Zones (Guardrail Bypass Zones)
-            var zones = section.GetSection("ApprovedSafeZones").Get<string[]>();
-            if (zones != null && zones.Length > 0)
+            if (zones is not null)
             {
                 ApprovedSafeZones.Clear();
-                foreach (var z in zones) ApprovedSafeZones.Add(z.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                ApprovedSafeZones.UnionWith(zones);
                 _logger.Info("Security: Loaded {Count} approved safe zones.", zones.Length);
             }
 
-            // 3. Allowed Environment Variables (ENV() Whitelist)
+            foreach (var root in section.GetSection("EnterpriseApprovedRoots").GetChildren())
+            {
+                if (root.Value is string path && Path.IsPathFullyQualified(path) &&
+                    !ApprovedSafeZones.Contains(Path.TrimEndingDirectorySeparator(path)))
+                    _logger.Warning("Enterprise filesystem root at {Setting} grants no local safe zone.", root.Path);
+            }
+
+            // Allowed environment variables
             var envVars = section.GetSection("AllowedEnvVars").Get<string[]>();
             if (envVars != null && envVars.Length > 0)
             {
@@ -288,7 +360,15 @@ public partial class SecurityService
     /// <summary>
     /// Explicit list of filesystem directories where filesystem operations and security overrides (like SET ALLOW_FILE_OPERATIONS = n) are permitted.
     /// </summary>
-    public HashSet<string> ApprovedSafeZones { get; }
+    public HashSet<string> ApprovedSafeZones { get; private set; }
+
+    // A tenant grant replaces this session's zones without changing another run's authority.
+    public SecurityService WithSessionZones()
+    {
+        var session = (SecurityService)MemberwiseClone();
+        session.ApprovedSafeZones = new HashSet<string>(ApprovedSafeZones, ApprovedSafeZones.Comparer);
+        return session;
+    }
 
     /// <summary>
     /// Flag to indicate the current operation is performed by an internal engine component 
@@ -327,6 +407,9 @@ public partial class SecurityService
     /// </summary>
     public void ValidateEnvVar(string name)
     {
+        // Reserved names are denied before the wildcard and the explicit list: no allow-list entry
+        // can authorize a script to read them.
+        ReservedEnvironmentNames.EnsureNotReserved(name, "ENV");
         if (AllowedEnvVars.Contains("*")) return;
         if (!AllowedEnvVars.Contains(name))
         {
@@ -382,10 +465,11 @@ public partial class SecurityService
             throw new SecurityException($"Unauthorized path traversal attempt detected via '..': {path}");
         }
 
+        FileSystemPolicyAuthorizer.RejectNonCanonicalWindowsForms(path);
         var fullPath = Path.GetFullPath(path);
 
         // Security Hardening: Canonicalize symlinks (including in parent components) to prevent sandbox escapes.
-        fullPath = ResolvePathSymlinks(fullPath);
+        fullPath = ResolvePathSymlinks(fullPath, strict: true);
 
         // 0. Internal Bypass
         if (IsInternalOperation) return;
@@ -417,12 +501,7 @@ public partial class SecurityService
 
         if (!isSafeZone)
         {
-            matchedZone = ApprovedSafeZones.FirstOrDefault(z =>
-            {
-                var zoneDir = z.EndsWith(Path.DirectorySeparatorChar) ? z : z + Path.DirectorySeparatorChar;
-                var testFullPath = fullPath.EndsWith(Path.DirectorySeparatorChar) ? fullPath : fullPath + Path.DirectorySeparatorChar;
-                return testFullPath.StartsWith(zoneDir, PathComparison);
-            });
+            matchedZone = MatchingZone(fullPath);
             if (matchedZone != null) isSafeZone = true;
         }
 
@@ -980,11 +1059,26 @@ public partial class SecurityService
     public bool ConnectionEncryptionEnabled(string text)
         => GetLastOnOffSetting(text, "CONNECTION_ENCRYPTION", DefaultConnectionEncryption);
 
+    /// <summary>
+    /// True when the script has a protected <c>DECLARE</c> (<c>ENCRYPTED</c>, <c>SECRET</c>,
+    /// <c>SENSITIVE</c> or <c>PASSWORD</c>) whose literal is still plaintext, and no save option lets it
+    /// stay that way: <c>ALLOW_PLAINTEXT_SECRETS</c> keeps it, <c>NO_SAVE_SENSITIVE</c> and
+    /// <c>NO_SAVE_CONNECTION</c> scrub it without a password. Comments, <c>ENC:</c>, <c>SECRET:</c>,
+    /// <c>SHARED:</c> and <c>${...}</c> values do not count. Values given at run time (<c>--var</c>,
+    /// <c>RUN SCRIPT ... WITH</c>) are not in the text, so they never do.
+    /// </summary>
+    public bool ProtectedDeclarationsNeedSealing(string text) =>
+        !string.IsNullOrEmpty(text)
+        && !AllowsPlaintextSecrets(text)
+        && !NoSaveSensitiveEnabled(text)
+        && !NoSaveConnectionEnabled(text)
+        && MatchesOutsideStringLiterals(DeclareLiteralRegex(), text, maskComments: true)
+            .Any(m => IsUnsealedProtectedDeclaration(m, out _));
+
     public string? ExtractLiteralUsePassword(string text)
     {
         if (string.IsNullOrEmpty(text)) return null;
-        var cleanText = StripComments(text);
-        var match = MatchesOutsideStringLiterals(LiteralUsePasswordRegex(), cleanText).FirstOrDefault();
+        var match = MatchesOutsideStringLiterals(LiteralUsePasswordRegex(), text, maskComments: true).FirstOrDefault();
         if (match is null) return null;
         var raw = match.Value;
         var quoteIndex = raw.IndexOf(match.Groups[1].Value, StringComparison.Ordinal);
@@ -997,10 +1091,22 @@ public partial class SecurityService
     {
         if (string.IsNullOrEmpty(text)) return false;
         if (NoSaveConnectionEnabled(text)) return false;
-        if (ConnectionEncryptionEnabled(text) && MatchesOutsideStringLiterals(ConnRegex(), text).Any()) return true;
+        if (ConnectionEncryptionEnabled(text) && MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true).Any()) return true;
         if (NoSaveSensitiveEnabled(text)) return false;
         return NeedsEncryption(text);
     }
+
+    /// <summary>
+    /// True when an unattended run with no script password must fail closed: the script holds
+    /// plaintext credentials (connection credentials or a protected <c>DECLARE</c>) or requires
+    /// connection encryption, and no opt-out (<c>ALLOW_PLAINTEXT_SECRETS</c>,
+    /// <c>NO_SAVE_SENSITIVE</c>, <c>NO_SAVE_CONNECTION</c>, or per-connection <c>ENCRYPT=OFF</c>)
+    /// applies.
+    /// </summary>
+    public bool UnattendedCredentialsNeedSealing(string text) =>
+        !string.IsNullOrEmpty(text)
+        && !AllowsPlaintextSecrets(text)
+        && RequiresSavePassword(text);
 
     /// <summary>
     /// Rewrites literal USE PASSWORD statements to prompt form unless the script opts into plaintext secrets.
@@ -1008,7 +1114,7 @@ public partial class SecurityService
     public string SanitizeUsePasswordForSave(string text)
     {
         if (string.IsNullOrEmpty(text) || AllowsPlaintextSecrets(text)) return text;
-        return ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "USE PASSWORD PROMPT;");
+        return ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "USE PASSWORD PROMPT;", maskComments: true);
     }
 
     /// <summary>
@@ -1025,7 +1131,7 @@ public partial class SecurityService
 
         var secured = (allowPlaintext && !noSaveSensitive && !noSaveConnection)
             ? text
-            : ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "USE PASSWORD PROMPT;");
+            : ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "USE PASSWORD PROMPT;", maskComments: true);
 
         if (noSaveConnection)
         {
@@ -1036,6 +1142,7 @@ public partial class SecurityService
         if (connectionEncryption && !string.IsNullOrEmpty(password))
         {
             secured = EncryptConnectionDetails(secured, password);
+            if (!noSaveSensitive) secured = EncryptProtectedDeclarations(secured, password);
         }
         else if (!noSaveSensitive && !string.IsNullOrEmpty(password))
         {
@@ -1096,7 +1203,7 @@ public partial class SecurityService
                 return $"{q}{inner}{q}";
             });
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
-        });
+        }, maskComments: true);
     }
 
     /// <summary>
@@ -1106,7 +1213,10 @@ public partial class SecurityService
     /// <c>CREATE CONNECTION</c> or <c>USE PASSWORD</c> in dynamic SQL is data, and rewriting it
     /// breaks the script's quoting so the script no longer parses.
     /// </summary>
-    private static bool[] StringLiteralMask(string text)
+    /// <param name="maskComments">Also mask <c>--</c> and <c>/* */</c> comments, so a commented-out
+    /// statement is neither matched nor rewritten. Comments are left untouched by save and first-run
+    /// transforms; the linter warns on credential-shaped text in comments instead.</param>
+    private static bool[] StringLiteralMask(string text, bool maskComments = false)
     {
         var mask = new bool[text.Length];
         var i = 0;
@@ -1115,12 +1225,16 @@ public partial class SecurityService
             var c = text[i];
             if (c == '-' && i + 1 < text.Length && text[i + 1] == '-')
             {
+                var start = i;
                 while (i < text.Length && text[i] != '\n') i++;
+                if (maskComments) Array.Fill(mask, true, start, i - start);
             }
             else if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
             {
+                var start = i;
                 var end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
                 i = end < 0 ? text.Length : end + 2;
+                if (maskComments) Array.Fill(mask, true, start, i - start);
             }
             else if (c == '\'' || c == '"')
             {
@@ -1152,9 +1266,9 @@ public partial class SecurityService
     /// inside one is skipped and the search resumes one character later, so a skipped match cannot
     /// swallow a real statement that follows it.
     /// </summary>
-    private static IEnumerable<Match> MatchesOutsideStringLiterals(Regex regex, string text)
+    private static IEnumerable<Match> MatchesOutsideStringLiterals(Regex regex, string text, bool maskComments = false)
     {
-        var mask = StringLiteralMask(text);
+        var mask = StringLiteralMask(text, maskComments);
         var match = regex.Match(text);
         while (match.Success)
         {
@@ -1170,12 +1284,12 @@ public partial class SecurityService
         }
     }
 
-    private static string ReplaceOutsideStringLiterals(Regex regex, string text, MatchEvaluator evaluator)
+    private static string ReplaceOutsideStringLiterals(Regex regex, string text, MatchEvaluator evaluator, bool maskComments = false)
     {
         var result = new System.Text.StringBuilder(text.Length);
         var copied = 0;
         var replaced = false;
-        foreach (var match in MatchesOutsideStringLiterals(regex, text))
+        foreach (var match in MatchesOutsideStringLiterals(regex, text, maskComments))
         {
             result.Append(text, copied, match.Index - copied).Append(evaluator(match));
             copied = match.Index + match.Length;
@@ -1184,28 +1298,11 @@ public partial class SecurityService
         return replaced ? result.Append(text, copied, text.Length - copied).ToString() : text;
     }
 
-    private static string StripComments(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        var noBlock = Regex.Replace(text, @"/\*[\s\S]*?\*/", "");
-        var lines = noBlock.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
-        for (int i = 0; i < lines.Length; i++)
-        {
-            var idx = lines[i].IndexOf("--");
-            if (idx >= 0)
-            {
-                lines[i] = lines[i].Substring(0, idx);
-            }
-        }
-        return string.Join("\n", lines);
-    }
-
     private static bool GetLastOnOffSetting(string text, string settingName, bool defaultValue)
     {
         if (string.IsNullOrEmpty(text)) return defaultValue;
-        var cleanText = StripComments(text);
         var value = defaultValue;
-        foreach (Match match in SettingOnOffRegex().Matches(cleanText))
+        foreach (var match in MatchesOutsideStringLiterals(SettingOnOffRegex(), text, maskComments: true))
         {
             if (string.Equals(match.Groups[1].Value, settingName, StringComparison.OrdinalIgnoreCase))
                 value = string.Equals(match.Groups[2].Value, "ON", StringComparison.OrdinalIgnoreCase);
@@ -1215,35 +1312,127 @@ public partial class SecurityService
 
     private static string ScrubSensitiveLiterals(string text)
     {
-        var scrubbed = SensitiveOptionRegex().Replace(text, m => $"{m.Groups[1].Value}{m.Groups[2].Value}<secret>{m.Groups[2].Value}");
-        scrubbed = ConnectionStringPasswordRegex().Replace(scrubbed, m => $"{m.Groups[1].Value}=<secret>");
-        scrubbed = SensitiveDeclareRegex().Replace(scrubbed, m => $"DECLARE {m.Groups[1].Value} {m.Groups[2].Value} = {m.Groups[3].Value}<secret>{m.Groups[3].Value}");
+        var scrubbed = ReplaceOutsideStringLiterals(StringOptionRegex(), text, m =>
+        {
+            var key = m.Groups["key"].Value;
+            if (!SecretResolvableFields.IsCredential(key)) return m.Value;
+            return $"{m.Groups[1].Value}{m.Groups[2].Value}{ScrubbedLiteral}{m.Groups[2].Value}";
+        }, maskComments: true);
+        scrubbed = ReplaceOutsideStringLiterals(DeclareLiteralRegex(), scrubbed, m =>
+        {
+            if (!IsProtectedDeclaration(m)) return m.Value;
+            var q = m.Groups["lit"].Value[0];
+            return ReplaceDeclareLiteral(m, $"{q}{ScrubbedLiteral}{q}");
+        }, maskComments: true);
         return scrubbed;
     }
 
-    private static string? ExtractFirstQuotedString(string content)
+    /// <summary>
+    /// True when the DECLARE names a protected type (<c>ENCRYPTED</c>, or its aliases <c>SECRET</c>
+    /// and <c>SENSITIVE</c>) or carries the <c>PASSWORD</c> modifier.
+    /// </summary>
+    private static bool IsProtectedDeclaration(Match declare)
     {
+        foreach (var raw in declare.Groups["words"].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var paren = raw.IndexOf('(');
+            var word = paren >= 0 ? raw[..paren] : raw;
+            if (ProtectedDeclareWords.Contains(word, StringComparer.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private static string ReplaceDeclareLiteral(Match declare, string newLiteral)
+    {
+        var lit = declare.Groups["lit"];
+        var start = lit.Index - declare.Index;
+        return declare.Value[..start] + newLiteral + declare.Value[(start + lit.Length)..];
+    }
+
+    /// <summary>The runtime value of a quoted literal: quotes removed, doubled quotes undone.</summary>
+    private static string UnquoteLiteral(string literal)
+    {
+        var q = literal[0].ToString();
+        return literal[1..^1].Replace(q + q, q, StringComparison.Ordinal);
+    }
+
+    /// <summary>The placeholder <c>NO_SAVE_SENSITIVE</c> writes in place of a scrubbed value.</summary>
+    private const string ScrubbedLiteral = "<secret>";
+
+    /// <summary>
+    /// A protected DECLARE literal that still needs sealing: plaintext, not an <c>ENC:</c>,
+    /// <c>SECRET:</c> or <c>SHARED:</c> reference, not an interpolated <c>${...}</c> template, and not
+    /// the <c>&lt;secret&gt;</c> placeholder. The VS Code save policy (<c>savePolicy.ts</c>) follows the
+    /// same rule; <c>tests/fixtures/protected-declaration-save-cases.json</c> checks both.
+    /// </summary>
+    private static bool IsUnsealedProtectedDeclaration(Match declare, out string value)
+    {
+        value = string.Empty;
+        if (!IsProtectedDeclaration(declare)) return false;
+        value = UnquoteLiteral(declare.Groups["lit"].Value);
+        return value.Length > 0
+            && !IsSealedOrIndirectCredential(value)
+            && !value.Contains("${", StringComparison.Ordinal)
+            && value != ScrubbedLiteral;
+    }
+
+    /// <summary>
+    /// Seals the literal of every protected DECLARE (<c>ENCRYPTED</c>, <c>SECRET</c>, <c>SENSITIVE</c>,
+    /// or <c>PASSWORD</c>) to <c>ENC:</c> with the script password. The engine decrypts it again when
+    /// the DECLARE runs.
+    /// </summary>
+    private static string EncryptProtectedDeclarations(string text, string password) =>
+        ReplaceOutsideStringLiterals(DeclareLiteralRegex(), text, m =>
+            IsUnsealedProtectedDeclaration(m, out var value)
+                ? ReplaceDeclareLiteral(m, $"'{CryptoUtils.Encrypt(value, password)}'")
+                : m.Value,
+            maskComments: true);
+
+    private static bool TryExtractFirstQuotedString(
+        string content,
+        out char quote,
+        out string inner,
+        out int startIndex,
+        out int endExclusive)
+    {
+        quote = '\0';
+        inner = string.Empty;
+        startIndex = 0;
+        endExclusive = 0;
+
         int i = 0;
         while (i < content.Length && char.IsWhiteSpace(content[i])) i++;
-        if (i >= content.Length || (content[i] != '\'' && content[i] != '"')) return null;
+        if (i >= content.Length || (content[i] != '\'' && content[i] != '"')) return false;
+
         var q = content[i];
         int end = i + 1;
-        while (end < content.Length && content[end] != q) end++;
-        if (end >= content.Length) return null;
-        return content[i..(end + 1)];
+        while (end < content.Length)
+        {
+            if (content[end] == q)
+            {
+                if (end + 1 < content.Length && content[end + 1] == q)
+                {
+                    end += 2;
+                    continue;
+                }
+                quote = q;
+                startIndex = i;
+                endExclusive = end + 1;
+                inner = content[(i + 1)..end].Replace(new string(q, 2), q.ToString(), StringComparison.Ordinal);
+                return true;
+            }
+            end++;
+        }
+
+        return false;
     }
 
     private static string ReplaceFirstQuotedString(string content, Func<char, string, string> replacer)
     {
-        int i = 0;
-        while (i < content.Length && char.IsWhiteSpace(content[i])) i++;
-        if (i >= content.Length || (content[i] != '\'' && content[i] != '"')) return content;
-        var q = content[i];
-        int end = i + 1;
-        while (end < content.Length && content[end] != q) end++;
-        if (end >= content.Length) return content;
-        var inner = content[(i + 1)..end];
-        return content[..i] + replacer(q, inner) + content[(end + 1)..];
+        if (!TryExtractFirstQuotedString(content, out var q, out var inner, out var startIndex, out var endExclusive))
+            return content;
+
+        return content[..startIndex] + replacer(q, inner) + content[endExclusive..];
     }
 
     private static string ScrubConnectionDetails(string text)
@@ -1255,15 +1444,38 @@ public partial class SecurityService
             newContent = StringOptionRegex().Replace(newContent, opt =>
                 $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
-        });
+        }, maskComments: true);
     }
 
-    /// <summary>A connection string (<c>key=value</c>) or a URL with <c>user:password@</c>.</summary>
-    private static bool CarriesCredential(string value) =>
-        value.Contains('=') || UrlWithPasswordRegex().IsMatch(value);
+    /// <summary>
+    /// True when a positional connection target carries an unsealed credential: either a URL with
+    /// <c>user:password@</c> userinfo, or a <c>key=value</c> connection string containing a
+    /// credential-named key (<see cref="IsCredentialKey"/>) with a non-empty, unsealed, non-template
+    /// value. Passwordless key-value strings (such as SQLite <c>Data Source=...;Mode=ReadOnly;</c>
+    /// or integrated-auth connection strings) return false.
+    /// </summary>
+    private static bool CarriesCredential(string value)
+    {
+        if (UrlWithPasswordRegex().IsMatch(value))
+            return true;
+
+        if (!value.Contains('='))
+            return false;
+
+        foreach (var part in value.Split(';'))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            var key = part[..eq].Trim();
+            var val = part[(eq + 1)..].Trim();
+            if (IsCredentialKey(key) && IsUnsealedCredentialOptionValue(val))
+                return true;
+        }
+        return false;
+    }
 
     private static bool IsSealedOrIndirectCredential(string value) =>
-        value.StartsWith("ENC:", StringComparison.OrdinalIgnoreCase)
+        ETL_SQL.Common.CryptoUtils.IsEncrypted(value)
         || value.StartsWith("SECRET:", StringComparison.OrdinalIgnoreCase)
         || value.StartsWith("SHARED:", StringComparison.OrdinalIgnoreCase);
 
@@ -1284,81 +1496,133 @@ public partial class SecurityService
                 return $"{opt.Groups[1].Value}{opt.Groups[2].Value}{CryptoUtils.Encrypt(value, password)}{opt.Groups[2].Value}";
             });
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
-        });
+        }, maskComments: true);
     }
 
     /// <summary>
-    /// Encrypts any plaintext connection strings within a script using a master password.
+    /// Encrypts any plaintext connection credentials and protected DECLARE literals
+    /// (<c>ENCRYPTED</c>, <c>SECRET</c>, <c>SENSITIVE</c>, <c>PASSWORD</c>) within a script using a master password.
     /// </summary>
     public string EncryptScript(string text, string password)
     {
         if (string.IsNullOrEmpty(password)) return text;
 
+        // COMPAT_BREAK: 0.24 — protected DECLARE literals used to stay plaintext in the saved script.
+        return EncryptProtectedDeclarations(EncryptConnectionCredentials(text, password), password);
+    }
+
+    private static bool IsWholeTemplateValue(string value) =>
+        value.StartsWith("${", StringComparison.Ordinal)
+        && value.EndsWith('}')
+        && value.IndexOf('}') == value.Length - 1;
+
+    private static bool IsUnsealedPositionalTarget(string connectorType, string inner)
+    {
+        if (string.IsNullOrEmpty(inner)
+            || IsSealedOrIndirectCredential(inner)
+            || inner == ScrubbedLiteral
+            || IsWholeTemplateValue(inner))
+        {
+            return false;
+        }
+
+        var isFilePathConnector = FilePathConnectorTypes.Contains(connectorType);
+        if (CarriesCredential(inner))
+            return true;
+
+        // Key-value connection strings without credential keys (e.g. Mode=ReadOnly, Integrated Security=true)
+        // are not opaque tokens.
+        if (inner.Contains('='))
+            return false;
+
+        return !isFilePathConnector && !Path.HasExtension(inner);
+    }
+
+    private static bool IsUnsealedCredentialOptionValue(string value) =>
+        !string.IsNullOrEmpty(value)
+        && !IsSealedOrIndirectCredential(value)
+        && !value.Contains("${", StringComparison.Ordinal)
+        && value != ScrubbedLiteral;
+
+    private static string EncryptConnectionCredentials(string text, string password)
+    {
         return ReplaceOutsideStringLiterals(ConnRegex(), text, m =>
         {
             var parenContent = m.Groups[2].Value;
+            var connectorType = m.Groups["type"].Value;
 
-            if (parenContent.Contains("ENCRYPT=OFF", StringComparison.OrdinalIgnoreCase))
+            if (EncryptOffOptionRegex().IsMatch(parenContent))
                 return m.Value;
+
+            var prefix = string.Empty;
+            var optionsPart = parenContent;
 
             // 1. Encrypt the positional target when it carries a credential, or when it is an opaque
             //    value (no file extension) of a connector that does not take a file-system path.
-            var isFilePathConnector = FilePathConnectorTypes.Contains(m.Groups["type"].Value);
-            var newContent = ReplaceFirstQuotedString(parenContent, (q, inner) =>
+            if (TryExtractFirstQuotedString(parenContent, out var q, out var inner, out var startIndex, out var endExclusive))
             {
-                if (IsSealedOrIndirectCredential(inner)) return $"{q}{inner}{q}";
-                if (CarriesCredential(inner) || (!isFilePathConnector && !Path.HasExtension(inner)))
-                    return $"{q}{CryptoUtils.Encrypt(inner, password)}{q}";
-                return $"{q}{inner}{q}";
+                var replacement = IsUnsealedPositionalTarget(connectorType, inner)
+                    ? $"{q}{CryptoUtils.Encrypt(inner, password)}{q}"
+                    : parenContent[startIndex..endExclusive];
+                prefix = parenContent[..startIndex] + replacement;
+                optionsPart = parenContent[endExclusive..];
+            }
+
+            // 2. Encrypt every credential-named option (SecretResolvableFields.CredentialKeys).
+            var newOptionsPart = StringOptionRegex().Replace(optionsPart, opt =>
+            {
+                var key = opt.Groups["key"].Value;
+                var val = opt.Groups[3].Value;
+                if (SecretResolvableFields.IsCredential(key) && IsUnsealedCredentialOptionValue(val))
+                    return opt.Groups[1].Value + opt.Groups[2].Value + CryptoUtils.Encrypt(val, password) + opt.Groups[2].Value;
+                return opt.Value;
             });
 
-            // 2. Encrypt PASSWORD/API_KEY/APIKEY options
-            newContent = PasswordOptionRegex().Replace(newContent, pm =>
-            {
-                var pwd = pm.Groups[3].Value;
-                if (!string.IsNullOrEmpty(pwd) && !IsSealedOrIndirectCredential(pwd))
-                    return pm.Groups[1].Value + pm.Groups[2].Value + CryptoUtils.Encrypt(pwd, password) + pm.Groups[2].Value;
-                return pm.Value;
-            });
-
+            var newContent = prefix + newOptionsPart;
             if (newContent == parenContent)
                 return m.Value;
 
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
-        });
+        }, maskComments: true);
+    }
+
+    private static bool ConnectionNeedsEncryption(Match m)
+    {
+        var parenContent = m.Groups[2].Value;
+        var connectorType = m.Groups["type"].Value;
+
+        if (EncryptOffOptionRegex().IsMatch(parenContent))
+            return false;
+
+        var optionsStart = 0;
+        if (TryExtractFirstQuotedString(parenContent, out _, out var inner, out _, out var endExclusive))
+        {
+            if (IsUnsealedPositionalTarget(connectorType, inner))
+                return true;
+            optionsStart = endExclusive;
+        }
+
+        foreach (Match opt in StringOptionRegex().Matches(parenContent[optionsStart..]))
+        {
+            var key = opt.Groups["key"].Value;
+            var val = opt.Groups[3].Value;
+            if (SecretResolvableFields.IsCredential(key) && IsUnsealedCredentialOptionValue(val))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
-    /// Checks if a script contains any plaintext connections that should be encrypted.
+    /// Checks if a script contains any plaintext connection credentials or protected DECLARE
+    /// literals that should be encrypted.
     /// </summary>
     public bool NeedsEncryption(string text)
     {
-        foreach (var m in MatchesOutsideStringLiterals(ConnRegex(), text))
-        {
-            var parenContent = m.Groups[2].Value;
+        if (MatchesOutsideStringLiterals(DeclareLiteralRegex(), text, maskComments: true).Any(m => IsUnsealedProtectedDeclaration(m, out _)))
+            return true;
 
-            if (parenContent.Contains("ENCRYPT=OFF", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            // Check positional target
-            var firstQuoted = ExtractFirstQuotedString(parenContent);
-            if (firstQuoted != null && firstQuoted.Length >= 2)
-            {
-                var inner = firstQuoted[1..^1];
-                if (!IsSealedOrIndirectCredential(inner) && CarriesCredential(inner))
-                    return true;
-            }
-
-            // Check PASSWORD/API_KEY/APIKEY option
-            if (PasswordOptionRegex().IsMatch(parenContent))
-            {
-                var pm = PasswordOptionRegex().Match(parenContent);
-                var pwd = pm.Groups[3].Value;
-                if (!string.IsNullOrEmpty(pwd) && !IsSealedOrIndirectCredential(pwd))
-                    return true;
-            }
-        }
-        return false;
+        return MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true).Any(ConnectionNeedsEncryption);
     }
     /// <summary>
     /// Checks if a path is considered a critical system path that should never be registered as a Safe Zone.
@@ -1397,7 +1661,9 @@ public partial class SecurityService
     /// Walks each component and calls ResolveLinkTarget so that a symlink anywhere in the
     /// path hierarchy is canonicalized. Returns the original path if resolution fails.
     /// </summary>
-    public static string ResolvePathSymlinks(string path)
+    public static string ResolvePathSymlinks(string path) => ResolvePathSymlinks(path, strict: false);
+
+    private static string ResolvePathSymlinks(string path, bool strict, int remainingLinks = 40)
     {
         try
         {
@@ -1426,18 +1692,22 @@ public partial class SecurityService
                             : new FileInfo(current);
                         var target = fsInfo.ResolveLinkTarget(returnFinalTarget: true);
                         if (target != null)
-                            current = Path.GetFullPath(target.FullName);
+                        {
+                            if (remainingLinks == 0) throw new IOException("Too many symbolic links.");
+                            current = ResolvePathSymlinks(Path.GetFullPath(target.FullName), strict, remainingLinks - 1);
+                        }
                     }
-                    catch
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
                     {
-                        // Swallow: symlink resolution is best-effort; the unresolved path
-                        // is still validated by ValidatePath below.
+                        if (strict) throw new SecurityException("Unable to resolve a filesystem link.");
+                        // Best-effort callers still check the remaining path components.
+                        continue;
                     }
                 }
             }
             return current;
         }
-        catch
+        catch when (!strict)
         {
             // Swallow: return the original path so ValidatePath can still run its checks.
             return path;
@@ -1447,42 +1717,7 @@ public partial class SecurityService
     private bool IsWithinSafeZone(string? path)
     {
         if (string.IsNullOrEmpty(path)) return false;
-        // Canonicalize like ValidatePath does, so a symlink inside a zone that points outside it does
-        // not count as inside. Zones are matched as written and canonicalized, so a zone configured
-        // through a symlinked directory still matches its real location.
-        var fullPath = ResolvePathSymlinks(Path.GetFullPath(path));
-        var current = fullPath;
-        var zones = new HashSet<string>(ApprovedSafeZones, (IEqualityComparer<string>?)ApprovedSafeZones.Comparer);
-        foreach (var zone in ApprovedSafeZones)
-        {
-            try
-            {
-                zones.Add(ResolvePathSymlinks(Path.GetFullPath(zone))
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            }
-            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
-            {
-                // An unusable zone entry stays matched only as written.
-            }
-        }
-
-        _logger.Debug("[SECURITY] Checking if path is within safe zone: {Path}", fullPath);
-
-        while (!string.IsNullOrEmpty(current))
-        {
-            var normalized = current.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (zones.Contains(normalized))
-            {
-                _logger.Debug("[SECURITY] Path AUTHORIZED via safe zone: {Zone}", normalized);
-                return true;
-            }
-
-            var parent = Path.GetDirectoryName(current);
-            if (parent == null || parent == current) break;
-            current = parent;
-        }
-        _logger.Debug("[SECURITY] Path DENIED — not within any approved safe zone: {Path}", fullPath);
-        return false;
+        return MatchingZone(ResolvePathSymlinks(Path.GetFullPath(path), strict: true)) is not null;
     }
 
     public ScriptSealOutcome TrySealScriptForSave(string scriptText, string? password = null)

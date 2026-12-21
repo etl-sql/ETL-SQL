@@ -13,6 +13,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | Key | Type | Default | Ad-Hoc SET Command | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `Engine:BatchSize` | integer | `10000` | `SET BATCHSIZE = n` | Number of rows processed per batch in streaming operations. |
+| `Engine:BatchTargetBytes` | integer (bytes) | `4194304` (4 MiB) | — | Target byte footprint per batch before flushing or splitting (minimum flush size 64 KiB). |
 | `Engine:MaxRecursiveDepth` | integer | `10000` | `SET MAX_RECURSIVE_DEPTH = n` | Maximum recursion iterations allowed for CTEs and hierarchical nodes. |
 | `Engine:ForeachPageSize` | integer | `10000` | `SET FOREACH_PAGE_SIZE = n` | Number of iterations per segment processed during parallel `FOREACH` loops. |
 
@@ -55,6 +56,8 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | `Engine:MaxTempTablesPerScript` | integer | `100` | — | Maximum live `#temp` tables in one script. Dropping a table releases capacity. `0` disables the ceiling. |
 | `Engine:MaxVariablesPerScript` | integer | `100` | — | Maximum variables in the active script scope. Redeclaration does not consume additional capacity. `0` disables the ceiling. |
 | `Engine:MaxVisualsPerScript` | integer | `100` | — | Maximum live visual definitions in one report script. `0` disables the ceiling. |
+| `Engine:MaxNativeBlockTimeoutSeconds` | integer | `3600` | — | Governance ceiling in seconds for `OPTION (TIMEOUT_SECONDS = n)` on `EXECUTE` and `EXEC ... AT` blocks. Values above this fail before any SQL is sent. |
+| `Engine:MaxNativeBlockRetries` | integer | `3` | — | Governance ceiling for `OPTION (RETRY = n)` on `EXECUTE` and `EXEC ... AT` blocks. |
 
 ---
 

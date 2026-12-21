@@ -29,6 +29,10 @@ The delete reports the proposed action. The query still runs and returns `2`.
 - Guarded paths include engine DML and supported file, email, Docker, and explicit native SQL
   operations. Check the reference for the exact statement and use an isolated workspace with
   limited credentials before relying on a preview.
+- Statements that replace a destination (`SELECT … INTO`, `GENERATE`, `GENERATE CALENDAR`,
+  `COMPARE DATASETS … INTO`, `TRANSFORM`, `EXEC`/`EXECUTE … INTO`) run their checks and report the
+  replacement they would make. The destination is left as it was, and a temp table that does not exist
+  yet is not created, so a later statement in the same preview that reads it sees no new rows.
 - Statements executed before enabling preview retain their effects. Use a supported transaction
   with rollback when the workflow requires transactional validation.
 

@@ -47,6 +47,21 @@ assert.equal(selectLanes([], { lanes: ['build-vscode'] }).nativePackages, true);
 assert.throws(() => validateManifest({ ...manifest, rules: manifest.rules.map((rule, index) => index ? rule : { ...rule, nativePackages: undefined }) }), /Invalid CI impact rule/);
 assert.throws(() => validateManifest({ ...manifest, rules: manifest.rules.map(rule => rule.lanes === '*' ? { ...rule, nativePackages: false } : rule) }), /Invalid CI impact rule/);
 assert.deepEqual(selectLanes(['TODO.md']).lanes, ['source-preflight']);
+const dockerfiles = [
+  'src/ETL-SQL.Portal/Dockerfile',
+  'src/ETL-SQL.Orchestrator.Service/Dockerfile',
+  'src/ETL-SQL.App/Dockerfile.sandbox',
+  'tools/lean-worker-experiment/Dockerfile',
+];
+for (const file of dockerfiles) {
+  const result = selectLanes([file]);
+  assert.deepEqual(result.lanes, ['source-preflight', 'docker-images'], file);
+  assert.equal(result.nativePackages, false, file);
+  assert.deepEqual(result.testProjects, [], file);
+}
+for (const file of ['scripts/typecheck/package.json', 'scripts/sync-assets.js', 'scripts/lib/asset-manifest.mjs']) {
+  assert.ok(selectLanes([file]).lanes.includes('docker-images'), file);
+}
 assert.deepEqual(selectLanes(['src/etl-sql-vscode/src/extension.ts']).lanes, ['source-preflight', 'build-vscode']);
 const mixedLanes = ['source-preflight', 'build-vscode', 'portal-browser-journey', 'studio-performance-budgets'];
 assert.deepEqual(selectLanes(['src/etl-sql-vscode/src/extension.ts', 'tests/ETL-SQL.Portal.BrowserTests/Journey.cs', 'TODO.md']).lanes, mixedLanes);

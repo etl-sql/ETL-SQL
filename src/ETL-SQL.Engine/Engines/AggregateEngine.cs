@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Engines;
@@ -142,8 +143,8 @@ public class AggregateEngine
         }
 
         bool hasAgg = finalColumns.Any(c => IsAggregate(c.Expression));
-        var aggregateSpecs = new List<(int ColumnIndex, FunctionCallExpression Function, IAggregateState State)>();
-        var havingAggSpecs = new List<(FunctionCallExpression Function, IAggregateState State)>();
+        var aggregateSpecs = new List<(int ColumnIndex, FunctionCallExpression Function, AggregateState State)>();
+        var havingAggSpecs = new List<(FunctionCallExpression Function, AggregateState State)>();
 
         // Identify all aggregates in SELECT.
         // Top-level aggregate functions map to a column index; aggregates nested inside CASE /
@@ -179,7 +180,7 @@ public class AggregateEngine
         }
 
         // Single-Pass Aggregation
-        var groupStates = new Dictionary<CompoundKey, (IAggregateState[] SelectStates, IAggregateState[] HavingStates)>();
+        var groupStates = new Dictionary<CompoundKey, (AggregateState[] SelectStates, AggregateState[] HavingStates)>();
 
         // RAM governor (precise byte accounting + shared arbiter lease): track live group-state
         // growth (including DISTINCT/STRING_AGG/PERCENTILE/HLL allocations) and result materialization.
@@ -549,6 +550,13 @@ public class AggregateEngine
 
     public async Task<object?> EvaluateAggregate(Expression expr, List<Row> rows)
     {
+        var scope = new ProtectionScope();
+        try { return scope.Close(await EvaluateAggregate(expr, rows, scope)); }
+        catch (Exception ex) when (scope.MustReplace(ex)) { throw ProtectedValueException.Failed(ex); }
+    }
+
+    private async Task<object?> EvaluateAggregate(Expression expr, List<Row> rows, ProtectionScope scope)
+    {
         if (expr is FunctionCallExpression f)
         {
             var name = f.FunctionName.ToUpperInvariant();
@@ -568,7 +576,7 @@ public class AggregateEngine
             for (int i = 0; i < f.Arguments.Count; i++)
             {
                 var argVals = new List<object?>();
-                foreach (var r in rows) argVals.Add(await _context.EvaluateValue(f.Arguments[i], r));
+                foreach (var r in rows) argVals.Add(scope.Open(await _context.EvaluateValue(f.Arguments[i], r)));
                 valsByArg.Add(argVals);
             }
 
@@ -576,7 +584,7 @@ public class AggregateEngine
             {
                 case "COUNT":
                     if (f.Arguments.Count == 0) return (decimal)rows.Count;
-                    var countVals = f.IsDistinct ? valsByArg[0].Distinct() : valsByArg[0];
+                    var countVals = f.IsDistinct ? valsByArg[0].Distinct(DistinctValueComparer.Instance) : valsByArg[0];
                     return (decimal)countVals.Count(v => v is not null and not DBNull || (f.Arguments[0] is IdentifierExpression id && id.Name == "*"));
                 case "APPROX_COUNT_DISTINCT":
                     var approxState = new HyperLogLogState();
@@ -585,31 +593,18 @@ public class AggregateEngine
                     return approxState.Estimate();
                 case "SUM":
                     {
-                        var sumVals = f.IsDistinct ? valsByArg[0].Distinct() : valsByArg[0];
+                        var sumVals = f.IsDistinct ? valsByArg[0].Distinct(DistinctValueComparer.Instance) : valsByArg[0];
                         var nonNulls = sumVals.Where(v => v is not null and not DBNull).ToList();
                         if (nonNulls.Count == 0) return null;
                         return (decimal)nonNulls.Sum(v => SafeToDecimal(v, _context));
                     }
                 case "AVG":
                     {
-                        var avgVals = f.IsDistinct ? valsByArg[0].Distinct() : valsByArg[0];
+                        var avgVals = f.IsDistinct ? valsByArg[0].Distinct(DistinctValueComparer.Instance) : valsByArg[0];
                         var nonNulls = avgVals.Where(v => v is not null and not DBNull).ToList();
                         if (nonNulls.Count == 0) return null;
-                        var avg = nonNulls.Average(v => SafeToDecimal(v, _context));
-                        bool allIntsVal = true;
-                        foreach (var val in nonNulls)
-                        {
-                            if (!IsIntegerType(val))
-                            {
-                                allIntsVal = false;
-                                break;
-                            }
-                        }
-                        if (allIntsVal)
-                        {
-                            avg = Math.Truncate(avg);
-                        }
-                        return avg;
+                        // avg.md: AVG never applies integer division, whatever the input type.
+                        return nonNulls.Average(v => SafeToDecimal(v, _context));
                     }
                 case "MIN":
                     {
@@ -630,8 +625,8 @@ public class AggregateEngine
                     return EvaluateBooleanAggregate(valsByArg[0], requireAll: false);
                 case "STRING_AGG":
                     {
-                        var separator = f.Arguments.Count >= 2 ? (await _context.EvaluateValue(f.Arguments[1], new Row()))?.ToString() ?? "" : ",";
-                        if (f.WithinGroupOrderBy != null) return string.Join(separator, await SortRows(rows, f.WithinGroupOrderBy));
+                        var separator = f.Arguments.Count >= 2 ? (scope.Open(await _context.EvaluateValue(f.Arguments[1], new Row())))?.ToString() ?? "" : ",";
+                        if (f.WithinGroupOrderBy != null) return string.Join(separator, await SortRows(rows, f.WithinGroupOrderBy, scope));
                         var joined = valsByArg[0].Where(v => v != null && v != DBNull.Value).Select(v => v!.ToString()).ToList();
                         return joined.Count == 0 ? null : string.Join(separator, joined);
                     }
@@ -642,7 +637,7 @@ public class AggregateEngine
                         var nonNullVals = vals.Where(v => v != null && v != DBNull.Value);
                         if (f.IsDistinct)
                         {
-                            nonNullVals = nonNullVals.Distinct();
+                            nonNullVals = nonNullVals.Distinct(DistinctValueComparer.Instance);
                         }
                         var listToJoin = nonNullVals.Select(v => v!.ToString()).ToList();
                         if (listToJoin.Count == 0) return null;
@@ -650,15 +645,15 @@ public class AggregateEngine
                         string separator = ",";
                         if (f.Arguments.Count >= 2)
                         {
-                            var sepObj = rows.Count > 0 ? await _context.EvaluateValue(f.Arguments[1], rows[0]) : await _context.EvaluateValue(f.Arguments[1], new Row());
+                            var sepObj = rows.Count > 0 ? scope.Open(await _context.EvaluateValue(f.Arguments[1], rows[0])) : scope.Open(await _context.EvaluateValue(f.Arguments[1], new Row()));
                             separator = sepObj?.ToString() ?? ",";
                         }
                         return string.Join(separator, listToJoin);
                     }
                 case "PERCENTILE_CONT":
-                    return await EvaluatePercentileCont(f, rows);
+                    return await EvaluatePercentileCont(f, rows, scope);
                 case "PERCENTILE_DISC":
-                    return await EvaluatePercentileDisc(f, rows);
+                    return await EvaluatePercentileDisc(f, rows, scope);
                 case "VAR":
                 case "VAR_SAMP":
                     return CalculateVariance(valsByArg[0], false);
@@ -775,7 +770,7 @@ public class AggregateEngine
         return (decimal)((double)cov.Value / (xStd * yStd));
     }
 
-    public async Task<IEnumerable<string>> SortRows(List<Row> rows, List<OrderByClause> orderBy)
+    private async Task<IEnumerable<string>> SortRows(List<Row> rows, List<OrderByClause> orderBy, ProtectionScope scope)
     {
         // Pre-evaluate sort keys to avoid Task.Result deadlocks in Sort()
         var sortData = new List<(Row row, object?[] keys)>();
@@ -784,7 +779,7 @@ public class AggregateEngine
             var keys = new object?[orderBy.Count];
             for (int i = 0; i < orderBy.Count; i++)
             {
-                keys[i] = await _context.EvaluateValue(orderBy[i].Expression, row);
+                keys[i] = scope.Open(await _context.EvaluateValue(orderBy[i].Expression, row));
             }
             sortData.Add((row, keys));
         }
@@ -812,12 +807,12 @@ public class AggregateEngine
     /// PERCENTILE_CONT(p) WITHIN GROUP (ORDER BY expr) — continuous interpolation.
     /// Returns a linearly interpolated value at the p-th percentile.
     /// </summary>
-    private async Task<object?> EvaluatePercentileCont(FunctionCallExpression f, List<Row> rows)
+    private async Task<object?> EvaluatePercentileCont(FunctionCallExpression f, List<Row> rows, ProtectionScope scope)
     {
         if (f.Arguments.Count == 0 || f.WithinGroupOrderBy == null || f.WithinGroupOrderBy.Count == 0)
             return null;
 
-        double p = Convert.ToDouble(await _context.EvaluateValue(f.Arguments[0], new Row()));
+        double p = Convert.ToDouble(scope.Open(await _context.EvaluateValue(f.Arguments[0], new Row())));
         p = Math.Max(0.0, Math.Min(1.0, p));
 
         // Collect and sort values from the WITHIN GROUP ORDER BY expression
@@ -825,7 +820,7 @@ public class AggregateEngine
         var sortedVals = new List<decimal>();
         foreach (var r in rows)
         {
-            var v = await _context.EvaluateValue(sortExpr, r);
+            var v = scope.Open(await _context.EvaluateValue(sortExpr, r));
             if (v is not null and not DBNull) sortedVals.Add(SafeToDecimal(v, _context));
         }
         if (sortedVals.Count == 0) return null;
@@ -849,19 +844,19 @@ public class AggregateEngine
     /// PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY expr) — discrete selection.
     /// Returns the first value where cumulative distribution >= p.
     /// </summary>
-    private async Task<object?> EvaluatePercentileDisc(FunctionCallExpression f, List<Row> rows)
+    private async Task<object?> EvaluatePercentileDisc(FunctionCallExpression f, List<Row> rows, ProtectionScope scope)
     {
         if (f.Arguments.Count == 0 || f.WithinGroupOrderBy == null || f.WithinGroupOrderBy.Count == 0)
             return null;
 
-        double p = Convert.ToDouble(await _context.EvaluateValue(f.Arguments[0], new Row()));
+        double p = Convert.ToDouble(scope.Open(await _context.EvaluateValue(f.Arguments[0], new Row())));
         p = Math.Max(0.0, Math.Min(1.0, p));
 
         var sortExpr = f.WithinGroupOrderBy[0].Expression;
         var sortedVals = new List<decimal>();
         foreach (var r in rows)
         {
-            var v = await _context.EvaluateValue(sortExpr, r);
+            var v = scope.Open(await _context.EvaluateValue(sortExpr, r));
             if (v is not null and not DBNull) sortedVals.Add(SafeToDecimal(v, _context));
         }
         if (sortedVals.Count == 0) return null;
@@ -891,13 +886,8 @@ public class AggregateEngine
         }
     }
 
-    private static bool IsIntegerType(object? val)
-    {
-        if (val == null) return false;
-        return val is int || val is long || val is short || val is byte || val is sbyte || val is uint || val is ulong || val is ushort || val is System.Numerics.BigInteger;
-    }
 
-    private IAggregateState CreateState(FunctionCallExpression f)
+    private AggregateState CreateState(FunctionCallExpression f)
     {
         var name = f.FunctionName.ToUpperInvariant();
         return name switch
@@ -921,29 +911,51 @@ public class AggregateEngine
         };
     }
 
-    private interface IAggregateState
+    /// <summary>
+    /// One aggregate over one group. The states compute with real values; a result is protected when any
+    /// value that went into it was.
+    /// </summary>
+    private abstract class AggregateState
     {
-        long InitialHeapBytes => 0;
-        ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context);
-        ValueTask<object?> Finalize(AggregateEngine engine);
+        private readonly ProtectionScope _scope = new();
+
+        public virtual long InitialHeapBytes => 0;
+
+        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        {
+            try { return await UpdateCore(row, f, context); }
+            catch (Exception ex) when (_scope.MustReplace(ex)) { throw ProtectedValueException.Failed(ex); }
+        }
+
+        public async ValueTask<object?> Finalize(AggregateEngine engine)
+        {
+            try { return _scope.Close(await FinalizeCore(engine)); }
+            catch (Exception ex) when (_scope.MustReplace(ex)) { throw ProtectedValueException.Failed(ex); }
+        }
+
+        protected async ValueTask<object?> Operand(IExecutionContext context, Expression expression, Row row)
+            => _scope.Open(await context.EvaluateValue(expression, row));
+
+        protected abstract ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context);
+        protected abstract ValueTask<object?> FinalizeCore(AggregateEngine engine);
     }
 
     private static async ValueTask<bool> PassesFilter(Row row, FunctionCallExpression f, IExecutionContext context)
         => f.Filter == null || await context.EvaluateCondition(f.Filter, row);
 
-    private class SumState : IAggregateState
+    private class SumState : AggregateState
     {
         private decimal _sum = 0;
         private bool _hasValue = false;
         private HashSet<object?>? _distinctValues;
         private readonly bool _isDistinct;
 
-        public SumState(bool isDistinct) { _isDistinct = isDistinct; if (_isDistinct) _distinctValues = new HashSet<object?>(); }
+        public SumState(bool isDistinct) { _isDistinct = isDistinct; if (_isDistinct) _distinctValues = new HashSet<object?>(DistinctValueComparer.Instance); }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
                 if (_isDistinct)
@@ -964,10 +976,10 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>(_hasValue ? _sum : null);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_hasValue ? _sum : null);
     }
 
-    private class TotalState : IAggregateState
+    private class TotalState : AggregateState
     {
         private decimal _sum = 0;
         private HashSet<object?>? _distinctValues;
@@ -976,13 +988,13 @@ public class AggregateEngine
         public TotalState(bool isDistinct)
         {
             _isDistinct = isDistinct;
-            if (_isDistinct) _distinctValues = new HashSet<object?>();
+            if (_isDistinct) _distinctValues = new HashSet<object?>(DistinctValueComparer.Instance);
         }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
                 if (_isDistinct)
@@ -1001,19 +1013,49 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>(_sum);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_sum);
     }
 
-    private class CountState : IAggregateState
+    /// <summary>
+    /// Equality for an aggregate's DISTINCT values. Binary values compare by content. An integer
+    /// compares as the exact decimal it equals (#233): CAST(5 AS INT) is a CLR int, the literal 5 and
+    /// a DECIMAL column hold a decimal, and they are one value, as GROUP BY, DISTINCT and UNION treat them.
+    /// </summary>
+    private sealed class DistinctValueComparer : IEqualityComparer<object?>
+    {
+        public static readonly DistinctValueComparer Instance = new();
+
+        public new bool Equals(object? x, object? y)
+        {
+            if (x is byte[] bx && y is byte[] by)
+                return bx.AsSpan().SequenceEqual(by);
+            if (x is null || y is null) return x is null && y is null;
+            return Key(x).Equals(Key(y));
+        }
+
+        public int GetHashCode(object obj) =>
+            obj is byte[] bytes
+                ? CompoundKey.GetBinaryHashCode(bytes)
+                : Key(obj).GetHashCode();
+
+        private static object Key(object value) => value switch
+        {
+            byte or sbyte or short or ushort or int or uint or long or ulong
+                => Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture),
+            _ => value
+        };
+    }
+
+    private class CountState : AggregateState
     {
         private long _count = 0;
         private HashSet<object?>? _distinctValues;
         private readonly bool _isDistinct;
         private readonly bool _isStar;
 
-        public CountState(bool isDistinct, bool isStar) { _isDistinct = isDistinct; _isStar = isStar; if (_isDistinct) _distinctValues = new HashSet<object?>(); }
+        public CountState(bool isDistinct, bool isStar) { _isDistinct = isDistinct; _isStar = isStar; if (_isDistinct) _distinctValues = new HashSet<object?>(DistinctValueComparer.Instance); }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
             if (_isStar)
@@ -1022,7 +1064,7 @@ public class AggregateEngine
                 return 0;
             }
 
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
                 if (_isDistinct)
@@ -1038,33 +1080,24 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>((decimal)_count);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>((decimal)_count);
     }
 
-    private class AvgState : IAggregateState
+    private class AvgState : AggregateState
     {
         private decimal _sum = 0;
         private long _count = 0;
         private HashSet<object?>? _distinctValues;
         private readonly bool _isDistinct;
-        private bool _allIntegers = true;
 
-        public AvgState(bool isDistinct) { _isDistinct = isDistinct; if (_isDistinct) _distinctValues = new HashSet<object?>(); }
+        public AvgState(bool isDistinct) { _isDistinct = isDistinct; if (_isDistinct) _distinctValues = new HashSet<object?>(DistinctValueComparer.Instance); }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
-                if (_allIntegers)
-                {
-                    if (!IsIntegerType(val))
-                    {
-                        _allIntegers = false;
-                    }
-                }
-
                 if (_isDistinct)
                 {
                     if (_distinctValues!.Add(val))
@@ -1083,26 +1116,23 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine)
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             if (_count == 0) return new ValueTask<object?>((object?)null);
-            decimal result = _sum / _count;
-            if (_allIntegers)
-            {
-                result = Math.Truncate(result);
-            }
-            return new ValueTask<object?>(result);
+            // avg.md: AVG never applies integer division, whatever the input type (#233 made INT
+            // columns and casts CLR integers, which this used to truncate).
+            return new ValueTask<object?>(_sum / _count);
         }
     }
 
-    private class MinState : IAggregateState
+    private class MinState : AggregateState
     {
         private object? _min = null;
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
                 if (_min == null || ((IComparable)CompoundKey.NormalizeValue(val)!).CompareTo(CompoundKey.NormalizeValue(_min!)) < 0)
@@ -1115,17 +1145,17 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>(_min);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_min);
     }
 
-    private class MaxState : IAggregateState
+    private class MaxState : AggregateState
     {
         private object? _max = null;
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
                 if (_max == null || ((IComparable)CompoundKey.NormalizeValue(val)!).CompareTo(CompoundKey.NormalizeValue(_max!)) > 0)
@@ -1138,10 +1168,10 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>(_max);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_max);
     }
 
-    private class BooleanAggregateState : IAggregateState
+    private class BooleanAggregateState : AggregateState
     {
         private readonly bool _requireAll;
         private bool _hasValue;
@@ -1153,10 +1183,10 @@ public class AggregateEngine
             _result = requireAll;
         }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val == null || val == DBNull.Value) return 0;
             _hasValue = true;
             bool boolVal;
@@ -1169,24 +1199,24 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>(_hasValue ? _result : null);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_hasValue ? _result : null);
     }
 
-    private sealed class ApproxCountDistinctState : IAggregateState
+    private sealed class ApproxCountDistinctState : AggregateState
     {
         private readonly HyperLogLogState _state = new();
 
-        public long InitialHeapBytes => 16_384L;
+        public override long InitialHeapBytes => 16_384L;
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             _state.Add(val);
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine) => new ValueTask<object?>(_state.Estimate());
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_state.Estimate());
     }
 
     private sealed class HyperLogLogState
@@ -1248,56 +1278,56 @@ public class AggregateEngine
         }
     }
 
-    private class GenericState : IAggregateState
+    private class GenericState : AggregateState
     {
         private readonly FunctionCallExpression _f;
         private readonly List<Row> _rows = new List<Row>();
 
         public GenericState(FunctionCallExpression f) { _f = f; }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
             _rows.Add(row);
             return checked(row.EstimateHeapBytes() + 8L);
         }
 
-        public async ValueTask<object?> Finalize(AggregateEngine engine)
+        protected override async ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             return await engine.EvaluateAggregate(_f, _rows);
         }
     }
 
-    private sealed class StringCollectionState : IAggregateState
+    private sealed class StringCollectionState : AggregateState
     {
         private readonly List<CollectedValue> _values = new();
         private HashSet<object?>? _distinct;
         private string? _separator;
         private long _sequence;
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
             _function ??= f;
-            var value = f.Arguments.Count == 0 ? null : await context.EvaluateValue(f.Arguments[0], row);
+            var value = f.Arguments.Count == 0 ? null : await Operand(context, f.Arguments[0], row);
             // Aggregates skip NULL. STRING_AGG and LIST_AGG joined it as an empty string ('a,,b').
             if (value == null || value == DBNull.Value) return 0;
-            if (f.IsDistinct && !(_distinct ??= new HashSet<object?>()).Add(value)) return 0;
+            if (f.IsDistinct && !(_distinct ??= new HashSet<object?>(DistinctValueComparer.Instance)).Add(value)) return 0;
             if (_separator == null && f.Arguments.Count >= 2)
-                _separator = (await context.EvaluateValue(f.Arguments[1], row))?.ToString();
+                _separator = (await Operand(context, f.Arguments[1], row))?.ToString();
             object?[]? keys = null;
             if (f.WithinGroupOrderBy is { Count: > 0 })
             {
                 keys = new object?[f.WithinGroupOrderBy.Count];
                 for (var index = 0; index < keys.Length; index++)
-                    keys[index] = await context.EvaluateValue(f.WithinGroupOrderBy[index].Expression, row);
+                    keys[index] = await Operand(context, f.WithinGroupOrderBy[index].Expression, row);
             }
             _values.Add(new CollectedValue(value, keys, _sequence++));
             var orderBytes = keys == null ? 0L : RowMemory.EstimateValuesBytes(keys);
             return checked(Row.EstimateValueBytes(value) + orderBytes + 32L + (f.IsDistinct ? 32L : 0L));
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine)
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             // No non-NULL value gives NULL, as for SUM or MAX, not an empty string.
             if (_values.Count == 0)
@@ -1326,22 +1356,22 @@ public class AggregateEngine
         private readonly record struct CollectedValue(object? Value, object?[]? OrderKeys, long Sequence);
     }
 
-    private sealed class PercentileState(bool continuous) : IAggregateState
+    private sealed class PercentileState(bool continuous) : AggregateState
     {
         private readonly List<decimal> _values = new();
         private double? _percentile;
         private bool _descending;
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context) || f.WithinGroupOrderBy is not { Count: > 0 }) return 0;
             if (_percentile == null && f.Arguments.Count > 0)
             {
                 _percentile = Math.Clamp(
-                    Convert.ToDouble(await context.EvaluateValue(f.Arguments[0], row)), 0.0, 1.0);
+                    Convert.ToDouble(await Operand(context, f.Arguments[0], row)), 0.0, 1.0);
                 _descending = f.WithinGroupOrderBy[0].Descending;
             }
-            var value = await context.EvaluateValue(f.WithinGroupOrderBy[0].Expression, row);
+            var value = await Operand(context, f.WithinGroupOrderBy[0].Expression, row);
             if (value is not null and not DBNull)
             {
                 _values.Add(SafeToDecimal(value, context));
@@ -1350,7 +1380,7 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine)
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             if (_values.Count == 0 || _percentile == null) return new ValueTask<object?>((object?)null);
             _values.Sort();
@@ -1377,7 +1407,7 @@ public class AggregateEngine
     /// Welford's online algorithm — O(1) memory per group instead of buffering every row through
     /// <see cref="GenericState"/>. Accumulates in double for numerical stability and returns decimal.
     /// </summary>
-    private sealed class VarianceState : IAggregateState
+    private sealed class VarianceState : AggregateState
     {
         private readonly bool _population;
         private readonly bool _sqrt;
@@ -1392,10 +1422,10 @@ public class AggregateEngine
             _population = u is "VARP" or "VAR_POP" or "STDEVP" or "STDDEV_POP";
         }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var val = await context.EvaluateValue(f.Arguments[0], row);
+            var val = await Operand(context, f.Arguments[0], row);
             if (val is null or DBNull) return 0;
             double x = (double)SafeToDecimal(val, context);
             _n++;
@@ -1405,7 +1435,7 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine)
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             if (_n == 0 || (!_population && _n == 1)) return new ValueTask<object?>((object?)null);
             double variance = _population ? _m2 / _n : _m2 / (_n - 1);
@@ -1420,7 +1450,7 @@ public class AggregateEngine
     /// Pairs are counted only when both arguments are non-null (matching the buffered semantics).
     /// O(1) memory per group; correlation uses population co-moments (the per-n factors cancel).
     /// </summary>
-    private sealed class CovarianceState : IAggregateState
+    private sealed class CovarianceState : AggregateState
     {
         private readonly bool _population;
         private readonly bool _correlation;
@@ -1438,11 +1468,11 @@ public class AggregateEngine
             _population = _correlation || u == "COVAR_POP";
         }
 
-        public async ValueTask<long> Update(Row row, FunctionCallExpression f, IExecutionContext context)
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
             if (!await PassesFilter(row, f, context)) return 0;
-            var xv = await context.EvaluateValue(f.Arguments[0], row);
-            var yv = await context.EvaluateValue(f.Arguments[1], row);
+            var xv = await Operand(context, f.Arguments[0], row);
+            var yv = await Operand(context, f.Arguments[1], row);
             if (xv is null or DBNull || yv is null or DBNull) return 0;
             double x = (double)SafeToDecimal(xv, context);
             double y = (double)SafeToDecimal(yv, context);
@@ -1457,7 +1487,7 @@ public class AggregateEngine
             return 0;
         }
 
-        public ValueTask<object?> Finalize(AggregateEngine engine)
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             if (_correlation)
             {

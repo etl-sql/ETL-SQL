@@ -47,6 +47,11 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
                     continue;
                 case "KEYWORDS":
                     mappedTopic = topic;
+                    mappedSubTopic = subTopic;
+                    break;
+                case "SET":
+                    mappedTopic = "SET";
+                    mappedSubTopic = NormalizeSetSubTopic(topic);
                     break;
                 case "VISUALS":
                     mappedTopic = "VISUAL";
@@ -84,6 +89,8 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
 
             if (mappedTopic != null)
             {
+                // Only text read here (embedded resources) earns trusted-documentation status.
+                ETL_SQL.Core.Common.TrustedDocumentation.RegisterEmbedded(content);
                 // If the subtopic is INDEX, it's actually the help for the topic itself
                 if (string.Equals(mappedSubTopic, "INDEX", StringComparison.OrdinalIgnoreCase))
                 {
@@ -92,9 +99,25 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
                 else
                 {
                     RegisterHelp(mappedTopic, content, mappedSubTopic);
+                    // Preserve direct keyword lookup (e.g. HELP BULK) when a compound keyword
+                    // (e.g. BULK.INSERT) is embedded under Keywords without a separate parent page.
+                    if (category.Equals("KEYWORDS", StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrEmpty(mappedSubTopic)
+                        && !_topLevelHelp.ContainsKey(mappedTopic))
+                    {
+                        RegisterHelp(mappedTopic, content, null);
+                    }
                 }
             }
         }
+    }
+
+    private static string NormalizeSetSubTopic(string filenameWithoutExtension)
+    {
+        var name = filenameWithoutExtension.StartsWith("set-", StringComparison.OrdinalIgnoreCase)
+            ? filenameWithoutExtension[4..]
+            : filenameWithoutExtension;
+        return name.Replace('-', '_').ToUpperInvariant();
     }
 
     public void RegisterHelp(string topic, string helpText, string? subTopic = null)
@@ -136,6 +159,9 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
 
         return null;
     }
+
+    public string? GetTopLevelHelp(string topic) =>
+        _topLevelHelp.TryGetValue(topic, out var help) ? help : null;
 
     public IEnumerable<string> GetTopics() => _topLevelHelp.Keys.Concat(_subTopicHelp.Keys).Distinct();
 

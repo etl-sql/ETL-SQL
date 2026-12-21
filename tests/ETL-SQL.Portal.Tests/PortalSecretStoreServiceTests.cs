@@ -29,7 +29,7 @@ public sealed class PortalSecretStoreServiceTests : IDisposable
         await providerStore.StoreAsync("provider_secret", "provider-value");
 
         var stored = await db.PortalSecrets.SingleAsync(secret => secret.Name == "provider_secret");
-        Assert.StartsWith("km1:v1:", stored.EncryptedValue, StringComparison.Ordinal);
+        Assert.StartsWith("ps2:v1:", stored.EncryptedValue, StringComparison.Ordinal);
         Assert.DoesNotContain("provider-value", stored.EncryptedValue, StringComparison.Ordinal);
         Assert.Equal("provider-value", await providerStore.ResolveAsync("provider_secret"));
         Assert.Equal("legacy-value", await providerStore.ResolveAsync("legacy_secret"));
@@ -54,7 +54,7 @@ public sealed class PortalSecretStoreServiceTests : IDisposable
 
         var stored = await db.PortalSecrets.SingleAsync();
         Assert.Equal("sales_db_password", stored.Name);
-        Assert.StartsWith("dp:", stored.EncryptedValue, StringComparison.Ordinal);
+        Assert.StartsWith("dp2:", stored.EncryptedValue, StringComparison.Ordinal);
         Assert.DoesNotContain("p@ssw0rd", stored.EncryptedValue);
         Assert.Equal(7, stored.CreatedByUserId);
         Assert.Equal(7, stored.UpdatedByUserId);

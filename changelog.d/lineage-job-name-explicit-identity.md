@@ -1,0 +1,2 @@
+### Changed
+- **OpenLineage job name and script author metadata**: OpenLineage `job.name` now resolves from explicit job or script identity rather than defaulting to the local OS username. It is the run's job name, the script's `@job` or `@name`, the script file name without its folder, or `etl-sql-script`. Script author metadata is emitted only when explicitly declared via `@author`. Add `@author` or `@job` to the script header where you relied on the old defaults. See [Lineage](../docs/architecture/lineage.md).

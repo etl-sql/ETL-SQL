@@ -37,8 +37,8 @@ namespace ETL_SQL.Tests.Statements
             // Skip 2 rows. Result should be 3, 4, 5
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID OFFSET 2;").Statements[0]).FirstAsync();
             Assert.Equal(3, res.Rows.Count);
-            Assert.Equal(3m, res.Rows[0]["ID"]);
-            Assert.Equal(5m, res.Rows[2]["ID"]);
+            Assert.Equal(3, res.Rows[0]["ID"]);
+            Assert.Equal(5, res.Rows[2]["ID"]);
         }
 
         [Fact]
@@ -53,8 +53,8 @@ namespace ETL_SQL.Tests.Statements
             // Skip 1, take 2. Result should be 2, 3
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID LIMIT 2 OFFSET 1;").Statements[0]).FirstAsync();
             Assert.Equal(2, res.Rows.Count);
-            Assert.Equal(2m, res.Rows[0]["ID"]);
-            Assert.Equal(3m, res.Rows[1]["ID"]);
+            Assert.Equal(2, res.Rows[0]["ID"]);
+            Assert.Equal(3, res.Rows[1]["ID"]);
         }
 
         [Fact]
@@ -68,8 +68,8 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID FETCH FIRST 3 ROWS ONLY;").Statements[0]).FirstAsync();
             Assert.Equal(3, res.Rows.Count);
-            Assert.Equal(1m, res.Rows[0]["ID"]);
-            Assert.Equal(3m, res.Rows[2]["ID"]);
+            Assert.Equal(1, res.Rows[0]["ID"]);
+            Assert.Equal(3, res.Rows[2]["ID"]);
         }
 
         [Fact]
@@ -83,8 +83,8 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY;").Statements[0]).FirstAsync();
             Assert.Equal(2, res.Rows.Count);
-            Assert.Equal(3m, res.Rows[0]["ID"]);
-            Assert.Equal(4m, res.Rows[1]["ID"]);
+            Assert.Equal(3, res.Rows[0]["ID"]);
+            Assert.Equal(4, res.Rows[1]["ID"]);
         }
 
         [Fact]
@@ -98,7 +98,7 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID OFFSET 1 ROWS;").Statements[0]).FirstAsync();
             Assert.Equal(2, res.Rows.Count);
-            Assert.Equal(2m, res.Rows[0]["ID"]);
+            Assert.Equal(2, res.Rows[0]["ID"]);
         }
 
         [Fact]
@@ -113,7 +113,7 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID OFFSET @off;").Statements[0]).FirstAsync();
             Assert.Equal(2, res.Rows.Count);
-            Assert.Equal(4m, res.Rows[0]["ID"]);
+            Assert.Equal(4, res.Rows[0]["ID"]);
         }
 
         [Fact]
@@ -143,9 +143,9 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT ID FROM #data ORDER BY ID DESC;").Statements[0]).FirstAsync();
             Assert.Equal(3, res.Rows.Count);
-            Assert.Equal(3m, res.Rows[0]["ID"]);
-            Assert.Equal(2m, res.Rows[1]["ID"]);
-            Assert.Equal(1m, res.Rows[2]["ID"]);
+            Assert.Equal(3, res.Rows[0]["ID"]);
+            Assert.Equal(2, res.Rows[1]["ID"]);
+            Assert.Equal(1, res.Rows[2]["ID"]);
         }
     }
 }

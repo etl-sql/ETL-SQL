@@ -84,11 +84,11 @@ public sealed class GovernancePolicyRegistry : IGovernancePolicyRegistry
             allowedValues: ["Restricted", "Defined"]);
 
         yield return new(
-            "Security:ApprovedSafeZones",
+            "Security:EnterpriseApprovedRoots",
             GovernancePolicyScope.Filesystem,
             GovernancePolicyClassification.Allowed,
             GovernancePolicyValueKind.PathList,
-            "Directories explicitly approved for script file operations and elevated file-operation limits.");
+            "Restricts filesystem operations to enterprise roots without granting local access.");
 
         yield return new(
             "Security:AllowedWriteExtensions",
@@ -177,6 +177,24 @@ public sealed class GovernancePolicyRegistry : IGovernancePolicyRegistry
             minimumValue: 1);
 
         yield return new(
+            "Engine:MaxNativeBlockTimeoutSeconds",
+            GovernancePolicyScope.Execution,
+            GovernancePolicyClassification.Constrained,
+            GovernancePolicyValueKind.Integer,
+            "Maximum per-block timeout in seconds permitted for OPTION (TIMEOUT_SECONDS) on native execution blocks.",
+            defaultValue: 3600,
+            minimumValue: 1);
+
+        yield return new(
+            "Engine:MaxNativeBlockRetries",
+            GovernancePolicyScope.Execution,
+            GovernancePolicyClassification.Constrained,
+            GovernancePolicyValueKind.Integer,
+            "Maximum opt-in retry count permitted for OPTION (RETRY) on native execution blocks.",
+            defaultValue: 3,
+            minimumValue: 0);
+
+        yield return new(
             "Security:AllowedExecutionModes",
             GovernancePolicyScope.Execution,
             GovernancePolicyClassification.Allowed,
@@ -214,6 +232,22 @@ public sealed class GovernancePolicyRegistry : IGovernancePolicyRegistry
             GovernancePolicyClassification.Locked,
             GovernancePolicyValueKind.Boolean,
             "Requires disk spill storage to remain encrypted and blocks SET SPILL_ENCRYPTION OFF.",
+            defaultValue: false);
+
+        yield return new(
+            "Security:ForbidLegacyCrypto",
+            GovernancePolicyScope.Security,
+            GovernancePolicyClassification.Locked,
+            GovernancePolicyValueKind.Boolean,
+            "Refuses legacy cryptographic output a script opted into, such as PGP_ALLOW_LEGACY with TRIPLEDES or SHA1.",
+            defaultValue: false);
+
+        yield return new(
+            "Security:RequirePgpIntegrity",
+            GovernancePolicyScope.Security,
+            GovernancePolicyClassification.Locked,
+            GovernancePolicyValueKind.Boolean,
+            "Refuses to decrypt PGP files that carry no integrity (MDC) packet.",
             defaultValue: false);
 
         yield return new(

@@ -49,7 +49,9 @@ namespace ETL_SQL.App
                     return 1;
                 }
                 var encrypted = CryptoUtils.Encrypt(ctx.EncryptValue, ctx.Password);
-                logger.WriteLine($"Encrypted: {encrypted}");
+                // Write the authorized CLI encryption result directly to stdout without routing through
+                // the logger's secret redactor (which masks ENC: tokens in runtime execution logs).
+                Console.WriteLine($"Encrypted: {encrypted}");
                 return 0;
             }
 
@@ -273,7 +275,7 @@ namespace ETL_SQL.App
             // 2. RUN command (requires script)
             if (ctx.Command == "run")
             {
-                if (ctx.ScriptFile == null || !ctx.ScriptFile.Exists)
+                if (ctx.ScriptFile == null || (ctx.VerifiedScriptBytes is null && !ctx.ScriptFile.Exists))
                 {
                     logger.WriteLine($"File not found: {ctx.ScriptFile?.FullName}", ConsoleColor.Red);
                     if (ctx.ScriptFile != null)
@@ -304,7 +306,10 @@ namespace ETL_SQL.App
                     logger.WriteLine($"Logs are being saved to: {Path.GetFullPath(scriptLogDir)}", ConsoleColor.Gray);
                 }
 
-                string source = File.ReadAllText(ctx.ScriptFile.FullName);
+                // A protocol worker executes the bytes it verified; the file is never reopened.
+                string source = ctx.VerifiedScriptBytes is { } verifiedBytes
+                    ? DecodeScriptText(verifiedBytes)
+                    : File.ReadAllText(ctx.ScriptFile.FullName);
 
                 var workspacePolicyPath = WorkspacePolicyLoader.Find(ctx.ScriptFile.DirectoryName ?? Environment.CurrentDirectory);
                 if (workspacePolicyPath != null)
@@ -436,7 +441,8 @@ namespace ETL_SQL.App
                 var engineConfig = Program.ServiceProvider.GetRequiredService<IConfiguration>();
                 // --record / --no-record decide for this invocation; the machine-wide setting only
                 // applies when neither was given.
-                bool auditAdHoc = ctx.RecordRun ?? engineConfig.GetValue<bool>("Engine:AuditAdHocRuns");
+                // A store-less worker records nothing itself: the parent records the attempt.
+                bool auditAdHoc = !ctx.IsStorelessWorker && (ctx.RecordRun ?? engineConfig.GetValue<bool>("Engine:AuditAdHocRuns"));
                 long auditHistoryId = -1L;
                 string? runTimeHash = null;
                 IJobHistoryStore? historyStore = null;
@@ -450,13 +456,30 @@ namespace ETL_SQL.App
                     evaluator.IsVerbose = ctx.IsVerbose;
                     logger.IsVerbose = ctx.IsVerbose;
                     evaluator.MasterPassword = ctx.Password;
+                    evaluator.IsOrchestratorWorker = ctx.IsOrchestratorWorker;
+                    // The assigned job, from the assignment and not its name (C-3).
+                    if (ctx.AssignedJobId is { } assignedJobId)
+                        evaluator.JobId = ETL_SQL.Core.Data.JobId.From(assignedJobId);
                     evaluator.SessionId = ctx.SessionId;
                     evaluator.CurrentScriptPath = ctx.ScriptFile.FullName;
+                    // A protocol worker never reopens or rewrites its script: the evaluator's own
+                    // first-run sealing rereads the file, so it is off for verified bytes.
+                    if (ctx.VerifiedScriptBytes is not null)
+                        evaluator.SealScriptOnFirstRun = false;
                     // Take (and clear) the per-run envelope key before any script text runs, so
                     // ENV() cannot read it even when Security:AllowedEnvVars is widened.
+                    // An Orchestrator worker gets the key on stdin; the environment form is still
+                    // read (and cleared) so an older parent keeps working.
                     var callerIdentityKey = ProcessCallerIdentityLoader.TakeKeyFromEnvironment();
-                    evaluator.ExecutionIdentity = await SandboxWorkerIdentityLoader.ReadAsync(
-                        ctx.ScriptFile.FullName, CancellationToken.None)
+                    if (!string.IsNullOrWhiteSpace(ctx.CallerIdentityKey))
+                        callerIdentityKey = ctx.CallerIdentityKey;
+                    ctx.CallerIdentityKey = null;
+                    // A protocol worker verified its identity during admission, against the bytes it
+                    // executes; no environment or file loader runs for it.
+                    evaluator.ExecutionIdentity = ctx.VerifiedScriptBytes is not null
+                        ? ctx.VerifiedExecutionIdentity
+                        : await SandboxWorkerIdentityLoader.ReadAsync(
+                            ctx.ScriptFile.FullName, CancellationToken.None)
                         ?? await ProcessCallerIdentityLoader.ReadAndConsumeAsync(
                             ctx.ScriptFile.FullName,
                             envelopeFileOverride: null,
@@ -475,18 +498,32 @@ namespace ETL_SQL.App
 
                         ctx.SaasTenantId = trustedTenant;
                         evaluator.CheckpointKeyScope ??= trustedTenant;
-                        evaluator.SecurityService.ProtectionMode = ETL_SQL.Services.PathProtectionMode.Defined;
                     }
 
-                    if (long.TryParse(Environment.GetEnvironmentVariable("ETLSQL_QUEUE_WAIT_MS"), out var envQueueWait))
+                    if (evaluator.SecurityService.ProtectionMode == ETL_SQL.Services.PathProtectionMode.Unrestricted &&
+                        (ctx.IsOrchestratorWorker || ctx.VerifiedScriptBytes is not null || evaluator.ExecutionIdentity is not null ||
+                         ETL_SQL.Core.Governance.EnterprisePolicyRuntime.Current.IsEnrolled))
+                        throw new UnauthorizedAccessException("Security:PathProtectionMode is not eligible for this run.");
+
+                    // This worker has no host-issued storage capability transport yet.
+                    if (!string.IsNullOrWhiteSpace(ctx.SaasTenantId))
                     {
-                        evaluator.Telemetry.QueueWaitMs = envQueueWait;
+                        throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
                     }
+
+                    evaluator.Telemetry.QueueWaitMs = ctx.QueueWaitMs;
 
                     // Seal plaintext secrets and literal USE PASSWORD on disk on first run before hashing/running.
-                    await evaluator.SealCurrentScriptIfNeededAsync(CancellationToken.None);
+                    // Not in a protocol worker: it must execute the verified bytes unchanged and
+                    // never write the parent's script.
+                    if (ctx.VerifiedScriptBytes is null)
+                        await evaluator.SealCurrentScriptIfNeededAsync(CancellationToken.None);
 
-                    if (System.IO.File.Exists(ctx.ScriptFile.FullName))
+                    if (ctx.VerifiedScriptBytes is { } runBytes)
+                    {
+                        runTimeHash = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(runBytes)).ToLowerInvariant();
+                    }
+                    else if (System.IO.File.Exists(ctx.ScriptFile.FullName))
                     {
                         var bytes = await System.IO.File.ReadAllBytesAsync(ctx.ScriptFile.FullName);
                         runTimeHash = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
@@ -530,16 +567,12 @@ namespace ETL_SQL.App
 
                     // Security Hardening: Register the script directory as an approved safe zone for overrides
                     var scriptDir = Path.GetDirectoryName(ctx.ScriptFile.FullName);
-                    if (!string.IsNullOrEmpty(scriptDir))
+                    if (!ctx.IsOrchestratorWorker && ctx.VerifiedScriptBytes is null && evaluator.ExecutionIdentity is null && !string.IsNullOrEmpty(scriptDir))
                     {
                         // Rpt-2: Cleanup orphaned snapshot temp files from previous failed runs
                         ETL_SQL.Reporting.SnapshotStore.CleanupOrphanedSnapshots(scriptDir);
 
-                        if (!evaluator.SecurityService.IsSystemPath(scriptDir))
-                        {
-                            evaluator.SecurityService.ApprovedSafeZones.Add(scriptDir);
-                        }
-                        else
+                        if (!evaluator.SecurityService.TryAddScriptZone(scriptDir))
                         {
                             evaluator.Log($"[WARNING] Script directory '{scriptDir}' is a protected system path and will not be authorized as a security Safe Zone.", ConsoleColor.Yellow);
                         }
@@ -550,6 +583,7 @@ namespace ETL_SQL.App
                     {
                         evaluator.DeclareVariable(v.Key, v.Value, new VariableMetadata { IsInput = true, IsDeclared = false });
                     }
+                    await evaluator.PreflightAsync(script);
 
                     var sessionManager = Program.ServiceProvider.GetRequiredService<ETL_SQL.Engine.Services.SessionStateManager>();
 
@@ -573,6 +607,7 @@ namespace ETL_SQL.App
                                 logger.WriteLine($"Restoring session {ctx.SessionId}...", ConsoleColor.Cyan);
                                 await evaluator.LoadSessionState(state);
                                 evaluator.IsResuming = true;
+                                await evaluator.PreflightAsync(script);
                             }
                             else
                             {
@@ -836,7 +871,7 @@ namespace ETL_SQL.App
                     {
                         // Metrics ride the completion envelope so an out-of-process runner
                         // (ProcessJobExecutor) can record them against the job's history row.
-                        Console.WriteLine(SerializeDoneEnvelope(
+                        WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
                             ctx.ScriptFile.FullName, evaluator, exitCode: 0, runFailed: false, retryAllowed: true));
                     }
 
@@ -900,7 +935,7 @@ namespace ETL_SQL.App
                     if (ctx.IsJsonMode)
                     {
                         Console.Error.WriteLine($"Execution Error at line {ex.Line}, col {ex.Column}: {ex.Message} (Code: {ex.ErrorNumber})");
-                        Console.WriteLine(SerializeDoneEnvelope(
+                        WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
                             ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
                             retryAllowed: ex is not AmbiguousGatewayWriteException));
                     }
@@ -953,7 +988,7 @@ namespace ETL_SQL.App
                     if (ctx.IsJsonMode)
                     {
                         Console.Error.WriteLine($"Fatal Error: {ex.Message}");
-                        Console.WriteLine(SerializeDoneEnvelope(
+                        WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
                             ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
                             retryAllowed: ex is not UnauthorizedAccessException));
                     }
@@ -1025,7 +1060,7 @@ namespace ETL_SQL.App
                 result.Add(new VariablePayload(
                     name,
                     SecretRedactor.VariableDisplayValue(value, metadata, "null"),
-                    value?.GetType().Name ?? "null"));
+                    ETL_SQL.Core.Data.ProtectedValue.TypeOf(value)?.Name ?? "null"));
             }
             return result;
         }
@@ -1043,6 +1078,21 @@ namespace ETL_SQL.App
         {
             await Task.WhenAny(renderLoop);
             if (renderLoop.IsFaulted) await renderLoop;
+        }
+
+
+        private static void WriteDoneEnvelope(CliContext ctx, string envelope)
+        {
+            ctx.DoneEnvelopeObserver?.Invoke(envelope);
+            Console.WriteLine(envelope);
+        }
+
+        /// <summary>Decodes script bytes exactly as <see cref="File.ReadAllText(string)"/> decodes the file.</summary>
+        internal static string DecodeScriptText(byte[] bytes)
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes, writable: false), System.Text.Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
         }
 
         private static string SerializeDoneEnvelope(

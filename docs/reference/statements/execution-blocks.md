@@ -25,7 +25,36 @@ END
 ### Parameters
 
 `WITH (...)` supplies values that the native SQL refers to with markers. Each value is bound
-natively by the connector, never pasted into the text.
+natively by the connector, never pasted into the text. A `WITH` list is either **named**
+(`name = expr`) or **positional** (`expr, ...`), never mixed.
+
+#### Named parameters
+
+```sql
+DECLARE @minId  INT         = 100;
+DECLARE @status VARCHAR(20) = 'Active';
+
+EXECUTE m_db INTO #results WITH (minId = @minId, status = @status)
+BEGIN
+    SELECT t.id, t.name
+    FROM dbo.Employee AS t
+    WHERE t.id > ?minId AND t.status = ?status;
+END
+```
+
+- A named marker `?name` starts with a letter or `_` and matches its `WITH` entry
+  case-insensitively. Reuse it as many times as needed across any statement in the block.
+- `name = expr` is the only named form (`WITH (@x)` stays positional; `@x = expr` is a parse error).
+  A duplicate name in `WITH` is a parse error.
+- An unknown `?name`, a `WITH` entry no marker uses, or a positional marker (`?1`, `@p0`) inside a
+  named block fails before any SQL is sent.
+- On PostgreSQL, a bare `?` in a named block is not a marker: it passes through as the
+  `jsonb` / `hstore` key-exists operator (`doc ? ?key`), so `jsonb_exists` is not needed. On every
+  other connection, a bare `?` in a named block fails before any SQL is sent.
+- `EXEC (@sql) AT conn WITH (name = expr)` follows the same rules, checked at run time.
+- `WHAT IF` and logs show parameter names, never values.
+
+#### Positional parameters
 
 | Marker | Meaning |
 | :--- | :--- |
@@ -42,14 +71,58 @@ natively by the connector, never pasted into the text.
   (`'''...'''`, `"""..."""`) on BigQuery.
 - Without `WITH`, the body is sent as written and no marker is translated.
 - `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
-  with an error that names the marker. Values you do not use are allowed.
+  with an error that names the marker. Unused positional values are allowed.
 - Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE, SNOWFLAKE, BIGQUERY and ODBC.
 - BigQuery types a `NULL` value as `STRING`. Where the column has another type, cast it:
   `CAST(? AS INT64)`.
 
 > [!WARNING]
-> With `WITH` values, a bare `?` is always a marker. PostgreSQL's `jsonb ? 'key'` operator
-> cannot be told apart from it: write `jsonb_exists(doc, 'key')` in a block that takes values.
+> With positional `WITH` values, a bare `?` is always a marker. PostgreSQL's `jsonb ? 'key'`
+> operator cannot be told apart from it: use named `WITH` parameters (`doc ? ?key`) or
+> `jsonb_exists(doc, 'key')` in a positional block.
+
+### Per-Block Timeout and Opt-In Retry (`OPTION`)
+
+Place `OPTION (TIMEOUT_SECONDS = n, RETRY = n)` after `INTO` / `WITH` and before `BEGIN` on
+`EXECUTE` (or at the end of `EXEC (...) AT conn`) to override the connection's command or job
+timeout and opt into retrying classified transient errors for that one call.
+
+```sql
+EXECUTE dw_db INTO #summary WITH (cutoff = @cutoff) OPTION (TIMEOUT_SECONDS = 300, RETRY = 2)
+BEGIN
+    SELECT region, SUM(amount) AS total
+    FROM sales
+    WHERE order_date >= ?cutoff
+    GROUP BY region;
+END
+
+EXEC ('CALL rebuild_daily_rollups()') AT dw_db OPTION (TIMEOUT_SECONDS = 600, RETRY = 1);
+```
+
+- `TIMEOUT_SECONDS` accepts any positive integer expression (literal or variable). The connector
+  applies it per call: `CommandTimeout` on OLTP/Snowflake/ODBC connectors, and server-side
+  `jobTimeoutMs` plus job cancellation on timeout or cancellation on BigQuery. It can lengthen or
+  shorten the connection's `TIMEOUT_SECONDS`.
+- `RETRY` accepts any non-negative integer expression (literal or variable). Only classified
+  transient errors are retried: SQL Server deadlock (`1205`), PostgreSQL serialization failure
+  (`SQLSTATE 40001`), and a lost connection before the first row arrives. Non-transient errors and
+  errors after any row has been received are never retried.
+- A retry runs the whole block again. In autocommit mode, statements that finished before the
+  error are already committed, and the database doesn't report them as rows, so they run twice.
+  Use `RETRY` on a block that is safe to repeat, or wrap the block's statements in the database's
+  own transaction (`BEGIN TRAN ... COMMIT` on SQL Server, `BEGIN; ... COMMIT;` on PostgreSQL) so a
+  deadlock or serialization failure rolls all of them back.
+- Scheduled, triggered and other unattended Orchestrator runs never retry a block automatically. None
+  of the transient errors proves the block took no effect, so the run fails with a message that the
+  block may have partly run, for an operator to reconcile. Runs you start yourself keep `RETRY`.
+- `OPTION (RETRY = n)` with `n > 0` is refused inside `BEGIN TRANSACTION` before any SQL is sent,
+  because a deadlock or serialization failure rolls back the entire transaction rather than just
+  the block.
+- Governance enforces `Engine:MaxNativeBlockTimeoutSeconds` (default `3600` seconds) and
+  `Engine:MaxNativeBlockRetries` (default `3`). Both can also be capped in signed organization policy
+  (`execution.maxNativeBlockTimeoutSeconds`, `execution.maxNativeBlockRetries`), where the lower of
+  local configuration and signed policy wins. Any value above its ceiling fails before any SQL is
+  sent.
 
 ### Capturing results with INTO
 
@@ -65,6 +138,10 @@ natively by the connector, never pasted into the text.
 - `@@RESULTSETS` counts the results the block returned (on some connectors a statement without a
   rowset counts too). Only the last rowset is captured; to keep several, run one block per
   `INTO` table.
+- `@@ROWCOUNT` after a block or `EXEC (...) AT` is the number of rows loaded into the `INTO`
+  target. Without `INTO` it is the number of rows the database reports as changed by the whole
+  block (`INSERT`, `UPDATE`, `DELETE`, `MERGE`); a block that only selects reads 0. The database
+  decides what it counts: SQL Server adds up every statement unless `SET NOCOUNT ON` is used.
 
 ```sql
 EXECUTE src INTO #latest WITH (@batchId)

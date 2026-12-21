@@ -46,15 +46,24 @@ public sealed class ColumnQualityValidator
     private QuarantineWriter? _quarantineWriter;
     private QuarantineWriter? _warnWriter;
     private bool _quarantineManifestRecorded;
+    /// <summary>The first input row seen: the column source for an empty quarantine target.</summary>
+    private Row? _schemaInput;
+    /// <summary>
+    /// The source's declared columns, given only where the caller knows the captured row is the
+    /// source row: the column source for an empty quarantine target when no input row arrived.
+    /// </summary>
+    private readonly IReadOnlyList<string>? _sourceColumns;
 
     private ColumnQualityValidator(
         IExecutionContext context,
         ILogger logger,
         SelectStatement statement,
         IReadOnlyList<ColumnRuleSet> ruleSets,
-        IReadOnlyDictionary<FailAction, FailureActionClause> routing)
+        IReadOnlyDictionary<FailAction, FailureActionClause> routing,
+        IReadOnlyList<string>? sourceColumns)
     {
         _context = context;
+        _sourceColumns = sourceColumns is { Count: > 0 } ? sourceColumns : null;
         _logger = logger;
         _statement = statement;
         _ruleSets = ruleSets;
@@ -79,9 +88,15 @@ public sealed class ColumnQualityValidator
     /// <summary>
     /// Builds a validator for <paramref name="statement"/>, or returns null when no column carries
     /// rule tags — the caller then leaves the projection stream untouched.
+    /// <paramref name="sourceColumns"/> is passed only by a caller whose input rows are the source's
+    /// rows, unchanged in shape; it lets an empty quarantine target be created when no row arrives.
     /// </summary>
     public static ColumnQualityValidator? TryCreate(
-        IExecutionContext context, ILogger logger, SelectStatement statement, IReadOnlyList<string> outputColumnNames)
+        IExecutionContext context,
+        ILogger logger,
+        SelectStatement statement,
+        IReadOnlyList<string> outputColumnNames,
+        IReadOnlyList<string>? sourceColumns = null)
     {
         if (!statement.Columns.Any(ColumnExpectProjection.HasRules))
             return null;
@@ -123,7 +138,7 @@ public sealed class ColumnQualityValidator
                     + "clause on the statement.");
         }
 
-        return new ColumnQualityValidator(context, logger, statement, ruleSets, routing);
+        return new ColumnQualityValidator(context, logger, statement, ruleSets, routing, sourceColumns);
     }
 
     /// <summary>
@@ -417,6 +432,7 @@ public sealed class ColumnQualityValidator
         CancellationToken cancellationToken = default)
     {
         _context.DataQuality.RecordRowValidated();
+        _schemaInput ??= input.DataQualityReplayProvenance?.SourceRow ?? input;
         long ordinal = rowOrdinal ?? _processedRowCount++;
         if (!_hasExpressionRules)
         {
@@ -483,6 +499,7 @@ public sealed class ColumnQualityValidator
         await foreach (var row in source.WithCancellation(cancellationToken))
         {
             _context.DataQuality.RecordRowValidated();
+            _schemaInput ??= row.DataQualityReplayProvenance?.SourceRow ?? row;
             var projected = projectRow(row);
             var failure = _hasExpressionRules
                 ? await EvaluateRowAsync(row, projected, rowOrdinal, cancellationToken)
@@ -1091,8 +1108,30 @@ public sealed class ColumnQualityValidator
         await _warnWriter.WriteAsync(input, failure, cancellationToken);
     }
 
+    /// <summary>
+    /// A declared <c>#temp</c> quarantine target exists after the statement even when no row
+    /// failed (#163 part 2), empty and with the columns a captured row would have given it. An
+    /// existing target is left as it is, never truncated or replaced. Persistent targets are not
+    /// created here: an empty table there would be a new destination effect. A statement that read
+    /// no input row takes the source's declared columns when its caller supplied them; without
+    /// them the input schema is unknown and nothing is created rather than a guessed table.
+    /// </summary>
+    private async Task EnsureEmptyQuarantineTargetAsync(CancellationToken cancellationToken)
+    {
+        if (_quarantineWriter != null || _context.DataQualityDryRun) return;
+        IEnumerable<string>? inputColumns = (IEnumerable<string>?)_schemaInput?.Columns.Keys ?? _sourceColumns;
+        if (inputColumns == null) return;
+        if (!_routing.TryGetValue(FailAction.Quarantine, out var clause)) return;
+        if (clause.Target is not { } target || !target.StartsWith('#')) return;
+        if (_context.Connections.ContainsKey(target)) return;
+
+        _quarantineWriter = new QuarantineWriter(_context, target, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
+        await _quarantineWriter.CreateEmptyAsync(inputColumns, cancellationToken);
+    }
+
     private async Task FlushAsync(CancellationToken cancellationToken)
     {
+        await EnsureEmptyQuarantineTargetAsync(cancellationToken);
         if (_quarantineWriter != null)
             await _quarantineWriter.FlushAsync(_routing[FailAction.Quarantine].Retention, cancellationToken);
         if (_warnWriter != null)
@@ -1178,6 +1217,15 @@ public sealed class ColumnQualityValidator
 
         for (var i = 0; i < candidates.Values.Length; i++)
         {
+            // GitHub #167: a TRUE/FALSE candidate uses the expression engine's equality, so the
+            // rule keeps exactly the rows EXPR col IN (TRUE/FALSE) keeps (0 is not FALSE; 'false'
+            // text is, subject to SET CASE_SENSITIVE).
+            if (candidates.Values[i] is bool)
+            {
+                if (EvaluationUtils.IsSoftEqual(value, candidates.Values[i], caseSensitive: _context.CaseSensitiveComparison)) return true;
+                continue;
+            }
+
             if ((candidates.IsNumericLiteral[i] || valueIsNumeric)
                 && candidates.Numbers[i] is { } candidateNumber
                 && valueIsDecimal)

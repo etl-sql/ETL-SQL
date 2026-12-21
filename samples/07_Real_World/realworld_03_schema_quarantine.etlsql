@@ -13,7 +13,7 @@ INSERT INTO MockGenerator.FILE (TransactionID, Amount, Status, CreatedAt) VALUES
 INSERT INTO MockGenerator.FILE (TransactionID, Amount, Status, CreatedAt) VALUES ('TXN103', 100.00, 'PENDING', GETDATE());
 
 -- Force the file to adhere to strict schema
-CREATE CONNECTION InboundFeed AS FLATFILE('samples/output/partner_feed.csv', HEADER = 'ON', STRICT_SCHEMA = 'ON', ERROR_POLICY = 'IGNORE');
+CREATE CONNECTION InboundFeed AS FLATFILE('samples/output/partner_feed.csv', HEADER = 'ON', STRICT_SCHEMA = 'ON');
 
 SELECT * INTO #RawStage FROM InboundFeed.FILE;
 

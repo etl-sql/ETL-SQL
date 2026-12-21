@@ -1,0 +1,1 @@
+SELECT RELDATE('M-1');

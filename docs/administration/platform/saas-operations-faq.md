@@ -176,11 +176,11 @@ If the client graduates from SaaS to an on-premises Enterprise instance:
 ```bash
 # Preflight against the local server: lists every binding the target must supply
 etl-sql admin tenant preflight --bundle ./acme-corp-bundle \
-  --operator-key operator-public.asc --require-signature
+  --operator-key operator-public.asc
 
 # Import, binding the source alias to one the target already provides
 etl-sql admin tenant import --bundle ./acme-corp-bundle \
-  --operator-key operator-public.asc --require-signature \
+  --operator-key operator-public.asc \
   --recipient-key acme-private.asc \
   --binding SHARED:analytics_db=SHARED:analytics_onprem
 ```

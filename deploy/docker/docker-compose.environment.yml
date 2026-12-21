@@ -50,7 +50,9 @@ services:
       # Portal's tenant: Portal:TenantId, which this Portal leaves at its default, portal-host.
       - Orchestrator__TenantId=portal-host
       - Session__Root=/app/Sessions
-      - Jobs__UseProcessSpawning=false
+      # Jobs run in worker processes (the image ships the ETL-SQL worker beside the service). A job
+      # runs inside the service only on a host declared one trusted domain; see governance.md.
+      - Jobs__UseProcessSpawning=true
     volumes:
       - ${ENV_DATA_ROOT}/Reports:/app/Reports
       - ${ENV_DATA_ROOT}/Snapshots:/app/Snapshots

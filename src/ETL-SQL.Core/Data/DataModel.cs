@@ -291,6 +291,7 @@ public class Row
         DateTime or DateOnly => 24L,
         bool => 24L,
         double or float or long or ulong or int or uint or short or ushort or byte or sbyte => 24L,
+        Core.Data.ProtectedValue p => 24L + EstimateValueBytes(Core.Data.ProtectedValue.Reveal(p, Core.Data.RevealCapability.Computation)),
         _ => 32L
     };
 

@@ -1,0 +1,3 @@
+### Added
+
+- **Named parameters for native blocks and `EXEC ... AT`.** `EXECUTE conn WITH (name = expr, ...) BEGIN ... END` and `EXEC (@sql) AT conn WITH (name = expr, ...)` now accept named parameter lists and bind `?name` markers case-insensitively across statements. Duplicate names, mixed positional/named lists, and `@name = expr` are parse errors; unknown `?name`, unused `WITH` entries, and positional markers (`?n`, `@pN`) in a named block fail before any SQL is sent. On PostgreSQL, a bare `?` in a named block passes through as the `jsonb`/`hstore` operator; on all other connections it is rejected. `WHAT IF` and execution logs show parameter names only, never values.

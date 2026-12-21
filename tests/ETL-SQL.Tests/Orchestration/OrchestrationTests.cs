@@ -41,7 +41,9 @@ SET @result = @output;
 
 
                 var result = evaluator.GetVariable("@result");
-                Assert.Equal(20m, Convert.ToDecimal(result));
+                // @input is declared PASSWORD, so what the child derives from it stays protected in the caller.
+                Assert.IsType<ETL_SQL.Core.Data.ProtectedValue>(result);
+                Assert.Equal(20m, Convert.ToDecimal(ETL_SQL.Core.Data.ProtectedValue.Reveal(result, ETL_SQL.Core.Data.RevealCapability.Computation)));
             }
             finally
             {
@@ -73,8 +75,8 @@ RUN SCRIPT '{subScriptPath}' WITH (@a = 100, @b = 30);
                 var sum = evaluator.GetVariable("@sum");
                 var diff = evaluator.GetVariable("@diff");
 
-                Assert.Equal(130m, Convert.ToDecimal(sum));
-                Assert.Equal(70m, Convert.ToDecimal(diff));
+                Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(130m), sum);
+                Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(70m), diff);
             }
             finally
             {

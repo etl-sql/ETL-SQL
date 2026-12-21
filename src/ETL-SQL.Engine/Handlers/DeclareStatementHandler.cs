@@ -2,13 +2,14 @@ using System;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
 /// Handles the DECLARE statement, adding new variables to the execution context.
-/// Supports INPUT, OUTPUT, and SENSITIVE metadata.
+/// Supports INPUT, OUTPUT, and protected (ENCRYPTED, with aliases SECRET and SENSITIVE) metadata.
 /// </summary>
 public class DeclareStatementHandler : IStatementHandler
 {
@@ -43,7 +44,9 @@ public class DeclareStatementHandler : IStatementHandler
         if (hasInjectedValue)
         {
             // Prioritize value injected by CLI or host
-            val = context.EvaluationContext.CastToType(existing, stmt.DataType);
+            val = context.EvaluationContext.CastToType(
+                stmt.IsProtected ? RevealSealedValue(context, stmt.VariableName, existing) : existing,
+                stmt.DataType);
         }
         else if (stmt.InitialValue is ETL_SQL.Core.SubqueryExpression listQuery &&
                  string.Equals(stmt.DataType, "LIST", StringComparison.OrdinalIgnoreCase))
@@ -52,13 +55,14 @@ public class DeclareStatementHandler : IStatementHandler
         }
         else if (stmt.InitialValue != null)
         {
-            val = await context.EvaluationContext.EvaluateValue(stmt.InitialValue, new Row(), !stmt.IsSensitive);
+            val = await context.EvaluationContext.EvaluateForAssignment(stmt.InitialValue, new Row(), openSealed: !stmt.IsProtected);
+            if (stmt.IsProtected) val = RevealSealedValue(context, stmt.VariableName, val);
             val = context.EvaluationContext.CastToType(val, stmt.DataType);
         }
-        else if ((stmt.IsInput || stmt.IsOutput || stmt.IsSensitive) && context.VarContext.CurrentVariables.TryGetValue(stmt.VariableName, out existing))
+        else if ((stmt.IsInput || stmt.IsOutput || stmt.IsProtected) && context.VarContext.CurrentVariables.TryGetValue(stmt.VariableName, out existing))
         {
             // Preserve value passed from RUN SCRIPT or EXECUTE
-            val = existing;
+            val = stmt.IsProtected ? RevealSealedValue(context, stmt.VariableName, existing) : existing;
         }
 
         if (context.VarContext.ContainsVariableInCurrentScope(stmt.VariableName))
@@ -69,17 +73,51 @@ public class DeclareStatementHandler : IStatementHandler
             }
         }
 
+        if (stmt.IsProtected)
+            val = ProtectedValue.Protect(val);
+        else if (val is ProtectedValue)
+            // No declaration removes protection: the variable keeps the protected value it was given.
+            context.Log($"{ProtectedValueException.ConflictRetained}: {stmt.VariableName} is not declared protected but received a protected value. " +
+                "The value stays protected.", ConsoleColor.Yellow);
+
         var metadata = new VariableMetadata
         {
             IsInput = stmt.IsInput,
             IsOutput = stmt.IsOutput,
             IsRequired = stmt.IsRequired,
-            IsSensitive = stmt.IsSensitive,
+            IsSensitive = stmt.IsProtected,
             IsSecret = stmt.IsSecret,
             IsDeclared = true,
             DataType = stmt.DataType
         };
         context.VarContext.DeclareVariable(stmt.VariableName, val, metadata);
+    }
+
+    /// <summary>
+    /// A protected variable (<c>ENCRYPTED</c>, or its aliases <c>SECRET</c>/<c>SENSITIVE</c>, or the
+    /// <c>PASSWORD</c> modifier) is encrypted in the saved script, not in memory: an <c>ENC:</c> value
+    /// is decrypted when it is assigned, so every use of the variable sees the real value. Display
+    /// surfaces mask it and checkpoints protect it. Used by DECLARE and SET.
+    /// </summary>
+    internal static object? RevealSealedValue(IExecutionContext context, string variableName, object? value)
+    {
+        if (ProtectedValue.Reveal(value, RevealCapability.Computation) is not string s || !ETL_SQL.Common.CryptoUtils.IsEncrypted(s)) return value;
+        try
+        {
+            // COMPAT_BREAK: 0.24 — protected variables used to keep the ENC: text in memory and
+            // decrypt only for credential consumers (connection PASSWORD, file passwords, SALT).
+            return ProtectedValue.Protect(context.DecryptValue(s));
+        }
+        catch (ScriptPasswordUnavailableException)
+        {
+            throw;
+        }
+        catch (ExecutionException ex)
+        {
+            throw new ExecutionException(
+                $"Cannot decrypt the value of {variableName}: {ex.Message} " +
+                "Give the script password first (USE PASSWORD before this statement, or ETL_SQL_MASTER_PASSWORD).");
+        }
     }
 
     /// <summary>

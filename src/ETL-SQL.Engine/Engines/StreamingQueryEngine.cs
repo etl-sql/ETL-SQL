@@ -19,11 +19,16 @@ public class StreamingQueryEngine(IExecutionContext context, ILogger logger)
     private readonly IExecutionContext _context = context;
     private readonly ILogger _logger = logger;
 
+    /// <param name="sourceColumns">
+    /// The source's declared columns, when known. The streaming path validates the source rows as
+    /// they are, so these are the columns a quarantined row would carry (#163).
+    /// </param>
     public async IAsyncEnumerable<DataTable> ExecuteStreamingSelect(
         SelectStatement stmt,
         IAsyncEnumerable<DataTable> batches,
         List<SelectColumn> finalColumns,
-        List<string> colNames)
+        List<string> colNames,
+        IReadOnlyList<string>? sourceColumns = null)
     {
         var resultBatch = new DataTable();
         resultBatch.SetColumns(colNames);
@@ -61,7 +66,7 @@ public class StreamingQueryEngine(IExecutionContext context, ILogger logger)
 
         // Data-quality rules (EXPECT clauses): null when no column carries them, so a rule-free
         // statement pays nothing.
-        var qualityValidator = ETL_SQL.Engine.Services.ColumnQualityValidator.TryCreate(_context, _logger, stmt, colNames);
+        var qualityValidator = ETL_SQL.Engine.Services.ColumnQualityValidator.TryCreate(_context, _logger, stmt, colNames, sourceColumns);
         if (qualityValidator != null) await qualityValidator.InitializeAsync(_context.CancellationToken);
 
         string fromName = stmt.FromTable.Alias ?? stmt.FromTable.TableName;

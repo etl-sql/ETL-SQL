@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Gateway;
 using ETL_SQL.Services;
@@ -322,6 +323,59 @@ public sealed class GatewayBrokerAndHostTests
         });
 
         await Assert.ThrowsAsync<GatewayProtocolException>(() => running);
+        await gateway.CloseAsync(WebSocketCloseStatus.NormalClosure, "Test done", CancellationToken.None);
+    }
+
+    // route GATEWAY: a mutating operation is one entry keyed by its operation ID; a read is none.
+    [Fact]
+    public async Task Session_RecordsEachMutatingOperationByItsTerminalOutcome()
+    {
+        var enrollmentStore = new InMemoryGatewayEnrollmentStore();
+        await enrollmentStore.IssueAsync(TenantA, GatewayId, "token-32-chars-long-minimum-length-req", DateTimeOffset.UtcNow.AddHours(1));
+        await enrollmentStore.ConsumeAsync(TenantA, "token-32-chars-long-minimum-length-req", Thumbprint);
+        var registry = new GatewaySessionRegistry();
+        var broker = new GatewayBroker(enrollmentStore, registry, allowUnprovenTestIdentities: true);
+        await using var server = await LoopbackWebSocketServer.StartAsync(broker.HandleInboundConnectionAsync);
+
+        using var gateway = new ClientWebSocket();
+        await gateway.ConnectAsync(server.Uri, CancellationToken.None);
+        await SendFrameAsync(gateway, new GatewayFrame
+        {
+            Kind = GatewayFrameKind.Hello,
+            TenantId = TenantA,
+            GatewayId = GatewayId,
+            WorkloadPublicKeyThumbprint = Thumbprint
+        });
+        Assert.Equal(GatewayFrameKind.HelloAck, (await ReceiveFrameAsync(gateway))!.Kind);
+        Assert.True(registry.TryGet(TenantA, GatewayId, out var session));
+
+        async Task Run(string id, GatewayOperationEffect effect, GatewayFrame reply)
+        {
+            var running = session!.ExecuteAsync(
+                new GatewayOperation(id, TenantA, GatewayId, "orders", effect == GatewayOperationEffect.Mutating ? GatewayOperationClass.Write : GatewayOperationClass.Read,
+                    effect, GatewayOperationBounds.Default, id),
+                "statement", null, CancellationToken.None);
+            Assert.Equal(id, (await ReceiveFrameAsync(gateway))!.OperationId);
+            await SendFrameAsync(gateway, reply with { OperationId = id });
+            if (reply.Kind == GatewayFrameKind.Fault) await Assert.ThrowsAsync<GatewayProtocolException>(() => running);
+            else await running;
+        }
+
+        var register = new EffectRegister();
+        using (MutationGuard.Attach(register))
+        {
+            await Run("op-commit", GatewayOperationEffect.Mutating, new GatewayFrame { Kind = GatewayFrameKind.Complete });
+            await Run("op-failed", GatewayOperationEffect.Mutating,
+                new GatewayFrame { Kind = GatewayFrameKind.Fault, Reason = "refused", OutcomeState = GatewayOutcomeState.Failed });
+            await Run("op-ambiguous", GatewayOperationEffect.Mutating,
+                new GatewayFrame { Kind = GatewayFrameKind.Fault, Reason = "lost", OutcomeState = GatewayOutcomeState.Ambiguous });
+            await Run("op-read", GatewayOperationEffect.ReadOnly, new GatewayFrame { Kind = GatewayFrameKind.Complete });
+        }
+
+        var entries = register.Entries();
+        Assert.Equal(["op-commit", "op-failed", "op-ambiguous"], entries.Select(e => e.Key));
+        Assert.Equal([EffectOutcome.Completed, EffectOutcome.Completed, EffectOutcome.Uncertain], entries.Select(e => e.Outcome));
+        Assert.All(entries, e => Assert.Equal(EffectKind.GatewayOperation, e.Kind));
         await gateway.CloseAsync(WebSocketCloseStatus.NormalClosure, "Test done", CancellationToken.None);
     }
 

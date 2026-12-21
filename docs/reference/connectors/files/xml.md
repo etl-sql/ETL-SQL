@@ -45,6 +45,7 @@ SELECT * FROM xml_vault.ROOT;
 
 - **XPath / Root Element**: Configure `ROW_TAG` to designate repeating record elements.
 - **Malformed XML**: Verify entity encoding and XML closing tags.
+- **Empty files**: XML declares no schema, so a file with no rows has no columns and any named column fails (in a `SELECT` or `SELECT … INTO` that reads only files and temporary tables; see [FLATFILE troubleshooting](flatfile.md#troubleshooting)). Reading a missing file is an error.
 
 ## References
 

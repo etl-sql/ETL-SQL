@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -103,8 +103,8 @@ namespace ETL_SQL.Tests.Statements
             await TestHelpers.Execute(ev, "CREATE TABLE #t (v INT); INSERT INTO #t VALUES (1),(2),(3),(4),(5);");
             var r = await Q(ev, "SELECT TOP 3 v FROM #t ORDER BY v;");
             Assert.Equal(3, r.Rows.Count);
-            Assert.Equal(1m, r.Rows[0]["v"]);
-            Assert.Equal(3m, r.Rows[2]["v"]);
+            Assert.Equal(1, r.Rows[0]["v"]);
+            Assert.Equal(3, r.Rows[2]["v"]);
         }
 
         [Fact]
@@ -123,9 +123,9 @@ namespace ETL_SQL.Tests.Statements
             var ev = Ev();
             await TestHelpers.Execute(ev, "CREATE TABLE #t (a INT, b INT); INSERT INTO #t VALUES (2,1),(1,2),(3,3);");
             var r = await Q(ev, "SELECT a, b FROM #t ORDER BY 2;");
-            Assert.Equal(1m, r.Rows[0]["b"]);
-            Assert.Equal(2m, r.Rows[1]["b"]);
-            Assert.Equal(3m, r.Rows[2]["b"]);
+            Assert.Equal(1, r.Rows[0]["b"]);
+            Assert.Equal(2, r.Rows[1]["b"]);
+            Assert.Equal(3, r.Rows[2]["b"]);
         }
 
         [Fact]
@@ -134,7 +134,7 @@ namespace ETL_SQL.Tests.Statements
             var ev = Ev();
             await TestHelpers.Execute(ev, "CREATE TABLE #t (v INT); INSERT INTO #t VALUES (10),(20),(30);");
             var r = await Q(ev, "SELECT (SELECT MAX(v) FROM #t) AS mx;");
-            Assert.Equal(30m, r.Rows[0]["mx"]);
+            Assert.Equal(30, r.Rows[0]["mx"]);
         }
 
         [Fact]
@@ -243,7 +243,7 @@ namespace ETL_SQL.Tests.Statements
             var r = await Q(ev, "SELECT a.name, b.score FROM #a a JOIN #b b ON a.id = b.id ORDER BY a.id;");
             Assert.Equal(2, r.Rows.Count);
             Assert.Equal("Alice", r.Rows[0]["name"]);
-            Assert.Equal(200m, r.Rows[1]["score"]);
+            Assert.Equal(200, r.Rows[1]["score"]);
         }
 
         [Fact]
@@ -275,7 +275,7 @@ namespace ETL_SQL.Tests.Statements
             Assert.Equal(2, r.Rows.Count);
             Assert.Equal("Alice", r.Rows[0]["name"]);
             Assert.Null(r.Rows[1]["name"]);
-            Assert.Equal(300m, r.Rows[1]["score"]);
+            Assert.Equal(300, r.Rows[1]["score"]);
         }
 
         [Fact]
@@ -359,8 +359,8 @@ namespace ETL_SQL.Tests.Statements
             await TestHelpers.Execute(ev, "CREATE TABLE #t (v INT); INSERT INTO #t VALUES (10),(20),(30);");
             var r = await Q(ev, "SELECT v, LAG(v) OVER (ORDER BY v) AS prev, LEAD(v) OVER (ORDER BY v) AS nxt FROM #t ORDER BY v;");
             Assert.Null(r.Rows[0]["prev"]);
-            Assert.Equal(10m, r.Rows[1]["prev"]);
-            Assert.Equal(30m, r.Rows[1]["nxt"]);
+            Assert.Equal(10, r.Rows[1]["prev"]);
+            Assert.Equal(30, r.Rows[1]["nxt"]);
             Assert.Null(r.Rows[2]["nxt"]);
         }
 
@@ -662,8 +662,8 @@ namespace ETL_SQL.Tests.Statements
             ");
             var r = await Q(ev, "SELECT v FROM #a UNION SELECT v FROM #b ORDER BY v;");
             Assert.Equal(3, r.Rows.Count);
-            Assert.Equal(1m, r.Rows[0]["v"]);
-            Assert.Equal(3m, r.Rows[2]["v"]);
+            Assert.Equal(1, r.Rows[0]["v"]);
+            Assert.Equal(3, r.Rows[2]["v"]);
         }
 
         [Fact]
@@ -676,7 +676,7 @@ namespace ETL_SQL.Tests.Statements
             ");
             var r = await Q(ev, "SELECT v FROM #a EXCEPT SELECT v FROM #b;");
             Assert.Single(r.Rows);
-            Assert.Equal(1m, r.Rows[0]["v"]);
+            Assert.Equal(1, r.Rows[0]["v"]);
         }
 
         [Fact]
@@ -697,9 +697,9 @@ namespace ETL_SQL.Tests.Statements
             ");
             var r = await Q(ev, "SELECT * FROM #target ORDER BY id;");
             Assert.Equal(3, r.Rows.Count);
-            Assert.Equal(99m, r.Rows[0]["v"]); // id=1 updated
-            Assert.Equal(20m, r.Rows[1]["v"]); // id=2 unchanged
-            Assert.Equal(30m, r.Rows[2]["v"]); // id=3 inserted
+            Assert.Equal(99, r.Rows[0]["v"]); // id=1 updated
+            Assert.Equal(20, r.Rows[1]["v"]); // id=2 unchanged
+            Assert.Equal(30, r.Rows[2]["v"]); // id=3 inserted
         }
 
         // ─── Group 8: Variables and Control Flow ─────────────────────────────────
@@ -712,8 +712,8 @@ namespace ETL_SQL.Tests.Statements
             await TestHelpers.Execute(ev, "DECLARE @threshold INT; SET @threshold = 3;");
             var r = await Q(ev, "SELECT v FROM #t WHERE v > @threshold ORDER BY v;");
             Assert.Equal(2, r.Rows.Count);
-            Assert.Equal(4m, r.Rows[0]["v"]);
-            Assert.Equal(5m, r.Rows[1]["v"]);
+            Assert.Equal(4, r.Rows[0]["v"]);
+            Assert.Equal(5, r.Rows[1]["v"]);
         }
 
         [Fact]

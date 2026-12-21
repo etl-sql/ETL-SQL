@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -34,6 +35,6 @@ public class TruncateTableStatementHandler(ILogger logger) : IStatementHandler
             return;
         }
 
-        await dataSource.TruncateAsync();
+        await MutationGuard.TruncateAsync(dataSource);
     }
 }

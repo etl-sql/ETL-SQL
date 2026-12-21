@@ -17,6 +17,7 @@ Aliases: `CSV`, `TSV`
 | `TEXT_QUALIFIER` | Quote character: `DOUBLEQUOTE`, `SINGLEQUOTE`, or a literal char | No |
 | `ESCAPE_CHAR` | Character used to escape delimiters within fields (e.g. `'\\'`) | No |
 | `ENCODING` | `UTF8`, `ANSI`, `UTF16`, `LATIN1`, `UNICODE` (default: `UTF8`) | No |
+| `BOM` | `ON`/`OFF` — start a written `UTF8`, `UTF16` or `UTF32` file with a byte order mark (default: `ON`). Use `OFF` for readers that do not expect one, such as Python's `csv` module opened with `encoding='utf-8'`, which would otherwise read the first header as `﻿id`. Appending never adds a second mark. Reading is unaffected: a byte order mark is always recognized and skipped | No |
 | `CULTURE` | Locale for reading and writing dates and numbers (e.g. `en-US`, `de-DE`). Without it, files are read and written the same on every host: dates as ISO `yyyy-MM-dd HH:mm:ss`, numbers with `.` | No |
 | `NULL_AS` | How nulls are represented. **No default** — when omitted, blank and other field values pass through unchanged. Single token: `NULL` · `EMPTY` · `BACKSLASH_N`. Multi-value list: `NULL_AS=['NULL','EMPTY']` (see [NULL_AS defaults and multi-value syntax](#null_as-defaults-and-multi-value-syntax)). | No |
 | `DATE_FORMAT` | Custom date pattern for reading and writing (e.g. `'yyyy-MM-dd'`) | No |
@@ -180,10 +181,38 @@ is handled.
 > `INT` without a precision parameter has no inherent length and raises a "Width not defined" error.
 > Use `INT(N)`, `CHAR(N)`, `VARCHAR(N)`, or `/* @width: N */` for every column in a `FORMAT=FIXED` layout.
 
+## Write behavior
+
+| Statement | Existing file |
+| :--- | :--- |
+| `INSERT INTO <conn>.FILE SELECT …` | **Appends.** The new rows are added after the existing ones, in the order of the file's columns, and the header is not repeated. Running the script again adds the rows again. |
+| `SELECT … INTO <conn>.FILE FROM …` | **Replaces.** The file holds only the query's rows and columns afterwards, whatever the old file contained. |
+
+Both create the file when it does not exist. `TRANSACTIONAL=ON` changes how the result is published, not
+what it contains: the whole result is staged beside the target and published with one rename, so a reader
+never sees a half-written file. It does not turn an `INSERT` into a replacement. A `SELECT … INTO` whose
+source fails leaves the existing file as it was, with or without `TRANSACTIONAL`. JSON follows the same
+rules; see [JSON](json.md#write-behavior).
+
 ## Troubleshooting
 
-- **Delimiter Escaping**: Set `DELIMITER` (e.g. `,`, `\t`, `|`) and `QUOTE_CHAR`.
+- **Delimiter Escaping**: Set `DELIMITER` (e.g. `,`, `\t`, `|`) and `TEXT_QUALIFIER`.
 - **Encoding Mismatch**: Set `ENCODING` (e.g. `UTF-8`, `ASCII`, `Windows-1252`).
+- **File not found**: Reading a missing file, or a directory, fails with a catchable error; it never
+  reads as zero rows. This applies to every file connector. Guard an optional input with
+  `IF FILE_EXISTS('<path>') BEGIN … END`. `INSERT` and `SELECT … INTO` still create a missing
+  destination; `UPDATE`, `DELETE` and `MERGE` against a missing file fail. A header-only file is a
+  valid empty source and keeps its header columns (so does an empty file read through a template or
+  an inline `HEADER` list). In a `SELECT` or `SELECT … INTO` that reads only files and temporary tables (by connection name or as
+  `<conn>.FILE`), a column the source does not have fails whether or not the file has rows, and an
+  output alias does not hide it (`INSERT … SELECT`, `UNION`, CTEs and subqueries in `FROM` check names
+  only when a row is read);
+  a zero-byte or header-less file with no rows has no columns at all. `TRUNCATE TABLE` keeps the
+  header; `DELETE FILE` removes the file.
+- **Option is not supported**: File connectors reject options they do not honor (for example a
+  misspelt `HEADDER`), whether the option is written in `CREATE CONNECTION` or `ALTER CONNECTION`,
+  carried over by `CREATE OR ALTER CONNECTION`, or supplied by a `SHARED:` catalog entry. The error
+  lists the supported options.
 
 ## References
 

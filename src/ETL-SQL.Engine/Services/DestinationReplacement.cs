@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
+using ETL_SQL.Data;
+
+namespace ETL_SQL.Engine.Services;
+
+/// <summary>
+/// Replaces a destination's contents for the statements that overwrite their target (#234 containment C-1, #259).
+/// </summary>
+/// <remarks>
+/// A destination that replaces by staging (FLATFILE, JSON) is never emptied first: the whole result goes to it in one
+/// <c>WriteBatches(append: false)</c> call, which publishes the staging file only when the stream completes. A failure
+/// or cancellation at any point leaves the previous file in place. Engine-owned temporary tables (#259) are populated
+/// in an unregistered empty copy and swapped in only when the write completes, leaving the previous rows untouched on
+/// failure or cancellation. Every other destination is emptied and then appended to batch by batch.
+/// </remarks>
+internal static class DestinationReplacement
+{
+    /// <summary>Whether <paramref name="destination"/> keeps its old contents until a replacement completes.</summary>
+    public static bool IsStaged(IDataSource destination) =>
+        destination is IFileBackedDataSource { ReplacesByStaging: true };
+
+    /// <summary>Whether <paramref name="destination"/> is an engine-owned temporary table store (#259).</summary>
+    public static bool IsTempTable(IDataSource destination) =>
+        destination is InMemoryDataSource or AppendOnlyColumnDataSource;
+
+    /// <summary>Creates an unregistered empty copy of a temp table preserving schema, constraints, and settings.</summary>
+    public static IDataSource CreateEmptyCopy(IDataSource destination) => destination switch
+    {
+        InMemoryDataSource row => row.CreateEmptyCopy(),
+        AppendOnlyColumnDataSource col => col.CreateEmptyCopy(),
+        _ => throw new InvalidOperationException($"Cannot create an empty temp-table copy of {destination.GetType().Name}.")
+    };
+
+    /// <summary>
+    /// Atomically publishes <paramref name="replacement"/> under <paramref name="destinationName"/>.
+    /// Inside a transaction, registers the swap with <see cref="TransactionManager"/> so ROLLBACK restores the original.
+    /// </summary>
+    public static async Task SwapTempTableAsync(
+        IExecutionContext context,
+        string destinationName,
+        IDataSource original,
+        IDataSource replacement)
+    {
+        if (!context.Connections.TryGetValue(destinationName, out var current) || !ReferenceEquals(current, original))
+        {
+            await replacement.DisposeAsync();
+            throw new ExecutionException($"Temporary table {destinationName} changed before its replacement completed.");
+        }
+
+        if (context.TranCount > 0)
+        {
+            if (context is not Evaluator evaluator)
+            {
+                await replacement.DisposeAsync();
+                throw new ExecutionException(
+                    $"Cannot transactionally replace temporary table {destinationName} in this execution context.");
+            }
+            evaluator.ReplaceDataSourceForTransaction(destinationName, original, replacement);
+        }
+        else
+        {
+            context.Connections[destinationName] = replacement;
+            await original.DisposeAsync();
+        }
+    }
+
+    /// <summary>Removes a temporary table that the current statement created before failing or cancelling.</summary>
+    public static async Task RemoveCreatedTempTableAsync(IExecutionContext context, string destinationName, bool createdHere)
+    {
+        if (createdHere && context.Connections.Remove(destinationName, out var created))
+            await created.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Empties <paramref name="destination"/> unless it replaces by staging. For routes whose result is fully built
+    /// before the write and that then write it in one <c>append: false</c> call.
+    /// </summary>
+    public static Task PrepareAsync(IDataSource destination) =>
+        IsStaged(destination) ? Task.CompletedTask : MutationGuard.TruncateAsync(destination);
+
+    /// <summary>
+    /// Replaces <paramref name="destination"/> with <paramref name="batches"/>. Each batch must be a new table: the
+    /// staged path may still hold one when the producer resumes.
+    /// </summary>
+    public static async Task ReplaceAsync(
+        IDataSource destination,
+        IAsyncEnumerable<DataTable> batches,
+        CancellationToken cancellationToken)
+    {
+        if (IsStaged(destination))
+        {
+            await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
+            return;
+        }
+
+        await MutationGuard.TruncateAsync(destination);
+        await foreach (var batch in batches.WithCancellation(cancellationToken))
+            await MutationGuard.WriteBatches(destination, One(batch), append: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="destination"/> with <paramref name="batches"/>, protecting existing engine-owned
+    /// temporary tables (#259) by building into an unregistered empty copy and swapping on success.
+    /// </summary>
+    public static async Task ReplaceAsync(
+        IExecutionContext context,
+        string destinationName,
+        IDataSource destination,
+        bool createdHere,
+        IAsyncEnumerable<DataTable> batches,
+        CancellationToken cancellationToken)
+    {
+        if (!IsTempTable(destination))
+        {
+            await ReplaceAsync(destination, batches, cancellationToken);
+            return;
+        }
+
+        var copy = CreateEmptyCopy(destination);
+        var swapped = false;
+        try
+        {
+            await foreach (var batch in batches.WithCancellation(cancellationToken))
+                await MutationGuard.WriteBatches(copy, One(batch), append: true, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await SwapTempTableAsync(context, destinationName, destination, copy);
+            swapped = true;
+        }
+        catch
+        {
+            if (!swapped)
+                await copy.DisposeAsync();
+            await RemoveCreatedTempTableAsync(context, destinationName, createdHere);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// #234 C-5: under WHAT_IF a replacing statement stops after its checks, before the destination is emptied or
+    /// written. A temp table the statement created only to resolve its destination is removed again, so the preview
+    /// leaves the session as it found it. Returns whether the caller must stop.
+    /// </summary>
+    public static async Task<bool> StopForWhatIfAsync(IExecutionContext context, string destinationName, bool createdHere)
+    {
+        if (!context.IsWhatIf) return false;
+        await RemoveCreatedTempTableAsync(context, destinationName, createdHere);
+        return true;
+    }
+
+    private static async IAsyncEnumerable<DataTable> One(DataTable batch)
+    {
+        yield return batch;
+        await Task.CompletedTask;
+    }
+}

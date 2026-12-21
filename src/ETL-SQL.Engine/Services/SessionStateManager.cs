@@ -120,6 +120,7 @@ public class SessionStateManager : ISessionStateManager
             // 1. Save Variables
             var (vars, meta) = evaluator.GetGlobalState();
             await store.SaveVariablesAsync(vars, meta);
+            await store.SavePreflightPinsAsync(evaluator.GetPreflightPins(sessionId));
 
             // 2. Save Lineage
             var lineage = evaluator.LineageTracker.GetFullLineage();
@@ -133,7 +134,10 @@ public class SessionStateManager : ISessionStateManager
                     Name = c.Key,
                     Type = c.Value.ConnectorType,
                     ConnectionString = GetSafeConnectionString(c.Value),
-                    Options = c.Value.Options ?? new()
+                    Options = c.Value.Options ?? new(),
+                    HoldsProtectedValue = Handlers.ConnectionDeclarations.OpenedIn(c.Value).Count > 0,
+                    BuiltBy = Handlers.ConnectionDeclarations.BuiltBy(c.Value, evaluator.RootScript),
+                    PublicSettings = DigestPublicSettings(c.Value)
                 }).ToList();
             await store.SaveConnectionsAsync(connections);
 
@@ -168,7 +172,12 @@ public class SessionStateManager : ISessionStateManager
         }
     }
 
-    private string GetSafeConnectionString(IDataSource ds)
+    /// <summary>Equal for two connections whose public settings are the same; see <see cref="ConnectionInfo.PublicSettings"/>.</summary>
+    internal static string DigestPublicSettings(IDataSource ds) => ProtectionBoundary.DigestPublicSettings(
+        ds.ConnectorType, GetSafeConnectionString(ds), ds.Options, Handlers.ConnectionDeclarations.OpenedIn(ds),
+        ETL_SQL.Services.SecurityService.GetMachineKey());
+
+    private static string GetSafeConnectionString(IDataSource ds)
     {
         // Database connectors often hide the connection string from IDataSource.Path for security/legacy reasons.
         // We look for a 'ConnectionString' property via reflection to ensure we persist the real credentials.
@@ -200,6 +209,9 @@ public class SessionStateManager : ISessionStateManager
 
             // 1. Load Variables
             var (vars, meta) = await store.LoadVariablesAsync();
+            state.WithheldVariables = vars.Where(v => v.Value is WithheldValue).Select(v => v.Key).ToList();
+            foreach (var name in state.WithheldVariables) vars.Remove(name);
+            state.PreflightPins = await store.LoadPreflightPinsAsync();
             state.GlobalVariables = vars;
             state.GlobalMetadata = meta;
 

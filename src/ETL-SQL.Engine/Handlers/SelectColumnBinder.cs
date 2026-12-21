@@ -15,8 +15,10 @@ namespace ETL_SQL.Engine.Handlers;
 /// succeeded.
 /// <para>
 /// The check is deliberately narrow: it only runs when every source of the statement is a temp
-/// table that already exists with known columns, because only then is the full set of names known
-/// before execution. Anything else (files, connections, subqueries, CTEs, APPLY, PIVOT) is left
+/// table that already exists with known columns, or a file whose connector names its columns
+/// without reading rows (#181), read by its connection name or qualified (`conn.FILE`), because
+/// only then is the full set of names known before
+/// execution. Anything else (other files, connections, subqueries, CTEs, APPLY, PIVOT) is left
 /// to the row evaluator, which fails on an unknown name when it reads a row.
 /// </para>
 /// </summary>
@@ -49,12 +51,17 @@ internal static class SelectColumnBinder
         }
         if (stmt.Joins?.Any(j => j.IsApply || j.IsFuzzy || j.IsAsof) == true) return;
 
-        var aliases = new HashSet<string>(
-            stmt.Columns.Where(c => !string.IsNullOrEmpty(c.Alias)).Select(c => c.Alias!),
-            StringComparer.OrdinalIgnoreCase);
+        // #181 C1-F2: a select-list expression sees only the aliases to its left (lateral aliases), never its own,
+        // so `ghost AS ghost` cannot hide an unknown input column. The other clauses see every output alias.
+        var lateral = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in stmt.Columns)
+        {
+            Walk(column.Expression, functionArgument: false, sources, lateral, context);
+            if (!string.IsNullOrEmpty(column.Alias)) lateral.Add(column.Alias);
+        }
+        var aliases = lateral;
 
         var roots = new List<AstNode?>();
-        roots.AddRange(stmt.Columns.Select(c => (AstNode?)c.Expression));
         roots.Add(stmt.WhereClause);
         if (stmt.GroupBy != null) roots.AddRange(stmt.GroupBy);
         roots.Add(stmt.HavingClause);
@@ -68,6 +75,24 @@ internal static class SelectColumnBinder
 
     private static async Task<HashSet<string>?> KnownColumnsAsync(TableReference table, IExecutionContext context)
     {
+        // COMPAT_BREAK: 0.24 — an unknown name on a file with no rows used to become an empty column.
+        // #181: a file whose columns the connector can name without reading rows binds like a temp
+        // table, so an unknown name fails whether or not the file has rows. An empty set is a file
+        // with no columns at all, where every name is unknown.
+        // C1-F1: a qualified read (`conn.FILE`) resolves through the connection's WithTable, as the read does; it
+        // binds the same way when that is still the file (an EXCEL sheet name, for example, is not).
+        if (table.Subquery == null && table.FunctionCall == null && table.ValuesRows == null
+            && table.DatabaseName == null && table.SchemaName == null
+            && table.TableOperators.Count == 0
+            && !context.LocalSources.ContainsKey(table.ConnectionName ?? table.TableName)
+            && context.Connections.TryGetValue(table.ConnectionName ?? table.TableName, out var connection)
+            && connection is IFileBackedDataSource
+            && (table.ConnectionName == null ? connection : connection.WithTable(table.TableName)) is IFileBackedDataSource file)
+        {
+            var schema = await file.GetReadSchemaAsync(context.CancellationToken);
+            return schema == null ? null : new HashSet<string>(schema, StringComparer.OrdinalIgnoreCase);
+        }
+
         if (table.Subquery != null || table.FunctionCall != null || table.ValuesRows != null
             || table.ConnectionName != null || table.DatabaseName != null || table.SchemaName != null
             || table.TableOperators.Count > 0
@@ -135,6 +160,11 @@ internal static class SelectColumnBinder
         var qualifier = name[..dot];
         var rest = name[(dot + 1)..];
         var column = rest.Split('.')[0];
+        // `conn.FILE.col` names the connection, the table and the column; the evaluator reads it as `FILE.col`.
+        var parts = rest.Split('.');
+        if (parts.Length == 2 && sources.Any(s => string.Equals(s.Table.ConnectionName, qualifier, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(s.Table.TableName, parts[0], StringComparison.OrdinalIgnoreCase) && s.Columns.Contains(parts[1]))) return;
+
         var owners = sources.Where(s => Names(s.Table, qualifier)).ToList();
         if (owners.Count > 0)
         {
@@ -161,7 +191,8 @@ internal static class SelectColumnBinder
 
     private static ExecutionException Unknown(string name, IEnumerable<(TableReference Table, HashSet<string> Columns)> sources)
     {
-        var known = string.Join("; ", sources.Select(s => $"{s.Table.Alias ?? s.Table.TableName}: {string.Join(", ", s.Columns)}"));
+        var known = string.Join("; ", sources.Select(s =>
+            $"{s.Table.Alias ?? (s.Table.ConnectionName != null ? s.Table.ConnectionName + "." + s.Table.TableName : s.Table.TableName)}: {(s.Columns.Count == 0 ? "(no columns)" : string.Join(", ", s.Columns))}"));
         return new ExecutionException($"Unknown column '{name}' in SELECT. Known columns: {known}.");
     }
 }

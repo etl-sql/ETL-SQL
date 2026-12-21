@@ -142,6 +142,49 @@ public class CliContext
     public string? JobName { get; set; }
     public Dictionary<string, object?> Variables { get; } = new(System.StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The single-run caller-identity key an Orchestrator worker received on standard input
+    /// (<see cref="ETL_SQL.Core.Governance.WorkerRunInputs"/>). Null for every other run.
+    /// </summary>
+    public string? CallerIdentityKey { get; set; }
+    public int QueueWaitMs { get; set; }
+
+    /// <summary>
+    /// True when this process is an Orchestrator worker (a one-shot <c>run</c> started with
+    /// <see cref="ETL_SQL.Core.Governance.WorkerRunInputs.CommandLineFlag"/>, or a warm runner).
+    /// Only changes diagnostics: workers have no master password to fall back on.
+    /// </summary>
+    public bool IsOrchestratorWorker { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the script bytes the worker read once and verified against the
+    /// assignment digest. When set, the run executes, hashes and labels exactly these bytes and never
+    /// reads, rewrites or seals the script file.
+    /// </summary>
+    public byte[]? VerifiedScriptBytes { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the caller identity verified during admission (null for a run with
+    /// no identity). Used instead of the environment and envelope loaders when
+    /// <see cref="VerifiedScriptBytes"/> is set.
+    /// </summary>
+    public ETL_SQL.Core.Governance.ExecutionIdentity? VerifiedExecutionIdentity { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the job the parent assigned, when the assignment carries its state.
+    /// The run's job state is that assignment's, never a store's, and the job is never looked up by name.
+    /// </summary>
+    public string? AssignedJobId { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the process has no orchestration store, so the run records no history of its own
+    /// (the parent records the attempt).
+    /// </summary>
+    public bool IsStorelessWorker { get; set; }
+
+    /// <summary>Receives the completion envelope a JSON-mode run writes, for a protocol worker's result frame.</summary>
+    public System.Action<string>? DoneEnvelopeObserver { get; set; }
+
     // serve command
     public string? ServeManifest { get; set; }
     public int? ServePort { get; set; }
@@ -216,7 +259,10 @@ public class CliContext
     // Tenant portability bundle verbs (admin tenant ...). Key paths, never key material.
     public string? TenantBundleRoot { get; set; }
     public string? TenantOperatorKey { get; set; }
+    /// <summary>`--require-signature`: now the default (TODO CR05); kept so existing scripts still run.</summary>
     public bool TenantRequireSignature { get; set; }
+    /// <summary>`--allow-unsigned`: accept a bundle whose signature was not verified. Logged.</summary>
+    public bool TenantAllowUnsigned { get; set; }
     public string[]? TenantBindings { get; set; }
     public string? TenantExportIdentity { get; set; }
     /// <summary>`admin tenant import --tenant`: the target tenant every imported Orchestrator row lands in; null is the unbound scope.</summary>

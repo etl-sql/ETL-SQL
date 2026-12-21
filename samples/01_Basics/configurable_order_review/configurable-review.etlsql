@@ -10,7 +10,7 @@ CREATE CONNECTION incoming AS FLATFILE(@OrdersFile, HEADER = ON);
 
 WITH orders AS (
     SELECT order_id, customer_id, region, order_amount,
-           CAST(RELDATE(month_anchor) AS DATE) AS order_date
+           CAST(order_date AS DATE) AS order_date
     FROM incoming.FILE
 )
 SELECT order_id, customer_id, region, order_date, order_amount

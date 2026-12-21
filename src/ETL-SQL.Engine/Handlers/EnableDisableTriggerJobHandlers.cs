@@ -5,6 +5,8 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Jobs;
+using Microsoft.Extensions.DependencyInjection;
 
 
 namespace ETL_SQL.Engine.Handlers;
@@ -38,15 +40,58 @@ internal static class JobRoutingHelper
     }
 }
 
+/// <summary>What the job statements share: which <see cref="IJobLifecycle"/> carries a request out, and how a refusal is reported.</summary>
+internal static class JobStatementSupport
+{
+    /// <param name="parent">The run's parent, in a hosted worker; the local store is used when there is none.</param>
+    public static async Task<JobLifecycleOutcome> RunAsync(
+        IExecutionContext context, Statement statement, IJobLifecycle? parent, IJobHistoryStore store, IJobCatalogStore? catalog,
+        IJobManager? scheduler, Func<IJobLifecycle, Task<JobLifecycleOutcome>> request)
+    {
+        try
+        {
+            return await request(parent ?? Local(context, store, catalog, scheduler));
+        }
+        catch (JobLifecycleException ex)
+        {
+            throw new ExecutionException(ex.Message, ex, null, statement.Line, statement.Column);
+        }
+    }
+
+    public static void LogPinned(IExecutionContext context, string? requested, JobLifecycleOutcome outcome)
+    {
+        if (requested is not null && outcome.TargetPath != requested)
+            context.Log($"Resolved {requested} to {outcome.TargetPath} for scheduled job stability.", ConsoleColor.Cyan);
+    }
+
+    private static StoreJobLifecycle Local(
+        IExecutionContext context, IJobHistoryStore store, IJobCatalogStore? catalog, IJobManager? scheduler) =>
+        new(new JobLifecycleServices(store, catalog ?? store as IJobCatalogStore,
+            context.ServiceProvider.GetService<IOrchestratorObjectAuthorizer>(),
+            context.ServiceProvider.GetService<IOrchestratorAuthorizationStore>(), scheduler)
+        {
+            Pin = path => PinBundlePathAsync(path, context),
+            Audit = (action, target, reason) => CatalogStatementSupport.AuditMutation(context, action, target, reason)
+        }, context.ExecutionIdentity);
+
+    private static async Task<string> PinBundlePathAsync(string path, IExecutionContext context)
+    {
+        if (!BundleUri.TryParse(path, out var uri) || uri == null || uri.Version.HasValue)
+            return path;
+
+        var store = context.ServiceProvider.GetService<IBundleStore>();
+        if (!BundleStoreAccessor.HasStore(store, context)) return path;
+        var latest = await BundleStoreAccessor.GetLatestVersionAsync(store, context, uri.BundleName);
+        return latest == null ? path : uri.ToPinnedString(latest.Version);
+    }
+}
+
 /// <summary>
-/// Handles ENABLE JOB and DISABLE JOB statements for the local job store.
+/// Handles ENABLE JOB statements.
 /// </summary>
-public class EnableJobStatementHandler : IStatementHandler
+public class EnableJobStatementHandler(IJobHistoryStore store, IJobLifecycle? parent = null) : IStatementHandler
 {
     public Type SupportedStatementType => typeof(EnableJobStatement);
-    private readonly IJobHistoryStore _store;
-
-    public EnableJobStatementHandler(IJobHistoryStore store) => _store = store;
 
     public async Task Execute(Statement statement, IExecutionContext context)
     {
@@ -54,31 +99,18 @@ public class EnableJobStatementHandler : IStatementHandler
         if (await JobRoutingHelper.RouteToRemoteIfSpecified(stmt, stmt.At, context))
             return;
 
-        var existing = await _store.GetJobAsync(CatalogStatementSupport.ActingTenant(context), stmt.Name)
-            ?? throw new ExecutionException($"ENABLE JOB failed: job '{stmt.Name}' not found.");
-        await CatalogStatementSupport.DemandAsync(context, stmt, OrchestratorObjectKind.Job,
-            stmt.Name, existing.Id, existing.TenantId,
-            OrchestratorObjectPermission.Manage, existing.CreatedBy);
-        await _store.SaveJobAsync(existing with
-        {
-            IsEnabled = true,
-            ModifiedBy = CatalogStatementSupport.ActingIdentity(context)
-        });
-        CatalogStatementSupport.AuditMutation(
-            context, "ENABLE_JOB", $"JOB:{stmt.Name}", $"Job '{stmt.Name}' enabled.");
+        await JobStatementSupport.RunAsync(context, stmt, parent, store, null, null, jobs =>
+            jobs.SetEnabledAsync(new JobEnableRequest(stmt.Name, true), context.CancellationToken));
         context.Log($"Job '{stmt.Name}' enabled.", ConsoleColor.Green);
     }
 }
 
 /// <summary>
-/// Handles DISABLE JOB statements for the local job store.
+/// Handles DISABLE JOB statements.
 /// </summary>
-public class DisableJobStatementHandler : IStatementHandler
+public class DisableJobStatementHandler(IJobHistoryStore store, IJobLifecycle? parent = null) : IStatementHandler
 {
     public Type SupportedStatementType => typeof(DisableJobStatement);
-    private readonly IJobHistoryStore _store;
-
-    public DisableJobStatementHandler(IJobHistoryStore store) => _store = store;
 
     public async Task Execute(Statement statement, IExecutionContext context)
     {
@@ -86,37 +118,20 @@ public class DisableJobStatementHandler : IStatementHandler
         if (await JobRoutingHelper.RouteToRemoteIfSpecified(stmt, stmt.At, context))
             return;
 
-        var existing = await _store.GetJobAsync(CatalogStatementSupport.ActingTenant(context), stmt.Name)
-            ?? throw new ExecutionException($"DISABLE JOB failed: job '{stmt.Name}' not found.");
-        await CatalogStatementSupport.DemandAsync(context, stmt, OrchestratorObjectKind.Job,
-            stmt.Name, existing.Id, existing.TenantId,
-            OrchestratorObjectPermission.Manage, existing.CreatedBy);
-        await _store.SaveJobAsync(existing with
-        {
-            IsEnabled = false,
-            ModifiedBy = CatalogStatementSupport.ActingIdentity(context)
-        });
-        CatalogStatementSupport.AuditMutation(
-            context, "DISABLE_JOB", $"JOB:{stmt.Name}", $"Job '{stmt.Name}' disabled.");
+        await JobStatementSupport.RunAsync(context, stmt, parent, store, null, null, jobs =>
+            jobs.SetEnabledAsync(new JobEnableRequest(stmt.Name, false), context.CancellationToken));
         context.Log($"Job '{stmt.Name}' disabled.", ConsoleColor.Yellow);
     }
 }
 
 /// <summary>
-/// Handles TRIGGER JOB for the local scheduler — enqueues execution through the attached
-/// <see cref="IJobManager"/> or fails closed when no scheduler is attached.
+/// Handles TRIGGER JOB — enqueues execution through the attached <see cref="IJobManager"/>, or the run's parent in a
+/// hosted worker, and fails closed when no scheduler is attached.
 /// </summary>
-public class TriggerJobStatementHandler : IStatementHandler
+public class TriggerJobStatementHandler(IJobHistoryStore store, IJobManager? jobManager = null, IJobLifecycle? parent = null)
+    : IStatementHandler
 {
     public Type SupportedStatementType => typeof(TriggerJobStatement);
-    private readonly IJobHistoryStore _store;
-    private readonly IJobManager? _jobManager;
-
-    public TriggerJobStatementHandler(IJobHistoryStore store, IJobManager? jobManager = null)
-    {
-        _store = store;
-        _jobManager = jobManager;
-    }
 
     public async Task Execute(Statement statement, IExecutionContext context)
     {
@@ -124,31 +139,11 @@ public class TriggerJobStatementHandler : IStatementHandler
         if (await JobRoutingHelper.RouteToRemoteIfSpecified(stmt, stmt.At, context))
             return;
 
-        var existing = await _store.GetJobAsync(CatalogStatementSupport.ActingTenant(context), stmt.Name)
-            ?? throw new ExecutionException($"TRIGGER JOB failed: job '{stmt.Name}' not found.", null, stmt.Line, stmt.Column);
-        await CatalogStatementSupport.DemandAsync(context, stmt, OrchestratorObjectKind.Job,
-            stmt.Name, existing.Id, existing.TenantId,
-            OrchestratorObjectPermission.Execute, existing.CreatedBy);
-
-        if (_jobManager is null)
-            throw new ExecutionException(
-                $"TRIGGER JOB failed: no local scheduler is attached for job '{stmt.Name}'. " +
-                $"Route to an Orchestrator connection with EXECUTE <conn> BEGIN TRIGGER JOB {stmt.Name}; END or TRIGGER JOB {stmt.Name} AT <conn>.",
-                null, stmt.Line, stmt.Column);
-
+        await JobStatementSupport.RunAsync(context, stmt, parent, store, null, jobManager, jobs =>
+            jobs.TriggerAsync(new JobNameRequest(stmt.Name, context.IsWhatIf), context.CancellationToken));
         if (context.IsWhatIf)
-        {
             context.Log($"WHAT IF: Would trigger job '{stmt.Name}' for immediate execution.", ConsoleColor.Yellow);
-            return;
-        }
-
-        if (!await _jobManager.TriggerJobAsync(existing.Id))
-            throw new ExecutionException(
-                $"TRIGGER JOB failed: scheduler rejected immediate execution of job '{stmt.Name}'.",
-                null, stmt.Line, stmt.Column);
-
-        CatalogStatementSupport.AuditMutation(
-            context, "TRIGGER_JOB", $"JOB:{stmt.Name}", $"Job '{stmt.Name}' queued for immediate execution.");
-        context.Log($"Job '{stmt.Name}' triggered for immediate execution.", ConsoleColor.Green);
+        else
+            context.Log($"Job '{stmt.Name}' triggered for immediate execution.", ConsoleColor.Green);
     }
 }

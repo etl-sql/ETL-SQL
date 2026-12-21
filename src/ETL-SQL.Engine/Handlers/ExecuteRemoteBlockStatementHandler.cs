@@ -4,7 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -24,9 +26,11 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ExecuteRemoteBlockStatement)statement;
+        // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
+        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("Remote block", stmt.IntoTable, context);
 
 
-        var connNameObj = await context.EvaluateValue(stmt.ConnectionName, new Row());
+        var connNameObj = await context.EvaluateOperand(stmt.ConnectionName, new Row());
         string connName = connNameObj?.ToString() ?? "";
         _logger.Debug("Executing remote block on {ConnName}", connName);
 
@@ -72,7 +76,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
 
                 context.LastResultSets.Clear();
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var batches = db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values);
+                var batches = MutationGuard.Statement(db, () => db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values));
 
                 var currentKey = -1;
                 DataTable? currentSet = null;
@@ -124,18 +128,18 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
 
         var tableName = stmt.IntoTable.TableName;
         var lastResult = context.LastResultSets[^1];
+        bool createdHere = false;
 
         if (tableName.StartsWith("#") && !context.Connections.ContainsKey(tableName))
         {
             var mem = new InMemoryDataSource();
             mem.SetSchema(lastResult.ColumnNames.Select(c => new ColumnDefinition(c, "ANY", false)));
             context.Connections[tableName] = mem;
+            createdHere = true;
         }
 
         if (!context.Connections.TryGetValue(tableName, out var target))
             throw new System.Exception($"Target table '{tableName}' not found for INTO clause.");
-
-        await target.TruncateAsync();
 
         async IAsyncEnumerable<DataTable> Batches()
         {
@@ -143,7 +147,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
             await Task.CompletedTask;
         }
 
-        await target.WriteBatches(Batches());
+        await DestinationReplacement.ReplaceAsync(context, tableName, target, createdHere, Batches(), context.CancellationToken);
         _logger.WriteLine($"Loaded {lastResult.Rows.Count} rows into {tableName}.", ConsoleColor.Green);
     }
 }

@@ -1,0 +1,203 @@
+# Bounded SLT-D: Binary (VARBINARY / BLOB / byte[]) logical-type regression suite.
+# Covers content equality, inequality, NULL 3VL, IS [NOT] DISTINCT FROM, empty binary vs NULL,
+# unsigned byte lexicographic ordering, DISTINCT, GROUP BY, JOIN, set operations, and WINDOW PARTITION BY.
+# Uses existing T formatting (lowercase hex for byte[], NULL for SQL NULL).
+# Excluded paths (Q4): Uses regular tables (bin_a, bin_b) rather than #temp tables because #temp
+# VARBINARY joins currently fail under referred product defect SLT-D-DEFECT-1 (ColumnBatchJoin.cs:127).
+# Runner limitation (Q1): Empty byte[] formats as "", which cannot be expressed as a standalone line in
+# an SLT result block, so empty-binary equality/ordering/grouping are verified via row IDs and counts.
+
+statement ok
+CREATE TABLE bin_a (id INT, b VARBINARY, grp VARCHAR);
+
+statement ok
+INSERT INTO bin_a VALUES
+  (1, CAST('0x0102' AS VARBINARY), 'x'),
+  (2, CAST('0x0102' AS VARBINARY), 'y'),
+  (3, CAST('0x010200' AS VARBINARY), 'x'),
+  (4, CAST('0x02' AS VARBINARY), 'y'),
+  (5, CAST('0xff' AS VARBINARY), 'z'),
+  (6, CAST('0x' AS VARBINARY), 'e'),
+  (7, CAST('0x' AS VARBINARY), 'e'),
+  (8, NULL, 'n'),
+  (9, NULL, 'n');
+
+statement ok
+CREATE TABLE bin_b (bid INT, b VARBINARY, label VARCHAR);
+
+statement ok
+INSERT INTO bin_b VALUES
+  (10, CAST('0x0102' AS VARBINARY), 'match_0102'),
+  (20, CAST('0xff' AS VARBINARY), 'match_ff'),
+  (30, CAST('0x' AS VARBINARY), 'match_empty'),
+  (40, NULL, 'match_null');
+
+# 1. Content equality (=) matches independently allocated equal byte arrays and excludes NULL
+query I rowsort
+SELECT id FROM bin_a WHERE b = CAST('0x0102' AS VARBINARY);
+----
+1
+2
+
+# 2. Content inequality (<>) excludes equal values and NULLs (3VL)
+query I rowsort
+SELECT id FROM bin_a WHERE b <> CAST('0x0102' AS VARBINARY);
+----
+3
+4
+5
+6
+7
+
+# 3. Empty binary (0x) is distinct from SQL NULL
+query I rowsort
+SELECT id FROM bin_a WHERE b = CAST('0x' AS VARBINARY);
+----
+6
+7
+
+query I rowsort
+SELECT id FROM bin_a WHERE b IS NULL;
+----
+8
+9
+
+# 4. IS NOT DISTINCT FROM treats NULL = NULL and separates 0x from NULL
+query I rowsort
+SELECT id FROM bin_a WHERE b IS NOT DISTINCT FROM NULL;
+----
+8
+9
+
+query I rowsort
+SELECT id FROM bin_a WHERE b IS DISTINCT FROM CAST('0x0102' AS VARBINARY);
+----
+3
+4
+5
+6
+7
+8
+9
+
+# 5. Unsigned byte lexicographic ordering: 0x < 0x0102 < 0x010200 < 0x02 < 0xff
+query I nosort
+SELECT id FROM bin_a WHERE b IS NOT NULL ORDER BY b ASC, id ASC;
+----
+6
+7
+1
+2
+3
+4
+5
+
+query IT nosort
+SELECT id, b FROM bin_a WHERE b IS NOT NULL AND b <> CAST('0x' AS VARBINARY) ORDER BY b ASC, id ASC;
+----
+1
+0102
+2
+0102
+3
+010200
+4
+02
+5
+ff
+
+# 6. DISTINCT deduplicates equal byte arrays and collapses NULLs into one row
+query I
+SELECT COUNT(*) FROM (SELECT DISTINCT b FROM bin_a) d;
+----
+6
+
+# 7. GROUP BY groups equal byte arrays, empty binary, and NULL separately
+query I
+SELECT COUNT(*) FROM (SELECT b, COUNT(*) AS c FROM bin_a GROUP BY b) g;
+----
+6
+
+query TI rowsort
+SELECT b, COUNT(*) FROM bin_a WHERE b IS NULL OR b <> CAST('0x' AS VARBINARY) GROUP BY b;
+----
+0102
+2
+010200
+1
+02
+1
+NULL
+2
+ff
+1
+
+# 8. INNER JOIN matches equal byte arrays and empty binary, never NULL = NULL
+query IT rowsort
+SELECT a.id, b.label FROM bin_a a INNER JOIN bin_b b ON a.b = b.b;
+----
+1
+match_0102
+2
+match_0102
+5
+match_ff
+6
+match_empty
+7
+match_empty
+
+# 9. LEFT JOIN preserves unmatched non-null and NULL rows with NULL right label
+query IT rowsort
+SELECT a.id, b.label FROM bin_a a LEFT JOIN bin_b b ON a.b = b.b WHERE b.label IS NULL;
+----
+3
+NULL
+4
+NULL
+8
+NULL
+9
+NULL
+
+# 10. Set operations: UNION, INTERSECT, EXCEPT over binary keys
+query I
+SELECT COUNT(*) FROM (
+  SELECT b FROM bin_a
+  UNION
+  SELECT b FROM bin_b
+) u;
+----
+6
+
+query I
+SELECT COUNT(*) FROM (
+  SELECT b FROM bin_a
+  INTERSECT
+  SELECT b FROM bin_b
+) i;
+----
+4
+
+query T rowsort
+SELECT b FROM bin_a
+EXCEPT
+SELECT b FROM bin_b;
+----
+010200
+02
+
+# 11. WINDOW PARTITION BY binary key
+query II rowsort
+SELECT id, COUNT(*) OVER (PARTITION BY b) AS cnt FROM bin_a WHERE id IN (1, 2, 3, 6, 8);
+----
+1
+2
+2
+2
+3
+1
+6
+1
+8
+1

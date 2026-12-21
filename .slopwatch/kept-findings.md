@@ -45,7 +45,7 @@ Kept:
 - `Governance/BootstrapSecurityEventSinks.cs:36` — bootstrap reporting must never replace the
   startup failure it reports.
 - `Governance/EnterpriseEnrollment.cs:191` — elevated recovery removes malformed protected state.
-- `Governance/SecurityEventRuntime.cs:269` — diagnostics show the configured outbox without leaking
+- `Governance/SecurityEventRuntime.cs:280` — diagnostics show the configured outbox without leaking
   provider errors.
 - `Governance/SecurityEventTransport.cs:169` — awaiting the cancelled send loop on stop.
 - `Governance/SecurityEventTransport.cs:186` — a corrupt local outbox must not end the process-level
@@ -434,6 +434,9 @@ Kept, by kind (136):
   `RestBoundaryRegressionTests` (asserts the read ends within 2 s against a 1 s timeout);
   `OrchestratorPostgresStoreTests` reclaim (a gap before seeding the abandoned slot; the acquire it
   guards has its own timeout).
+- `DestinationReplacementContainmentTests` cancel (#234): polls for 2 KB of TRANSFORM output, then
+  cancels mid-write. It waits on a condition, not a fixed time; a filesystem watcher would miss size
+  changes of a file still open for writing.
 
 ## SW003 — test empty catches (SB04, reviewed 2026-12-01)
 
@@ -471,3 +474,17 @@ Kept, by kind (356):
   `finally`), `DocSanityTests` (parse failures belong to the syntax documentation tests),
   `SftpConnectorTests` (the client factory returns null on purpose; the assertion is on what it was
   called with).
+
+## v0.24.0 native-block and credential tests (reviewed 2026-12-03, PV04/PV05/NT02/NT03 review)
+
+These ten findings were added without a baseline entry, so the whole-tree gate failed. Each fits a
+kept kind above:
+
+- SW003 teardown deletes: `Engine/NativeNamedParameterTests.cs:35`,
+  `Security/CommentSealingAndLintTests.cs:35`, `Security/UnattendedCredentialFailClosedTests.cs:117`,
+  `:119` (clears read-only attributes, then deletes), `Statements/NativeBlockTimeoutTests.cs:40`.
+- SW004 simulated work: `Statements/NativeBlockTimeoutTests.cs:248`, `:273`, `:398`, `:422` hold a
+  database lock for 2.2 s so the block outlasts a 1 s connection timeout and only succeeds with
+  `OPTION (TIMEOUT_SECONDS)`; `Statements/NativeBlockRetryTests.cs:286` opens the window in which
+  SQL Server picks the deadlock victim.
+

@@ -19,6 +19,10 @@ namespace ETL_SQL.Core.Execution;
 public class SqliteSessionMetadataStore : ISessionMetadataStore
 {
     private const int MaxSqliteParametersPerCommand = 900;
+
+    /// <summary>Stands for a protected value that was not saved. Not valid JSON, so no saved value equals it.</summary>
+    private const string Withheld = "WITHHELD";
+    private readonly string _sessionId;
     private readonly string _dbPath;
     private readonly string _entropy;
     private readonly IKeyMaterialProvider? _keyProvider;
@@ -36,6 +40,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         var candidatePath = Path.Combine(resolvedRoot, sessionId, "metadata.db");
         if (!SafePath.TryResolveWithinRoot(resolvedRoot, candidatePath, out _dbPath))
             throw new ArgumentException("Session metadata path escapes the configured session root.", nameof(sessionId));
+        _sessionId = sessionId;
         _entropy = machineKeyEntropy;
         _keyProvider = keyProvider;
         _keyScope = keyScope;
@@ -55,6 +60,11 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = @"
+            PRAGMA secure_delete = ON;
+            CREATE TABLE IF NOT EXISTS preflight_pins (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                pins TEXT
+            );
             CREATE TABLE IF NOT EXISTS variables (
                 name TEXT PRIMARY KEY,
                 value_json TEXT,
@@ -97,15 +107,26 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         foreach (var kvp in variables)
         {
             var meta = metadata.TryGetValue(kvp.Key, out var m) ? m : new VariableMetadata();
+            var valueJson = JsonSerializer.Serialize(kvp.Value);
+            // COMPAT_BREAK: 0.24 — without a key provider a protected value was sealed for the machine user,
+            // and an input no script declares was saved in plaintext. Neither is saved now; resume asks again.
+            var withhold = _keyProvider is null && meta.ShouldMaskDisplay && kvp.Value is not null;
             rows.Add(new object?[]
             {
                 kvp.Key,
-                await ProtectCheckpointAsync(JsonSerializer.Serialize(kvp.Value)),
+                withhold ? Withheld : await ProtectCheckpointAsync(valueJson),
                 await ProtectCheckpointAsync(JsonSerializer.Serialize(meta))
             });
         }
 
         using var transaction = _connection!.BeginTransaction();
+        using (var clear = _connection.CreateCommand())
+        {
+            // A checkpoint holds the variables that exist now; none that an earlier one held stays behind.
+            clear.Transaction = transaction;
+            clear.CommandText = "DELETE FROM variables";
+            await clear.ExecuteNonQueryAsync();
+        }
         await ExecuteBatchedInsertAsync(
             transaction,
             "INSERT OR REPLACE INTO variables (name, value_json, metadata_json) VALUES ",
@@ -124,7 +145,18 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         while (await reader.ReadAsync())
         {
             var name = reader.GetString(0);
-            var valJson = await UnprotectCheckpointAsync(reader.GetString(1));
+            var storedValue = reader.GetString(1);
+            if (storedValue == Withheld)
+            {
+                variables[name] = WithheldValue.Instance;
+                metadata[name] = JsonSerializer.Deserialize<VariableMetadata>(
+                    await UnprotectCheckpointAsync(reader.GetString(2))) ?? new VariableMetadata();
+                continue;
+            }
+            // Serialized JSON never starts with these prefixes (a string value starts with a quote).
+            var valJson = IsMachineProtected(storedValue)
+                ? ETL_SQL.Common.CryptoUtils.Unprotect(storedValue, _entropy)
+                : await UnprotectCheckpointAsync(storedValue);
             var metaJson = await UnprotectCheckpointAsync(reader.GetString(2));
 
             var rawValue = JsonSerializer.Deserialize<object?>(valJson);
@@ -133,6 +165,50 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
 
         return (variables, metadata);
+    }
+
+    public async Task SavePreflightPinsAsync(PreflightPins? pins)
+    {
+        using var cmd = _connection!.CreateCommand();
+        cmd.CommandText = "DELETE FROM preflight_pins";
+        if (pins is not null)
+        {
+            var json = JsonSerializer.Serialize(pins);
+            cmd.CommandText += "; INSERT INTO preflight_pins (id, pins) VALUES (1, @pins)";
+            cmd.Parameters.AddWithValue("@pins", _keyProvider is null
+                ? ETL_SQL.Common.CryptoUtils.Protect(json, _entropy)
+                : await ProtectCheckpointAsync(json));
+        }
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<PreflightPins?> LoadPreflightPinsAsync()
+    {
+        using var cmd = _connection!.CreateCommand();
+        cmd.CommandText = "SELECT pins FROM preflight_pins WHERE id = 1";
+        if (await cmd.ExecuteScalarAsync() is not string stored) return null;
+        try
+        {
+            // Only the sealed form proves anything: both seals fail when a byte was changed.
+            string json;
+            if (_keyProvider is not null)
+            {
+                if (!stored.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal)) return null;
+                json = await UnprotectCheckpointAsync(stored);
+            }
+            else
+            {
+                if (!IsMachineProtected(stored)) return null;
+                json = ETL_SQL.Common.CryptoUtils.Unprotect(stored, _entropy);
+            }
+            var pins = JsonSerializer.Deserialize<PreflightPins>(json);
+            return pins?.SessionId == _sessionId ? pins : null;
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException
+            or JsonException or ETL_SQL.Core.Common.Exceptions.ExecutionException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private object? UnmarshalJsonValue(object? value)
@@ -253,7 +329,9 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         var rows = new List<object?[]>();
         foreach (var conn in connections)
         {
-            var json = JsonSerializer.Serialize(conn);
+            // COMPAT_BREAK: 0.24 — a connection with a credential was sealed for the machine user. Without a key
+            // provider only what a resumed run needs to make it again is saved.
+            var json = JsonSerializer.Serialize(_keyProvider is null ? WithoutCredential(conn) : conn);
             var protectedJson = _keyProvider is null
                 ? ETL_SQL.Common.CryptoUtils.Protect(json, _entropy)
                 : await ProtectCheckpointAsync(json);
@@ -278,6 +356,23 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         await transaction.CommitAsync();
     }
 
+    /// <summary>The connection, or only its name and how to make it again when it holds a credential.</summary>
+    private static ETL_SQL.Core.Data.ConnectionInfo WithoutCredential(ETL_SQL.Core.Data.ConnectionInfo conn) =>
+        !conn.HoldsProtectedValue && !ETL_SQL.Core.Data.ProtectionBoundary.HoldsCredential(conn.ConnectionString, conn.Options)
+            ? conn
+            : new ETL_SQL.Core.Data.ConnectionInfo
+            {
+                Name = conn.Name,
+                Type = conn.Type,
+                Withheld = true,
+                BuiltBy = conn.BuiltBy,
+                PublicSettings = conn.PublicSettings
+            };
+
+    /// <summary>
+    /// A credential is used only when the key provider sealed it. One that an earlier version sealed for the machine
+    /// user is not.
+    /// </summary>
     public async Task<IEnumerable<ETL_SQL.Core.Data.ConnectionInfo>> LoadConnectionsAsync()
     {
         var result = new List<ETL_SQL.Core.Data.ConnectionInfo>();
@@ -287,13 +382,14 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         while (await reader.ReadAsync())
         {
             var protectedJson = reader.GetString(0);
-            var json = protectedJson.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal)
+            var sealedByProvider = protectedJson.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal);
+            var json = sealedByProvider
                 ? await UnprotectCheckpointAsync(protectedJson)
                 : ETL_SQL.Common.CryptoUtils.Unprotect(protectedJson, _entropy);
             var info = JsonSerializer.Deserialize<ETL_SQL.Core.Data.ConnectionInfo>(json);
             if (info != null)
             {
-                result.Add(info);
+                result.Add(sealedByProvider ? info : WithoutCredential(info));
             }
         }
         return result;
@@ -301,8 +397,16 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 
 
 
-    public async Task SaveDockerStateAsync(string? lastConn, IDictionary<string, string> connStrings)
+    public async Task SaveDockerStateAsync(string? lastConn, IDictionary<string, string>? connStrings)
     {
+        // COMPAT_BREAK: 0.24 — the last connection string, with its password, was saved in plaintext and the others
+        // sealed for the machine user. Without a key provider an empty string marks each one that was not saved.
+        if (_keyProvider is null)
+        {
+            lastConn = lastConn is null ? null : "";
+            connStrings = connStrings?.ToDictionary(c => c.Key, _ => "", StringComparer.OrdinalIgnoreCase);
+        }
+
         using var transaction = _connection!.BeginTransaction();
 
         using var cmd1 = _connection.CreateCommand();
@@ -340,19 +444,30 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         {
             var key = reader.GetString(0);
             var val = reader.GetString(1);
+            var sealedByProvider = val.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal);
             if (key == "last_conn")
+            {
                 lastConn = JsonSerializer.Deserialize<string?>(await UnprotectCheckpointAsync(val));
+                if (!sealedByProvider && lastConn is not null) lastConn = "";
+            }
             else if (key == "conn_strings")
             {
-                var unprotectedJson = val.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal)
+                var unprotectedJson = sealedByProvider
                     ? await UnprotectCheckpointAsync(val)
                     : ETL_SQL.Common.CryptoUtils.Unprotect(val, _entropy);
                 connStrings = JsonSerializer.Deserialize<Dictionary<string, string>>(unprotectedJson) ?? new();
+                if (!sealedByProvider)
+                    foreach (var name in connStrings.Keys.ToList()) connStrings[name] = "";
             }
         }
 
         return (lastConn, connStrings);
     }
+
+    private static bool IsMachineProtected(string value) =>
+        value.StartsWith("DPAPI:", StringComparison.Ordinal)
+        || value.StartsWith("DPAPI-M:", StringComparison.Ordinal)
+        || value.StartsWith("MACHINE:", StringComparison.Ordinal);
 
     private Task<string> ProtectCheckpointAsync(string value) => _keyProvider is null
         ? Task.FromResult(value)

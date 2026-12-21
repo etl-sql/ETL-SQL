@@ -30,7 +30,7 @@ Every cell below is verified against the connector's `IDataSource` implementatio
 | [ORACLE](oracle.md) | No (auto-commit; use PL/SQL in `EXECUTE`) | Yes (Oracle SQL) | `OracleBulkCopy` | Yes (`all_tables` / `all_views` + `ROWNUM = 0`) | Skips writes, truncates & pushed DML | `30s` | Easy Connect or TNS (`USER`/`PASSWORD`) |
 | [POSTGRES](postgres.md) | Yes (`NpgsqlTransaction`) | Yes (PostgreSQL) | Text-mode `COPY ... FROM STDIN` | Yes (catalog provider + `INFORMATION_SCHEMA`) | Skips writes, truncates & pushed DML | `30s` | Username/password (`USER`/`PASSWORD`), SSL (`SSL_MODE`) |
 | [SNOWFLAKE](snowflake.md) | Yes (shared session tx) | Yes (Snowflake SQL) | Parameterized row-by-row `INSERT` | Yes (`INFORMATION_SCHEMA`) | Skips writes, truncates & pushed DML | `1800s` | Username/password, RSA key-pair JWT (`PRIVATE_KEY_FILE` + optional `PRIVATE_KEY_PASSPHRASE`) |
-| [SQLITE](sqlite.md) | Yes (`SqliteTransaction`, single-writer) | Yes (SQLite SQL) | Parameterized row-by-row `INSERT` in tx (`DELETE` on `APPEND=FALSE`) | Yes (catalog provider + `PRAGMA table_info`) | Skips writes, truncates & pushed DML | `30s` | File-system permissions (no DB password; `Mode=ReadOnly` via conn string) |
+| [SQLITE](sqlite.md) | Yes (`SqliteTransaction`, single-writer) | No: [minimal execution profile](sqlite.md#minimal-execution-profile); `EXECUTE` runs SQLite SQL | Parameterized row-by-row `INSERT` in tx (`DELETE` on `APPEND=FALSE`); `UPDATE`/`DELETE` refused | Yes (catalog provider + `PRAGMA table_info`) | Skips writes and truncates; refusals still reported | `30s` | File-system permissions (no DB password; `Mode=ReadOnly` via conn string) |
 
 ## Transient Retries
 

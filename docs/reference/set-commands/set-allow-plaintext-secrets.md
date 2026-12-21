@@ -7,7 +7,7 @@ SET ALLOW_PLAINTEXT_SECRETS [=] ON|OFF;
 ```
 
 ## Parameters
-- **ON** — Keep literal `USE PASSWORD = '...'` on disk across saves and first-run execution (emits warnings, may be forbidden by enterprise governance policy, and does not silence security or lint checks). Connection credentials still encrypt (`ENC:...`) using that password (or prompt if no literal is present), unless `NO_SAVE_SENSITIVE` or `NO_SAVE_CONNECTION` replaces them with placeholders instead.
+- **ON** — Keep literal `USE PASSWORD = '...'` on disk across saves and first-run execution (emits warnings, may be forbidden by enterprise governance policy, and does not silence security or lint checks), and allow unattended file-backed runs with no password to proceed without failing closed. Connection credentials still encrypt (`ENC:...`) whenever a password is available, unless `NO_SAVE_SENSITIVE` or `NO_SAVE_CONNECTION` replaces them with placeholders instead.
 - **OFF** — Default zero-trust behavior. Save tools (VS Code, ETL-SQL TUI Editor, ETL-SQL Studio) and first-run CLI/engine execution automatically rewrite `USE PASSWORD = '...'` to `USE PASSWORD PROMPT;` and encrypt plaintext connection secrets (`ENC:...`), clearing editor undo history.
 
 ## Example

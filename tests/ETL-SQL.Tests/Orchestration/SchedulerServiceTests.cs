@@ -48,6 +48,9 @@ namespace ETL_SQL.Tests.Orchestration
         {
             capacityMonitor ??= new FixedCapacityMonitor(isOverloaded: false);
             var mockStore = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            mockStore.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             mockStore.Setup(s => s.InitializeAsync()).Returns(Task.CompletedTask);
             mockStore.Setup(s => s.GetActiveJobsAsync()).ReturnsAsync(jobs);
             mockStore.Setup(s => s.GetHistoryAsync(It.IsAny<JobId>(), It.IsAny<int>()))
@@ -951,6 +954,9 @@ namespace ETL_SQL.Tests.Orchestration
             var jobs = new[] { new JobDefinition("ExJob", "SELECT 1;", 1, "HOUR", null, null, null) };
 
             var mockStore = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            mockStore.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             mockStore.Setup(s => s.InitializeAsync()).Returns(Task.CompletedTask);
             mockStore.Setup(s => s.GetActiveJobsAsync()).ReturnsAsync(jobs);
             mockStore.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>())).ReturnsAsync(1L);
@@ -1150,6 +1156,9 @@ namespace ETL_SQL.Tests.Orchestration
                 SessionId: "session-42", CheckpointLabel: "resume_here", JobId: jobId);
 
             var store = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            store.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             store.Setup(s => s.GetHistoryEntryAsync(42)).ReturnsAsync(history);
             store.Setup(s => s.GetJobByIdAsync(job.Id)).ReturnsAsync(job);
             store.Setup(s => s.LogJobStartAsync(job.Id)).ReturnsAsync(43L);
@@ -1237,6 +1246,9 @@ namespace ETL_SQL.Tests.Orchestration
 
             var (schedService, _, _) = Build([scheduledJob], new ScriptExecutionResult(true, 0));
             var schedStore = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            schedStore.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             schedStore.Setup(s => s.InitializeAsync()).Returns(Task.CompletedTask);
             schedStore.Setup(s => s.GetActiveJobsAsync()).ReturnsAsync([scheduledJob]);
             schedStore.Setup(s => s.LogJobStartAsync(scheduledJob.Id)).ReturnsAsync(10L);
@@ -1269,6 +1281,9 @@ namespace ETL_SQL.Tests.Orchestration
                     It.IsAny<ETL_SQL.Core.Governance.ExecutionIdentity?>()))
                 .ReturnsAsync(new ScriptExecutionResult(true, 1));
             var triggerStore = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            triggerStore.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             triggerStore.Setup(s => s.InitializeAsync()).Returns(Task.CompletedTask);
             triggerStore.Setup(s => s.GetJobByIdAsync(scheduledJob.Id)).ReturnsAsync(scheduledJob);
             triggerStore.Setup(s => s.LogJobStartAsync(scheduledJob.Id)).ReturnsAsync(11L);
@@ -1306,6 +1321,9 @@ namespace ETL_SQL.Tests.Orchestration
             var job = new JobDefinition("OwnerRun", "SELECT 1;", 1, "HOUR", null, null, null,
                 CreatedBy: "user:alice", TenantId: "tenant-a", Id: JobId.From("job-alice-owner-run"));
             var store = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            store.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             var current = job;
             store.Setup(s => s.GetJobByIdAsync(job.Id)).ReturnsAsync(() => current);
             var lookup = new Mock<IScheduledToolPrincipalLookup>(MockBehavior.Strict);
@@ -1492,6 +1510,9 @@ namespace ETL_SQL.Tests.Orchestration
             async Task RunJobOnceAsync(JobDefinition job, bool cancelDuringRun = false)
             {
                 var store = new Mock<IJobHistoryStore>();
+                // The job is still due when the scheduler re-reads it under the lease (RG10).
+                store.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                    .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
                 store.Setup(s => s.InitializeAsync()).Returns(Task.CompletedTask);
                 store.Setup(s => s.GetActiveJobsAsync()).ReturnsAsync([job]);
                 store.Setup(s => s.GetHistoryAsync(It.IsAny<JobId>(), It.IsAny<int>())).ReturnsAsync([]);

@@ -19,7 +19,7 @@ public class EncryptionOptions
     public const string PortalAtRestKeyEnvVar = "ETLSQL_DATASET_ATREST_KEY";
 
     public bool Enabled { get; }
-    /// <summary>True when ENCRYPT = MACHINE; data is bound to this machine via DPAPI (Windows) or a machine-unique key (Linux/macOS).</summary>
+    /// <summary>True when ENCRYPT = MACHINE; data is bound to this machine via DPAPI (Windows) or the engine machine key file, a random owner-only key or ETLSQL_MACHINE_KEY_FILE (Linux/macOS).</summary>
     public bool IsMachineBound { get; }
     public HashAlgorithmName Algorithm { get; }
     public string? KeyFile { get; }

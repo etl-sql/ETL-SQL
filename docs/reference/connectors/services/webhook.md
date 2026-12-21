@@ -23,7 +23,7 @@ CREATE CONNECTION alerts AS WEBHOOK(
 | `TIMEOUT_SECONDS` | Per-request timeout in seconds (default: `30`). | No |
 | `RETRY_COUNT` | Retries per row on retryable HTTP statuses (default: `2`). | No |
 | `RETRY_BACKOFF_MS` | Base backoff in milliseconds, doubled per attempt (default: `500`). A `Retry-After` header takes precedence, capped at 60s. | No |
-| `RETRY_STATUS` | Comma-separated HTTP statuses that trigger a retry (default: `408,429`). 5xx retries are opt-in because the endpoint may have already processed the delivery — webhook posts are not idempotent. | No |
+| `RETRY_STATUS` | Comma-separated HTTP statuses that trigger a retry (default: `408,429`). 5xx retries are opt-in because the endpoint may have already processed the delivery — webhook posts are not idempotent. Scheduled, triggered and other unattended Orchestrator runs retry only after `408` or `429`, whatever this lists. | No |
 | `MAX_REDIRECTS` | Redirect-following cap (default: `5`). | No |
 
 ## Payload Shapes

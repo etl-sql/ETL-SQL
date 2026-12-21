@@ -23,6 +23,13 @@ For current syntax, prefer [Getting Started](getting-started.md), the [Syntax In
 
 ---
 
+## v0.24.0 Upgrade Notes
+
+- **Resuming a run:** `--resume` no longer accepts an edited script, or a session saved by an earlier version. Finish or restart interrupted sessions before you upgrade, and start a new run after an edit. Session folders from an earlier version can still hold credentials, so delete them from `Session:Root` after the upgrade. See [Moving from v0.23](../pipelines/script-resilience-and-checkpoints.md#moving-from-v023-failed-jobs-you-used-to-edit-and-resume).
+- **Checkpoints without a key provider:** they hold no protected values and no connection credentials. Pass protected inputs again with `--var` when you resume, and put `CREATE CONNECTION` and `ALTER CONNECTION` at the top level of the script.
+
+---
+
 ## v0.23.1 Upgrade Notes
 
 - **Federated external tools.** Upgrade the Orchestrator and its configured CLI workers together before

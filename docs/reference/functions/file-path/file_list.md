@@ -16,7 +16,10 @@ FILE_LIST(path, recursive)
 
 ## Returns
 
-Returns a table with these columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, `LASTMODIFIED`, `ISREADONLY`, and `CREATIONTIME`.
+Returns a table with five columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, and `LASTMODIFIED`.
+
+> [!NOTE]
+> Use [`FILE_CREATED`](file_created.md) or [`FILE_READONLY`](file_readonly.md) when you need creation time or read-only status for a specific file, or use a named [`DIRECTORY` connection](../../connectors/services/directory.md) for the seven-column connector schema (`FileName`, `Path`, `Extension`, `Size`, `LastModified`, `IsReadOnly`, `CreationTime`).
 
 ## Null Behavior
 
@@ -28,6 +31,7 @@ Returns no rows when `path` is `NULL` or the directory cannot be listed.
 - Symbolic links and directory junctions are skipped during enumeration and recursion so traversal never leaves the authorized root.
 - Each enumerated file counts toward the script's file-operation limit (`SET ALLOW_FILE_OPERATIONS`), and recursive traversal honors the recursion depth limit (`SET ALLOW_RECURSIVE_LAYERS`, default 5 levels).
 - Use `WHERE EXTENSION = '.csv'` to filter by file type.
+- Static schema validation treats `FILE_LIST` as an opaque scope: qualified columns on joined physical tables are still validated, while unqualified columns in mixed queries with `FILE_LIST` are indeterminate and do not warn.
 
 ## Examples
 

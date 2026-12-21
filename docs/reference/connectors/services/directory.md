@@ -7,7 +7,7 @@ Treats a local or UNC filesystem folder as a data source for file-management ope
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute directory path | Yes (structured) |
+| `PATH` | Directory path (absolute or relative; see [Path resolution](#path-resolution)) | Yes (structured) |
 | `CREATE` | `ON`/`OFF` — create the directory if it doesn't exist (default: `ON`) | No |
 
 ## Result-set schema
@@ -35,10 +35,19 @@ CREATE CONNECTION data_dir AS DIRECTORY('C:\Data\Incoming', CREATE=ON);
 SELECT FileName, Size, LastModified FROM data_dir;
 ```
 
+## Path resolution
+
+`DIRECTORY` resolves `PATH` through `context.ResolvePath()` and validates it against the engine path policy:
+
+- **Explicit absolute paths** — normalized and validated directly.
+- **Script-relative paths** — when running a saved script (CLI `run <script>` or VS Code F5 on a saved file), relative paths resolve against the script's directory.
+- **Working-directory-relative paths** — when no filesystem script path is active (unsaved inline buffers, REPL sessions, or bundle URIs), relative paths resolve against the process working directory.
+- **Nested script execution (`RUN SCRIPT`)** — while a child script executes, relative paths resolve against the child script's directory; the parent script's directory is restored when the child finishes.
+
 ## Troubleshooting
 
 - **Access Denied**: Ensure process identity has read/write permissions on the target directory.
-- **Path Resolution**: Relative paths resolve against script root via `context.ResolvePath()`.
+- **Path Resolution**: Verify whether the script is running from a saved file (script-relative) or an inline/REPL buffer (working-directory-relative).
 
 ## References
 

@@ -41,10 +41,23 @@ INSERT INTO json_secure.FILE SELECT * FROM #events;
 SELECT * FROM json_secure.FILE;
 ```
 
+## Write behavior
+
+| Statement | Existing file |
+| :--- | :--- |
+| `INSERT INTO <conn>.FILE SELECT …` | **Appends.** The new objects are added after the ones already in the array, so running the script again adds the rows again. |
+| `SELECT … INTO <conn>.FILE FROM …` | **Replaces.** The file holds only the query's rows and columns afterwards, whatever the old file contained. |
+
+Both create the file when it does not exist. `TRANSACTIONAL=ON` changes how the result is published, not
+what it contains: the whole result is staged beside the target and published with one rename, so a reader
+never sees a half-written file. It does not turn an `INSERT` into a replacement. A `SELECT … INTO` whose
+source fails leaves the existing file as it was, with or without `TRANSACTIONAL`.
+
 ## Troubleshooting
 
 - **Parse Error**: Ensure file is valid JSON (array of objects) or NDJSON (one JSON object per line).
 - **Nested Schema**: Use `UNNEST` or JSON functions to flatten nested arrays.
+- **Empty files**: JSON declares no schema, so `[]` has no columns and any named column fails (in a `SELECT` or `SELECT … INTO` that reads only files and temporary tables; see [FLATFILE troubleshooting](flatfile.md#troubleshooting)). Reading a missing file is an error.
 
 ## References
 

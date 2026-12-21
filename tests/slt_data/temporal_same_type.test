@@ -1,0 +1,135 @@
+# Bounded SLT-D: Established same-type DATE and TIMESTAMP regression suite.
+# Strictly same-type DATE and TIMESTAMP comparisons only (uses legacy I/T value formatting;
+# runner does not assert CLR representation here). Uses #temp tables (#dates_a, #dates_b).
+# Excludes TIME/TimeSpan (FND-024), TimeOnly, DateTimeOffset, and mixed-type comparisons (#206).
+
+statement ok
+CREATE TABLE #dates_a (id INT, d DATE, ts TIMESTAMP, val INT);
+
+statement ok
+INSERT INTO #dates_a VALUES
+  (1, CAST('2024-02-28' AS DATE), CAST('2024-02-28 23:59:59' AS TIMESTAMP), 10),
+  (2, CAST('2024-02-29' AS DATE), CAST('2024-02-29 00:00:00' AS TIMESTAMP), 20),
+  (3, CAST('2024-02-29' AS DATE), CAST('2024-02-29 00:00:00' AS TIMESTAMP), 30),
+  (4, CAST('2024-03-01' AS DATE), CAST('2024-03-01 12:30:45' AS TIMESTAMP), 40),
+  (5, NULL, NULL, 50),
+  (6, NULL, NULL, 60);
+
+statement ok
+CREATE TABLE #dates_b (bid INT, d DATE, ts TIMESTAMP, tag VARCHAR);
+
+statement ok
+INSERT INTO #dates_b VALUES
+  (10, CAST('2024-02-29' AS DATE), CAST('2024-02-29 00:00:00' AS TIMESTAMP), 'leap'),
+  (20, CAST('2024-03-01' AS DATE), CAST('2024-03-01 12:30:45' AS TIMESTAMP), 'mar1'),
+  (30, NULL, NULL, 'null_row');
+
+# 1. Same-type DATE equality, range predicates, and NULL 3VL
+query I rowsort
+SELECT id FROM #dates_a WHERE d = CAST('2024-02-29' AS DATE);
+----
+2
+3
+
+query I rowsort
+SELECT id FROM #dates_a WHERE d > CAST('2024-02-28' AS DATE);
+----
+2
+3
+4
+
+query I rowsort
+SELECT id FROM #dates_a WHERE d IS NOT DISTINCT FROM NULL;
+----
+5
+6
+
+# 2. Same-type DATE ORDER BY, DISTINCT, GROUP BY
+query IT nosort
+SELECT id, d FROM #dates_a WHERE d IS NOT NULL ORDER BY d ASC, id ASC;
+----
+1
+2024-02-28
+2
+2024-02-29
+3
+2024-02-29
+4
+2024-03-01
+
+query I
+SELECT COUNT(*) FROM (SELECT DISTINCT d FROM #dates_a) x;
+----
+4
+
+query TII rowsort
+SELECT d, COUNT(*), SUM(val) FROM #dates_a GROUP BY d;
+----
+2024-02-28
+1
+10
+2024-02-29
+2
+50
+2024-03-01
+1
+40
+NULL
+2
+110
+
+# 3. Same-type DATE INNER JOIN, LEFT JOIN, and EXCEPT
+query IT rowsort
+SELECT a.id, b.tag FROM #dates_a a INNER JOIN #dates_b b ON a.d = b.d;
+----
+2
+leap
+3
+leap
+4
+mar1
+
+query I rowsort
+SELECT a.id FROM #dates_a a LEFT JOIN #dates_b b ON a.d = b.d WHERE b.tag IS NULL;
+----
+1
+5
+6
+
+query T rowsort
+SELECT d FROM #dates_a
+EXCEPT
+SELECT d FROM #dates_b;
+----
+2024-02-28
+
+# 4. Same-type TIMESTAMP equality, ordering, GROUP BY, and JOIN
+query I nosort
+SELECT id FROM #dates_a WHERE ts IS NOT NULL ORDER BY ts ASC, id ASC;
+----
+1
+2
+3
+4
+
+query TI rowsort
+SELECT ts, SUM(val) FROM #dates_a GROUP BY ts;
+----
+2024-02-28 23:59:59
+10
+2024-02-29 00:00:00
+50
+2024-03-01 12:30:45
+40
+NULL
+110
+
+query IT rowsort
+SELECT a.id, b.tag FROM #dates_a a INNER JOIN #dates_b b ON a.ts = b.ts;
+----
+2
+leap
+3
+leap
+4
+mar1

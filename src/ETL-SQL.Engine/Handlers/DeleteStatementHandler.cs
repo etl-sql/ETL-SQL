@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
 
@@ -27,6 +28,9 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
         if (context.VarContext.TryGetView(connName, out _))
             throw new ExecutionException($"View {connName} is read-only and cannot be used as a DELETE target.");
         if (!context.Connections.TryGetValue(connName, out var connection)) throw new ExecutionException($"Unknown: {connName}");
+        // GitHub #188, amendment 11: no DELETE runs on SQLite, natively or through the engine's
+        // whole-table rewrite. Refused before the target is resolved, WHAT_IF included.
+        if (SqliteExecutionProfile.Applies(connection)) SqliteExecutionProfile.RefuseMutation(stmt, connName, context);
         // COMPAT_BREAK: 0.20.0 — enlist the target before executing the first transactional mutation.
         connection = await context.ResolveReadSourceAsync(stmt.TargetTable);
         _logger.Debug("Connection resolved as {ConnectionType}", connection.GetType().Name);
@@ -52,7 +56,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
             }
             else
             {
-                await foreach (var batch in sqlConn.ExecuteRawSql(sql, compiledWhere?.Parameters.Values, context.CancellationToken))
+                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, compiledWhere?.Parameters.Values, context.CancellationToken)))
                 {
                     if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                 }
@@ -124,7 +128,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
             var materialized = new List<DataTable>();
             await foreach (var b in filtered) materialized.Add(b);
 
-            await connection.WriteBatches(materialized.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(connection, materialized.ToAsyncEnumerable());
 
             if (stmt.Output != null)
             {

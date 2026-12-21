@@ -579,30 +579,73 @@ namespace ETL_SQL.Reporting
             var rowHeaders = Strings(root.GetProperty("rowHeaders"));
             var groups = root.GetProperty("colParts").EnumerateArray().Select(part => string.Join(" / ", Strings(part))).ToList();
             var values = root.TryGetProperty("valueHeaders", out var valueHeaders) ? Strings(valueHeaders) : [];
+            var aggregate = root.TryGetProperty("aggregate", out var aggregateElement) ? aggregateElement.GetString() ?? "SUM" : "SUM";
+            var rowTotals = root.TryGetProperty("rowTotalsEnabled", out var rowTotalsElement) && rowTotalsElement.ValueKind == System.Text.Json.JsonValueKind.True;
+            var subtotals = root.TryGetProperty("subtotalsEnabled", out var subtotalsElement) && subtotalsElement.ValueKind == System.Text.Json.JsonValueKind.True;
+            var rowDepth = rowHeaders.Count;
+            var valueCount = Math.Max(1, values.Count);
+            var totalColumns = values.Count > 1 ? values.Select(value => $"Total {value}").ToList() : ["Total"];
             var columns = rowHeaders
                 .Concat(groups.SelectMany(group => values.Count > 1 ? values.Select(value => $"{group} {value}") : [group]))
+                .Concat(rowTotals ? totalColumns : [])
                 .ToList();
+            var cellCount = rowDepth + groups.Count * valueCount;
+
+            var source = root.GetProperty("rows").EnumerateArray()
+                .Select(row => row.EnumerateArray().Select(cell => cell.ValueKind == System.Text.Json.JsonValueKind.Null ? null : cell.ToString()).ToList())
+                .ToList();
+
+            // The row-total cells for a set of pivot rows: each value combined across every column group.
+            IEnumerable<string?> RowTotalCells(IReadOnlyList<List<string?>> rows) => !rowTotals ? [] :
+                Enumerable.Range(0, valueCount).Select(vi => Builders.MatrixPivotBuilder.CombineCells(
+                    rows.SelectMany(row => Enumerable.Range(0, groups.Count)
+                        .Select(group => rowDepth + group * valueCount + vi)
+                        .Select(index => index < row.Count ? row[index] : null)), aggregate));
+
+            List<string?> WithRowTotal(List<string?> row) => row.Take(cellCount).Concat(RowTotalCells([row])).ToList();
+
+            // With SUBTOTALS the browser groups rows by each row level, in order of first appearance,
+            // and closes each group with "<label> Total". Without it the rows keep the pivot's order.
+            List<List<string?>> Grouped(int level, List<List<string?>> rows)
+            {
+                if (level >= rowDepth - 1) return rows.Select(WithRowTotal).ToList();
+                var output = new List<List<string?>>();
+                foreach (var bucket in rows.GroupBy(row => level < row.Count ? row[level] ?? "" : ""))
+                {
+                    var members = bucket.ToList();
+                    output.AddRange(Grouped(level + 1, members));
+                    var subtotal = Enumerable.Range(0, rowDepth).Select(i => i == level ? $"{bucket.Key} Total" : null)
+                        .Concat(Enumerable.Range(rowDepth, cellCount - rowDepth).Select(index =>
+                            Builders.MatrixPivotBuilder.CombineCells(members.Select(row => index < row.Count ? row[index] : null), aggregate)))
+                        .Concat(RowTotalCells(members))
+                        .ToList();
+                    output.Add(subtotal);
+                }
+                return output;
+            }
 
             var table = new VisualManifest
             {
                 Name = v.Name,
                 VisualType = "TABLE",
                 Columns = columns,
-                Rows = root.GetProperty("rows").EnumerateArray()
-                    .Select(row => row.EnumerateArray().Select(cell => cell.ValueKind == System.Text.Json.JsonValueKind.Null ? null : cell.ToString()).ToList())
-                    .ToList(),
+                Rows = subtotals && rowDepth > 1 ? Grouped(0, source) : source.Select(WithRowTotal).ToList(),
                 PrintLayout = v.PrintLayout,
             };
 
             if (root.TryGetProperty("grandTotals", out var totals) && totals.ValueKind == System.Text.Json.JsonValueKind.Array)
             {
-                var cells = totals.EnumerateArray().ToList();
+                var cells = totals.EnumerateArray()
+                    .Select(cell => cell.ValueKind == System.Text.Json.JsonValueKind.Null ? null : cell.ToString())
+                    .Take(cellCount)
+                    .Concat(RowTotalCells(source))
+                    .ToList();
                 var grand = new Dictionary<string, string>(StringComparer.Ordinal);
-                for (var index = rowHeaders.Count; index < Math.Min(cells.Count, columns.Count); index++)
+                for (var index = rowDepth; index < Math.Min(cells.Count, columns.Count); index++)
                 {
-                    if (cells[index].ValueKind != System.Text.Json.JsonValueKind.Null) grand[columns[index]] = cells[index].ToString();
+                    if (cells[index] is { } cell) grand[columns[index]] = cell;
                 }
-                if (rowHeaders.Count > 0) grand[rowHeaders[0]] = "Total";
+                if (rowDepth > 0) grand[rowHeaders[0]] = "Total";
                 table.SummaryData = new TableSummaryData { GrandTotals = grand, TotalPosition = "BOTTOM" };
             }
             return table;
@@ -646,7 +689,7 @@ namespace ETL_SQL.Reporting
                     for (int i = 0; i < sample; i++)
                     {
                         var row = v.Rows[i];
-                        if (ci < row.Count) maxLen = Math.Max(maxLen, FormatCell(row[ci]).Length);
+                        if (ci < row.Count) maxLen = Math.Max(maxLen, FormatCell(row[ci], ReportCellFormatter.ColumnFormat(v, ci)).Length);
                     }
                     weights[ci] = Math.Clamp(maxLen, 4, 40);
                 }
@@ -684,7 +727,7 @@ namespace ETL_SQL.Reporting
                 {
                     var col = v.Columns[ci];
                     var val = v.SummaryData.GrandTotals.TryGetValue(col, out var gt) ? gt : "";
-                    var p = sRow.Cells[ci].AddParagraph(FormatCell(val));
+                    var p = sRow.Cells[ci].AddParagraph(FormatCell(val, ReportCellFormatter.ColumnFormat(v, ci)));
                     p.Format.Font.Bold = true;
                     p.Format.Font.Size = Unit.FromPoint(9);
                 }
@@ -712,7 +755,7 @@ namespace ETL_SQL.Reporting
                             continue;
                         }
                     }
-                    var text = micro?.PlainText ?? FormatCell(ci < row.Count ? row[ci] : "");
+                    var text = micro?.PlainText ?? FormatCell(ci < row.Count ? row[ci] : "", ReportCellFormatter.ColumnFormat(v, ci));
                     dRow.Cells[ci].AddParagraph(text).Format.Font.Size = Unit.FromPoint(9);
                 }
             }
@@ -720,14 +763,26 @@ namespace ETL_SQL.Reporting
             if (totalPos == "BOTTOM") AddSummaryRow();
         }
 
-        private static string FormatCell(string? raw) => ReportCellFormatter.FormatCellForPdf(raw);
+        private static string FormatCell(string? raw, string? format = null) => ReportCellFormatter.FormatCellForPdf(raw, format);
 
         private async Task RenderCardAsync(Section section, VisualManifest v, List<string> tempFiles, CancellationToken cancellationToken)
         {
-            if (v.Rows.Count > 0 && v.Rows[0].Count > 0)
+            // The mapped VALUE column, with its LABEL, FORMAT, DELTA and GOAL, as the browser shows
+            // it. This printed column 0 for every card before (GitHub #184).
+            var card = CardContent.Resolve(v);
+            if (card.Error != null)
             {
-                var label = v.Columns.Count > 0 ? v.Columns[0] : v.Name;
-                var value = v.Rows[0][0] ?? "";
+                logger?.Warning("PDF export: {Error}", card.Error);
+                var errPara = section.AddParagraph($"Error: {card.Error}");
+                errPara.Format.SpaceBefore = Unit.FromPoint(4);
+                errPara.Format.Font.Color = _redDark2;
+                return;
+            }
+
+            if (card.Value != null)
+            {
+                var label = card.LabelFromData ?? card.ValueColumn;
+                var value = card.Value;
 
                 var labelPara = section.AddParagraph(label);
                 labelPara.Format.SpaceBefore = Unit.FromPoint(8);
@@ -746,6 +801,20 @@ namespace ETL_SQL.Reporting
                 if (parsedColor.HasValue)
                 {
                     valuePara.Format.Font.Color = parsedColor.Value;
+                }
+                if (card.Delta != null)
+                {
+                    var deltaPara = section.AddParagraph(card.DeltaLabel != null ? $"{card.Delta} {card.DeltaLabel}" : card.Delta);
+                    deltaPara.Format.Font.Size = Unit.FromPoint(9);
+                    var deltaColor = TryParseColor(card.DeltaFavourable ? "#10b981" : "#ef4444");
+                    if (deltaColor.HasValue) deltaPara.Format.Font.Color = deltaColor.Value;
+                }
+                foreach (var line in new[] { card.Goal, card.PercentOfGoal })
+                {
+                    if (line == null) continue;
+                    var goalPara = section.AddParagraph(line);
+                    goalPara.Format.Font.Size = Unit.FromPoint(9);
+                    goalPara.Format.Font.Color = _greyDark1;
                 }
                 var micro = v.MicroCharts?.FirstOrDefault(item => item.Role == "card.sparkline");
                 if (micro is not null)

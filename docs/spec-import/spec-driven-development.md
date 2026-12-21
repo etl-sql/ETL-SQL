@@ -41,7 +41,7 @@ Run `etl-sql extract-spec --input vendor.pdf --output trimmed.pdf` to keep likel
 
 ### Step 1 · Prepare and review JSON
 
-1. Author the JSON using the [contract schema](spec_pipeline.schema.json), or give an approved AI assistant the [drafting instructions](../../src/etl-sql-vscode/resources/data_spec_parser_instructions.md) and the source material it is permitted to receive.
+1. Author the JSON using the [contract schema](spec_pipeline.schema.json), or give an approved AI assistant the [drafting instructions](data-spec-parser-instructions.md) and the source material it is permitted to receive.
 2. Compare every field and rule with the source. Correct interpretations, document uncertainty, and confirm keys, formats, bounds, and failure behavior.
 3. Save the reviewed contract as `my_spec.json` in a location appropriate to its sensitivity.
 
@@ -56,6 +56,14 @@ The output includes the extraction scaffold, schema gates, casts, metadata and s
 #### Contract compatibility
 
 Use the [JSON Schema](spec_pipeline.schema.json) from the same ETL-SQL release as the compiler. Keep reviewed contracts and record the CLI or extension version used to generate the output. Use canonical property names, enum spelling, and integer notation for interchange. The CLI also accepts case-insensitive property names and enum values, comments, and trailing commas. Omit absent optional values and set `nullable` explicitly for every column. Use root-level `destination` and `schema` for one dataset or a non-empty `datasets` array. See [Breaking Changes](../../BREAKING_CHANGES.md) for migration notes. Review the generated diff and rerun verification before adopting output from a new version.
+
+#### How contract fields become script
+
+- **`source.duplicate_policy`.** Without a policy, or with `reject`, key columns (`is_key`) get `EXPECT NOT NULL AND UNIQUE`, and duplicate rows fail under `reject_policy`. `allow` keeps every row. `first_wins` and `last_wins` keep one row per key with [`TRANSFORM … USING DEDUPLICATE`](../reference/transform/deduplicate.md) (`KEEP = 'FIRST'` or `'LAST'`, in arrival order). The key is `source.primary_keys`, or else the `is_key` columns. Add `ORDER_BY` if first or last should follow a column such as a timestamp. A dedup policy with no key column produces a warning comment and no deduplication.
+- **`destination.path`.** Only `naming_pattern` decides what the path names; a file extension, or its absence, never does. With a `naming_pattern`, the path is the directory the named file is written to, even when the directory's name contains a dot (`out/data.v2`). Without one, the path is the output file itself, with or without an extension (`out/claims_staged.csv`, `out/claims`). A path that ends in `/` or `\` names a directory, so without a `naming_pattern` the spec is rejected rather than given an invented file name. The file-type allow-list still applies when the generated script runs, so writing a file whose extension is not on it needs `SET ALLOW_FILE_TYPE_ACCESS`.
+- **`has_header`** becomes `HEADER = ON` or `HEADER = OFF` on the generated `FLATFILE` connections.
+- **`format` and `delimiter`.** `CSV`, `TSV` and `PIPE` become `FORMAT = 'DELIMITED'` with a named `DELIMITER` (`COMMA`, `TAB` or `PIPE`). An explicit `delimiter` wins over the one the format implies.
+- **Columns.** The output step selects the schema columns by name. The commented extract template reads each column by its `source_name`, or by `column_name` when no `source_name` is set.
 
 ## Step 3: Complete the Extraction Query
 

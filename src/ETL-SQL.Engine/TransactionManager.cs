@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine;
@@ -49,6 +52,7 @@ public class TransactionManager
                 else if (kvp.Value is AppendOnlyColumnDataSource columnar)
                 {
                     await columnar.BeginTransactionAsync(cancellationToken);
+                    MutationGuard.Enlisted(columnar);
                     snapshot.EnlistedDataSources.Add(columnar);
                 }
             }
@@ -56,7 +60,7 @@ public class TransactionManager
         catch
         {
             for (var index = snapshot.EnlistedDataSources.Count - 1; index >= 0; index--)
-                await snapshot.EnlistedDataSources[index].RollbackAsync(cancellationToken);
+                await MutationGuard.RollbackAsync(snapshot.EnlistedDataSources[index], cancellationToken);
             throw;
         }
 
@@ -79,6 +83,7 @@ public class TransactionManager
             if (!current.EnlistedDataSources.Contains(tds))
             {
                 await tds.BeginTransactionAsync(cancellationToken);
+                MutationGuard.Enlisted(tds);
                 current.EnlistedDataSources.Add(tds);
             }
         }
@@ -100,8 +105,18 @@ public class TransactionManager
             throw new InvalidOperationException($"Connection {connectionName} changed before its transactional replacement.");
 
         var root = _snapshots.Last();
-        if (root.DataSourceReplacements.Any(item => item.ConnectionName.Equals(connectionName, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException($"Connection {connectionName} already has a transactional replacement.");
+        var existingIndex = root.DataSourceReplacements.FindIndex(item =>
+            item.ConnectionName.Equals(connectionName, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex >= 0)
+        {
+            // Keep the transaction's original table for rollback and replace only the newer copy.
+            var existing = root.DataSourceReplacements[existingIndex];
+            root.DataSourceReplacements[existingIndex] = new DataSourceReplacement(connectionName, existing.Original, replacement);
+            connections[connectionName] = replacement;
+            if (!ReferenceEquals(existing.Replacement, existing.Original) && !ReferenceEquals(existing.Replacement, replacement))
+                existing.Replacement.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            return;
+        }
 
         root.DataSourceReplacements.Add(new DataSourceReplacement(connectionName, original, replacement));
         connections[connectionName] = replacement;
@@ -126,7 +141,7 @@ public class TransactionManager
             {
                 foreach (var tds in snapshot.EnlistedDataSources)
                 {
-                    await tds.CommitAsync(cancellationToken);
+                    await MutationGuard.CommitAsync(tds, cancellationToken);
                 }
             }
 
@@ -171,45 +186,87 @@ public class TransactionManager
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_snapshots.Count > 0)
+        // #257: once started, a rollback reaches every enlisted connection and restores the saved state,
+        // whatever the token does and whichever connection fails; failures are reported together at the end.
+        var failures = new List<Exception>();
+        try
         {
-            // Rollback all external transactions in reverse order of snapshots
-            var allSnapshots = _snapshots.ToList();
-            foreach (var snapshot in allSnapshots)
+            if (_snapshots.Count > 0)
             {
-                foreach (var tds in snapshot.EnlistedDataSources)
+                // Rollback all external transactions in reverse order of snapshots
+                var allSnapshots = _snapshots.ToList();
+                foreach (var snapshot in allSnapshots)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await tds.RollbackAsync(cancellationToken);
-                }
-            }
-
-            // Revert to the VERY FIRST snapshot (the root)
-            TransactionSnapshot? root = allSnapshots.LastOrDefault();
-
-            if (root != null)
-            {
-                // Restore variables
-                variables.Clear();
-                foreach (var kvp in root.Variables) variables[kvp.Key] = kvp.Value;
-
-                // Restore in-memory data
-                foreach (var kvp in root.DataSnapshots)
-                {
-                    if (connections.TryGetValue(kvp.Key, out var ds))
+                    foreach (var tds in snapshot.EnlistedDataSources)
                     {
-                        ds.Restore(kvp.Value);
+                        try
+                        {
+                            await MutationGuard.RollbackAsync(tds, CancellationToken.None);
+                        }
+                        catch (Exception ex)
+                        {
+                            failures.Add(new ExecutionException(
+                                $"ROLLBACK failed on connection '{ConnectionName(tds, connections)}': {ex.Message}", ex));
+                        }
                     }
                 }
-                foreach (var replacement in root.DataSourceReplacements)
+
+                // Revert to the VERY FIRST snapshot (the root)
+                TransactionSnapshot? root = allSnapshots.LastOrDefault();
+
+                if (root != null)
                 {
-                    connections[replacement.ConnectionName] = replacement.Original;
-                    await replacement.Replacement.DisposeAsync();
+                    // Restore variables
+                    variables.Clear();
+                    foreach (var kvp in root.Variables) variables[kvp.Key] = kvp.Value;
+
+                    // Restore original tables before applying row-store snapshots to them.
+                    foreach (var replacement in root.DataSourceReplacements)
+                    {
+                        connections[replacement.ConnectionName] = replacement.Original;
+                        try
+                        {
+                            await replacement.Replacement.DisposeAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            failures.Add(new ExecutionException(
+                                $"ROLLBACK could not release connection '{replacement.ConnectionName}': {ex.Message}", ex));
+                        }
+                    }
+
+                    // Restore in-memory data
+                    foreach (var kvp in root.DataSnapshots)
+                    {
+                        if (connections.TryGetValue(kvp.Key, out var ds))
+                        {
+                            ds.Restore(kvp.Value);
+                        }
+                    }
                 }
             }
         }
-        _trancount = 0;
-        _snapshots.Clear();
+        finally
+        {
+            _trancount = 0;
+            _snapshots.Clear();
+        }
+
+        if (failures.Count == 1)
+            throw failures[0];
+        if (failures.Count > 1)
+            throw new ExecutionException(
+                string.Join(Environment.NewLine, failures.Select(f => f.Message)),
+                new AggregateException(failures));
+    }
+
+    private static string ConnectionName(ITransactionalDataSource source, IDictionary<string, IDataSource> connections)
+    {
+        foreach (var kvp in connections)
+        {
+            if (ReferenceEquals(kvp.Value, source)) return kvp.Key;
+        }
+        return source.ConnectorType;
     }
 }
 

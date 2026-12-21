@@ -54,7 +54,8 @@ public interface IOrchestratorPackageTarget
 public sealed record TenantImportOptions(
     IReadOnlyDictionary<string, string> Bindings,
     string? OperatorPublicKeyFile = null,
-    bool RequireSignature = false,
+    // COMPAT_BREAK: 0.24. Import requires a verified operator signature unless the caller opts out.
+    bool RequireSignature = true,
     string? RecipientPrivateKeyFile = null,
     string? RecipientPassphrase = null,
     TenantImportCollisionPolicy CollisionPolicy = TenantImportCollisionPolicy.Fail,

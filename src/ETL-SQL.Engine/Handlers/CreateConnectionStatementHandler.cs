@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -53,6 +54,7 @@ public class CreateConnectionStatementHandler(
         string? connectionType = stmt.ConnectionType;
         string? target = null;
         Dictionary<string, string>? options = null;
+        var opened = ConnectionDeclarations.OpenedIn(existingDataSource);
 
         if (IsUpsertMode(effectiveMode) && alreadyExists)
         {
@@ -73,20 +75,20 @@ public class CreateConnectionStatementHandler(
             {
                 foreach (var kvp in stmt.Options)
                 {
-                    var val = StringifyOption(await context.EvaluateValue(kvp.Value, OptionRow(), decryptSensitive: true), kvp.Value);
+                    var val = StringifyOption(await context.EvaluateConnectionOption(kvp.Key, kvp.Value, OptionRow(), opened), kvp.Value);
                     options[kvp.Key] = Interpolate(val, context);
                 }
             }
 
             if (stmt.TargetExpression != null)
-                target = (await context.EvaluateValue(stmt.TargetExpression, new Row(), decryptSensitive: true))?.ToString() ?? "";
+                target = (await context.EvaluateConnectionTarget(stmt.TargetExpression, new Row(), opened))?.ToString() ?? "";
         }
         else
         {
             // CREATE (new) or CREATE OR ALTER (not yet existing)
             if (connectionType == null) throw new ExecutionException("Connection type must be specified for CREATE CONNECTION.");
             target = stmt.TargetExpression != null
-                ? (await context.EvaluateValue(stmt.TargetExpression, new Row(), decryptSensitive: true))?.ToString() ?? ""
+                ? (await context.EvaluateConnectionTarget(stmt.TargetExpression, new Row(), opened))?.ToString() ?? ""
                 : "";
 
             options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -94,7 +96,7 @@ public class CreateConnectionStatementHandler(
             {
                 foreach (var kvp in stmt.Options)
                 {
-                    var val = StringifyOption(await context.EvaluateValue(kvp.Value, OptionRow(), decryptSensitive: true), kvp.Value);
+                    var val = StringifyOption(await context.EvaluateConnectionOption(kvp.Key, kvp.Value, OptionRow(), opened), kvp.Value);
                     options[kvp.Key] = Interpolate(val, context);
                 }
             }
@@ -109,6 +111,7 @@ public class CreateConnectionStatementHandler(
         if (target != null && target.StartsWith("ENC:"))
         {
             target = context.DecryptValue(target);
+            opened.Add(ProtectionBoundary.TargetSetting);
         }
         target = Interpolate(target ?? "", context);
         IReadOnlyCollection<string>? entrySensitiveFields = null;
@@ -152,6 +155,8 @@ public class CreateConnectionStatementHandler(
             return;
         }
 
+        opened.UnionWith(entrySensitiveFields ?? []);
+        var (unresolvedTarget, unresolvedOptions) = (target, options);
         target = await _secretResolver.ResolveTargetAsync(
             target, context.CancellationToken, connectionType, entrySensitiveFields,
             allowCatalogAuthorizedSecrets: isCatalogExpanded, context.ExecutionIdentity, _connectionCatalog);
@@ -160,11 +165,18 @@ public class CreateConnectionStatementHandler(
                 options, context.CancellationToken, connectionType, entrySensitiveFields,
                 allowCatalogAuthorizedSecrets: isCatalogExpanded, context.ExecutionIdentity, _connectionCatalog);
 
+        ConnectionDeclarations.NoteResolved(opened, unresolvedTarget, target, unresolvedOptions, options);
+
         var connector = _connectorRegistry.GetConnector(connectionType ?? string.Empty);
         if (connector == null)
         {
             throw new ExecutionException($"Connection type '{connectionType}' is not registered or implemented.");
         }
+
+        // #181 (D-6): every option the connection will carry: the ones written here, the ones CREATE OR ALTER carries
+        // over (possibly from a connection of another type) and the ones a SHARED: catalog entry supplies.
+        if (options != null)
+            FileConnectorOptionValidator.Validate(connector, options.Keys);
 
         // Security Hardening: Validate path for file-based connectors
         if (connector.IsFileBased)
@@ -240,7 +252,7 @@ public class CreateConnectionStatementHandler(
             await existingDataSource.DisposeAsync();
         }
 
-        ConnectionDeclarations.Record(ds, declaredTarget);
+        ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource);
         context.Connections[stmt.ConnectionName] = ds;
         _logger.WriteLine($"Connection {stmt.ConnectionName} {(alreadyExists ? "altered" : "created")}.", ConsoleColor.Green);
 

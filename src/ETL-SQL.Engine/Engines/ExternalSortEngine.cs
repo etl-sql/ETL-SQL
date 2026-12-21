@@ -1413,8 +1413,8 @@ public class ExternalSortEngine
             return PrefixFromBytes(bytes);
         if (TryOrderAsNumber(key0, out decimal dec))
             return PrefixFromDecimal(dec);
-        if (TryOrderAsDate(key0, out DateTime dt))
-            return PrefixFromDateTime(dt);
+        if (TryOrderAsTemporal(key0, out var temporal))
+            return PrefixFromTemporal(temporal);
         return PrefixFromText(key0.ToString() ?? string.Empty, caseSensitive);
     }
 
@@ -1456,6 +1456,16 @@ public class ExternalSortEngine
         ulong ticksPrefix = (ulong)Math.Max(0L, dt.Ticks) >> 3;
         return (2UL << 60) | ticksPrefix;
     }
+
+    // FND-024 (#235): negative durations order before every date and 24-hour-plus durations after
+    // every date. Each band shares one prefix at the end of the date range, so the comparison
+    // orders within it; DateTime.MaxValue ticks >> 3 stay well below the top payload.
+    private static ulong PrefixFromTemporal(in TemporalOrder order) => order.Band switch
+    {
+        TemporalBand.NegativeDuration => 2UL << 60,
+        TemporalBand.LongDuration => (2UL << 60) | ((1UL << 60) - 1UL),
+        _ => PrefixFromDateTime(new DateTime(order.Ticks)),
+    };
 
     private static ulong PrefixFromText(string text, bool caseSensitive)
     {
@@ -1503,14 +1513,15 @@ public class ExternalSortEngine
             out number);
     }
 
-    private static bool TryOrderAsDate(object value, out DateTime date)
+    private static bool TryOrderAsTemporal(object value, out TemporalOrder order)
     {
+        // Must match EvaluationUtils.CompareConstants, which decides whenever two prefixes tie.
         if (value is string text && !HasDigit(text))
         {
-            date = default;
+            order = default;
             return false;
         }
-        return EvaluationUtils.TryToDateTime(value, out date);
+        return EvaluationUtils.TryGetTemporalOrder(value, out order);
     }
 
     private static bool HasDigit(string text)

@@ -8,6 +8,7 @@ using ETL_SQL.Analysis.Lineage;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Lineage;
@@ -18,6 +19,9 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class LineageStatementHandler : IStatementHandler
 {
+    /// <summary>What a register entry names: the statement, never a path.</summary>
+    private const string Operation = "LINEAGE EXPORT";
+
     private readonly ILogger _logger;
     public Type SupportedStatementType => typeof(LineageStatement);
 
@@ -37,7 +41,7 @@ public class LineageStatementHandler : IStatementHandler
             var fullPath = new FileSystemPolicyAuthorizer(context.SecurityService)
                 .Authorize(context, context.ResolvePath(stmt.ExportPath), FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
-            var scriptName = context.LineageTracker.GlobalMetadata.TryGetValue("author", out var a) ? a : null;
+            var scriptName = LineageJobName.Resolve(context.JobName, context.LineageTracker.GlobalMetadata, context.CurrentScriptPath);
             var jobNamespace = context.LineageNamespace ?? "etl-sql";
 
             var connectionNamespaces = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -49,14 +53,14 @@ public class LineageStatementHandler : IStatementHandler
                 }
             }
 
-            await OpenLineageExporter.ExportToFileAsync(
+            await MutationGuard.LocalFileAsync(Operation, () => OpenLineageExporter.ExportToFileAsync(
                 context.LineageTracker,
                 context.SessionId ?? "session",
                 scriptName,
                 fullPath,
                 jobNamespace,
                 connectionNamespaces,
-                _logger);
+                _logger));
             _logger.WriteLine($"OpenLineage export written to: {fullPath}", ConsoleColor.Green);
             return;
         }
@@ -77,7 +81,7 @@ public class LineageStatementHandler : IStatementHandler
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             }
             var destination = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(destination, new[] { table }.ToAsyncEnumerable());
             context.LastResult = table;
             context.LastResultSets.Add(table);
             context.OnResultSet?.Invoke(table);
@@ -124,8 +128,8 @@ public class LineageStatementHandler : IStatementHandler
             }
 
             var dir = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            await File.WriteAllTextAsync(fullPath, sb.ToString());
+            if (!string.IsNullOrEmpty(dir)) MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(dir));
+            await MutationGuard.LocalFileAsync(Operation, () => File.WriteAllTextAsync(fullPath, sb.ToString()));
             _logger.WriteLine($"Lineage report exported to: {fullPath}", ConsoleColor.Green);
         }
 

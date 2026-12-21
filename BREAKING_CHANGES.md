@@ -17,6 +17,194 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: protection follows the value
+- **What changed**: A value declared `SECRET`, `ENCRYPTED`, `SENSITIVE` or `PASSWORD` was masked only where the engine showed that variable. A copy, an expression or a `SELECT` returned the real value. Now everything computed from it is protected: it is shown as `********`, and refused in tables (`#temp` included), files, messages, native SQL, database procedures, external programs, `EXEC` text, and connection options that don't hold a credential (path, host, database, user name).
+- **Who is affected**: Scripts that write, send, select or bind a protected value, or anything built from one.
+- **Migration**: Use protected values only to authenticate connections and as encryption keys or passwords. Don't declare a value protected if the script must store or show it.
+- **Diagnostic**: `PROTECTED_VALUE_TO_DESTINATION`, `PROTECTED_VALUE_TO_NATIVE`, `PROTECTED_VALUE_AS_CODE`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: a script chosen at run time can't protect a public value
+- **What changed**: `RUN SCRIPT @path` with a child that declares a parameter protected used to run with any value. If the caller's value isn't protected, the run now ends before the child's first statement, and no `CATCH` runs. A child named with a literal path runs, and its caller's input is masked from the start.
+- **Who is affected**: Scripts that pass an ordinary variable or literal to a protected parameter of a script chosen at run time.
+- **Migration**: Declare the source protected in the caller before passing it to a dynamically selected script.
+- **Diagnostic**: `PROTECTION_CONFLICT`; the linter reports `SEC-DYNAMIC-SCRIPT-PROTECTION`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: a child script can't change after the run starts
+- **What changed**: Child scripts named with a literal path are read before the first statement. One whose content differs when it runs is refused. It used to run with the new content.
+- **Who is affected**: Scripts that rewrite an existing child script and then run it by a literal path.
+- **Migration**: Put the path in a variable (`RUN SCRIPT @path`), or write the child before the run starts.
+- **Diagnostic**: `PREFLIGHT_PIN_MISMATCH`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: resume needs unchanged scripts, and protected values again
+- **What changed**: `--resume` accepted any script with the saved label, and checkpoints kept protected values sealed for the machine account and undeclared inputs in plaintext. Resume now requires the same root and literal child scripts. Without a key provider, protected values and undeclared inputs aren't saved.
+- **Who is affected**: Runs resumed after editing a script, runs resumed from a session saved before v0.24.0, and resumed runs that use protected values on a host without a key provider.
+- **Migration**: Start a new run after an edit or an upgrade. Pass the named values again with `--var` when resuming. See "Moving from v0.23" in `docs/guides/pipelines/script-resilience-and-checkpoints.md`.
+- **Diagnostic**: `PREFLIGHT_PIN_MISMATCH`, `PROTECTED_VALUE_NOT_SAVED`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: checkpoints hold no connection credentials without a key provider
+- **What changed**: Checkpoints kept connection settings and Docker connection strings sealed for the machine account, and the last Docker connection string in plaintext. Without a key provider, connections that use a credential are no longer saved, and neither are Docker connection strings. A resumed run makes such a connection again from the statements that built it.
+- **Who is affected**: Resumed runs whose connections were made inside `IF`, a loop or a child script, whose connection settings use a variable that changes later, or that read `DOCKER.CONNECTION_STRING` after the checkpoint label.
+- **Migration**: Put `CREATE CONNECTION` and `ALTER CONNECTION` at the top level of the script, run `USE DOCKER` after the label, or configure a key provider.
+- **Diagnostic**: `PROTECTED_VALUE_NOT_SAVED`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: a child script no longer shares its caller's script password
+- **What changed**: A script started with `RUN SCRIPT` or `EXECUTE` used the password its caller set with `USE PASSWORD`, and its own `USE PASSWORD` replaced the caller's. Each script now has its own. `USE PASSWORD @variable` is new and takes a protected variable.
+- **Who is affected**: Child scripts with `ENC:` values that rely on the caller's `USE PASSWORD`. Runs that use `ETL_SQL_MASTER_PASSWORD` are unaffected.
+- **Migration**: Set `ETL_SQL_MASTER_PASSWORD`, or pass the password to a protected parameter and run `USE PASSWORD @parameter` in the child.
+- **Diagnostic**: `Cannot decrypt the value of @name`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: Orchestrator job workers no longer inherit service secrets
+- **What changed**: A job the Orchestrator spawns (`Jobs:UseProcessSpawning`) no longer inherits `ETL_SQL_MASTER_PASSWORD`, the viewer-context key or the tenant recipient passphrase from the service's environment, and no longer reads secret settings under `Portal:*`, `Orchestrator:*` or `SaaS:*` (API keys, JWT secrets, OIDC client secret, Portal database connection string, dataset at-rest keys, storage credentials and similar) from any configuration source, including `appsettings.secrets.json`. `Orchestrator:Database:ConnectionString`, `Connectors:*` and `Governance:Secrets:*` are still available. A job whose script holds `ENC:` values sealed with a script password used to open them with the service's master password; it now stops with a message naming the alternatives.
+- **Who is affected**: Orchestrator jobs that run scripts from disk with password-sealed `ENC:` values and rely on `ETL_SQL_MASTER_PASSWORD` in the service environment. Published bundles, `SECRET:`/`SHARED:` references and the standalone CLI are unaffected.
+- **Migration**: Publish the script as a bundle (its secrets are re-sealed for the host), or replace sealed values with `SECRET:`/`SHARED:` references. A per-job password source is planned for a later release.
+- **Diagnostic**: `This Orchestrator job holds a value sealed with a script password, and from v0.24.0 Orchestrator workers no longer receive ETL_SQL_MASTER_PASSWORD from the service environment.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: scheduled jobs need an admitted catalog entry
+- **What changed**: A job the Orchestrator runs, in a worker process or inside the service, no longer resolves a local connection catalog entry that has no owner, principals, groups or tenant, unless `Governance:Connections:LegacyUnrestricted` admits it for the run (`Listed` grants for the job's tenant, or `SingleTenantOnly` on a host declared `Execution:TrustDomain=SingleTrusted`). The default is `Deny`.
+- **Who is affected**: Orchestrator jobs that use `SHARED:alias` for a local catalog entry created without an access list. Entries with an access list, the Portal catalog and scripts run from the CLI are unaffected.
+- **Migration**: Give the entry an owner, principals, groups or a tenant, or grant it with `Governance:Connections:LegacyUnrestricted=Listed` and `Governance:Connections:LegacyUnrestrictedGrants:<n>:Alias`/`:Scope`. See [Governance](docs/administration/platform/governance.md).
+- **Diagnostic**: `Shared connection '<alias>' has no access list, and this host does not admit unrestricted catalog entries to hosted jobs (Governance:Connections:LegacyUnrestricted).`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Reporting: a report's parameters are the variables it declares
+- **What changed**: A report manifest's `parameters` listed every variable visible when the report was built, so the PDF export banner (*Export State / Active Filters*), built, offline and snapshot reports, and the player's manifest showed them all. They now hold only variables the report itself declares without `SECRET`, `ENCRYPTED`, `SENSITIVE` or `PASSWORD`. Undeclared runtime inputs, variables inherited from a calling script through `EXPORT REPORT`, interaction (`@hover_value` and similar) and `@@` system variables, and values copied from protected variables are left out. A declared protected input keeps its `parameterMetadata` entry, without a default value.
+- **Who is affected**: Reports, hosts or scripts that read a value from the manifest's parameters that the report never declares.
+- **Migration**: Declare the variable in the report, for example `DECLARE @region VARCHAR(50) INPUT;`. A protected value has no place in report metadata, and a query shows it masked. If a report must show a value, don't declare it protected.
+- **Diagnostic**: None; the variable is absent from `parameters`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: subscriptions have an owner and follow job permissions
+- **What changed**: `CREATE SUBSCRIPTION` saved a job without an owner or tenant and checked no permission, and `ALTER SUBSCRIPTION` could change any tenant's subscription. Both now follow the rules for jobs. Two subscriptions with similar names no longer share one script file.
+- **Who is affected**: Users who create subscriptions by script on an Orchestrator without the Admin or OrchestratorManager role, and tenants with subscriptions created before v0.24.0. Local runs without a user are unchanged.
+- **Migration**: Give authors the OrchestratorManager role. In each tenant, create earlier subscriptions again, then drop the old `SUB:` jobs. On a host without tenants, `etl-sql admin orchestrator adopt` or `set-owner` gives them an owner.
+- **Diagnostic**: `The authenticated principal may not create SUBSCRIPTION objects on this Orchestrator.`; `The authenticated principal lacks MANAGE authority on JOB 'SUB:<name>'.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: jobs run inside the service only on a declared trusted host
+- **What changed**: With `Jobs:UseProcessSpawning=false` (the default), a job ran inside the Orchestrator, Portal or TUI process with that process's memory, configuration and credentials. Each such run now starts only when the host is declared one trusted domain and the declaration holds for the run's tenant partition at that moment. Otherwise the run fails without starting. An expired declaration stops the next run without a restart.
+- **Who is affected**: Every host that runs jobs in-process: the Orchestrator service and Docker Compose deployments without process spawning, the Portal when it has no remote Orchestrator, and the TUI. A host that serves more than one tenant is always refused.
+- **Migration**: Set `Jobs:UseProcessSpawning=true` to run jobs in worker processes (required for more than one tenant). Or, on a host where every script author is trusted, declare `Execution:TrustDomain=SingleTrusted` with `Execution:TrustDomainDeclaration:Custodian`, `:Scope` (the host's tenant, or `_unscoped`) and `:ExpiresUtc`, and renew it before it expires. See [Governance](docs/administration/platform/governance.md).
+- **Diagnostic**: `This host runs jobs inside the service process, which is allowed only on a host declared as one trusted domain (TRUST_DOMAIN_…).`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: jobs without an owner cannot use direct `SECRET:` references
+- **What changed**: A run without an identity could resolve a direct `SECRET:` reference unless the catalog or secret store was governed. An Orchestrator job without an owner, in a worker process or inside the service, is now treated as running under an identity: direct `SECRET:` references are refused, and only catalog-authorized secrets resolve.
+- **Who is affected**: Orchestrator jobs without an owner, including every job on a host in legacy authorization mode, whose connections name a secret directly. Owned jobs (already refused unless run by an administrator) and scripts run from the CLI are unaffected.
+- **Migration**: Move the connection into the local connection catalog and admit it for the job (`Governance:Connections:LegacyUnrestricted`), or assign the job an owner (`etl-sql admin orchestrator adopt` / `set-owner`) and grant that owner a catalog connection. See [Governance](docs/administration/platform/governance.md).
+- **Diagnostic**: `A scheduled job without an owner cannot use direct SECRET: references.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: tenant job sessions are stored per tenant
+- **What changed**: Spawned jobs that carry a tenant save and resume sessions under `Session:TenantRoot/<tenant>` (default: beside `Session:Root`, named `<Session:Root>-tenants`) instead of the shared `Session:Root`. A tenant job asked to resume a session saved before v0.24.0 in the shared root fails and leaves that session unchanged. Warm runner processes are kept per tenant and run one job each. Variable values reach a spawned job on standard input; the job's command line carries the internal flag `--inputs-stdin` instead of `--var` arguments.
+- **Who is affected**: Multi-tenant Orchestrator deployments that resume sessions across the upgrade, tools that read `Session:Root` directly for tenant sessions, and custom `Jobs:ArgumentsTemplate` values that do not start the ETL-SQL executable.
+- **Migration**: Re-run interrupted tenant jobs from the start after upgrading. Include `Session:TenantRoot` in any external backup or cleanup of session folders; `purge` already covers it. A custom `Jobs:ArgumentsTemplate` must start the ETL-SQL executable.
+- **Diagnostic**: `This session was saved before v0.24.0 in storage shared by all tenants, and is not resumed into a tenant.`; `Session:TenantRoot must not be the same as, inside, or above Session:Root.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Syntax: `SET SHOW_SECRETS` no longer reveals protected values
+- **What changed**: `SET SHOW_SECRETS ON` and its alias `SET SHOW_PASSWORD ON` used to unmask protected variables in `PRINT`, `SHOW VARIABLES`, `eng.variables` and the verbose log. `ON` is now a syntax error raised while the script is parsed, so no statement runs. `OFF` still parses, does nothing and logs a deprecation warning. Protected values are always masked; no host setting, option or flag restores the old display.
+- **Who is affected**: Scripts that contain `SET SHOW_SECRETS` or `SET SHOW_PASSWORD`.
+- **Migration**: Delete the statement. Compare a protected value in an expression instead of displaying it.
+- **Diagnostic**: `SET SHOW_SECRETS ON (and its alias SET SHOW_PASSWORD ON) was removed in v0.24.0` (syntax error); `SET SHOW_SECRETS OFF ... is deprecated and has no effect` (warning).
+- **Earliest removal**: v0.25.0 (`OFF` is rejected)
+
+### v0.24.0 — Runtime: snapshots and Portal secrets are bound to what they protect
+- **What changed**: New report snapshots are written as `ETLSNAP2`, and new Portal secrets as `dp2:` or `ps2:`; each authenticates its tenant scope and its storage key or secret name. `ETLSNAP1`, `dp:` and `km1:` still read. A snapshot protected with the machine key is rewritten under the configured key the first time it's read, with a warning, or refused when `Portal:Dataset:RefuseMachineBoundSnapshots` is on.
+- **Who is affected**: Tools that copy snapshot files or secret rows between keys, names or tenants. Older Portal builds can't read values written by 0.24, so a rollback after upgrade loses secrets and snapshots changed since.
+- **Migration**: None for reading. Re-run a report instead of copying its snapshot. Back up the Portal database before upgrading, in case of rollback.
+- **Diagnostic**: A copied snapshot fails with a `CryptographicException`; a copied secret with `cannot be decrypted`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Connector: a missing source file is an error, and empty files keep their schema
+- **What changed**: Reading a missing file, or a directory, through FLATFILE, JSON, PARQUET, XML, EXCEL or AVRO used to return zero rows and succeed; it now fails with a catchable error naming the file. A column name an empty source does not have used to be invented as an empty column. In a `SELECT` or `SELECT … INTO` that reads only files and temporary tables, by connection name or as `<conn>.FILE`, it now fails, as it does on a populated file, and an output alias does not hide it. `INSERT … SELECT`, `UNION`, CTEs and subqueries in `FROM` do not check names before reading, so on an empty file they still return an empty column for an unknown name. Empty files with a schema (header-only CSV, a template or inline header, zero-row Parquet, Avro with no records, a sheet with only a header) keep their columns; a source with no schema has no columns. `UPDATE`, `DELETE` and `MERGE` against a missing file fail instead of creating it. `TRUNCATE TABLE` on FLATFILE and PARQUET keeps an empty file with its columns instead of deleting it, and reading a file after `DELETE FILE` is an error. Because it reads the schema to keep it, `TRUNCATE TABLE` on a PARQUET file whose schema cannot be read (a corrupt or non-Parquet file) now fails and leaves the file as it was; it used to delete it. `SELECT … INTO` an existing FLATFILE or JSON file gets the query's columns.
+- **Who is affected**: Scripts that read a file which may not exist yet, scripts that name a column an empty file does not have, scripts that update, delete from or merge into a file that may not exist, and scripts that clear a corrupt PARQUET file with `TRUNCATE TABLE`.
+- **Migration**: Guard an optional source with `IF FILE_EXISTS('<path>') BEGIN … END`. Name only columns the source has. Create a destination with `INSERT` or `SELECT … INTO` before updating it. Remove a corrupt PARQUET file with `DELETE FILE` instead of truncating it.
+- **Diagnostic**: `File '<name>' was not found.`; `'<name>' is a directory, not a file.`; `Unknown column '<name>' in SELECT. Known columns: …`; `Parquet connector error: not a parquet file, …`. N/A for linting: whether a file exists is known only at run time.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Connector: file connectors reject options they do not honor
+- **What changed**: A FLATFILE, JSON, PARQUET, XML, EXCEL or AVRO connection accepted any option name and ignored the ones it did not read, such as a misspelt `HEADDER`. Such an option now fails the statement, whether it is written in `CREATE CONNECTION` (also under WHAT_IF) or `ALTER CONNECTION`, carried over by `CREATE OR ALTER CONNECTION`, or supplied by a `SHARED:` catalog entry.
+- **Who is affected**: Scripts and catalog entries that pass an option the file connector never honored, including options meant for another connector type.
+- **Migration**: Remove or correct the option. The error lists the supported options.
+- **Diagnostic**: `Option '<name>' is not supported by <TYPE> connections. Supported options: …`
+- **Earliest removal**: N/A
+### v0.24.0 — Connector: an unknown `SSL_MODE` fails
+- **What changed**: Postgres and MySQL `SSL_MODE` values that the driver doesn't know used to be dropped, and the driver default (`Prefer` / `Preferred`) was used. They now fail the connection and list the valid modes. Case, `-` and `_` are ignored, so `verify-full` still works. Postgres `Allow` and MySQL `Disabled` are now accepted.
+- **Who is affected**: Scripts with a misspelled `SSL_MODE`, such as `VerifyFul`. They connected with weaker TLS than asked for.
+- **Migration**: Fix the spelling. The error lists the valid values.
+- **Diagnostic**: `SSL_MODE '<value>' is not a known mode. Use one of: ...`. The linter reports it as an error before the run.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Connector: SMTP and FTP logins need TLS
+- **What changed**: An SMTP connection with `USERNAME` and `PASSWORD` now requires STARTTLS even without `USE_SSL`; before, it sent the login in clear text when the server offered no STARTTLS. An FTP connection with a `USER` and `PASSWORD` and no `USE_SSL` now fails before it connects. Relays without a login and anonymous FTP are unchanged. SFTP MD5 and FTP SHA-1 pins still match, with a warning.
+- **Who is affected**: Scripts that log in to an SMTP server with no STARTTLS, or to a plain FTP server.
+- **Migration**: Use TLS: `USE_SSL = TRUE` for SMTP, `USE_SSL = 'EXPLICIT'` for FTP. For a server that can't do TLS, add `ALLOW_PLAINTEXT_AUTH = ON` to the connection. Each run then logs a warning, and the linter flags it.
+- **Diagnostic**: SMTP: `does not offer STARTTLS, so USERNAME and PASSWORD were not sent`. FTP: `FTP sends USER and PASSWORD in clear text without TLS`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: RSA key sizes have a floor, and key files aren't replaced silently
+- **What changed**: `CREATE SSH_KEY_PAIR` and `CREATE PGP_KEY_PAIR` make 4096-bit RSA keys by default (was 2048) and refuse `BITS` under 3072. They refuse to replace an existing key unless `OVERWRITE = ON`. The private key is created owner-only on Linux and macOS, and a key without a passphrase logs a warning. `ENCRYPT FILE ... KEYFILE` refuses an RSA key under 2048 bits and warns under 3072; `DECRYPT FILE` still opens old files with a warning. Enterprise policy verification refuses a policy-signing key under 2048 bits, and enrollment warns under 3072. Portal `private_key_jwt` workload bindings refuse keys under 2048 bits (`workload_key_too_small`) and log a warning under 3072.
+- **Who is affected**: Scripts that pass `BITS = 2048` or less, or that rerun key generation into the same folder. Files encrypted to a 1024-bit KEYFILE key.
+- **Migration**: Drop `BITS` (4096) or use 3072 or more. Add `OVERWRITE = ON` where a script means to replace a key. Replace RSA keys under 2048 bits.
+- **Diagnostic**: `BITS = <n> is too small. RSA keys must be at least 3072 bits`; `'<file>' already exists ... Set OVERWRITE = ON to replace it.`; `is a <n>-bit RSA key. Keys under 2048 bits can be broken`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: tenant bundles need a verified signature, and the forwarded certificate needs a trusted proxy
+- **What changed**: `etl-sql admin tenant validate`, `preflight` and `import`, and `etl-sql-tenant-validator`, now require a bundle signature that verifies against `--operator-key`. Before, that took `--require-signature`. `--allow-unsigned` skips the check and logs a warning. `TenantImportOptions.RequireSignature` now defaults to true. The Portal reads `Portal:PolicyAuthority:ClientCertificateForwardingHeader` only from an address in `Portal:PolicyAuthority:TrustedProxies`; from anywhere else the header is ignored and audited as `POLICY_CERT_HEADER_UNTRUSTED`.
+- **Who is affected**: Tenant moves that didn't pass `--operator-key`. Portals that use the forwarded-certificate header.
+- **Migration**: Pass `--operator-key` with the operator's published key. For a bundle you moved yourself, add `--allow-unsigned`. List the TLS proxy addresses in `Portal:PolicyAuthority:TrustedProxies` before upgrading.
+- **Diagnostic**: `bundle.signature.unverified` (exit code for an unverified signature). For the Portal, machines with a registered thumbprint get 403, and the audit log shows `POLICY_CERT_HEADER_UNTRUSTED`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: PGP output uses AES-256 and SHA-512
+- **What changed**: `ENCRYPT FILE ... PGP_KEY`, `SIGN FILE`, and tenant-bundle encryption and manifest signatures used PgpCore's defaults, TripleDES and SHA-1. They now write AES-256 with SHA-512 signatures. `CREATE PGP_KEY_PAIR` keys now list AES-256 and SHA-512 first (they listed only TripleDES and SHA-1) and protect the private key with AES-256. Decrypting and verifying are unchanged: old TripleDES, CAST5 and SHA-1 files and signatures still open. A PGP file with no integrity packet still decrypts, now with a warning.
+- **Who is affected**: Partners whose PGP software cannot read AES or check SHA-512 signatures. Almost every current tool can.
+- **Migration**: For a partner with a spec, set it on the statement: `WITH (PGP_CIPHER = 'AES128', PGP_HASH = 'SHA256')`. For a partner that reads only TripleDES or SHA-1, add `PGP_ALLOW_LEGACY = ON` with `PGP_CIPHER = 'TRIPLEDES'` or `PGP_HASH = 'SHA1'`; that run is logged and the policy `Security:ForbidLegacyCrypto` can refuse it.
+- **Diagnostic**: N/A. The partner reports that it cannot read the file.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `SECRET` and `SENSITIVE` are aliases of `ENCRYPTED`
+- **What changed**: The three protected types now behave identically. A protected literal (`ENCRYPTED`, `SECRET`, `SENSITIVE`, or the `PASSWORD` modifier) is encrypted to `ENC:` with the script password when the script is saved or first run; it used to stay plaintext. An `ENC:` value assigned to a protected variable by `DECLARE` or `SET` is decrypted then, so every use sees the real value; it used to keep the `ENC:` text and decrypt only for credential options (connection `PASSWORD`, file passwords, `SALT`), so a comparison or a string built from it saw ciphertext. Values are cleared when the session ends, for all three types; `SECRET` used to be cleared at the end of every `Evaluate` call.
+- **Who is affected**: Scripts that declare a protected variable with a plaintext literal: saving or running them now asks for a script password, and the file is rewritten with `ENC:`. Scripts that relied on `SELECT @enc` or a comparison seeing ciphertext. Scripts that declare an `ENC:` value before the script password is known. Interactive sessions that relied on a `SECRET` disappearing after the cell that declared it.
+- **Migration**: Put `USE PASSWORD` (or `USE PASSWORD PROMPT`) above protected declarations, or set `ETL_SQL_MASTER_PASSWORD` for CLI runs; `SET NO_SAVE_SENSITIVE ON` stores `<secret>` instead of encrypting. Prefer `ENCRYPTED` in new scripts; `SECRET` and `SENSITIVE` keep working.
+- **Diagnostic**: `Cannot decrypt the value of @name: ... Give the script password first (USE PASSWORD before this statement, or ETL_SQL_MASTER_PASSWORD).` when the password is missing or wrong; N/A otherwise.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: an unattended run that cannot seal plaintext credentials stops
+- **What changed**: A file-backed script that holds plaintext connection credentials (connection strings, URL passwords, opaque tokens, or credential-named options) or a plaintext protected `DECLARE` literal, run with no script password available (no `ETL_SQL_MASTER_PASSWORD`, no `USE PASSWORD`, no interactive prompt), now stops before its first statement and leaves the file unchanged. This applies across all file-backed hosts, including CLI with redirected stdin, Orchestrator temporary job files, read-only sandbox files, and report/dashboard hosts (which no longer fall back to a console prompt). Previously, plaintext protected `DECLARE` literals failed closed on writable files while plaintext connection credentials and read-only files ran without sealing. Unsaved/inline one-off runs never seal or prompt. Values supplied at run time (`INPUT`, `--var`, `RUN SCRIPT ... WITH`, `${...}` templates) and `SECRET:`/`SHARED:`/`ENC:` references never stop a run.
+- **Who is affected**: Unattended, scheduled, sandboxed, or report-hosted runs of scripts with unsealed connection credentials or protected literals.
+- **Migration**: Replace plaintext credentials with `SECRET:`/`SHARED:` references, sealed `ENC:` values (with `ETL_SQL_MASTER_PASSWORD`), or runtime parameters; or run the script once interactively to seal it. To opt out deliberately, enable `Engine:AllowPlaintextSecrets` (or `SET ALLOW_PLAINTEXT_SECRETS ON` where governance allows it), `SET NO_SAVE_SENSITIVE ON`, `SET NO_SAVE_CONNECTION ON`, or per-connection `ENCRYPT=OFF`.
+- **Diagnostic**: `'<file>' contains plaintext credentials (connection credentials or a protected DECLARE) and no script password is available to seal them, so the script did not run.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `RUN SCRIPT` OUTPUT keeps the child's protection
+- **What changed**: A value the child script declared protected stays protected in the caller, through `WITH (@child = @caller OUTPUT)` or an implicit `OUTPUT`. An existing unprotected caller variable becomes protected (keeping its type), so `PRINT @caller` and `eng.variables` show `*******`. A caller variable the child creates takes the child's type. Protection is never removed by a copy-back.
+- **Who is affected**: Scripts that `PRINT` or inspect a variable filled by a protected child OUTPUT and expect the plain value.
+- **Migration**: Use `SELECT @caller` (output you ask for) where the value must be shown.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: comments are never sealed or scrubbed; `enc:` in any case
+- **What changed**: Comments (`--` and `/* */`) are never encrypted, rewritten (`USE PASSWORD`), or scrubbed (`NO_SAVE_SENSITIVE` / `NO_SAVE_CONNECTION`) on save or first run — for protected `DECLARE`s, `CREATE CONNECTION` statements, and `USE PASSWORD` alike. Save and scrub transforms also never rewrite option-shaped text inside string literals (dynamic SQL). The linter (`CommentCredential` / `SEC-COMMENT-CREDENTIAL`) warns when a comment contains credential-shaped plaintext. The `ENC:` prefix is recognized in any case (`enc:...` is decrypted and not sealed again), in the engine and in VS Code.
+- **Who is affected**: Scripts that relied on save sealing or scrubbing a credential inside commented-out code. Scripts holding a lower-case `enc:` value that was meant as plaintext.
+- **Migration**: Remove credentials from comments; commented values stay plaintext on disk and trigger a `CommentCredential` lint warning.
+- **Diagnostic**: `Comment contains credential-shaped plaintext (...). Comments are not sealed or scrubbed on save; remove secrets from comments.` (`SEC-COMMENT-CREDENTIAL`)
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: checkpoints no longer contain protected values as plain JSON
+- **What changed**: Session checkpoints stored protected variable values as plain JSON. With a key provider they are now encrypted, and without one they aren't stored. Ordinary variables are unchanged.
+- **Who is affected**: Tools that read `metadata.db` directly.
+- **Migration**: None for scripts. Read checkpoints through the engine, not the database file.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: native SQL joins an open ETL-SQL transaction
 - **What changed**: Inside `BEGIN TRANSACTION`, an `EXECUTE conn BEGIN ... END` block and `EXEC (...) AT conn` now join the transaction on their connection, so `ROLLBACK` undoes them. Before, they joined only when an earlier ETL-SQL write had enlisted the connection, and otherwise committed as they ran. A native `COMMIT` or `ROLLBACK` in such SQL is now an error while the transaction is open.
 - **Who is affected**: Scripts that run native SQL between `BEGIN TRANSACTION` and `ROLLBACK` and expect it to stay, and scripts whose native SQL commits or rolls back inside an ETL-SQL transaction.

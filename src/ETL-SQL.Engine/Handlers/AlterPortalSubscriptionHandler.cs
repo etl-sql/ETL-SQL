@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -25,8 +26,11 @@ public class AlterPortalSubscriptionHandler(IJobHistoryStore store, ILogger logg
     {
         var stmt = (AlterPortalSubscriptionStatement)statement;
 
-        // Find the matching SUB job by id suffix (naming convention: "SUB:{name}")
-        var jobs = (await store.GetActiveJobsAsync()).ToList();
+        // Find the matching SUB job by id suffix (naming convention: "SUB:{name}"), in the caller's
+        // tenant only: another tenant's subscription is simply not there.
+        var tenant = CatalogStatementSupport.ActingTenant(context) ?? "";
+        var jobs = (await store.GetActiveJobsAsync())
+            .Where(j => string.Equals(j.TenantId ?? "", tenant, StringComparison.Ordinal)).ToList();
         var pattern = $"SUB-{stmt.SubscriptionId}:";
         var job = jobs.FirstOrDefault(j => j.Name.StartsWith(pattern, StringComparison.OrdinalIgnoreCase))
                    ?? jobs.FirstOrDefault(j => j.Name.Contains($":{stmt.SubscriptionId}:", StringComparison.OrdinalIgnoreCase));
@@ -38,6 +42,9 @@ public class AlterPortalSubscriptionHandler(IJobHistoryStore store, ILogger logg
                 ConsoleColor.Yellow);
             return;
         }
+
+        await CatalogStatementSupport.DemandAsync(context, stmt, OrchestratorObjectKind.Job,
+            job.Name, job.Id, job.TenantId, OrchestratorObjectPermission.Manage, job.CreatedBy);
 
         // Rebuild parameters from the existing script if needed
         var scriptPath = ResolveSubscriptionScriptPath(job.Script, context, requireWrite: stmt.Parameters is not null || stmt.NewFormat.HasValue);
@@ -55,23 +62,18 @@ public class AlterPortalSubscriptionHandler(IJobHistoryStore store, ILogger logg
         if (stmt.Parameters is not null || stmt.NewFormat.HasValue)
             await RewriteScriptAsync(scriptPath, finalParams, stmt.NewFormat, context.CancellationToken);
 
-        var newSchedule = stmt.NewSchedule ?? job.Unit;
         var (interval, unit) = ParseScheduleUnit(stmt.NewSchedule, job.Interval, job.Unit);
         var isEnabled = stmt.SetActive ?? job.IsEnabled;
 
-        var updated = new JobDefinition(
-            Name: job.Name,
-            Script: job.Script,
-            Interval: interval,
-            Unit: unit,
-            AtTime: job.AtTime,
-            LastRun: job.LastRun,
-            NextRun: job.NextRun,
-            IsEnabled: isEnabled,
-            MaxRetries: job.MaxRetries,
-            RetryDelaySeconds: job.RetryDelaySeconds);
-
-        await store.SaveJobAsync(updated);
+        await MutationGuard.SaveJobAsync(store, job with
+        {
+            Interval = interval,
+            Unit = unit,
+            IsEnabled = isEnabled,
+            ModifiedBy = CatalogStatementSupport.ActingIdentity(context)
+        });
+        CatalogStatementSupport.AuditMutation(context, "ALTER_SUBSCRIPTION", $"JOB:{job.Name}",
+            $"Subscription {stmt.SubscriptionId} altered.");
 
         var paramsMsg = stmt.Parameters switch
         {
@@ -135,7 +137,7 @@ public class AlterPortalSubscriptionHandler(IJobHistoryStore store, ILogger logg
                 lines[i] = Regex.Replace(lines[i], @"\bFORMAT\s+(PDF|CSV|BOTH)\b", $"FORMAT {formatStr}", RegexOptions.IgnoreCase);
         }
 
-        await File.WriteAllLinesAsync(scriptPath, lines, cancellationToken);
+        await MutationGuard.LocalFileAsync("ALTER SUBSCRIPTION", () => File.WriteAllLinesAsync(scriptPath, lines, cancellationToken));
     }
 
     private static (int interval, string unit) ParseScheduleUnit(string? newSchedule, int existingInterval, string existingUnit)

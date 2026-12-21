@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -56,7 +57,7 @@ public class CreateTemplateStatementHandler(ILogger logger) : IStatementHandler
         // Ensure directory exists
         if (!Directory.Exists(templateDir))
         {
-            Directory.CreateDirectory(templateDir);
+            MutationGuard.LocalFile("CREATE TEMPLATE", () => Directory.CreateDirectory(templateDir));
             _logger.Debug("Created template directory: {Path}", templateDir);
         }
 
@@ -87,7 +88,7 @@ public class CreateTemplateStatementHandler(ILogger logger) : IStatementHandler
         var options = new JsonSerializerOptions { WriteIndented = true };
         string json = JsonSerializer.Serialize(stmt.Options, options);
 
-        File.WriteAllText(resolvedPath, json);
+        MutationGuard.LocalFile("CREATE TEMPLATE", () => File.WriteAllText(resolvedPath, json));
         _logger.Debug("Persisted template '{TemplateName}' to {Path}", stmt.Name, resolvedPath);
     }
 }

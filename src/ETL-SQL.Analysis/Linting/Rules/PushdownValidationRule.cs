@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Parser;
 
@@ -43,7 +44,21 @@ public class PushdownValidationRule : ILintRule
                 return; // Cypher query is not SQL
             }
 
+            if (pushdown.NamedParameters.Count > 0)
+            {
+                ValidateNamedParameters(pushdown.SqlText, pushdown.NamedParameters, ParameterUtility.DialectOf(connType), pushdown.Line, pushdown.Column, results);
+            }
+
             ValidateNativeBlock(pushdown.SqlText, pushdown, results);
+        }
+        else if (statement is ExecStatement exec && exec.NamedParameters.Count > 0 && exec.SqlExpression is LiteralExpression { Value: string execSql })
+        {
+            var connName = exec.ConnectionName is IdentifierExpression id ? id.Name : exec.ConnectionName?.ToSql() ?? "";
+            if (!connMap.TryGetValue(connName, out var connType))
+            {
+                connType = context.Metadata?.GetConnectionType(connName);
+            }
+            ValidateNamedParameters(execSql, exec.NamedParameters, ParameterUtility.DialectOf(connType), exec.Line, exec.Column, results);
         }
         else if (statement is BlockStatement block)
         {
@@ -69,6 +84,54 @@ public class PushdownValidationRule : ILintRule
         else if (statement is ForeachStatement foreachStmt)
         {
             AnalyzeStatement(foreachStmt.Body, connMap, results, context);
+        }
+        else if (statement is TryCatchStatement tryCatch)
+        {
+            AnalyzeStatement(tryCatch.TryBody, connMap, results, context);
+            AnalyzeStatement(tryCatch.CatchBody, connMap, results, context);
+        }
+    }
+
+    private void ValidateNamedParameters(
+        string sql,
+        IReadOnlyList<NamedNativeParameter> namedParameters,
+        SqlParameterDialect dialect,
+        int line,
+        int column,
+        List<LintResult> results)
+    {
+        var markers = ParameterUtility.FindNamedParameterMarkers(sql, dialect);
+        var declared = new HashSet<string>(namedParameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(markers, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var marker in markers)
+        {
+            if (!declared.Contains(marker))
+            {
+                results.Add(new LintResult
+                {
+                    RuleName = Name,
+                    Severity = LintSeverity.Error,
+                    Message = $"Unknown named parameter '?{marker}' in EXECUTE block: it is not declared in WITH.",
+                    LineNumber = line,
+                    ColumnNumber = column
+                });
+            }
+        }
+
+        foreach (var param in namedParameters)
+        {
+            if (!used.Contains(param.Name))
+            {
+                results.Add(new LintResult
+                {
+                    RuleName = Name,
+                    Severity = LintSeverity.Error,
+                    Message = $"Unused named parameter '{param.Name}' in WITH clause: no '?{param.Name}' marker appears in the EXECUTE block.",
+                    LineNumber = line,
+                    ColumnNumber = column
+                });
+            }
         }
     }
 

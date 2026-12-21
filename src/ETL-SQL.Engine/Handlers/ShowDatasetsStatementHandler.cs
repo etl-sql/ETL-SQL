@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -75,7 +76,7 @@ public class ShowDatasetsStatementHandler : IStatementHandler
             if (!context.Connections.ContainsKey(stmt.IntoTable))
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             var destination = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(destination, new[] { table }.ToAsyncEnumerable());
         }
         else
         {

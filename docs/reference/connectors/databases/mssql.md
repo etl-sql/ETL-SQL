@@ -93,7 +93,17 @@ The linter's `DialectKeyword` rule warns on `LIMIT` and `ROWNUM` in SQL Server p
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` and `COPY INTO` write through `SqlBulkCopy` (streaming each batch via `WriteToServerAsync`). Same-connection `INSERT INTO ... SELECT` pushes down as native T-SQL. `COPY INTO ... APPEND=FALSE` runs `TRUNCATE TABLE` before loading.
+- **Bulk / write path** — Cross-source `INSERT INTO` writes through `SqlBulkCopy` (streaming each batch via `WriteToServerAsync`). Same-connection `INSERT INTO ... SELECT` pushes down as native T-SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` before loading. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
+- **Bulk value types** — The writer reads the destination column types once per write. A value whose type matches its destination column is passed typed:
+  - integers, and decimals with no fractional part, into integer columns;
+  - decimals and integers into `DECIMAL`/`NUMERIC`/`MONEY`;
+  - `double`/`float` into `FLOAT`/`REAL`;
+  - date and time values into `date`/`datetime`/`datetime2`/`datetimeoffset`/`time`;
+  - `bool` and integers into `BIT`;
+  - `Guid` into `uniqueidentifier`;
+  - binary values into `binary`/`varbinary`.
+
+  So `1.000000000000000000` loads into an `INT` column as `1`, and `datetime2` keeps all seven fractional digits. Every other combination is converted from text by `SqlBulkCopy`, unchanged from earlier releases. A fractional value bound for an integer or `BIT` column is rejected, not rounded; text columns receive the value's text; a decimal with more scale than its `DECIMAL` column is rounded half away from zero. The column types are read for a table in the connection's database, a table in another database on the same server (`OtherDb.dbo.Table` or `OtherDb..Table`), and a temporary table written as `#t`, `[#t]`, `"#t"`, `tempdb..#t` or `##t`, using only the permissions the write itself needs. A table on a linked server (a four-part name), or one whose columns the login cannot see, always uses the text conversion.
 - **`MERGE` behavior** — **Native SQL pushdown** when both source and target live on the same `MSSQL` connection. Cross-connection `MERGE` (for example from a `#temp` table) runs in the engine's bounded in-memory merge and rewrites the target via `TRUNCATE TABLE` + `SqlBulkCopy`. For large cross-source upserts, bulk-load into a staging table on the same `MSSQL` connection first, then run same-connection `MERGE`.
 - **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists `SqlBulkCopy`, `INSERT`/`UPDATE`/`DELETE`, `MERGE`, `TRUNCATE`, and `EXECUTE ... BEGIN ... END` on the same `SqlTransaction`; `COMMIT` persists and `ROLLBACK` discards.
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` return without touching SQL Server. Pushed-down `INSERT`, `UPDATE`, `DELETE`, `MERGE`, and `EXECUTE` log the compiled T-SQL without executing it.

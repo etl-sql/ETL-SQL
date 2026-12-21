@@ -20,7 +20,7 @@ Aliases: `NPSQL`, `PG`
 | `MIN_POOL_SIZE` | Minimum pool size | No |
 | `MAX_POOL_SIZE` | Maximum pool size | No |
 | `CONNECTION_IDLE_LIFETIME` | Seconds before an idle connection is pruned | No |
-| `SSL_MODE` | `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull` | No |
+| `SSL_MODE` | `Disable`, `Allow`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull` | No |
 | `TRUST_SERVER_CERTIFICATE` | Bypass certificate validation (`TRUE`/`FALSE`) | No |
 | `SEARCH_PATH` | Comma-separated PostgreSQL schema search path (e.g. `'analytics, public'` or `'"$user", public'`). Each entry must be a valid unquoted or double-quoted SQL identifier | No |
 
@@ -32,7 +32,7 @@ Aliases: `NPSQL`, `PG`
 
 PostgreSQL supports standard credentials and SSL authentication:
 - **Standard Authentication**: Set `USER` and `PASSWORD` options with `HOST` and `DATABASE` (supports `'ENC:...'`, `'SECRET:...'`, or `'${ENV}'` with `Security:AllowedEnvVars`).
-- **SSL / TLS**: Set `SSL_MODE` (`Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`) and optional `TRUST_SERVER_CERTIFICATE`.
+- **SSL / TLS**: Set `SSL_MODE` (`Disable`, `Allow`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`) and optional `TRUST_SERVER_CERTIFICATE`. Case, `-` and `_` don't matter, so `verify-full` and `VERIFY_FULL` both mean `VerifyFull`. A value that isn't one of these fails the connection and lists the valid ones. Before 0.24 it was ignored and the driver default was used. `Disable`, `Allow` and `Prefer` don't check the server's certificate, and the linter notes them. Use `VerifyFull` for anything that crosses a network you don't control.
 
 ## Examples
 
@@ -84,7 +84,7 @@ assurance boundary, envelope, reserved keys, audit contract, and resource setup.
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` and `COPY INTO` stream rows through Npgsql's text-mode `COPY ... FROM STDIN` (`BeginTextImportAsync`, tab-delimited, `\N` for nulls; backslashes, tabs and line breaks inside values are escaped, so they arrive unchanged; `bytea` values are sent in hex format). PostgreSQL's own input functions parse each value, so enum, `inet`, array and domain columns load from their text form. If the source or a value fails partway, the `COPY` is cancelled and none of its rows are committed; a bad value's error names the `COPY` line and column. Same-connection `INSERT INTO ... SELECT` pushes down as native PostgreSQL SQL. `COPY INTO ... APPEND=FALSE` runs `TRUNCATE TABLE` first.
+- **Bulk / write path** — Cross-source `INSERT INTO` streams rows through Npgsql's text-mode `COPY ... FROM STDIN` (`BeginTextImportAsync`, tab-delimited, `\N` for nulls; backslashes, tabs and line breaks inside values are escaped, so they arrive unchanged; `bytea` values are sent in hex format). PostgreSQL's own input functions parse each value, so enum, `inet`, array and domain columns load from their text form. If the source or a value fails partway, the `COPY` is cancelled and none of its rows are committed; a bad value's error names the `COPY` line and column. Same-connection `INSERT INTO ... SELECT` pushes down as native PostgreSQL SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` first. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
 - **`MERGE` behavior** — Engine-emulated. `MERGE` against a `POSTGRES` target reads both sides into bounded engine memory and rewrites the target via `TRUNCATE TABLE` + `COPY ... FROM STDIN`. For large tables, stage `#delta` into a PostgreSQL staging table and run native `INSERT ... ON CONFLICT DO UPDATE` (or PostgreSQL 15+ `MERGE`) inside `EXECUTE pg_db BEGIN ... END`.
 - **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists `COPY`, pushed-down DML, `TRUNCATE`, and `EXECUTE ... BEGIN ... END` on the same `NpgsqlTransaction`; `COMMIT` persists and `ROLLBACK` discards.
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` are no-ops. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.

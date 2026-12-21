@@ -11,18 +11,19 @@ ETL-SQL does not claim that a script sandbox eliminates all risk. The goal is na
 ## Supported Releases
 
 ETL-SQL is pre-1.0 software under active development. Security fixes are made on the latest released
-minor line. As of this review, that is `0.18.x`. Older `0.x` lines do not receive routine security
+minor line. As of this review, that is `0.23.x`. Older `0.x` lines do not receive routine security
 backports unless a published advisory explicitly says otherwise.
 
 | Version | Security updates |
 | :--- | :--- |
-| `0.18.x` | Supported |
-| `< 0.18` | Upgrade to the latest release |
+| `0.23.x` | Supported |
+| `< 0.23` | Upgrade to the latest release |
 | Unreleased builds | Development only; not a supported production baseline |
 
 The applicable deployment claim also matters. A feature present in source is not automatically
 certified for every topology. See [Deployment Profiles](docs/architecture/deployment-profiles.md) and
-the [v0.18.0 certification ledger](artifacts/release-evidence/0.18.0/deployment-profiles/claims-index.md).
+the [v0.19.0 certification ledger](artifacts/release-evidence/0.19.0/deployment-profiles/claims-index.md), the latest one
+committed.
 
 ---
 
@@ -67,7 +68,12 @@ The primary risks not fully solved by ETL-SQL are:
 | Disk spill encryption | Enabled | `Security:SpillEncryptionEnabled` defaults to `true`. `Security:RequireSpillEncryption` can require encryption and reject script attempts to turn it off. |
 | Script file writes | Blocked | `.etlsql`, `.rptsql`, `.sql`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`, and `.etls` are write-blocked. |
 | Dangerous file types | Blocked | Executables, libraries, installers, shell/batch files, system files, and cert/key containers such as `.pfx` / `.cer`. |
-| Snapshot encryption at rest | AES-256-GCM | `.etlsnap` report packages are compressed and encrypted at rest with versioned key rotation. |
+| Snapshot encryption at rest | AES-256-GCM | `.etlsnap` report packages are compressed and encrypted at rest with versioned key rotation, bound to their tenant scope and storage key. |
+| PGP output | AES-256, SHA-512 | TripleDES and SHA-1 need `PGP_ALLOW_LEGACY = ON` per statement, are logged, and can be forbidden by policy (`Security:ForbidLegacyCrypto`). Old files still decrypt. |
+| Generated RSA keys | 4096 bits | `CREATE SSH_KEY_PAIR` and `CREATE PGP_KEY_PAIR` refuse fewer than 3072 bits and won't replace an existing key without `OVERWRITE = ON`. |
+| Logins over SMTP and FTP | TLS required | A login is not sent without TLS unless the connection sets `ALLOW_PLAINTEXT_AUTH = ON`, which is logged and linted. |
+| Database `SSL_MODE` | Checked | An unknown Postgres or MySQL mode fails the connection; it used to fall back to the driver default. |
+| Tenant bundle import | Signature required | `etl-sql admin tenant validate`, `preflight` and `import` need a verified operator signature unless `--allow-unsigned` is given. |
 
 These defaults are guardrails, not a replacement for least-privilege deployment. Production services should run under dedicated OS accounts with restricted filesystem, database, network, and SMTP permissions.
 
@@ -108,11 +114,15 @@ In `Restricted` mode, the engine blocks paths containing protected segments such
 
 | Category | Examples |
 | :--- | :--- |
-| OS core | `Windows`, `System32`, `SysWOW64`, `etc`, `/bin`, `/sbin`, `/root`, `/usr`, `/var` |
+| OS core | `Windows`, `System32`, `SysWOW64`, `etc`, `/bin`, `/sbin`, `/root`, `/usr`, `/var`, `/proc` |
 | Credentials and identity | `.git`, `.ssh`, `.aws`, `.azure`, `.kube`, `.gnupg`, `.config`, `Users/Public` |
 | IDE and build state | `.vscode`, `.idea`, `node_modules`, `bin`, `obj` |
 | Windows system locations | `Program Files`, `Program Files (x86)`, `ProgramData`, `AppData`, `Documents and Settings`, `Config.msi`, `System Volume Information` |
-| Linux system locations | `/boot`, `/dev`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/lost+found`, `/media`, `/mnt`, `/run`, `/srv`, `/sys` |
+| Linux system locations | `/boot`, `/dev`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/lost+found`, `/run`, `/srv`, `/sys` |
+
+`/media` and `/mnt` are not blocked, since data volumes are often mounted there. Add them, or any
+other path, with `Security:AdditionalBlockedPaths`; add extensions with
+`Security:AdditionalBlockedExtensions`.
 
 Access to a drive root or filesystem root, such as `C:\` or `/`, is blocked in `Restricted` mode.
 
@@ -142,9 +152,9 @@ The engine blocks dangerous file types regardless of override flags:
 The data-file allowlist includes:
 
 ```text
-.csv .json .parquet .avro .db .enc .pgp .asc .gpg .key .gz .7z
-.txt .sql .log .xlsx .xml .yaml .yml .ini .md .zip .dat .tsv .psv .fixed
-.etlds .etlsnap
+.csv .json .parquet .avro .db .enc .pgp .asc .gpg .sig .key .pub .pem
+.gz .tar .tgz .7z .txt .sql .log .xlsx .xml .yaml .yml .ini .md .zip .dat
+.tsv .psv .fixed .etlds .etlsnap
 ```
 
 Unknown extensions are blocked by default. A session can permit an unknown extension with:
@@ -273,8 +283,8 @@ New `ENC:` encryption uses the version-2 authenticated envelope:
 
 The same plaintext encrypted twice produces different ciphertext because the salt and nonce are random.
 
-The decryptor retains read compatibility for legacy version-1 AES-CBC `ENC:` payloads. Re-encrypt
-legacy values to emit the authenticated v2 format. Password-based file encryption is a separate
+Only the authenticated v2 format decrypts. Legacy version-1 AES-CBC `ENC:` payloads are rejected
+with a message to encrypt the value again. Password-based file encryption is a separate
 versioned format: current files use AES-256-CBC with independent encryption/HMAC keys and an
 authenticate-before-decrypt HMAC-SHA256 tag; legacy unauthenticated files remain readable for
 compatibility.
@@ -282,6 +292,13 @@ compatibility.
 ### 7.2 Named Secret References
 
 For shared and production scripts, prefer `SECRET:name` references over embedded values or `ENC:` literals. A named secret is resolved at execution time through the configured secret provider and is masked in diagnostics, logs, metadata displays, support bundles, and audit payloads.
+
+A file-backed script run with no script password stops when it finds a plaintext protected
+`DECLARE` or a plaintext connection credential, rather than running and leaving it on disk.
+`SECRET:`, `SHARED:` and `ENC:` references, values supplied at run time,
+`Engine:AllowPlaintextSecrets`, `NO_SAVE_SENSITIVE`, `NO_SAVE_CONNECTION` and per-connection
+`ENCRYPT=OFF` keep working. Comments are never sealed or scrubbed: a commented-out declaration,
+connection or `USE PASSWORD` is left as written, by the engine and by VS Code alike.
 
 Supported secret-provider paths include:
 
@@ -317,9 +334,9 @@ ETL-SQL has machine-bound protection utilities used by session and dataset-relat
 
 There are three relevant implementations:
 
-- `MachineBoundCrypto`: on Windows uses DPAPI `LocalMachine`; on Linux/macOS derives an AES-256 key from `/etc/machine-id` or hostname fallback.
+- `MachineBoundCrypto`: on Windows, in-memory payloads use DPAPI `LocalMachine`. On Linux/macOS, and for encrypted files everywhere, keys are derived from the engine's machine key: a random key file readable only by its owner, or a server-mounted key named by `ETLSQL_MACHINE_KEY_FILE`.
 - `CryptoUtils.Protect()`: on Windows uses DPAPI `CurrentUser`; on non-Windows stores or creates a random key under the user local application data directory (`etl-sql/machine.key`) and can mix optional entropy.
-- `CryptoUtils.ProtectMachine()`: on Windows uses DPAPI `LocalMachine`; on non-Windows uses the `MACHINE:` AES-256-GCM protection path. It is used for administrator-written, service-read machine-scoped secrets and local shared connection catalog entries.
+- `CryptoUtils.ProtectMachine()`: on Windows uses DPAPI `LocalMachine`; on non-Windows uses the `MACHINE:` path, AES-256-CBC with an HMAC-SHA256 tag under separate keys derived from the machine key. It is used for administrator-written, service-read machine-scoped secrets and local shared connection catalog entries.
 
 Security implication: machine-bound data is intended to stay local to the deployment context, but the exact portability boundary depends on which utility wrote it, OS behavior, service account, and host configuration.
 
@@ -328,12 +345,33 @@ Security implication: machine-bound data is intended to stay local to the deploy
 ETL-SQL supports:
 
 - Password-based file encryption using AES-256-CBC, PBKDF2-derived encryption/HMAC keys, and HMAC-SHA256 authentication for current-format files.
-- SSH/RSA-wrapped AES file encryption for key-pair workflows.
-- PGP encryption and decryption for partner/file-exchange workflows.
+- SSH/RSA-wrapped AES file encryption for key-pair workflows (`KEYFILE`): a random AES-256 key wrapped
+  with RSA-OAEP-SHA256. New output refuses RSA keys under 2048 bits and warns under 3072. Old files
+  still decrypt, with a warning for a small key.
+- PGP encryption and decryption for partner/file-exchange workflows. Output uses AES-256 and SHA-512
+  signatures. `PGP_CIPHER`, `PGP_HASH`, `PGP_COMPRESSION` and `PGP_ARMOR` match a partner's spec.
+  TripleDES and SHA-1 need `PGP_ALLOW_LEGACY = ON`, are logged with a security event, and are
+  refused under the policy `Security:ForbidLegacyCrypto`. A PGP file with no integrity packet
+  decrypts with a warning, or is refused with `PGP_REQUIRE_INTEGRITY = ON` or the policy
+  `Security:RequirePgpIntegrity`. Keys from `CREATE PGP_KEY_PAIR` ask partners for AES-256 and
+  SHA-512. Before 0.24, PGP output used TripleDES and SHA-1.
+
+Generated private keys are created owner-only on Linux and macOS, are never replaced without
+`OVERWRITE = ON`, and log a warning when they have no passphrase.
+
+### 7.6 Connection Transport
+
+- SMTP and FTP never send a login without TLS unless the connection sets `ALLOW_PLAINTEXT_AUTH = ON`.
+  The opt-out is logged each run and reported by the `ConnectionTransportSecurity` lint rule.
+  Anonymous FTP and SMTP relays without a login are unchanged.
+- SFTP requires a pinned host key unless `ALLOW_UNPINNED_HOST_KEY` is set. MD5 SFTP pins and SHA-1
+  FTPS pins still match but log a warning.
+- An unknown Postgres or MySQL `SSL_MODE` fails the connection. Modes that don't check the server's
+  certificate are reported by the linter.
 
 All key files and data files still need to pass path validation before script-level access.
 
-### 7.6 Masking, Redaction, and Leak Prevention
+### 7.7 Masking, Redaction, and Leak Prevention
 
 To protect credentials from accidental exposure in logs, trace files, exception dumps, operator consoles, and audit trails, ETL-SQL applies system-wide sanitization via the `SecretRedactor` utility. 
 
@@ -367,10 +405,18 @@ Controls include:
 
 ### 8.1 Snapshot Packaging & At-Rest Encryption
 Report snapshots (`.etlsnap`) are packaged as compressed ZIP streams containing the report layout, metadata, and optional binary data tables.
-- **AES-256-GCM Encryption**: The compiled package is encrypted at rest using AES-256-GCM (Authenticated Encryption with Associated Data).
+- **AES-256-GCM Encryption**: The compiled package is encrypted at rest using AES-256-GCM. The authenticated data covers the key version, the tenant scope and the storage key (`ETLSNAP2`), so a package copied over another fails to decrypt. Older `ETLSNAP1` packages, which bound only the key version, still read.
+- **Host-bound packages**: Without a configured key, packages fall back to host-bound machine encryption. Once a key is configured, a host-bound package is re-encrypted under it the first time it is read, with a warning, or refused when `Portal:Dataset:RefuseMachineBoundSnapshots` is on.
 - **Key Derivation & Rotation**: Cryptographic keys are derived from the configured `Portal:Dataset:AtRestKey` and mixed with versioning headers. The `SnapshotPackageService` supports versioned key rotation, resolving legacy keys from a configured dictionary (`Portal:Dataset:PreviousAtRestKeys`) to decrypt older snapshots.
 
 Production portals must configure `Portal:Dataset:AtRestKey` as a base64 value that decodes to at least 32 bytes, along with a non-secret `Portal:Dataset:AtRestKeyVersion`. Startup fails closed when the current key, previous-key map, or legacy-key version is missing, invalid, too short, duplicated, or internally inconsistent. The only supported exception is `Portal:Dataset:AllowMachineFallback=true`, which is for deliberate development or standalone use and creates host-bound caches that cannot be restored on another machine.
+
+Portal secrets are bound to their tenant and name the same way (`dp2:`, `ps2:`); older `dp:` and
+`km1:` rows still read.
+
+Machines that fetch signed policy can be held to a registered TLS client certificate. Behind a
+TLS-terminating proxy, the forwarded-certificate header is read only from addresses listed in
+`Portal:PolicyAuthority:TrustedProxies`; from anywhere else it is ignored and audited.
 
 Backups must preserve the Portal database, Orchestrator database, `Portal:ScriptRootPath`, `Portal:SnapshotDirectory`, `Portal:DatasetRootPath`, Data Protection key ring, JWT secret, dataset at-rest key and versions, and Orchestrator API key as one coordinated set. Restoring dataset files or database rows without the matching key material makes cached datasets and snapshots unreadable.
 
@@ -421,10 +467,10 @@ Security claims are profile- and topology-specific:
 
 - Solo and Team deployments rely on local process, OS account, filesystem, database, and network boundaries.
 - Enterprise adds signed organization policy, provider-backed shared state, remote audit delivery, enrollment, and HA certification gates.
-- Managed Dedicated SaaS uses disjoint per-tenant deployment boundaries and passed its v0.18.0 profile lane.
-- Shared SaaS uses tenant-aware shared control planes with hardened per-run execution. Its hostile-isolation profile lane passed and is marked release-eligible in the v0.18.0 certification ledger.
+- Managed Dedicated SaaS uses disjoint per-tenant deployment boundaries and passed its v0.19.0 profile lane.
+- Shared SaaS uses tenant-aware shared control planes with hardened per-run execution. Its hostile-isolation profile lane passed and is marked release-eligible in the v0.19.0 certification ledger.
 
-Certification remains lane-specific. The v0.18.0 Enterprise-to-SaaS, Solo-to-SaaS, SaaS exit, and
+Certification remains lane-specific. The v0.19.0 Enterprise-to-SaaS, Solo-to-SaaS, SaaS exit, and
 upgrade transition lanes name Managed Dedicated explicitly; the passing Shared SaaS profile lane does
 not silently broaden those transition claims.
 
@@ -488,10 +534,14 @@ Even in test mode, dangerous file extensions and script immutability checks stil
 
 AI agents working in this repository or generating ETL-SQL scripts must follow these rules:
 
-- Never generate scripts that print, email, concatenate, or log passwords, API keys, tokens, connection strings, or `ENC:` values.
-- Never write scripts that mutate `.etlsql`, `.rptsql`, `.sql`, `.py`, `.js`, shell, batch, or executable files.
+These rules follow [AGENTS.md section 3](AGENTS.md#3-zero-trust-security-guardrails), which is the authority.
+
+- Never generate scripts that print, email, concatenate, serialize, or log passwords, API keys, tokens, connection strings, raw secret values, `SECRET:` references, or `ENC:` values.
+- Never write scripts that read from or write to `.etlsql`, `.rptsql`, or `.sql` files, or that mutate `.py`, `.js`, shell, batch, or executable files.
+- Never access system directories, a drive root, `.git`, or local `.ssh` content. SFTP and explicit `KEYFILE` use follow their own references and path policy.
+- Stay within 100 file operations and five recursion levels unless the script authorizes more with `SET ALLOW_FILE_OPERATIONS` or `SET ALLOW_RECURSIVE_LAYERS`.
 - Use absolute, intentional data paths and expect them to pass `ResolvePath()`.
-- Use `SET WHAT_IF ON` before examples containing destructive DML or destructive file operations.
+- Guard destructive DML or file operations with a `SET WHAT_IF ON` pass or an explicit transaction/rollback.
 - Prefer staging cross-source data in `#temp` tables so filtering, lineage, masking, and validation happen in engine context.
 - Do not rely on `Unrestricted` path mode, wildcard `AllowedHosts`, or wildcard `AllowedEnvVars` for production examples.
 - When editing connector or handler code, route every local filesystem path through `IExecutionContext.ResolvePath()`.
@@ -504,7 +554,7 @@ AI agents working in this repository or generating ETL-SQL scripts must follow t
 | :--- | :--- | :--- |
 | Safe zones are administrative trust boundaries. A broad safe zone can authorize risky access. | High | Keep safe zones narrow and data-specific; inspect with `SHOW SAFE ZONES`. |
 | Network egress is allow-all by default. | Medium | Configure `Security:AllowedHosts` in production. |
-| The connector host allowlist always permits loopback. | Medium | Isolate local control-plane services from script processes; do not rely on `AllowedHosts` to deny loopback. |
+| With the default `AllowedHosts` of `*`, scripts can reach loopback services. | Medium | Narrow `AllowedHosts`; loopback is then denied unless listed. Isolate local control-plane services from script processes. |
 | SaaS evidence is topology- and lane-specific. A passing profile lane does not certify unnamed transition, upgrade, or HA paths. | Medium | Check the release claims ledger and linked evidence bundle for the exact topology and operation being claimed. |
 | Audit logs are not inherently immutable. | Medium | Forward logs to protected external storage. |
 | `SET ALLOW_...` overrides are script-controlled once safe-zone conditions are met. | Medium | Limit safe zones and review scripts before scheduling. |
@@ -514,12 +564,32 @@ AI agents working in this repository or generating ETL-SQL scripts must follow t
 | The engine permits `.sql` reads for lint/analysis even though writes are blocked. | Medium | Follow the stricter repository authoring rule; expose script content only through purpose-built, authorized host operations. |
 | The standalone security-event outbox path is machine-wide by default. | High in co-located environments | Set `ETLSQL_SECURITY_EVENT_OUTBOX_PATH` to a distinct persistent path per deployment or environment. |
 | Development/test mode can be more permissive than production. | Medium | Verify production behavior in the real host process and configuration. |
-| `SHOW_SECRETS` can unmask sensitive variables for an authorized session. | Medium | Restrict access to interactive sessions and logs. |
 | Host compromise defeats process-level controls. | High | Use OS hardening, service accounts, patching, endpoint controls, and secret rotation. |
+| Explicit legacy opt-ins (`PGP_ALLOW_LEGACY`, `ALLOW_PLAINTEXT_AUTH`, `--allow-unsigned`, unverified `SSL_MODE`s) still weaken a run. | Medium | Each is logged; forbid legacy PGP with `Security:ForbidLegacyCrypto`, and review the lint rule `ConnectionTransportSecurity`. |
+| On Windows, generated private keys get the folder's permissions. | Medium | Keep keys in a folder only the service account can read. |
+| RSA, ECDSA and ECDH are not quantum-safe; recorded traffic and files could be decrypted later. | Medium (long-lived data) | See section 13. AES-256 at rest is not affected. |
 
 ---
 
-## 13. Supply-Chain and Dependency Security
+## 13. Cryptography and Quantum Readiness
+
+| Use | Algorithms |
+| :--- | :--- |
+| Data at rest (`ENC:`, Portal secrets, snapshots, spill, key-material envelopes) | AES-256-GCM, or AES-256-CBC with HMAC-SHA256; PBKDF2-SHA256 for passwords |
+| `KEYFILE` file encryption | AES-256 key wrapped with RSA-OAEP-SHA256 |
+| PGP | AES-256, SHA-512 by default; RSA keys of 3072 bits or more |
+| Policy and bundle signatures | RSA |
+| Transport | TLS, as provided by the OS and drivers |
+
+AES-256 is not materially weakened by known quantum attacks. RSA and elliptic-curve keys are, so
+data that must stay secret for many years should not rely on them alone. The
+[post-quantum readiness audit](docs/architecture/decisions/post-quantum-readiness-audit.md) lists
+every algorithm and where it is used, and the ROADMAP entries CR08–CR15 track the migration.
+ETL-SQL makes no FIPS 140-3 or CNSA 2.0 claim.
+
+---
+
+## 14. Supply-Chain and Dependency Security
 
 Every CI run gates on known-vulnerable third-party packages; a finding fails the build.
 
@@ -527,11 +597,12 @@ Every CI run gates on known-vulnerable third-party packages; a finding fails the
 - **npm (VS Code extension):** `npm audit` runs in `src/etl-sql-vscode` and `src/etl-sql-vscode/ui` and fails on any reported vulnerability.
 - The pre-release gate (`scripts/Test-PreRelease.ps1`) additionally blocks on non-Legacy deprecated packages and reports outdated ones.
 - Dependabot monitors NuGet, npm, and GitHub Actions dependencies. CodeQL analyzes C# and JavaScript/TypeScript on `main` pushes and on its scheduled workflow.
+- A repository hygiene ratchet (`scripts/check-repo-hygiene.mjs`) runs in CI. It fails on committed run output, unreferenced top-level folders or scripts, untracked large files, and any rise in dead-code counts.
 - The pre-release flow scans for committed secrets, generates a CycloneDX SBOM, checks third-party inventory drift, and publishes SHA-256 checksums. Release automation also creates keyless build-provenance attestations for published artifacts.
 
 Reproduce locally with `dotnet restore ETL-SQL.slnx` followed by `./scripts/Test-VulnerablePackages.ps1`, and `npm audit` in the two extension roots.
 
-### 13.1 Response Procedure When the Gate Blocks a Build
+### 14.1 Response Procedure When the Gate Blocks a Build
 
 1. Read the advisory URL printed in the failure. Identify the affected package, the fixed version, and whether the reference is direct or transitive (the finding is labeled `top-level` or `transitive`).
 2. **Direct NuGet package:** update its version in `Directory.Packages.props` (central package management) to a fixed release.
@@ -543,7 +614,7 @@ Reproduce locally with `dotnet restore ETL-SQL.slnx` followed by `./scripts/Test
 
 ---
 
-## 14. Security Contact
+## 15. Security Contact
 
 To report a security vulnerability in ETL-SQL, please use one of these **private** channels — do **not** open a public issue or include vulnerability details in public discussions:
 
@@ -571,5 +642,5 @@ security detail.
 ---
 
 **Policy Version**: 0.24.0
-**Last Review Date**: 2026-08-29
+**Last Review Date**: 2026-12-03 (claim ledger: [security-md-claim-ledger](docs/architecture/decisions/security-md-claim-ledger.md))
 **Reference Standards**: NIST SP 800-132 for PBKDF2 parameter guidance, OWASP secure logging principles, and least-privilege service deployment practices.

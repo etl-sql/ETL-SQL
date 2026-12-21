@@ -53,13 +53,14 @@ namespace ETL_SQL.LSP
             col = Math.Clamp(col, 0, currentLine.Length);
 
             // Calculate prefix and script before.
-            // Include & so that &datasetName is captured as a single prefix token.
+            // Include & so that &datasetName is captured as a single prefix token,
+            // and ? so that ?name in native EXECUTE blocks is captured as a single prefix token.
             var prefix = "";
             var startCol = col;
             if (col > 0 && currentLine.Length >= col)
             {
                 var beforeCursor = currentLine.Substring(0, col);
-                var match = Regex.Match(beforeCursor, @"([\$&\#@\w\.\*]+)$");
+                var match = Regex.Match(beforeCursor, @"([\$&\#@\?\w\.\*]+)$");
                 if (match.Success)
                 {
                     prefix = match.Value;
@@ -68,6 +69,9 @@ namespace ETL_SQL.LSP
             }
 
             var scriptBefore = string.Join("\n", lines.Take(adjustedLine)) + (adjustedLine > 0 ? "\n" : "") + currentLine.Substring(0, col);
+
+            var nativeParamItems = GetNativeNamedParameterCompletions(state.Script, scriptBefore, prefix, line, adjustedLine + 1, startCol, col);
+            if (nativeParamItems.Count > 0) return new CompletionList(nativeParamItems);
 
             var context = new SuggestionContext
             {
@@ -116,6 +120,137 @@ namespace ETL_SQL.LSP
 
             return new CompletionList(snippetItems.Concat(chartItems).Concat(htmlItems).Concat(items).Concat(datasetItems)
                 .GroupBy(item => item.Label, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).ToList());
+        }
+
+        private static List<CompletionItem> GetNativeNamedParameterCompletions(
+            Script? script, string scriptBefore, string prefix, int line, int oneBasedLine, int startCol, int col)
+        {
+            if (script == null || !prefix.StartsWith("?", StringComparison.Ordinal)) return [];
+
+            var candidates = new List<ExecutePushdownStatement>();
+            CollectPushdowns(script.Statements, candidates);
+            var active = candidates
+                .Where(s => s.NamedParameters.Count > 0 && s.Line <= oneBasedLine)
+                .OrderByDescending(s => s.Line)
+                .FirstOrDefault();
+
+            if (active == null || !IsCursorInsidePushdownBlock(scriptBefore, active.Line)) return [];
+
+            return active.NamedParameters
+                .Select(p => (Param: p, Marker: "?" + p.Name))
+                .Where(x => x.Marker.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Select(x => new CompletionItem
+                {
+                    Label = x.Marker,
+                    Kind = CompletionItemKind.Variable,
+                    Detail = $"Named WITH parameter ({x.Param.Value.ToSql()})",
+                    SortText = "0000_" + x.Param.Name,
+                    FilterText = x.Marker,
+                    InsertText = x.Marker,
+                    TextEdit = new TextEditOrInsertReplaceEdit(new TextEdit
+                    {
+                        Range = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(line, startCol, line, col),
+                        NewText = x.Marker
+                    })
+                })
+                .ToList();
+        }
+
+        private static void CollectPushdowns(IEnumerable<Statement> statements, List<ExecutePushdownStatement> result)
+        {
+            foreach (var stmt in statements)
+            {
+                switch (stmt)
+                {
+                    case ExecutePushdownStatement pushdown:
+                        result.Add(pushdown);
+                        break;
+                    case BlockStatement block:
+                        CollectPushdowns(block.Statements, result);
+                        break;
+                    case IfStatement ifStmt:
+                        CollectPushdowns([ifStmt.IfBody], result);
+                        if (ifStmt.ElseIfClauses != null)
+                            foreach (var ei in ifStmt.ElseIfClauses) CollectPushdowns([ei.Body], result);
+                        if (ifStmt.ElseBody != null) CollectPushdowns([ifStmt.ElseBody], result);
+                        break;
+                    case WhileStatement whileStmt:
+                        CollectPushdowns([whileStmt.Body], result);
+                        break;
+                    case ForStatement forStmt:
+                        CollectPushdowns([forStmt.Body], result);
+                        break;
+                    case ForeachStatement foreachStmt:
+                        CollectPushdowns([foreachStmt.Body], result);
+                        break;
+                    case TryCatchStatement tryCatch:
+                        CollectPushdowns([tryCatch.TryBody, tryCatch.CatchBody], result);
+                        break;
+                }
+            }
+        }
+
+        private static bool IsCursorInsidePushdownBlock(string scriptBefore, int statementOneBasedLine)
+        {
+            // Find the start of statementOneBasedLine in scriptBefore.
+            int currentLine = 1;
+            int offset = 0;
+            while (currentLine < statementOneBasedLine && offset < scriptBefore.Length)
+            {
+                int nl = scriptBefore.IndexOf('\n', offset);
+                if (nl < 0) return false;
+                offset = nl + 1;
+                currentLine++;
+            }
+
+            string tail = scriptBefore.Substring(offset);
+            var beginMatch = Regex.Match(tail, @"(?i)\bBEGIN\b");
+            if (!beginMatch.Success) return false;
+
+            // Count BEGIN/CASE vs END after the block's opening BEGIN (ignoring single-quoted strings and -- comments).
+            string afterBegin = tail.Substring(beginMatch.Index + beginMatch.Length);
+            int depth = 1;
+            int i = 0;
+            while (i < afterBegin.Length)
+            {
+                char c = afterBegin[i];
+                if (c == '-' && i + 1 < afterBegin.Length && afterBegin[i + 1] == '-')
+                {
+                    int nl = afterBegin.IndexOf('\n', i + 2);
+                    if (nl < 0) break;
+                    i = nl + 1;
+                    continue;
+                }
+                if (c == '\'')
+                {
+                    i++;
+                    while (i < afterBegin.Length)
+                    {
+                        if (afterBegin[i] == '\'')
+                        {
+                            if (i + 1 < afterBegin.Length && afterBegin[i + 1] == '\'') { i += 2; continue; }
+                            i++;
+                            break;
+                        }
+                        i++;
+                    }
+                    continue;
+                }
+                if (char.IsLetter(c) || c == '_')
+                {
+                    int start = i;
+                    while (i < afterBegin.Length && (char.IsLetterOrDigit(afterBegin[i]) || afterBegin[i] == '_')) i++;
+                    var word = afterBegin.AsSpan(start, i - start);
+                    if (word.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) || word.Equals("CASE", StringComparison.OrdinalIgnoreCase))
+                        depth++;
+                    else if (word.Equals("END", StringComparison.OrdinalIgnoreCase))
+                        depth--;
+                    if (depth <= 0) return false;
+                    continue;
+                }
+                i++;
+            }
+            return depth > 0;
         }
 
         private static List<CompletionItem> GetHtmlVisualCompletions(
@@ -349,7 +484,7 @@ namespace ETL_SQL.LSP
             {
                 DocumentSelector = TextDocumentSelector.ForLanguage("etlsql", "rptsql"),
                 ResolveProvider = false,
-                TriggerCharacters = new Container<string>(" ", ".", "*", "$")
+                TriggerCharacters = new Container<string>(" ", ".", "*", "$", "?")
             };
     }
 }

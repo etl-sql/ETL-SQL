@@ -11,7 +11,8 @@ public record SnippetDef(
     string Label,
     string Description,
     string TuiBody,
-    string LspBody
+    string LspBody,
+    bool IsBuiltIn = true
 );
 
 public class SnippetLibrary
@@ -63,7 +64,13 @@ public class SnippetLibrary
             if (stream == null) continue;
             using var reader = new StreamReader(stream);
             var def = ParseSnippet(reader.ReadToEnd());
-            if (def != null) result.Add(def);
+            if (def != null)
+            {
+                // Embedded built-ins only; user snippet files never earn trusted status.
+                ETL_SQL.Core.Common.TrustedDocumentation.RegisterEmbedded(def.Description);
+                ETL_SQL.Core.Common.TrustedDocumentation.RegisterEmbedded(def.TuiBody);
+                result.Add(def);
+            }
         }
 
         // User snippets: any .md file in the configured directory is loaded and merged.
@@ -73,9 +80,10 @@ public class SnippetLibrary
             foreach (var file in Directory.EnumerateFiles(userSnippetsPath, "*.md", SearchOption.TopDirectoryOnly))
             {
                 SnippetDef? def;
+                string? reason;
                 try
                 {
-                    def = ParseSnippet(File.ReadAllText(file));
+                    def = TryParseSnippet(File.ReadAllText(file), out reason);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -84,9 +92,10 @@ public class SnippetLibrary
                 }
                 if (def == null)
                 {
-                    skipped.Add($"{ETL_SQL.Core.Common.LogSanitizer.Clean(Path.GetFileName(file))}: no snippet front matter (--- trigger/description ---)");
+                    skipped.Add($"{ETL_SQL.Core.Common.LogSanitizer.Clean(Path.GetFileName(file))}: {ETL_SQL.Core.Common.LogSanitizer.Clean(reason ?? "invalid snippet")}");
                     continue;
                 }
+                def = def with { IsBuiltIn = false };
                 var existing = result.FindIndex(s => s.Trigger.Equals(def.Trigger, StringComparison.OrdinalIgnoreCase));
                 if (existing >= 0)
                     result[existing] = def;
@@ -98,12 +107,36 @@ public class SnippetLibrary
         return (result.OrderBy(s => s.Trigger).ToList(), skipped);
     }
 
-    public static SnippetDef? ParseSnippet(string content)
+    /// <summary>
+    /// A trigger is <c>$</c> followed by a letter and then letters, digits, <c>_</c> or <c>-</c>.
+    /// It must be a single token so it can be typed, completed, and named in HELP SNIPPETS.
+    /// </summary>
+    public static bool IsValidTrigger(string? trigger) =>
+        !string.IsNullOrEmpty(trigger) && TriggerPattern.IsMatch(trigger);
+
+    private static readonly Regex TriggerPattern = new(@"^\$[A-Za-z][A-Za-z0-9_\-]*$", RegexOptions.CultureInvariant);
+
+    public static SnippetDef? ParseSnippet(string content) => TryParseSnippet(content, out _);
+
+    /// <summary>
+    /// Parses and structurally validates a snippet: front matter, trigger grammar and placeholder
+    /// structure. Returns <see langword="null"/> and a reason when the definition is rejected.
+    /// </summary>
+    public static SnippetDef? TryParseSnippet(string content, out string? reason)
     {
-        if (!content.StartsWith("---")) return null;
+        reason = null;
+        if (!content.StartsWith("---"))
+        {
+            reason = "no snippet front matter (--- trigger/description ---)";
+            return null;
+        }
 
         var end = content.IndexOf("\n---", 3);
-        if (end < 0) return null;
+        if (end < 0)
+        {
+            reason = "no snippet front matter (--- trigger/description ---)";
+            return null;
+        }
 
         var frontmatter = content.Substring(3, end - 3).Trim();
         var body = content.Substring(end + 4).TrimStart('\r', '\n');
@@ -120,14 +153,56 @@ public class SnippetLibrary
                 description = line.Substring("description:".Length).Trim();
         }
 
-        if (trigger == null || label == null) return null;
+        if (trigger == null || label == null)
+        {
+            reason = "no snippet front matter (--- trigger/description ---)";
+            return null;
+        }
+
+        if (!IsValidTrigger(trigger))
+        {
+            reason = "invalid trigger (use $ followed by a letter, then letters, digits, _ or -)";
+            return null;
+        }
 
         var tuiBody = body.TrimEnd();
-        var lspBody = ConvertToLspTabStops(tuiBody);
+        var placeholderError = ValidatePlaceholders(tuiBody);
+        if (placeholderError != null)
+        {
+            reason = placeholderError;
+            return null;
+        }
 
+        var lspBody = ConvertToLspTabStops(tuiBody);
         return new SnippetDef(trigger, label, description ?? label, tuiBody, lspBody);
     }
 
+    /// <summary>
+    /// Placeholders are «name» pairs: balanced, never nested, never empty or whitespace-only.
+    /// </summary>
+    public static string? ValidatePlaceholders(string body)
+    {
+        var open = false;
+        var start = 0;
+        for (var i = 0; i < body.Length; i++)
+        {
+            var c = body[i];
+            if (c == '«')
+            {
+                if (open) return "nested placeholder";
+                open = true;
+                start = i + 1;
+            }
+            else if (c == '»')
+            {
+                if (!open) return "unbalanced placeholder";
+                if (string.IsNullOrWhiteSpace(body.Substring(start, i - start))) return "empty placeholder";
+                open = false;
+            }
+        }
+
+        return open ? "unbalanced placeholder" : null;
+    }
     // «placeholder text» → ${N:placeholder text}
     public static string ConvertToLspTabStops(string body)
     {

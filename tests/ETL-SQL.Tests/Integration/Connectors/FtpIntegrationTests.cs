@@ -107,7 +107,9 @@ namespace ETL_SQL.Tests.Integration.Connectors
             {
                 ["USER"] = FtpFixture.TestUser,
                 ["PASSWORD"] = FtpFixture.TestPassword,
-                ["PORT"] = _ftp.Port.ToString()
+                ["PORT"] = _ftp.Port.ToString(),
+                // The test server has no TLS (TODO CR02).
+                ["ALLOW_PLAINTEXT_AUTH"] = "ON"
             };
 
             await using var connector = Logged((FtpConnector)new FtpConnector().CreateDataSource(MakeContext(), _ftp.Host, options));

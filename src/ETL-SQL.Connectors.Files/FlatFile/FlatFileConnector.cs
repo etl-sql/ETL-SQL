@@ -32,6 +32,7 @@ namespace ETL_SQL.Connectors.FlatFile
             { "DELIMITER", new[] { "COMMA", "PIPE", "TAB", "SEMICOLON", "COLON", "TILDE" } },
             { "ROW_DELIMITER", new[] { "LF", "CR", "CRLF", "TILDE", "SEMICOLON", "COLON", "COMMA", "TAB", "PIPE" } },
             { "ENCODING", new[] { "UTF8", "ANSI" } },
+            { "BOM", new[] { "ON", "OFF" } },
             { "TEXT_QUALIFIER", new[] { "DOUBLEQUOTE", "SINGLEQUOTE", "DOUBLEQUOTES", "SINGLEQUOTES" } },
             { "ESCAPE_CHAR", Array.Empty<string>() },
             { "NULL_AS", new[] { "NULL", "EMPTY", "BACKSLASH_N" } },
@@ -62,6 +63,7 @@ namespace ETL_SQL.Connectors.FlatFile
             { "DELIMITER", new[] { "COMMA", "PIPE", "TAB", "SEMICOLON", "COLON", "TILDE" } },
             { "ROW_DELIMITER", new[] { "LF", "CR", "CRLF", "TILDE", "SEMICOLON", "COLON", "COMMA", "TAB", "PIPE" } },
             { "ENCODING", new[] { "UTF8", "ANSI", "UTF16", "LATIN1", "UNICODE", "UTF32", "ASCII" } },
+            { "BOM", new[] { "ON", "OFF" } },
             { "TEXT_QUALIFIER", new[] { "DOUBLEQUOTE", "SINGLEQUOTE", "DOUBLEQUOTES", "SINGLEQUOTES" } },
             { "NULL_AS", new[] { "NULL", "EMPTY", "BACKSLASH_N" } },
             { "STRICT_SCHEMA", new[] { "ON", "OFF" } },
@@ -81,6 +83,7 @@ namespace ETL_SQL.Connectors.FlatFile
             "  DELIMITER: COMMA | PIPE | TAB | SEMICOLON | COLON | TILDE | <char>\n" +
             "  HEADER: ON (default) | OFF\n" +
             "  ENCODING: UTF8 | ANSI | UTF16 | LATIN1 | UNICODE | UTF32 | ASCII\n" +
+            "  BOM: ON (default) | OFF (byte order mark at the start of a written UTF8/UTF16/UTF32 file)\n" +
             "  CULTURE: Locale for parsing (e.g. 'en-US', 'de-DE')\n" +
             "  TRIM: ON (default) | OFF (Whitespace management)\n" +
             "  TEXT_QUALIFIER: DOUBLEQUOTE | SINGLEQUOTE\n" +

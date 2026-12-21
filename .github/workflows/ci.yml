@@ -91,6 +91,21 @@ jobs:
         env:
           ETLSQL_RELEASE_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: node scripts/release-preflight.mjs --release-branch "$ETLSQL_RELEASE_BRANCH"
+      - name: Check repository hygiene ratchet
+        timeout-minutes: 5
+        env:
+          HYGIENE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$HYGIENE_BASE" ] && [ "$HYGIENE_BASE" != "0000000000000000000000000000000000000000" ]; then
+            node scripts/check-repo-hygiene.mjs --base "$HYGIENE_BASE"
+          else
+            node scripts/check-repo-hygiene.mjs
+          fi
+      - name: Check knip dead-code baseline
+        timeout-minutes: 5
+        run: |
+          npm ci --prefix scripts/knip
+          node scripts/Measure-Knip.mjs --check
       - name: Upload preflight logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -142,6 +157,11 @@ jobs:
       - name: Check for new Slopwatch findings
         timeout-minutes: 5
         run: dotnet slopwatch analyze --exclude "scratch/**,release-validation/**,artifacts/**,**/node_modules/**" --fail-on warning
+
+      # HY10: fail on any new Roslyn dead-code finding (IDE0051, IDE0052, CA1812) not in the baseline.
+      - name: Check C# dead-code baseline
+        timeout-minutes: 15
+        run: node scripts/Measure-DeadCode.mjs --check
 
       - name: Restore dependencies
         shell: pwsh
@@ -1239,12 +1259,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  docker-images:
+    needs: source-preflight
+    name: Docker Images (browser-assets)
+    timeout-minutes: 30
+    if: contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'docker-images')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        timeout-minutes: 10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build browser-assets stage for all four Dockerfiles
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          for dockerfile in \
+            src/ETL-SQL.Portal/Dockerfile \
+            src/ETL-SQL.Orchestrator.Service/Dockerfile \
+            src/ETL-SQL.App/Dockerfile.sandbox \
+            tools/lean-worker-experiment/Dockerfile; do
+            echo "::group::docker build --target browser-assets -f ${dockerfile} ."
+            docker build --target browser-assets -f "${dockerfile}" .
+            echo "::endgroup::"
+          done
+
   merge-gate:
     # Manual diagnostics can omit affected lanes or browser shards. Give them a distinct
     # check name so their success cannot satisfy the required Merge Gate check.
     name: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_certification && 'Diagnostic Gate' || 'Merge Gate' }}
     if: always()
-    needs: [source-preflight, build-and-test, browser-consumer-contracts, build-vscode, sample-scripts, portal-browser-journey, portal-browser-gate, studio-performance-budgets, enterprise-certification, docker-integration-tests, engine-certification, spill-certification]
+    needs: [source-preflight, build-and-test, browser-consumer-contracts, build-vscode, sample-scripts, portal-browser-journey, portal-browser-gate, studio-performance-budgets, enterprise-certification, docker-integration-tests, docker-images, engine-certification, spill-certification]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1271,6 +1317,7 @@ jobs:
               "studio-performance-budgets": "${{ needs.studio-performance-budgets.result }}",
               "enterprise-certification": "${{ needs.enterprise-certification.result }}",
               "docker-integration-tests": "${{ needs.docker-integration-tests.result }}",
+              "docker-images": "${{ needs.docker-images.result }}",
               "engine-certification": "${{ needs.engine-certification.result }}",
               "spill-certification": "${{ needs.spill-certification.result }}"
             }

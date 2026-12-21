@@ -10,14 +10,18 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using FluentFTP;
 using FluentFTP.Client.BaseClient;
 
 namespace ETL_SQL.Connectors
 {
-    public class FtpConnector : IRemoteFileSystem, IDataSource, IConnector
+    public class FtpConnector : IRemoteFileSystem, IDataSource, IConnector, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route FTP).</summary>
+        public EffectKind WriteEffectKind => EffectKind.RemoteFileTransfer;
+
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
 
@@ -42,6 +46,7 @@ namespace ETL_SQL.Connectors
         private readonly int _port;
         private readonly string? _certFingerprint;
         private readonly bool _allowUntrustedCert;
+        private readonly bool _allowPlaintextAuth;
 
         public FtpConnector()
         {
@@ -68,9 +73,10 @@ namespace ETL_SQL.Connectors
 
         public FtpConnector(IExecutionContext context, string host, string username, string password, int port,
             string? useSsl = null, bool passive = true, int timeoutSeconds = 30,
-            string? certFingerprint = null, bool allowUntrustedCert = false)
+            string? certFingerprint = null, bool allowUntrustedCert = false, bool allowPlaintextAuth = false)
         {
             _context = context;
+            _allowPlaintextAuth = allowPlaintextAuth;
             _logger = context.Logger;
             (_host, _port) = NormalizeEndpoint(host, port);
             _certFingerprint = certFingerprint;
@@ -101,10 +107,11 @@ namespace ETL_SQL.Connectors
             ["USE_SSL"] = new[] { "OFF", "EXPLICIT", "IMPLICIT" },
             ["PASSIVE"] = new[] { "ON", "OFF" },
             ["CERT_FINGERPRINT"] = Array.Empty<string>(),
-            ["ALLOW_UNTRUSTED_CERT"] = new[] { "OFF", "ON" }
+            ["ALLOW_UNTRUSTED_CERT"] = new[] { "OFF", "ON" },
+            ["ALLOW_PLAINTEXT_AUTH"] = new[] { "OFF", "ON" }
         };
         public Dictionary<string, string[]> GetOptionValues() => new();
-        public string GetHelp() => "FTP Connector for remote file operations.\nOptions:\n  USER: The username for the FTP connection.\n  PASSWORD: The password for the FTP connection.\n  PORT: The FTP control port. Default: 21.\n  TIMEOUT_SECONDS: Control and data socket timeout in seconds. Default: 30.\n  USE_SSL: OFF (default), EXPLICIT or IMPLICIT; ON and TRUE mean EXPLICIT.\n  PASSIVE: ON (default) or OFF.\n  CERT_FINGERPRINT: Optional pinned TLS certificate SHA-256 (or SHA1:<hex>) fingerprint for FTPS.\n  ALLOW_UNTRUSTED_CERT: ON or OFF (default). Allows unverified TLS certificates when no CERT_FINGERPRINT pin is configured.\nMethods: GET_FILE, PUT_FILE, REMOTE_FILE_LIST.";
+        public string GetHelp() => "FTP Connector for remote file operations.\nOptions:\n  USER: The username for the FTP connection.\n  PASSWORD: The password for the FTP connection.\n  PORT: The FTP control port. Default: 21.\n  TIMEOUT_SECONDS: Control and data socket timeout in seconds. Default: 30.\n  USE_SSL: OFF (default), EXPLICIT or IMPLICIT; ON and TRUE mean EXPLICIT.\n  PASSIVE: ON (default) or OFF.\n  CERT_FINGERPRINT: Optional pinned TLS certificate SHA-256 (or SHA1:<hex>) fingerprint for FTPS.\n  ALLOW_UNTRUSTED_CERT: ON or OFF (default). Allows unverified TLS certificates when no CERT_FINGERPRINT pin is configured.\n  ALLOW_PLAINTEXT_AUTH: ON or OFF (default). A USER and PASSWORD need USE_SSL unless this is ON.\nMethods: GET_FILE, PUT_FILE, REMOTE_FILE_LIST.";
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
         {
@@ -122,11 +129,16 @@ namespace ETL_SQL.Connectors
             int timeoutSeconds = ParseTimeoutSeconds(context, options);
             string? certFingerprint = options?.GetValueOrDefault("CERT_FINGERPRINT");
             bool allowUntrustedCert = ParseAllowUntrustedCert(options?.GetValueOrDefault("ALLOW_UNTRUSTED_CERT"));
+            EnforceCredentialTransport(user, useSsl, ConnectorOptionValues.IsTrue(options, "ALLOW_PLAINTEXT_AUTH"), context.Logger);
+            if (IsLegacyFingerprintPin(certFingerprint))
+                context.Logger.Warning(
+                    "FTP CERT_FINGERPRINT uses SHA-1. It still matches, but pin the certificate's SHA-256 fingerprint instead (SHA256:<hex>).");
             // A catalog connection may carry its host only in the HOST option.
             string host = string.IsNullOrWhiteSpace(connectionString)
                 ? options?.GetValueOrDefault("HOST") ?? ""
                 : connectionString;
-            return new FtpConnector(context, host, user, pass, port, useSsl, passive, timeoutSeconds, certFingerprint, allowUntrustedCert);
+            return new FtpConnector(context, host, user, pass, port, useSsl, passive, timeoutSeconds, certFingerprint, allowUntrustedCert,
+                ConnectorOptionValues.IsTrue(options, "ALLOW_PLAINTEXT_AUTH"));
         }
 
         public Task<IEnumerable<string>> GetTablesAsync(IExecutionContext context, string connectionString) => throw new NotSupportedException("Use IDataSource.GetTablesAsync instead.");
@@ -146,6 +158,11 @@ namespace ETL_SQL.Connectors
                 ETL_SQL.Core.Governance.ConnectorPolicyAuthorizer.EnforceEnterpriseHost(_context, _host);
             if (!_client.IsConnected)
             {
+                // Every way of building the connector is checked here too, including the ones the TUI and
+                // the Orchestrator register from configuration, which skip CreateDataSource (TODO CR02).
+                if (!_allowPlaintextAuth && _client.Config.EncryptionMode == FtpEncryptionMode.None
+                    && !IsAnonymousLogin(_client.Credentials?.UserName))
+                    throw new ExecutionException(PlaintextLoginRefused);
                 await _client.Connect(Cancellation);
             }
             return _client;
@@ -484,6 +501,35 @@ namespace ETL_SQL.Connectors
                 ? TlsCertDecision.UntrustedAllowed
                 : TlsCertDecision.RejectedUntrusted;
         }
+
+        /// <summary>True for a <c>SHA1:</c> certificate pin (TODO CR02 audit note). It still matches; the caller warns.</summary>
+        internal static bool IsLegacyFingerprintPin(string? pin)
+        {
+            if (string.IsNullOrWhiteSpace(pin)) return false;
+            var trimmed = pin.Trim();
+            var colon = trimmed.IndexOf(':');
+            return colon > 0 && trimmed[..colon].Trim().ToUpperInvariant() is "SHA1" or "SHA-1";
+        }
+
+        /// <summary>
+        /// A login without TLS is refused unless ALLOW_PLAINTEXT_AUTH = ON (TODO CR02). FTP sends USER
+        /// and PASSWORD as plain commands, so anyone on the path reads them. Anonymous logins are exempt.
+        /// </summary>
+        // COMPAT_BREAK: 0.24. FTP with USER and PASSWORD requires USE_SSL unless ALLOW_PLAINTEXT_AUTH = ON.
+        internal static void EnforceCredentialTransport(string user, string? useSsl, bool allowPlaintextAuth, ILogger logger)
+        {
+            if (IsAnonymousLogin(user)) return;
+            if (ParseEncryptionMode(useSsl) != FtpEncryptionMode.None) return;
+            if (!allowPlaintextAuth) throw new ExecutionException(PlaintextLoginRefused);
+            logger.Warning("FTP sends USER and PASSWORD in clear text because ALLOW_PLAINTEXT_AUTH = ON. Use USE_SSL = 'EXPLICIT' when the server supports FTPS.");
+        }
+
+        private const string PlaintextLoginRefused =
+            "FTP sends USER and PASSWORD in clear text without TLS. Set USE_SSL = 'EXPLICIT' (or 'IMPLICIT'). " +
+            "If the server cannot do TLS, set ALLOW_PLAINTEXT_AUTH = ON to send the login in clear text. The connection was not opened.";
+
+        private static bool IsAnonymousLogin(string? user) =>
+            (user ?? "").Trim().ToUpperInvariant() is "" or "ANONYMOUS" or "FTP";
 
         internal static bool CertificateFingerprintMatches(string? pin, X509Certificate? certificate)
         {

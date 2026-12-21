@@ -93,6 +93,17 @@ Cleanup:
 - **Missing `CLEAR SESSION`**: Always invoke `CLEAR SESSION` in your final cleanup step when using `--session`. This purges temporary checkpoint files from disk once the job completes successfully.
 - **Session without `--resume`**: Running `etl-sql run script.etlsql --session my_session` without the `--resume` flag always initializes a fresh session from the beginning.
 - **Resuming a different script**: `--resume` skips to the saved checkpoint label, so that label must exist in the script you resume. A session does not carry connections or variables from one script into another.
+- **Resuming after an edit**: `--resume` continues only with the scripts the interrupted run started with. If the script, or a child script it names with a literal path, has changed, the run stops with `PREFLIGHT_PIN_MISMATCH` before it produces any output. Start a new run after editing. Resume suits failures outside the script, such as a lost connection. Sessions saved before v0.24.0 can't be resumed.
+- **Resuming with protected values**: without a key provider, a checkpoint doesn't hold protected values or undeclared inputs. The run stops with `PROTECTED_VALUE_NOT_SAVED` and names them. Pass them again with `--var`.
+- **Resuming with connections that use credentials**: without a key provider, a checkpoint doesn't hold their settings either. A resumed run makes each connection again by running the `CREATE CONNECTION` and `ALTER CONNECTION` statements that built it, so credentials come from `ENV()`, `SECRET:` or `--var` as they did the first time. Put those statements at the top level of the script, not inside `IF`, a loop or a child script. The run stops with `PROTECTED_VALUE_NOT_SAVED` before it uses a connection that it can't make again, or whose other settings came out different because a variable in them changed later. `DOCKER.CONNECTION_STRING` isn't saved: run `USE DOCKER` again after the label.
+
+### Moving from v0.23: failed jobs you used to edit and resume
+
+Before v0.24.0 you could fix a script and resume it from its last label. Now an edit needs a new run, because the saved state was made by the old text and may not match the new one.
+
+1. Finish or restart interrupted sessions before you upgrade. Older sessions can't be resumed.
+2. Keep the expensive stages in their own scripts, and write their results to a staging table or file. You can then fix and rerun a later stage alone.
+3. Put values you expect to change, such as dates and batch sizes, in `INPUT` variables instead of editing the script.
 - **Editor runs**: VS Code keeps one session per file between F5 runs without `--session`. See [editor sessions](../../administration/orchestration/sessions-and-variables.md#editor-sessions-vs-code) for repeat runs with `SET INTERACTIVE_MODE ON;`.
 
 ---

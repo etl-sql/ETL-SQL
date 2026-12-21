@@ -1,0 +1,2 @@
+### Fixed
+- **Warm runner failures no longer re-run the script**: when a warm job runner failed after receiving a job's script, the Orchestrator ran the script again in a one-shot process, which could repeat writes and sends the first run had already made. The run now fails with a message saying its effects may be partial, and the scheduler does not retry it. The one-shot fallback still applies when the warm runner fails before it receives the script.

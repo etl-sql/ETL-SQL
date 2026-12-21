@@ -136,6 +136,66 @@ public sealed class ExecuteParameterContractTests(DatabaseFixture fixture)
         Assert.Equal("?", row["q"]);
         Assert.Equal("what ?", row["s"]);
     }
+
+    [Fact]
+    public async Task Postgres_NamedParametersReuseAcrossStatementsAndAllowJsonbQuestionMark()
+    {
+        var ev = await Connect($"CREATE CONNECTION db AS POSTGRES('{fixture.PostgresConnectionString}');");
+        var row = await Row(ev, """
+            DECLARE @tag VARCHAR(20) = 'alpha';
+            DECLARE @jsonKey VARCHAR(20) = 'a';
+            EXECUTE db INTO #out WITH (tag = @tag, jsonKey = @jsonKey)
+            BEGIN
+                CREATE TEMP TABLE np_probe(tag text, doc jsonb);
+                INSERT INTO np_probe VALUES (?tag, '{"a":1}'::jsonb);
+                SELECT tag, doc ? ?jsonKey AS has_key FROM np_probe WHERE tag = ?TAG;
+                DROP TABLE np_probe;
+            END
+            """);
+        Assert.Equal("alpha", row["tag"]);
+        Assert.Equal(true, row["has_key"]);
+    }
+
+    [Fact]
+    public async Task SqlServer_NamedParametersReuseAcrossStatements()
+    {
+        var ev = await Connect($"CREATE CONNECTION db AS MSSQL('{fixture.SqlConnectionString}');");
+        var row = await Row(ev, """
+            DECLARE @tag VARCHAR(20) = 'alpha';
+            DECLARE @amount INT = 42;
+            EXECUTE db INTO #out WITH (tag = @tag, amount = @amount)
+            BEGIN
+                CREATE TABLE #np_probe (tag NVARCHAR(50), amount INT);
+                INSERT INTO #np_probe VALUES (?tag, ?amount);
+                SELECT tag, amount FROM #np_probe WHERE tag = ?TAG AND amount = ?amount;
+                DROP TABLE #np_probe;
+            END
+            """);
+        Assert.Equal("alpha", row["tag"]);
+        Assert.Equal(42L, Convert.ToInt64(row["amount"]));
+    }
+
+    [Fact]
+    public async Task Oracle_NamedParametersReuseAcrossStatements()
+    {
+        var ev = await Connect($"CREATE CONNECTION db AS ORACLE('{fixture.OracleConnectionString}');");
+        var row = await Row(ev, """
+            DECLARE @a INT = 7;
+            DECLARE @b INT = 3;
+            EXECUTE db INTO #out WITH (a = @a, b = @b)
+            BEGIN
+                DECLARE
+                    v_sum NUMBER;
+                BEGIN
+                    v_sum := ?a + ?b;
+                END;
+                /
+                SELECT ?A - ?b AS diff, ?a * ?a AS sq FROM dual
+            END
+            """);
+        Assert.Equal(4L, Convert.ToInt64(row["diff"]));
+        Assert.Equal(49L, Convert.ToInt64(row["sq"]));
+    }
 }
 
 [Trait("Category", "Integration")]
@@ -159,5 +219,24 @@ public sealed class MySqlExecuteParameterContractTests(MySqlFixture fixture)
         Assert.Equal("?", row["q"]);
         Assert.Equal("it's ?1", row["s"]);
         Assert.Equal(1, Convert.ToInt32(row["what?"]));
+    }
+
+    [Fact]
+    public async Task MySql_NamedParametersReuseAcrossStatements()
+    {
+        var ev = await ExecuteParameterContractTests.Connect($"CREATE CONNECTION db AS MYSQL('{fixture.MySqlConnectionString}');");
+        var row = await ExecuteParameterContractTests.Row(ev, """
+            DECLARE @tag VARCHAR(20) = 'alpha';
+            DECLARE @amount INT = 42;
+            EXECUTE db INTO #out WITH (tag = @tag, amount = @amount)
+            BEGIN
+                CREATE TEMPORARY TABLE np_probe (tag VARCHAR(50), amount INT);
+                INSERT INTO np_probe VALUES (?tag, ?amount);
+                SELECT tag, amount FROM np_probe WHERE tag = ?TAG AND amount = ?amount;
+                DROP TEMPORARY TABLE np_probe;
+            END
+            """);
+        Assert.Equal("alpha", row["tag"]);
+        Assert.Equal(42L, Convert.ToInt64(row["amount"]));
     }
 }

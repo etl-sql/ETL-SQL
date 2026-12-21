@@ -22,7 +22,7 @@ JOIN #customers c ON o.customer_id = c.id;
 ## Notes
 - Higher thresholds keep more data in memory and can improve join performance for large tables, but increase memory pressure.
 - Corresponding `appsettings.json` key: `Engine:JoinSpillThreshold`.
-- See also: `SET SORT_SPILL_THRESHOLD`, `SET WINDOW_SPILL_THRESHOLD`, `SET TEMP_TABLE_SPILL_THRESHOLD`.
+- See also: `SET EXTERNAL_SORT_CHUNK_SIZE`, `SET WINDOW_SPILL_THRESHOLD`, `SET TEMP_TABLE_SPILL_THRESHOLD`.
 - Default: 100,000.
 
 ## References

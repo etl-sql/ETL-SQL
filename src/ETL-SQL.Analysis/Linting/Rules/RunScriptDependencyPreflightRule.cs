@@ -118,7 +118,7 @@ public class RunScriptDependencyPreflightRule : ILintRule
             : Path.GetFullPath(Path.Combine(baseDirectory, rawPath));
     }
 
-    private static IEnumerable<RunScriptStatement> FindRunScripts(IEnumerable<Statement> statements)
+    internal static IEnumerable<RunScriptStatement> FindRunScripts(IEnumerable<Statement> statements)
     {
         foreach (var statement in statements)
         {

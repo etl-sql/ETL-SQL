@@ -26,7 +26,7 @@ public class KillJobStatementHandler : IStatementHandler
     {
         var stmt = (KillJobStatement)statement;
 
-        var jobIdObj = await context.EvaluationContext.EvaluateValue(stmt.JobIdExpr, new Row());
+        var jobIdObj = await context.EvaluationContext.EvaluateOperand(stmt.JobIdExpr, new Row());
         if (jobIdObj == null || !long.TryParse(jobIdObj.ToString(), out long historyId))
         {
             throw new ExecutionException($"KILL JOB requires a valid numeric HistoryId. Got: {jobIdObj ?? "NULL"}");

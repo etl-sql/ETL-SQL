@@ -245,7 +245,7 @@ public class Parser : IParser
     /// <returns>A script containing the parsed statements and any diagnostics.</returns>
     public Script Parse()
     {
-        var script = new Script();
+        var script = new Script { SourceText = _source };
 
         // Capture script metadata from header comments (/* @tag: v */ or -- @tag: v)
         while (Current.Type == TokenType.COLUMN_TAG)

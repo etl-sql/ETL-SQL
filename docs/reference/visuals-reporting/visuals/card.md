@@ -59,6 +59,23 @@ CREATE VISUAL CardName AS CARD (
 - **DELTA_FORMAT = '.NET format string'** — format for the delta display
 - **DELTA_LABEL = 'text'** — label shown next to the delta (static form)
 
+## PDF and Markdown exports
+
+`EXPORT REPORT … FORMAT PDF` and `FORMAT MARKDOWN` show the column that `MAPPINGS (VALUE = …)` names, with its `LABEL`, `FORMAT`, `PREFIX`, `SUFFIX`, `ABBREVIATE`, `DELTA` (signed, with `DELTA_LABEL`), `SHOW_GOAL` and `SHOW_PERCENT_OF_GOAL` text. Progress bars, rings and status badges are browser-only.
+
+Without a `LABEL` mapping, the PDF captions the card with the value column's name and Markdown with the visual's name.
+
+If `VALUE`, `LABEL`, `DELTA` or `GOAL` names a column the source does not have, the card shows an error that names the column and lists the source's columns, instead of a value. The rest of the report still renders and the export succeeds, the same as for any other visual error. The PDF export also logs the error as a warning.
+
+```sql
+SELECT 7 AS col_a, 8 AS col_b INTO #kpi;
+CREATE VISUAL Bad AS CARD (SOURCE = #kpi, MAPPINGS (VALUE = revenue));
+-- PDF and Markdown show:
+-- Error: CARD 'Bad' maps VALUE to column 'revenue', which its source does not have. Columns: col_a, col_b.
+```
+
+The browser view and the terminal renderer do not follow this yet. The browser shows the source's first column when the mapped `VALUE` column is missing. The terminal shows the first column in every case and ignores the mappings and display options.
+
 ## Conditional Formatting
 
 Use `FORMATTING (WHEN condition THEN 'css-color')` to apply threshold-driven colors to the primary `VALUE` metric:

@@ -15,6 +15,7 @@ using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Spill;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,6 +68,12 @@ public interface IDataValidator
 
 public interface ITransactionalDataSource : IDataSource
 {
+    /// <summary>
+    /// The provider's open transaction, shared by every clone of this connection that takes part in
+    /// it, or null when none is open. It identifies one transaction for the effect register: a provider that does not expose it has its sends never cleared by a rollback.
+    /// </summary>
+    object? ActiveTransaction => null;
+
     Task BeginTransactionAsync();
     Task BeginTransactionAsync(CancellationToken cancellationToken)
     {
@@ -284,6 +291,13 @@ public interface IStoredProcedureSource
         string procedureName, IReadOnlyList<ProcedureArgument> arguments, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Per-call options for <see cref="IDatabaseSource.ExecuteRawSql(string, IEnumerable{object?}?, RawSqlExecutionOptions, CancellationToken)"/>.
+/// </summary>
+public sealed record RawSqlExecutionOptions(
+    bool AllowBareQuestionMark = true,
+    int? TimeoutSeconds = null);
+
 public interface IDatabaseSource : IDataSource
 {
     Task<string> GetVersionAsync();
@@ -297,6 +311,20 @@ public interface IDatabaseSource : IDataSource
         await foreach (var batch in ExecuteRawSql(sql, parameters).WithCancellation(cancellationToken))
             yield return batch;
     }
+    IAsyncEnumerable<DataTable> ExecuteRawSql(
+        string sql,
+        IEnumerable<object?>? parameters,
+        bool allowBareQuestionMark,
+        CancellationToken cancellationToken)
+        => ExecuteRawSql(sql, parameters, cancellationToken);
+    IAsyncEnumerable<DataTable> ExecuteRawSql(
+        string sql,
+        IEnumerable<object?>? parameters,
+        RawSqlExecutionOptions options,
+        CancellationToken cancellationToken = default)
+        => options.AllowBareQuestionMark
+            ? ExecuteRawSql(sql, parameters, cancellationToken)
+            : ExecuteRawSql(sql, parameters, allowBareQuestionMark: false, cancellationToken);
     string ConnectionString { get; }
     string Dialect { get; }
     Task<IEnumerable<string>> GetViewsAsync();
@@ -367,13 +395,42 @@ internal readonly record struct IntegerConstraint(int Digits, string Sign)
     }
 }
 
-public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinalityDataSource, IValidatedRowCountDataSource
+public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinalityDataSource, IValidatedRowCountDataSource, IEngineLocalDataSource
 {
     private readonly List<DataTable> _batches = new();
     private readonly SemaphoreSlim _lock = new(1, 1);
     public string Path => "";
     public Dictionary<string, string>? Options => null;
     public string ConnectorType => "INMEMORY";
+
+    /// <summary>
+    /// Creates an unregistered empty copy with identical column order, schema, constraints, and
+    /// settings so temp-table replacements can populate it safely before swapping (#259).
+    /// </summary>
+    public InMemoryDataSource CreateEmptyCopy()
+    {
+        var copy = new InMemoryDataSource
+        {
+            ExecutionContext = ExecutionContext,
+            Validator = Validator,
+            MaxInMemoryBatches = MaxInMemoryBatches,
+            ReplaceOnConflict = ReplaceOnConflict,
+            SpillExtentTargetBytes = SpillExtentTargetBytes,
+        };
+        if (_columnOrder.Count > 0)
+        {
+            var ordered = _columnOrder
+                .Where(name => Schema.ContainsKey(name))
+                .Select(name => Schema[name])
+                .ToArray();
+            copy.SetSchema(ordered, TableConstraints);
+        }
+        else if (Schema.Count > 0)
+        {
+            copy.SetSchema(Schema.Values, TableConstraints);
+        }
+        return copy;
+    }
     private readonly List<string> _columnOrder = new();
     public Dictionary<string, ColumnDefinition> Schema { get; } = new(StringComparer.OrdinalIgnoreCase);
     private readonly InMemoryTableIndex _index = new();
@@ -1795,7 +1852,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     }
 }
 
-public class StreamingSubqueryDataSource : IDataSource
+public class StreamingSubqueryDataSource : IDataSource, IEngineLocalDataSource
 {
     private IAsyncEnumerator<DataTable>? _enumerator;
     private List<string>? _columns;

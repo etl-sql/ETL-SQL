@@ -62,16 +62,10 @@ namespace ETL_SQL.App
                     $"etlsql-{Guid.NewGuid():N}.db");
             }
 
-            var builder = new ConfigurationBuilder()
-                .SetBasePath(AppDomain.CurrentDomain.BaseDirectory)
-                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
-                .AddInstallerLayers(AppDomain.CurrentDomain.BaseDirectory)
-                .AddInstalledSecrets(AppDomain.CurrentDomain.BaseDirectory)
-                .AddEnvironmentVariables();
-            if (effectiveOverrides.Count > 0)
-                builder.AddInMemoryCollection(effectiveOverrides);
-            builder.AddEnterprisePolicy();
-            var configuration = builder.Build();
+            var configuration = BuildConfiguration(
+                AppDomain.CurrentDomain.BaseDirectory,
+                effectiveOverrides,
+                WorkerConfigurationBoundary.IsOrchestratorWorker());
 
             ETL_SQL.Core.Metadata.SnippetLibrary.Initialize(
                 configuration["Snippets:UserSnippetsPath"]);
@@ -102,6 +96,74 @@ namespace ETL_SQL.App
             // (If we need to force TestMode or other runtime flags on already registered services)
 
             return services.BuildServiceProvider();
+        }
+
+        /// <summary>
+        /// The composition root of a protocol worker (this subsystem): the same services as
+        /// <see cref="BuildServiceProvider"/>, built from the worker's one validated contract
+        /// configuration and nothing else (no settings files, installer layers, installed secrets,
+        /// environment variables or policy provider). The application file logger is <b>not</b>
+        /// initialized here: it creates and purges log files, which is an effect, so the worker starts
+        /// it only after it has reported <c>accepted</c> (<see cref="InitializeWorkerAppLogger"/>).
+        /// </summary>
+        internal static IServiceProvider BuildWorkerServiceProvider(IConfigurationRoot contractConfiguration,
+            ETL_SQL.Core.Governance.WorkerProtocol.WorkerJobState? jobState = null)
+        {
+            ArgumentNullException.ThrowIfNull(contractConfiguration);
+            if (!ETL_SQL.Common.WorkerConfiguration.WorkerContractConfiguration.IsContractRoot(contractConfiguration))
+                throw new ArgumentException("A protocol worker is built only from a contract configuration.", nameof(contractConfiguration));
+
+            ETL_SQL.Core.Metadata.SnippetLibrary.Initialize(
+                contractConfiguration["Snippets:UserSnippetsPath"]);
+
+            var services = new ServiceCollection();
+            services.AddSingleton<IConfiguration>(contractConfiguration);
+
+            var loggerService = new LoggerService();
+            services.AddSingleton<LoggerService>(loggerService);
+            services.AddSingleton<ETL_SQL.Common.ILogger>(loggerService);
+            services.AddSingleton<ETL_SQL.Common.ILoggerService>(loggerService);
+            services.AddLogging(lb =>
+            {
+                lb.ClearProviders();
+                lb.AddSerilog(dispose: false);
+                lb.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Debug);
+            });
+
+            services.AddEtlSqlEngine(contractConfiguration);
+            // No orchestration store: refusals in its place, and the assignment's job state.
+            WorkerStorelessServices.Apply(services, jobState);
+            return services.BuildServiceProvider();
+        }
+
+        /// <summary>Starts a protocol worker's application file logger, after acceptance.</summary>
+        internal static void InitializeWorkerAppLogger(IServiceProvider provider)
+        {
+            var configuration = provider.GetRequiredService<IConfiguration>();
+            provider.GetRequiredService<LoggerService>().InitializeAppLogger(configuration);
+        }
+
+        /// <summary>
+        /// The process configuration. An Orchestrator worker hides the service's privileged settings
+        /// from every source (<see cref="WorkerConfigurationBoundary"/>); every other host is unchanged.
+        /// </summary>
+        internal static IConfigurationRoot BuildConfiguration(
+            string baseDirectory,
+            IReadOnlyDictionary<string, string?> overrides,
+            bool orchestratorWorker)
+        {
+            var builder = new ConfigurationBuilder()
+                .SetBasePath(baseDirectory)
+                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
+                .AddInstallerLayers(baseDirectory)
+                .AddInstalledSecrets(baseDirectory)
+                .AddEnvironmentVariables();
+            if (overrides.Count > 0)
+                builder.AddInMemoryCollection(overrides);
+            builder.AddEnterprisePolicy();
+            if (orchestratorWorker)
+                builder.ExcludePrivilegedServiceSettings();
+            return builder.Build();
         }
 
         private static bool IsTruthy(string? value) =>

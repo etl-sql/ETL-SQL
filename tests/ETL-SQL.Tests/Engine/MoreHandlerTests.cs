@@ -57,7 +57,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @x INT = 0; IF 1 = 2 SET @x = 10;"));
-            Assert.Equal(0m, eval.GetVariable("@x"));
+            Assert.Equal(0, eval.GetVariable("@x"));
         }
 
         [Fact]
@@ -429,7 +429,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @t INT = @@TRANCOUNT;"));
-            Assert.Equal(0m, eval.GetVariable("@t"));
+            Assert.Equal(0, eval.GetVariable("@t"));
         }
 
         [Fact]
@@ -437,7 +437,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @e INT = @@ERROR;"));
-            Assert.Equal(0m, eval.GetVariable("@e"));
+            Assert.Equal(0, eval.GetVariable("@e"));
         }
 
         // ── RETURN from procedure ─────────────────────────────────────────────
@@ -454,7 +454,7 @@ namespace ETL_SQL.Tests.Engine
                 END;
                 EXEC EarlyReturn;
             "));
-            Assert.Equal(0m, eval.GetVariable("@r"));
+            Assert.Equal(0, eval.GetVariable("@r"));
         }
 
         [Fact]

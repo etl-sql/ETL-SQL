@@ -1,0 +1,43 @@
+# #187: CONVERT and TRY_CONVERT type-argument parsing and evaluation
+
+query I
+SELECT CONVERT(INT, '42') AS customer_id;
+----
+42
+
+query R
+SELECT CONVERT(DECIMAL(18, 2), '12.34') AS amount;
+----
+12.340
+
+query T
+SELECT CONVERT(DATE, '20250101', 112) AS business_date;
+----
+2025-01-01 00:00:00
+
+query I
+SELECT TRY_CONVERT(INT, '42') AS ok_val;
+----
+42
+
+query T
+SELECT TRY_CONVERT(INT, 'not_a_number') AS bad_val;
+----
+NULL
+
+query T
+SELECT CONVERT(INT, NULL) AS null_val;
+----
+NULL
+
+statement ok
+CREATE TABLE #staging (amount_text VARCHAR);
+
+statement ok
+INSERT INTO #staging VALUES ('12.34'), ('56.78');
+
+query R rowsort
+SELECT CONVERT(DECIMAL(18, 2), amount_text) AS amount FROM #staging;
+----
+12.340
+56.780

@@ -94,6 +94,13 @@ namespace ETL_SQL.App
             Description = "Inject a variable into the script (e.g. @Name=Value).",
             AllowMultipleArgumentsPerToken = true
         };
+        // Internal: an Orchestrator worker reads its variable values and identity key from stdin
+        // (WorkerRunInputs) instead of the command line, where other local users could list them.
+        private static readonly Option<bool> InputsStdinOption = new(ETL_SQL.Core.Governance.WorkerRunInputs.CommandLineFlag, Array.Empty<string>())
+        {
+            Description = "Internal: read run inputs from standard input (used by the Orchestrator).",
+            Hidden = true
+        };
         private static readonly Option<bool> ProgressOption = new("--progress", new[] { "-g" })
         {
             Description = "Display real-time graphical execution progress."
@@ -596,7 +603,11 @@ namespace ETL_SQL.App
         };
         private static readonly Option<bool> TenantRequireSignatureOption = new("--require-signature")
         {
-            Description = "Fail unless the bundle carries a signature that verifies against --operator-key.",
+            Description = "Fail unless the bundle carries a signature that verifies against --operator-key. This is the default; the flag is kept for existing scripts.",
+        };
+        private static readonly Option<bool> TenantAllowUnsignedOption = new("--allow-unsigned")
+        {
+            Description = "Accept a bundle without a verified operator signature. Logged as a warning; use only for a bundle you moved yourself.",
         };
         private static readonly Option<string[]> TenantBindingOption = new("--binding")
         {
@@ -1046,7 +1057,7 @@ namespace ETL_SQL.App
                 BatchSizeOption, PerfOption, VerboseOption, LogOption, SilentOption, PreviewOption,
                 JsonOption, QualitySummaryOption, OutputJsonOption, PageOption, SessionOption,
                 VarOption, ProgressOption, ResumeOption,
-                RecordOption, NoRecordOption, JobNameOption
+                RecordOption, NoRecordOption, JobNameOption, InputsStdinOption
             };
             runCommand.SetAction(context => Dispatch(context, "run", handler));
 
@@ -1324,6 +1335,7 @@ namespace ETL_SQL.App
                 TenantBundleOption,
                 TenantOperatorKeyOption,
                 TenantRequireSignatureOption,
+                TenantAllowUnsignedOption,
             };
             tenantValidateCommand.SetAction(context => Dispatch(context, "admin-tenant-validate", handler));
             tenantCommand.Add(tenantValidateCommand);
@@ -1332,6 +1344,7 @@ namespace ETL_SQL.App
                 TenantBundleOption,
                 TenantOperatorKeyOption,
                 TenantRequireSignatureOption,
+                TenantAllowUnsignedOption,
                 TenantBindingOption,
             };
             tenantPreflightCommand.SetAction(context => Dispatch(context, "admin-tenant-preflight", handler));
@@ -1342,6 +1355,7 @@ namespace ETL_SQL.App
                 PortalUrlOption,
                 TenantOperatorKeyOption,
                 TenantRequireSignatureOption,
+                TenantAllowUnsignedOption,
                 TenantBindingOption,
                 TenantRecipientKeyOption,
                 TenantCollisionOption,
@@ -2183,6 +2197,7 @@ namespace ETL_SQL.App
                 cliContext.TenantBundleRoot = TryGetString(res, TenantBundleOption);
                 cliContext.TenantOperatorKey = TryGetString(res, TenantOperatorKeyOption);
                 cliContext.TenantRequireSignature = TryGetBool(res, TenantRequireSignatureOption);
+                cliContext.TenantAllowUnsigned = TryGetBool(res, TenantAllowUnsignedOption);
                 cliContext.TenantBindings = res.GetResult(TenantBindingOption) is null
                     ? null : [.. res.GetValue(TenantBindingOption) ?? []];
                 cliContext.TenantExportIdentity = TryGetString(res, TenantExportIdentityOption);
@@ -2541,7 +2556,39 @@ namespace ETL_SQL.App
                 }
             }
 
-            return await handler(cliContext);
+            ETL_SQL.Core.Governance.WorkerRunInputs? runInputs = null;
+            if (commandName == "run" && res.GetValue(InputsStdinOption))
+            {
+                if (ETL_SQL.Core.Governance.LegacyWorkerRetirementGate.IsRetired())
+                {
+                    await Console.Error.WriteLineAsync(ETL_SQL.Core.Governance.LegacyWorkerRetirementGate.RefusalCode);
+                    return ETL_SQL.Core.Governance.LegacyWorkerRetirementGate.RefusalExitCode;
+                }
+                ETL_SQL.Core.Governance.WorkerRunInputs inputs;
+                try
+                {
+                    inputs = await ETL_SQL.Core.Governance.WorkerRunInputs.ReadAsync(Console.In);
+                }
+                catch (System.IO.InvalidDataException)
+                {
+                    // Fail closed before any script text runs. The message names no value.
+                    await Console.Error.WriteLineAsync(ETL_SQL.Core.Governance.WorkerRunInputs.InvalidPayloadMessage);
+                    return 1;
+                }
+                foreach (var (name, value) in inputs.Variables)
+                    cliContext.Variables[name] = ETL_SQL.Core.Common.VariableOverrideValueParser.Parse(value);
+                cliContext.CallerIdentityKey = inputs.IdentityKey;
+                cliContext.QueueWaitMs = inputs.QueueWaitMs;
+                cliContext.IsOrchestratorWorker = true;
+                runInputs = inputs;
+            }
+            if (commandName == "run" && WorkerConfigurationBoundary.IsOrchestratorWorker())
+                cliContext.IsOrchestratorWorker = true;
+
+            // Record 46a B-3 in the child: a hosted run's include manifest is attached before any script text runs
+            // and stays attached for the whole run, so each included script is verified where its text is read.
+            using (runInputs?.AttachIncludes())
+                return await handler(cliContext);
         }
 
         public static void ShowAdvancedHelp()

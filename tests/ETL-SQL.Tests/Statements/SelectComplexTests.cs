@@ -48,8 +48,8 @@ namespace ETL_SQL.Tests.Statements
             // 50% of 10 = ceiling(5.0) = 5 rows
             var r = await Q(ev, "SELECT TOP 50 PERCENT id FROM #t ORDER BY id;");
             Assert.Equal(5, r.Rows.Count);
-            Assert.Equal(1m, r.Rows[0]["id"]);
-            Assert.Equal(5m, r.Rows[4]["id"]);
+            Assert.Equal(1, r.Rows[0]["id"]);
+            Assert.Equal(5, r.Rows[4]["id"]);
         }
 
         [Fact]
@@ -63,7 +63,7 @@ namespace ETL_SQL.Tests.Statements
             // 33% of 3 = ceiling(0.99) = 1 row
             var r = await Q(ev, "SELECT TOP 33 PERCENT id FROM #t ORDER BY id;");
             Assert.Single(r.Rows);
-            Assert.Equal(1m, r.Rows[0]["id"]);
+            Assert.Equal(1, r.Rows[0]["id"]);
         }
 
         // ─── Group 2: ORDER BY edge cases ────────────────────────────────────────
@@ -79,9 +79,9 @@ namespace ETL_SQL.Tests.Statements
             // total = a + b: (1→4), (2→3), (3→5) — sorted ascending by alias
             var r = await Q(ev, "SELECT a, a + b AS total FROM #t ORDER BY total;");
             Assert.Equal(3, r.Rows.Count);
-            Assert.Equal(2m, r.Rows[0]["a"]);   // total=3
-            Assert.Equal(1m, r.Rows[1]["a"]);   // total=4
-            Assert.Equal(3m, r.Rows[2]["a"]);   // total=5
+            Assert.Equal(2, r.Rows[0]["a"]);   // total=3
+            Assert.Equal(1, r.Rows[1]["a"]);   // total=4
+            Assert.Equal(3, r.Rows[2]["a"]);   // total=5
         }
 
         [Fact]
@@ -94,9 +94,9 @@ namespace ETL_SQL.Tests.Statements
             ");
             // ORDER BY 1 DESC = ORDER BY a DESC
             var r = await Q(ev, "SELECT a, b FROM #t ORDER BY 1 DESC;");
-            Assert.Equal(3m, r.Rows[0]["a"]);
-            Assert.Equal(2m, r.Rows[1]["a"]);
-            Assert.Equal(1m, r.Rows[2]["a"]);
+            Assert.Equal(3, r.Rows[0]["a"]);
+            Assert.Equal(2, r.Rows[1]["a"]);
+            Assert.Equal(1, r.Rows[2]["a"]);
         }
 
         [Fact]
@@ -125,10 +125,10 @@ namespace ETL_SQL.Tests.Statements
             // ORDER BY grp ASC, val DESC: group 1 first → 30,10; group 2 → 40,20
             var r = await Q(ev, "SELECT grp, val FROM #t ORDER BY grp ASC, val DESC;");
             Assert.Equal(4, r.Rows.Count);
-            Assert.Equal(1m, r.Rows[0]["grp"]); Assert.Equal(30m, r.Rows[0]["val"]);
-            Assert.Equal(1m, r.Rows[1]["grp"]); Assert.Equal(10m, r.Rows[1]["val"]);
-            Assert.Equal(2m, r.Rows[2]["grp"]); Assert.Equal(40m, r.Rows[2]["val"]);
-            Assert.Equal(2m, r.Rows[3]["grp"]); Assert.Equal(20m, r.Rows[3]["val"]);
+            Assert.Equal(1, r.Rows[0]["grp"]); Assert.Equal(30, r.Rows[0]["val"]);
+            Assert.Equal(1, r.Rows[1]["grp"]); Assert.Equal(10, r.Rows[1]["val"]);
+            Assert.Equal(2, r.Rows[2]["grp"]); Assert.Equal(40, r.Rows[2]["val"]);
+            Assert.Equal(2, r.Rows[3]["grp"]); Assert.Equal(20, r.Rows[3]["val"]);
         }
 
         // ─── Group 3: UNION / UNION ALL semantics ────────────────────────────────
@@ -146,9 +146,9 @@ namespace ETL_SQL.Tests.Statements
             // Engine sorts NULLs first; 4 distinct values: NULL, 1, 2, 3
             Assert.Equal(4, r.Rows.Count);
             Assert.Null(r.Rows[0]["val"]);
-            Assert.Equal(1m, r.Rows[1]["val"]);
-            Assert.Equal(2m, r.Rows[2]["val"]);
-            Assert.Equal(3m, r.Rows[3]["val"]);
+            Assert.Equal(1, r.Rows[1]["val"]);
+            Assert.Equal(2, r.Rows[2]["val"]);
+            Assert.Equal(3, r.Rows[3]["val"]);
         }
 
         [Fact]
@@ -174,7 +174,7 @@ namespace ETL_SQL.Tests.Statements
                 LIMIT 2
                 OFFSET 2;");
             Assert.Equal(2, r.Rows.Count);
-            Assert.Equal(3m, r.Rows[0]["val"]);
+            Assert.Equal(3, r.Rows[0]["val"]);
             Assert.Equal(11m, r.Rows[1]["val"]);
         }
 
@@ -228,8 +228,8 @@ namespace ETL_SQL.Tests.Statements
                 ORDER BY COALESCE(l.id, r.id);");
             Assert.Equal(3, r.Rows.Count);
             Assert.Equal("A", r.Rows[0]["name"]); Assert.Null(r.Rows[0]["score"]);
-            Assert.Equal("B", r.Rows[1]["name"]); Assert.Equal(200m, r.Rows[1]["score"]);
-            Assert.Null(r.Rows[2]["name"]); Assert.Equal(300m, r.Rows[2]["score"]);
+            Assert.Equal("B", r.Rows[1]["name"]); Assert.Equal(200, r.Rows[1]["score"]);
+            Assert.Null(r.Rows[2]["name"]); Assert.Equal(300, r.Rows[2]["score"]);
         }
 
         [Fact]
@@ -292,8 +292,8 @@ namespace ETL_SQL.Tests.Statements
                 QUALIFY rn = 1
                 ORDER BY cat;");
             Assert.Equal(2, r.Rows.Count);
-            Assert.Equal("A", r.Rows[0]["cat"]); Assert.Equal(30m, r.Rows[0]["val"]);
-            Assert.Equal("B", r.Rows[1]["cat"]); Assert.Equal(15m, r.Rows[1]["val"]);
+            Assert.Equal("A", r.Rows[0]["cat"]); Assert.Equal(30, r.Rows[0]["val"]);
+            Assert.Equal("B", r.Rows[1]["cat"]); Assert.Equal(15, r.Rows[1]["val"]);
         }
 
         [Fact]
@@ -312,11 +312,11 @@ namespace ETL_SQL.Tests.Statements
                 ORDER BY grp, rnk;");
             Assert.Equal(4, r.Rows.Count);
             // grp 1: val 300 (rnk=1), 200 (rnk=2)
-            Assert.Equal(300m, r.Rows[0]["val"]); Assert.Equal(1m, r.Rows[0]["rnk"]);
-            Assert.Equal(200m, r.Rows[1]["val"]); Assert.Equal(2m, r.Rows[1]["rnk"]);
+            Assert.Equal(300, r.Rows[0]["val"]); Assert.Equal(1m, r.Rows[0]["rnk"]);
+            Assert.Equal(200, r.Rows[1]["val"]); Assert.Equal(2m, r.Rows[1]["rnk"]);
             // grp 2: val 20 (rnk=1), 10 (rnk=2)
-            Assert.Equal(20m, r.Rows[2]["val"]); Assert.Equal(1m, r.Rows[2]["rnk"]);
-            Assert.Equal(10m, r.Rows[3]["val"]); Assert.Equal(2m, r.Rows[3]["rnk"]);
+            Assert.Equal(20, r.Rows[2]["val"]); Assert.Equal(1m, r.Rows[2]["rnk"]);
+            Assert.Equal(10, r.Rows[3]["val"]); Assert.Equal(2m, r.Rows[3]["rnk"]);
         }
 
         // ─── Group 7: CUBE grouping set ───────────────────────────────────────────
@@ -358,8 +358,8 @@ namespace ETL_SQL.Tests.Statements
             var r = await Q(ev, "SELECT DISTINCT val FROM #t ORDER BY val;");
             Assert.Equal(3, r.Rows.Count);
             Assert.Null(r.Rows[0]["val"]);       // NULL first
-            Assert.Equal(1m, r.Rows[1]["val"]);
-            Assert.Equal(2m, r.Rows[2]["val"]);
+            Assert.Equal(1, r.Rows[1]["val"]);
+            Assert.Equal(2, r.Rows[2]["val"]);
         }
 
         [Fact]
@@ -389,8 +389,8 @@ namespace ETL_SQL.Tests.Statements
             // Top 2 scores are 100 and 90; since two rows tie at 90, all 3 qualifying rows are returned.
             var r = await Q(ev, "SELECT TOP 2 WITH TIES id, score FROM #t ORDER BY score DESC;");
             Assert.Equal(3, r.Rows.Count);
-            Assert.Equal(100m, r.Rows[0]["score"]);
-            Assert.All(r.Rows.Skip(1), row => Assert.Equal(90m, row["score"]));
+            Assert.Equal(100, r.Rows[0]["score"]);
+            Assert.All(r.Rows.Skip(1), row => Assert.Equal(90, row["score"]));
         }
     }
 }

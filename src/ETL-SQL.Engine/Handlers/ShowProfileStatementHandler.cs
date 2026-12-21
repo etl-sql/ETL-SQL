@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Data;
 
@@ -91,7 +92,7 @@ public class ShowProfileStatementHandler : IStatementHandler
                 context.Connections[stmt.IntoTable] = new InMemoryDataSource();
             }
             var destination = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await destination.WriteBatches(new[] { dataTable }.ToAsyncEnumerable());
+            await MutationGuard.WriteBatches(destination, new[] { dataTable }.ToAsyncEnumerable());
         }
         else
         {

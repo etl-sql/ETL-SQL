@@ -143,7 +143,10 @@ internal sealed partial class ConnectionSecretResolver(ISecretProvider? secretPr
             && !string.Equals(connectionCatalog.ProviderName, "Unconfigured", StringComparison.OrdinalIgnoreCase);
         var isPortalSecretStore = string.Equals(secretProvider?.ProviderName, "PortalStore", StringComparison.OrdinalIgnoreCase);
 
-        if (identity is null && !isGovernedCatalog && !isPortalSecretStore)
+        // COMPAT_BREAK: 0.24 — a hosted run without an identity is unscoped, not local: it is bound
+        // like any other identity and may use only catalog-authorized secrets.
+        var hostedUnscoped = identity is null && HostedRun.IsActive();
+        if (identity is null && !isGovernedCatalog && !isPortalSecretStore && !hostedUnscoped)
             return;
 
         if (identity is { IsAdmin: true })
@@ -158,13 +161,17 @@ internal sealed partial class ConnectionSecretResolver(ISecretProvider? secretPr
             effective,
             "SECRET_REFERENCE",
             SecurityEventDecision.Denied,
-            $"DIRECT_SECRET_USE_DENIED: Provider={secretProvider?.ProviderName ?? "(none)"}; Catalog={connectionCatalog?.ProviderName ?? "(none)"}") with
+            $"DIRECT_SECRET_USE_DENIED: Provider={secretProvider?.ProviderName ?? "(none)"}; Catalog={connectionCatalog?.ProviderName ?? "(none)"}"
+                + (hostedUnscoped ? "; Run=HostedUnscoped" : "")) with
         {
             HostName = Environment.MachineName
         });
 
-        throw new ExecutionException(
-            "Direct SECRET: references in scripts require administrator authorization. Reference an authorized SHARED: catalog connection instead.");
+        throw new ExecutionException(hostedUnscoped
+            ? "A scheduled job without an owner cannot use direct SECRET: references. Reference a SHARED: catalog " +
+              "connection admitted for it (Governance:Connections:LegacyUnrestricted), or assign the job an owner and " +
+              "reference a catalog connection granted to that owner."
+            : "Direct SECRET: references in scripts require administrator authorization. Reference an authorized SHARED: catalog connection instead.");
     }
 
     internal static bool IsSecretReference(string value) =>

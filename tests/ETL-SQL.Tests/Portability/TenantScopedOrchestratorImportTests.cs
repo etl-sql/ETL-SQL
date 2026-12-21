@@ -210,7 +210,7 @@ public sealed class TenantScopedOrchestratorImportTests : IDisposable
         var portal = new RecordingPortal();
 
         var result = await TenantBundleImporter.ImportAsync(bundle,
-            new TenantImportOptions(new Dictionary<string, string>(), DryRun: dryRun),
+            new TenantImportOptions(new Dictionary<string, string>(), RequireSignature: false, DryRun: dryRun),
             portal, new OrchestratorPackageTarget(shared, shared, shared,
                 Target.For(TenantContext.FromHostConfiguration(TenantB))));
 

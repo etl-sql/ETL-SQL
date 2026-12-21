@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Multitenancy;
 
@@ -320,6 +321,9 @@ internal sealed class ActiveGatewaySession : IGatewaySession
         long totalRows = 0;
         var status = TenantMeteringStatus.Failed;
         var dispatchAttempted = false;
+        // route GATEWAY: the per-operation ledger is adopted. A mutating operation is one entry
+        // keyed by its operation ID; a Complete frame or a Failed fault settles it, anything else is uncertain.
+        var effect = default(MutationScope);
         try
         {
             var opFrame = new GatewayFrame
@@ -342,6 +346,8 @@ internal sealed class ActiveGatewaySession : IGatewaySession
             egressBytes = Encoding.UTF8.GetByteCount(serialized);
             Volatile.Write(ref _activeOperationId, operation.OperationId);
             dispatchAttempted = true;
+            if (operation.Effect == GatewayOperationEffect.Mutating)
+                effect = MutationGuard.Begin(EffectKind.GatewayOperation, MutationGuard.TargetOf(this), key: operation.OperationId);
             await SendFrameInternalAsync(opFrame, cancellationToken).ConfigureAwait(false);
 
             var columns = new List<string>();
@@ -361,10 +367,13 @@ internal sealed class ActiveGatewaySession : IGatewaySession
                 ingressBytes += Encoding.UTF8.GetByteCount(frame.Serialize());
 
                 if (frame.Kind == GatewayFrameKind.Fault)
+                {
+                    if (frame.OutcomeState == GatewayOutcomeState.Failed) effect.Complete();
                     throw new GatewayProtocolException(
                         frame.Reason ?? "Gateway returned an unclassified fault.",
                         frame.OutcomeState,
                         frame.OperationId);
+                }
 
                 if (frame.Kind == GatewayFrameKind.RowBatch)
                 {
@@ -388,6 +397,7 @@ internal sealed class ActiveGatewaySession : IGatewaySession
                 }
                 else if (frame.Kind == GatewayFrameKind.Complete)
                 {
+                    effect.Complete();
                     truncated = frame.RowsProduced > rows.Count;
                     break;
                 }
@@ -410,6 +420,7 @@ internal sealed class ActiveGatewaySession : IGatewaySession
         }
         finally
         {
+            effect.Dispose();
             sw.Stop();
             Volatile.Write(ref _activeOperationId, null);
             _executeGate.Release();

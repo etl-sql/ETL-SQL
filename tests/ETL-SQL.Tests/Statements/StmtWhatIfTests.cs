@@ -57,7 +57,7 @@ namespace ETL_SQL.Tests.Statements
             // Attempt UPDATE
             await ev.Evaluate(Parse("UPDATE #T SET ID = 2;"));
             var resUpdate = await ev.ExecuteQuery(Parse("SELECT ID FROM #T;").Statements[0]).FirstAsync();
-            Assert.Equal(1m, resUpdate.Rows[0]["ID"]);
+            Assert.Equal(1, resUpdate.Rows[0]["ID"]);
 
             // Attempt DELETE
             await ev.Evaluate(Parse("DELETE FROM #T;"));
@@ -106,7 +106,7 @@ namespace ETL_SQL.Tests.Statements
             await ev.Evaluate(Parse(mergeSql));
 
             var res = await ev.ExecuteQuery(Parse("SELECT Val FROM #Tgt;").Statements[0]).FirstAsync();
-            Assert.Equal(10m, res.Rows[0]["Val"]);
+            Assert.Equal(10, res.Rows[0]["Val"]);
         }
 
         [Fact]

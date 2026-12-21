@@ -9,14 +9,18 @@ using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Diagnostics;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 
 namespace ETL_SQL.Connectors
 {
-    public class SftpConnector : IRemoteFileSystem, IDataSource, IConnector, IConnectionDiagnosticAuthProbe
+    public class SftpConnector : IRemoteFileSystem, IDataSource, IConnector, IConnectionDiagnosticAuthProbe, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route SFTP).</summary>
+        public EffectKind WriteEffectKind => EffectKind.RemoteFileTransfer;
+
         private SftpClient? _client;
         private int _disposed;
         private readonly string? _host;
@@ -187,6 +191,9 @@ namespace ETL_SQL.Connectors
             }
 
             string? hostKeyFingerprint = options?.GetValueOrDefault("HOST_KEY_FINGERPRINT");
+            if (IsLegacyFingerprintPin(hostKeyFingerprint))
+                context.Logger.Warning(
+                    "SFTP HOST_KEY_FINGERPRINT uses MD5. It still matches, but pin the SHA-256 fingerprint instead (ssh-keygen -lf shows SHA256:...).");
             bool atomicUpload = options != null
                 && options.TryGetValue("ATOMIC_UPLOAD", out var atomicStr)
                 && (atomicStr.Equals("ON", StringComparison.OrdinalIgnoreCase)
@@ -319,6 +326,20 @@ namespace ETL_SQL.Connectors
         /// shown by ssh-keygen), tolerates SHA256 base64 padding, and matches MD5 hex ignoring case and
         /// separators. Internal for unit testing without a live SSH server.
         /// </summary>
+        /// <summary>
+        /// True for an MD5 host-key pin: <c>MD5:</c>, or a bare value of 16 hex bytes (TODO CR02 audit
+        /// note). It still matches; the caller warns.
+        /// </summary>
+        internal static bool IsLegacyFingerprintPin(string? pin)
+        {
+            if (string.IsNullOrWhiteSpace(pin)) return false;
+            var trimmed = pin.Trim();
+            if (trimmed.StartsWith("MD5:", StringComparison.OrdinalIgnoreCase)) return true;
+            if (trimmed.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase)) return false;
+            var hex = trimmed.Replace(":", "").Replace("-", "");
+            return hex.Length == 32 && hex.All(Uri.IsHexDigit);
+        }
+
         internal static bool FingerprintMatches(string? pin, string? actualSha256, byte[]? actualMd5)
         {
             if (string.IsNullOrWhiteSpace(pin)) return false;

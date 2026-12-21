@@ -5,9 +5,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -29,8 +32,7 @@ public class ExecuteStatementHandler : IStatementHandler
         var stmt = (ExecuteStatement)statement;
 
         // Check if it's a script file
-        if (stmt.ProcedureName.EndsWith(".etlsql", StringComparison.OrdinalIgnoreCase) ||
-            stmt.ProcedureName.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+        if (ScriptSource.IsScriptFile(stmt.ProcedureName))
         {
             await ExecuteScript(stmt, context);
             return;
@@ -42,6 +44,8 @@ public class ExecuteStatementHandler : IStatementHandler
         if (dot > 0 && !context.ProcedureExists(stmt.ProcedureName)
             && context.Connections.TryGetValue(stmt.ProcedureName[..dot], out var connection))
         {
+            // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
+            ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXECUTE", stmt.IntoTable, context);
             await ExecuteRemoteProcedure(stmt, stmt.ProcedureName[..dot], stmt.ProcedureName[(dot + 1)..], connection, context);
             return;
         }
@@ -87,7 +91,7 @@ public class ExecuteStatementHandler : IStatementHandler
         var outputVariables = new Dictionary<int, string>();
         foreach (var param in stmt.Parameters)
         {
-            var value = await context.EvaluateValue(param.Expression, new Row());
+            var value = ProtectionBoundary.ForNative(await context.EvaluateValue(param.Expression, new Row()));
             if (connection is INativeParameterBinding binding) value = binding.ToNativeParameter(value);
             if (param.IsOutput)
             {
@@ -106,7 +110,7 @@ public class ExecuteStatementHandler : IStatementHandler
 
         await NativeTransaction.JoinAsync(context, connection, connectionName, sql: null);
         _logger.Debug("Calling procedure {ProcedureName} on {ConnectionName}", procedureName, connectionName);
-        var result = await procedures.ExecuteProcedureAsync(procedureName, arguments, context.CancellationToken);
+        var result = await MutationGuard.ExecuteProcedureAsync(procedures, procedureName, arguments, context.CancellationToken);
 
         foreach (var (position, variable) in outputVariables)
             context.VarContext.SetVariable(variable, result.OutputValues.GetValueOrDefault(position));
@@ -127,19 +131,10 @@ public class ExecuteStatementHandler : IStatementHandler
 
     private async Task ExecuteScript(ExecuteStatement stmt, IExecutionContext context)
     {
-        var scriptPath = new FileSystemPolicyAuthorizer(context.SecurityService)
-            .Authorize(context, context.ResolvePath(stmt.ProcedureName), FileSystemAccessKind.Read, validateFileType: false)
-            .CanonicalPath;
-
+        // With its source, a native block in the sub-script is sent as written, not rebuilt from tokens.
+        var loaded = await ScriptSource.LoadFileAsync(context, stmt.ProcedureName);
+        var scriptPath = loaded.Path;
         _logger.Debug("Running sub-script: {ScriptPath}", scriptPath);
-
-        if (!File.Exists(scriptPath))
-            throw new ExecutionException($"Script file not found: {scriptPath}");
-
-        var source = await File.ReadAllTextAsync(scriptPath);
-        var tokens = new Lexer(source).Tokenize();
-        // With the source, a native block in the sub-script is sent as written, not rebuilt from tokens.
-        var script = new ETL_SQL.Core.Parser.Parser(tokens, source).Parse();
 
         var previousScriptPath = context.CurrentScriptPath;
         var localVars = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -158,6 +153,7 @@ public class ExecuteStatementHandler : IStatementHandler
 
             if (varName != null)
             {
+                val = ScriptSource.OpenArgument(context, varName, val);
                 localVars[varName] = val;
                 if (param.IsOutput || param.IsInput)
                 {
@@ -165,11 +161,19 @@ public class ExecuteStatementHandler : IStatementHandler
                     {
                         IsOutput = param.IsOutput,
                         IsInput = param.IsInput,
+                        IsSensitive = val is ProtectedValue,
+                        IsClassifiedNonSensitive = val is not ProtectedValue,
                         IsDeclared = false // Marked as injected parameter, not yet declared in sub-script
                     };
                 }
             }
         }
+
+        // Before the child's first statement: what it protects may not come from a public value.
+        var bindings = new Dictionary<string, (Expression, object?)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var param in stmt.Parameters)
+            if ((param.Name ?? (param.Expression as VariableExpression)?.Name) is { } bound) bindings[bound] = (param.Expression, localVars[bound]);
+        var script = await context.EnterChildScriptAsync(stmt, loaded.Path, loaded.Text, loaded.Parse, bindings);
 
         // A nested level, as RUN SCRIPT is: at depth 0 Evaluate starts a new run and resets the
         // file-operation budget. Reading the sub-script counts as a file operation.
@@ -178,6 +182,9 @@ public class ExecuteStatementHandler : IStatementHandler
 
         context.VarContext.PushScope(localVars, localMetadata);
         context.CurrentScriptPath = scriptPath;
+        // The child has its own script password, as with RUN SCRIPT.
+        var callerPassword = context.ScriptPassword;
+        context.ScriptPassword = null;
         try
         {
             await context.Evaluate(script);
@@ -188,6 +195,7 @@ public class ExecuteStatementHandler : IStatementHandler
         }
         finally
         {
+            context.ScriptPassword = callerPassword;
             try
             {
                 var outputs = context.VarContext.GetVariablesWithMetadata(v => v.IsOutput);

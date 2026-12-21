@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -14,10 +15,10 @@ public class ParallelForStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ParallelForStatement)statement;
-        var start = Convert.ToInt32(await context.EvaluateValue(stmt.StartValue, Row.Empty));
-        var end = Convert.ToInt32(await context.EvaluateValue(stmt.EndValue, Row.Empty));
+        var start = Convert.ToInt32(await context.EvaluateOperand(stmt.StartValue, Row.Empty));
+        var end = Convert.ToInt32(await context.EvaluateOperand(stmt.EndValue, Row.Empty));
         var step = stmt.StepValue != null
-            ? Convert.ToInt32(await context.EvaluateValue(stmt.StepValue, Row.Empty))
+            ? Convert.ToInt32(await context.EvaluateOperand(stmt.StepValue, Row.Empty))
             : 1;
 
         var values = new List<int>();

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
 
@@ -39,7 +40,7 @@ internal sealed class QuarantineWriter(
 
     public async Task WriteAsync(Row input, ColumnQualityValidator.RowFailure failure, CancellationToken cancellationToken)
     {
-        _columns ??= BuildColumnList(input);
+        _columns ??= BuildColumnList(input.Columns.Keys);
 
         var captured = new DataTable();
         captured.SetColumns(_columns);
@@ -67,6 +68,20 @@ internal sealed class QuarantineWriter(
         if (_pending.Count >= BatchSize) await DrainAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Creates the target with no rows, through the same resolve-and-append route a captured row
+    /// takes, so a declared destination exists even when nothing failed (#163). The columns are
+    /// the ones a captured row with <paramref name="inputColumns"/> would have produced.
+    /// </summary>
+    public async Task CreateEmptyAsync(IEnumerable<string> inputColumns, CancellationToken cancellationToken)
+    {
+        _columns ??= BuildColumnList(inputColumns);
+        var empty = new DataTable();
+        empty.SetColumns(_columns);
+        var destination = await ResolveTargetAsync();
+        await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(empty), append: true, cancellationToken);
+    }
+
     /// <summary>Writes any buffered rows and applies retention pruning when configured.</summary>
     public async Task FlushAsync(RetentionInterval? retention, CancellationToken cancellationToken)
     {
@@ -84,7 +99,7 @@ internal sealed class QuarantineWriter(
         _pending.Clear();
 
         var destination = await ResolveTargetAsync();
-        await destination.WriteBatches(ToAsyncEnumerable(batch), append: true, cancellationToken);
+        await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(batch), append: true, cancellationToken);
         RowsWritten += batch.Rows.Count;
     }
 
@@ -158,9 +173,9 @@ internal sealed class QuarantineWriter(
             ?? throw new ExecutionException($"Data-quality target '{target}' could not be resolved.");
     }
 
-    private List<string> BuildColumnList(Row input)
+    private List<string> BuildColumnList(IEnumerable<string> inputColumns)
     {
-        var columns = input.Columns.Keys
+        var columns = inputColumns
             .Where(name => !DataQualityColumns.IsDataQualityColumn(name))
             .ToList();
 

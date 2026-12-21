@@ -11,7 +11,9 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using Microsoft.Extensions.Configuration;
@@ -94,7 +96,7 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
                         throw new ExecutionException("Capability secrets must be passed through the child environment, not ARGS.");
                     continue;
                 }
-                var val = await evaluator.ExpressionEvaluator.Evaluate(kvp.Value, Row.Empty);
+                var val = ProtectionBoundary.ForNative(await evaluator.EvaluateValue(kvp.Value, Row.Empty));
                 argValues[kvp.Key] = val?.ToString() ?? string.Empty;
             }
         }
@@ -230,7 +232,7 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
                     var secretKey = s.Trim();
                     if (stmt.Parameters.TryGetValue(secretKey, out var paramExpr))
                     {
-                        var val = await evaluator.ExpressionEvaluator.Evaluate(paramExpr, Row.Empty, decryptSensitive: true);
+                        var val = await evaluator.EvaluateValue(paramExpr, Row.Empty, decryptSensitive: true);
                         var strVal = val?.ToString() ?? string.Empty;
 
                         AddContainerSecret(startInfo, secretKey, strVal);
@@ -452,7 +454,7 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
                     {
                         await foreach (var batch in stagedOutput.ReadBatches(1000, cts.Token))
                         {
-                            await realTarget.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true, cts.Token);
+                            await MutationGuard.WriteBatches(realTarget, new[] { batch }.ToAsyncEnumerable(), append: true, cts.Token);
                         }
                     }
                 }
@@ -538,12 +540,19 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
         var started = false;
         var attempted = false;
         var succeeded = false;
+        // One LocalProcess entry per launch (route TOOL-PROCESS): an opaque external process,
+        // completed only when it was awaited to a zero exit and torn down; anything else is uncertain.
+        // The launch is the innermost site ETL-SQL controls (X-5, narrowed to EXECUTE TOOL by Security,
+        // 2026-12-15). What the tool itself started may still be running, so even a completed launch
+        // leaves remote continuation unknown (COND-X5-01).
+        var effect = default(MutationScope);
         Task<IDataSource?>? output = null;
         Task[] streams = [];
         try
         {
             cancellation.Token.ThrowIfCancellationRequested();
             attempted = true;
+            effect = MutationGuard.Begin(EffectKind.LocalProcess, ToolOperation);
             process.Start();
             started = true;
             if (verifiedArtifact is not null)
@@ -616,6 +625,8 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
                 catch { succeeded = false; throw; }
                 finally
                 {
+                    if (succeeded && process.HasExited && process.ExitCode == 0) effect.Complete(remote: RemoteContinuation.Unknown);
+                    effect.Dispose();
                     if (!succeeded && output?.Status == TaskStatus.RanToCompletion)
                     {
                         var abandonedOutput = await output;
@@ -625,6 +636,8 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
             }
         }
     }
+
+    private const string ToolOperation = "EXECUTE TOOL";
 
     private int CleanupSeconds => Math.Max(1, _config?.GetValue<int?>("Tools:Limits:CleanupTimeoutSeconds") ?? 30);
 
@@ -957,28 +970,41 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
         var requestedMemoryMb = GetOptionLong(toolDef.Options, "MEMORY_MB") ?? defaultMemoryMb;
         if (toolDef.Options.TryGetValue("MEMORY_MB", out var rawMem) && !long.TryParse(rawMem, out _))
             throw new ExecutionException($"Tool '{stmt.ToolAlias}' has invalid MEMORY_MB '{rawMem}'.", null, stmt.Line, stmt.Column);
-        if (requestedMemoryMb <= 0 || requestedMemoryMb > maxMemoryMb)
+        // The runtime takes the limit in bytes as a 64-bit count: a larger MB value cannot be represented.
+        if (requestedMemoryMb <= 0 || requestedMemoryMb > maxMemoryMb || requestedMemoryMb > long.MaxValue / BytesPerMegabyte)
         {
             throw new ExecutionException(
                 $"Tool '{stmt.ToolAlias}' container memory limit {requestedMemoryMb}MB is outside the approved range (1..{maxMemoryMb}MB).",
                 null, stmt.Line, stmt.Column);
         }
 
-        var defaultCpus = _config?.GetValue<double?>("Tools:Limits:DefaultContainerCpus") ?? 1.0d;
-        var maxCpus = _config?.GetValue<double?>("Tools:Limits:MaxContainerCpus") ?? 4.0d;
-        double requestedCpus = defaultCpus;
-        if (toolDef.Options.TryGetValue("CPUS", out var rawCpus))
+        // Every CPU value (ceiling, default, request) is parsed exactly: text that decimal parsing
+        // would round, or that the runtime cannot represent, is refused, never rounded up. The
+        // ceiling, the request and the emitted argument are then compared exactly.
+        var maxCpus = ReadCpuSetting("Tools:Limits:MaxContainerCpus", 4m, stmt);
+        var defaultCpus = ReadCpuSetting("Tools:Limits:DefaultContainerCpus", 1m, stmt);
+        var requestedCpus = defaultCpus;
+        if (toolDef.Options.TryGetValue("CPUS", out var rawCpus)
+            && !TryParseContainerCpus(rawCpus, out requestedCpus))
         {
-            if (!double.TryParse(rawCpus, NumberStyles.Float, CultureInfo.InvariantCulture, out requestedCpus)
-                || !double.IsFinite(requestedCpus))
-            {
-                throw new ExecutionException($"Tool '{stmt.ToolAlias}' has invalid CPUS value '{rawCpus}'.", null, stmt.Line, stmt.Column);
-            }
+            throw new ExecutionException($"Tool '{stmt.ToolAlias}' has invalid CPUS value '{rawCpus}'.", null, stmt.Line, stmt.Column);
         }
         if (requestedCpus <= 0 || requestedCpus > maxCpus)
         {
             throw new ExecutionException(
                 $"Tool '{stmt.ToolAlias}' container CPU limit {requestedCpus.ToString(CultureInfo.InvariantCulture)} is outside the approved range (0..{maxCpus.ToString(CultureInfo.InvariantCulture)}].",
+                null, stmt.Line, stmt.Column);
+        }
+        var emittedCpus = QuantizeContainerCpus(requestedCpus)
+            ?? throw new ExecutionException(
+                $"Tool '{stmt.ToolAlias}' container CPU limit {requestedCpus.ToString(CultureInfo.InvariantCulture)} is below the smallest limit the container runtime enforces ({MinimumContainerCpus.ToString(CultureInfo.InvariantCulture)}).",
+                null, stmt.Line, stmt.Column);
+        // Authorization is checked against the value actually written to the runtime.
+        var emittedValue = decimal.Parse(emittedCpus, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+        if (emittedValue < MinimumContainerCpus || emittedValue > requestedCpus || emittedValue > maxCpus)
+        {
+            throw new ExecutionException(
+                $"Tool '{stmt.ToolAlias}' container CPU limit cannot be represented within the approved range.",
                 null, stmt.Line, stmt.Column);
         }
 
@@ -995,10 +1021,79 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
         }
 
         return (
-            requestedCpus.ToString("0.###", CultureInfo.InvariantCulture),
+            emittedCpus,
             $"{requestedMemoryMb.ToString(CultureInfo.InvariantCulture)}m",
             requestedPids,
             hardenedRuntime);
+    }
+
+    private const long BytesPerMegabyte = 1024L * 1024L;
+
+    /// <summary>
+    /// Smallest CPU limit emitted. Docker documents 0.01 as the lowest CPU limit, and the kernel's
+    /// CFS quota (period 100 ms) refuses anything under 1 ms; <c>--cpus 0</c> would mean "no limit".
+    /// </summary>
+    internal const decimal MinimumContainerCpus = 0.01m;
+
+    /// <summary>
+    /// Largest CPU count the runtime can represent: Docker converts <c>--cpus</c> to a signed 64-bit
+    /// count of nano-CPUs (CPUs × 10^9), so anything above long.MaxValue / 10^9 would overflow.
+    /// </summary>
+    internal const decimal MaximumContainerCpus = 9_223_372_036.854775807m;
+
+    /// <summary>Finest CPU precision the runtime accepts (one nano-CPU).</summary>
+    private const int MaxContainerCpuFractionDigits = 9;
+
+    /// <summary>
+    /// Parses a CPU count exactly: ASCII digits with an optional fraction (surrounding whitespace
+    /// ignored; no sign, exponent or group separators). Trailing fractional zeros are ignored; more
+    /// than nine significant fractional digits, or a value above <see cref="MaximumContainerCpus"/>,
+    /// is refused. The result always equals the written number; nothing is rounded.
+    /// </summary>
+    internal static bool TryParseContainerCpus(string? text, out decimal value)
+    {
+        value = 0m;
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return false;
+        var point = trimmed.IndexOf('.', StringComparison.Ordinal);
+        var whole = point < 0 ? trimmed : trimmed[..point];
+        var fraction = point < 0 ? string.Empty : trimmed[(point + 1)..];
+        if (whole.Length == 0 || (point >= 0 && fraction.Length == 0)) return false;
+        if (!whole.All(char.IsAsciiDigit) || !fraction.All(char.IsAsciiDigit)) return false;
+
+        whole = whole.TrimStart('0');
+        fraction = fraction.TrimEnd('0');
+        // At most ten integral digits and nine fractional digits: exact in decimal (28 digits).
+        if (whole.Length > 10 || fraction.Length > MaxContainerCpuFractionDigits) return false;
+        var exact = decimal.Parse((whole.Length == 0 ? "0" : whole) + (fraction.Length == 0 ? string.Empty : "." + fraction),
+            NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+        if (exact > MaximumContainerCpus) return false;
+        value = exact;
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>--cpus</c> argument for an approved CPU budget: rounded down to the runtime's useful
+    /// precision (0.001), so it never exceeds the approved budget, and never below
+    /// <see cref="MinimumContainerCpus"/>, so it never becomes zero (unlimited). Null when the budget
+    /// cannot be represented that way. Invariant culture.
+    /// </summary>
+    internal static string? QuantizeContainerCpus(decimal approvedCpus)
+    {
+        var emitted = decimal.Round(approvedCpus, 3, MidpointRounding.ToZero);
+        return emitted < MinimumContainerCpus ? null : emitted.ToString("0.###", CultureInfo.InvariantCulture);
+    }
+
+    private decimal ReadCpuSetting(string key, decimal fallback, ExecuteToolStatement stmt)
+    {
+        // An empty value reads as unset, as the configuration binder read it before.
+        var raw = _config?[key];
+        if (string.IsNullOrEmpty(raw)) return fallback;
+        return TryParseContainerCpus(raw, out var value)
+            ? value
+            : throw new ExecutionException(
+                $"Tool '{stmt.ToolAlias}' cannot run: the configured {key} is not a CPU count the container runtime can represent exactly.",
+                null, stmt.Line, stmt.Column);
     }
 
     private void ValidateNativeIsolationContract(ToolDefinition toolDef, IExecutionContext context, ExecuteToolStatement stmt)
@@ -1365,6 +1460,6 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
     private async Task WriteBatchAsync(IDataSource targetDs, DataTable batch, CancellationToken token)
     {
         var batches = new[] { batch }.ToAsyncEnumerable();
-        await targetDs.WriteBatches(batches, append: true, token);
+        await MutationGuard.WriteBatches(targetDs, batches, append: true, token);
     }
 }

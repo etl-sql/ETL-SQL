@@ -13,6 +13,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Services;
@@ -23,8 +24,14 @@ namespace ETL_SQL.Connectors.Rest
     /// Data source implementation for REST APIs.
     /// Supports flexible authentication, JSONPath extraction, and batched reading.
     /// </summary>
-    public class RestDataSource : IDatabaseSource
+    public class RestDataSource : IDatabaseSource, IRecordsOwnSends, IEffectKindDeclaring
     {
+        /// <summary>
+        /// Each attempt of a request with an effect-capable method, and each redirect hop, is one HTTP
+        /// effect (route HTTP-REST). GET, HEAD and OPTIONS and the OAuth token exchange are not.
+        /// </summary>
+        public EffectKind WriteEffectKind => EffectKind.Http;
+
         private readonly string _url;
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
@@ -278,7 +285,8 @@ namespace ETL_SQL.Connectors.Rest
                 };
 
                 using var cts = CreateTimeoutCts(effectiveCancellationToken);
-                using var response = await SendWithRedirectsAsync(request, HttpCompletionOption.ResponseContentRead, cts.Token);
+                using var response = await SendWithRedirectsAsync(request, HttpCompletionOption.ResponseContentRead, cts.Token,
+                    credentialExchange: true);
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -432,6 +440,8 @@ namespace ETL_SQL.Connectors.Rest
                     while (true)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
+                        // with a register, an attempt that began a send is resent only under a safe-retry contract.
+                        var retryMark = MutationGuard.RetryMark();
                         response?.Dispose();
                         responseTimeout?.Dispose();
                         responseTimeout = CreateTimeoutCts(effectiveCancellationToken);
@@ -446,7 +456,7 @@ namespace ETL_SQL.Connectors.Rest
                             }
 
                             int statusCode = (int)response.StatusCode;
-                            if (attempts < retryCount && retryStatuses.Contains(statusCode))
+                            if (attempts < retryCount && retryStatuses.Contains(statusCode) && MutationGuard.MayRetry(retryMark))
                             {
                                 attempts++;
                                 int delayMs = CalculateRetryDelay(response, retryBackoffMs, attempts);
@@ -462,7 +472,7 @@ namespace ETL_SQL.Connectors.Rest
                         catch (Exception ex) when (ex is not HttpRequestException && ex is not SecurityException && ex is not ExecutionException
                             && !(ex is OperationCanceledException && effectiveCancellationToken.IsCancellationRequested))
                         {
-                            if (attempts < retryCount)
+                            if (attempts < retryCount && MutationGuard.MayRetry(retryMark))
                             {
                                 attempts++;
                                 int delayMs = CalculateRetryDelay(null, retryBackoffMs, attempts);
@@ -538,6 +548,8 @@ namespace ETL_SQL.Connectors.Rest
                     while (true)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
+                        // with a register, an attempt that began a send is resent only under a safe-retry contract.
+                        var retryMark = MutationGuard.RetryMark();
                         using var request = await BuildRequestAsync(requestUrl, effectiveCancellationToken);
                         try
                         {
@@ -553,7 +565,7 @@ namespace ETL_SQL.Connectors.Rest
                                 break;
                             }
 
-                            if (attempts < retryCount && retryStatuses.Contains(statusCode))
+                            if (attempts < retryCount && retryStatuses.Contains(statusCode) && MutationGuard.MayRetry(retryMark))
                             {
                                 attempts++;
                                 int delayMs = CalculateRetryDelay(response, retryBackoffMs, attempts);
@@ -567,7 +579,7 @@ namespace ETL_SQL.Connectors.Rest
                         catch (Exception ex) when (ex is not HttpRequestException && ex is not SecurityException && ex is not ExecutionException
                             && !(ex is OperationCanceledException && effectiveCancellationToken.IsCancellationRequested))
                         {
-                            if (attempts < retryCount)
+                            if (attempts < retryCount && MutationGuard.MayRetry(retryMark))
                             {
                                 attempts++;
                                 int delayMs = CalculateRetryDelay(null, retryBackoffMs, attempts);
@@ -1134,6 +1146,8 @@ namespace ETL_SQL.Connectors.Rest
                 while (true)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
+                    // with a register, an attempt that began a send is resent only under a safe-retry contract.
+                    var retryMark = MutationGuard.RetryMark();
                     using var request = new HttpRequestMessage(new HttpMethod(method), url);
                     if (content != null)
                     {
@@ -1157,7 +1171,7 @@ namespace ETL_SQL.Connectors.Rest
                             break;
                         }
 
-                        if (attempts < retryCount && retryStatuses.Contains(statusCode.Value))
+                        if (attempts < retryCount && retryStatuses.Contains(statusCode.Value) && MayResend(retryMark, idempotencyKeyCol, statusCode))
                         {
                             attempts++;
                             int delayMs = CalculateRetryDelay(response, retryBackoffMs, attempts);
@@ -1182,7 +1196,7 @@ namespace ETL_SQL.Connectors.Rest
                     }
                     catch (Exception ex)
                     {
-                        if (attempts < retryCount)
+                        if (attempts < retryCount && MayResend(retryMark, idempotencyKeyCol, status: null))
                         {
                             attempts++;
                             int delayMs = CalculateRetryDelay(null, retryBackoffMs, attempts);
@@ -1296,9 +1310,10 @@ namespace ETL_SQL.Connectors.Rest
                             processedItems = true;
                         }
                     }
-                    catch (JsonException)
+                    catch (JsonException ex)
                     {
                         // Non-JSON response body: keep the original one-row response capture.
+                        _logger.Debug("REST: response body is not JSON ({Reason}); captured as one row.", ex.GetType().Name);
                     }
                 }
 
@@ -1333,7 +1348,7 @@ namespace ETL_SQL.Connectors.Rest
                     await responseBatch.AddRowAsync(respRow);
                 }
 
-                await respTableDs.WriteBatches(
+                await MutationGuard.WriteBatches(respTableDs,
                     ToAsyncEnumerable(responseBatch),
                     append: true,
                     cancellationToken: effectiveCancellationToken);
@@ -1344,6 +1359,18 @@ namespace ETL_SQL.Connectors.Rest
                 throw new ExecutionException(errorMessage ?? "API request failed.");
             }
         }
+
+        /// <summary>
+        /// route HTTP-REST: a write that began a send is resent, with a register attached, only
+        /// under the named safe-retry contract of the design contract condition (b): an IDEMPOTENCY_KEY_COLUMN whose
+        /// value the operator declares the receiver deduplicates on, sent unchanged on every resend.
+        /// PO RG10: an unattended hosted run without that key resends only after a status that proves the endpoint did
+        /// not act on the request (408, 429); a 5xx or a transport failure (<paramref name="status"/> null) can follow
+        /// processing. Standalone runs keep the configured retries.
+        /// </summary>
+        private static bool MayResend(long retryMark, string? idempotencyKeyCol, int? status) =>
+            !string.IsNullOrWhiteSpace(idempotencyKeyCol)
+            || (MutationGuard.MayRetry(retryMark) && (!HostedExecution.IsActive || status is 408 or 429));
 
         private static void ValidateWriteColumns(List<string> columnNames, string[] correlationCols, string? idempotencyKeyCol)
         {
@@ -1390,7 +1417,7 @@ namespace ETL_SQL.Connectors.Rest
         /// different origin.
         /// </summary>
         private async Task<HttpResponseMessage> SendWithRedirectsAsync(
-            HttpRequestMessage request, HttpCompletionOption completion, CancellationToken ct)
+            HttpRequestMessage request, HttpCompletionOption completion, CancellationToken ct, bool credentialExchange = false)
         {
             int maxRedirects = GetMaxRedirects();
 
@@ -1412,7 +1439,9 @@ namespace ETL_SQL.Connectors.Rest
                 HttpResponseMessage response;
                 try
                 {
-                    response = await _httpClient.SendAsync(current, completion, ct);
+                    var effect = !credentialExchange && MutationGuard.IsEffectMethod(current.Method) ? EffectKind.Http : (EffectKind?)null;
+                    response = await MutationGuard.SendAsync(effect, this,
+                        () => _httpClient.SendAsync(current, completion, ct), MutationGuard.HttpConclusion);
                 }
                 catch
                 {

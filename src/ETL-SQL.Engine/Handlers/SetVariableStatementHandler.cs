@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
 
@@ -39,8 +40,9 @@ public class SetVariableStatementHandler : IStatementHandler
                 throw new ExecutionException($"Variable {varName} must be declared before it can be assigned.");
 
             context.VarContext.TryGetVariableMetadata(varName, out var targetMeta);
-            bool decrypt = !(targetMeta?.IsSensitive ?? false);
-            var val = await context.EvaluationContext.EvaluateValue(stmt.Value, new Row(), decrypt);
+            bool isProtected = targetMeta?.IsProtected ?? false;
+            var val = await context.EvaluationContext.EvaluateForAssignment(stmt.Value, new Row(), openSealed: !isProtected);
+            if (isProtected) val = ProtectedValue.Protect(DeclareStatementHandler.RevealSealedValue(context, varName, val));
             context.VarContext.SetVariable(varName, val);
         }
         else if (stmt.Target is MemberAccessExpression ma)
@@ -54,15 +56,16 @@ public class SetVariableStatementHandler : IStatementHandler
             if (!context.VarContext.ContainsVariable(baseVarName))
                 throw new ExecutionException($"Variable {baseVarName} must be declared before it can be assigned.");
 
-            var baseVal = context.VarContext.GetVariable(baseVarName);
-            var newVal = await context.EvaluationContext.EvaluateValue(stmt.Value, new Row());
+            var scope = new ProtectionScope();
+            var baseVal = scope.Open(context.VarContext.GetVariable(baseVarName));
+            var newVal = scope.Open(await context.EvaluationContext.EvaluateValue(stmt.Value, new Row()));
 
             if (baseVal is MinMaxValue mm)
             {
                 if (ma.MemberName.Equals("MIN", StringComparison.OrdinalIgnoreCase))
-                    context.VarContext.SetVariable(baseVarName, mm with { Min = newVal });
+                    context.VarContext.SetVariable(baseVarName, scope.Close(mm with { Min = newVal }));
                 else if (ma.MemberName.Equals("MAX", StringComparison.OrdinalIgnoreCase))
-                    context.VarContext.SetVariable(baseVarName, mm with { Max = newVal });
+                    context.VarContext.SetVariable(baseVarName, scope.Close(mm with { Max = newVal }));
                 else
                     throw new ExecutionException($"Property '{ma.MemberName}' is not valid for MINMAX type.");
             }

@@ -63,7 +63,7 @@ public sealed class FileDefaultDestinationTests : IDisposable
     public async Task Keyfile_EncryptAndDecrypt_WithoutTo_UsesEncSuffix()
     {
         await RunAsync($"""
-            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 2048, ALGORITHM = 'RSA');
+            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 3072, ALGORITHM = 'RSA');
             ENCRYPT FILE '{P("orders.csv")}' KEYFILE '{P(Path.Combine("keys", "id_rsa.pub"))}';
             """);
 

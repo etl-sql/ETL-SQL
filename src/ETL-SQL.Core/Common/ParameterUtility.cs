@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using ETL_SQL.Core.Common.Exceptions;
 
@@ -58,11 +60,12 @@ public static class ParameterUtility
         string sqlText,
         string parameterPrefix = "@",
         SqlParameterDialect dialect = SqlParameterDialect.Generic,
-        int? parameterCount = null)
-        => ProcessParameters(sqlText, index => $"{parameterPrefix}p{index}", dialect, parameterCount);
+        int? parameterCount = null,
+        bool allowBareQuestionMark = true)
+        => ProcessParameters(sqlText, index => $"{parameterPrefix}p{index}", dialect, parameterCount, allowBareQuestionMark);
 
     /// <summary>
-    /// Processes the SQL text like <see cref="ProcessParameters(string, string, SqlParameterDialect, int?)"/>,
+    /// Processes the SQL text like <see cref="ProcessParameters(string, string, SqlParameterDialect, int?, bool)"/>,
     /// writing each marker with <paramref name="formatMarker"/>, which receives the zero-based value
     /// index. For a connector whose native markers are not <c>{prefix}pN</c>, such as Snowflake's <c>:1</c>.
     /// </summary>
@@ -70,7 +73,8 @@ public static class ParameterUtility
         string sqlText,
         Func<int, string> formatMarker,
         SqlParameterDialect dialect = SqlParameterDialect.Generic,
-        int? parameterCount = null)
+        int? parameterCount = null,
+        bool allowBareQuestionMark = true)
     {
         ArgumentNullException.ThrowIfNull(formatMarker);
         if (string.IsNullOrWhiteSpace(sqlText)) return sqlText;
@@ -115,6 +119,12 @@ public static class ParameterUtility
                 }
                 else
                 {
+                    if (!allowBareQuestionMark)
+                    {
+                        output.Append(c);
+                        i++;
+                        continue;
+                    }
                     marker = "?";
                     index = sequentialIndex++;
                 }
@@ -148,6 +158,157 @@ public static class ParameterUtility
         }
 
         return output.ToString();
+    }
+
+    /// <summary>
+    /// Rewrites named parameter markers (<c>?name</c>) in native SQL to one-based indexed markers
+    /// (<c>?1</c>, <c>?2</c>, ...) matching the order of <paramref name="parameterNames"/>.
+    /// </summary>
+    /// <remarks>
+    /// Markers are recognized only in SQL code: strings, quoted identifiers, comments and
+    /// dialect-specific quoted bodies are copied unchanged. Names match case-insensitively.
+    /// Unknown markers, unused WITH entries, and positional markers (<c>?n</c>, <c>@pN</c>) are
+    /// errors. A bare <c>?</c> passes through on <see cref="SqlParameterDialect.Postgres"/> as the
+    /// jsonb/hstore operator and is an error on every other dialect.
+    /// </remarks>
+    public static string ResolveNamedParameters(
+        string sqlText,
+        IReadOnlyList<string> parameterNames,
+        SqlParameterDialect dialect = SqlParameterDialect.Generic)
+    {
+        ArgumentNullException.ThrowIfNull(parameterNames);
+        if (parameterNames.Count == 0) return sqlText;
+
+        var nameToIndex = new Dictionary<string, int>(parameterNames.Count, StringComparer.OrdinalIgnoreCase);
+        for (int idx = 0; idx < parameterNames.Count; idx++)
+        {
+            if (!nameToIndex.TryAdd(parameterNames[idx], idx + 1))
+                throw new ExecutionException($"Duplicate named parameter '{parameterNames[idx]}' in WITH clause.");
+        }
+
+        var used = new bool[parameterNames.Count];
+        var output = new StringBuilder(sqlText.Length + 16);
+        int i = 0;
+        while (i < sqlText.Length)
+        {
+            char c = sqlText[i];
+            int skipped = SkipNonCode(sqlText, i, dialect);
+            if (skipped > i)
+            {
+                output.Append(sqlText, i, skipped - i);
+                i = skipped;
+                continue;
+            }
+
+            if (c == '?')
+            {
+                if (IsQuestionMarkOperator(sqlText, i, dialect))
+                {
+                    output.Append(c);
+                    i++;
+                    continue;
+                }
+
+                int next = i + 1;
+                if (next < sqlText.Length && (char.IsLetter(sqlText[next]) || sqlText[next] == '_'))
+                {
+                    int end = next + 1;
+                    while (end < sqlText.Length && (char.IsLetterOrDigit(sqlText[end]) || sqlText[end] == '_')) end++;
+                    string name = sqlText.Substring(next, end - next);
+                    if (!nameToIndex.TryGetValue(name, out int oneBasedIndex))
+                        throw new ExecutionException(
+                            $"Unknown named parameter '?{name}': it is not declared in WITH.");
+                    used[oneBasedIndex - 1] = true;
+                    output.Append('?').Append(oneBasedIndex);
+                    i = end;
+                    continue;
+                }
+
+                if (next < sqlText.Length && char.IsAsciiDigit(sqlText[next]))
+                {
+                    int end = next + 1;
+                    while (end < sqlText.Length && char.IsAsciiDigit(sqlText[end])) end++;
+                    string marker = sqlText.Substring(i, end - i);
+                    throw new ExecutionException(
+                        $"Positional parameter marker '{marker}' cannot be used with named WITH parameters. Use ?name instead.");
+                }
+
+                if (dialect == SqlParameterDialect.Postgres)
+                {
+                    output.Append(c);
+                    i++;
+                    continue;
+                }
+
+                throw new ExecutionException(
+                    "Positional parameter marker '?' cannot be used with named WITH parameters. Use ?name instead.");
+            }
+
+            if (c == '@' && i + 2 < sqlText.Length && sqlText[i + 1] == 'p' && char.IsAsciiDigit(sqlText[i + 2])
+                && (i == 0 || !IsIdentifierChar(sqlText[i - 1])))
+            {
+                int digitsEnd = i + 2;
+                while (digitsEnd < sqlText.Length && char.IsAsciiDigit(sqlText[digitsEnd])) digitsEnd++;
+                if (digitsEnd >= sqlText.Length || !IsIdentifierChar(sqlText[digitsEnd]))
+                {
+                    string marker = sqlText.Substring(i, digitsEnd - i);
+                    throw new ExecutionException(
+                        $"Positional parameter marker '{marker}' cannot be used with named WITH parameters. Use ?name instead.");
+                }
+            }
+
+            output.Append(c);
+            i++;
+        }
+
+        var unused = new List<string>();
+        for (int idx = 0; idx < parameterNames.Count; idx++)
+        {
+            if (!used[idx]) unused.Add(parameterNames[idx]);
+        }
+        if (unused.Count > 0)
+        {
+            string list = string.Join(", ", unused.Select(n => $"'{n}'"));
+            throw new ExecutionException(
+                $"Named WITH parameter{(unused.Count == 1 ? "" : "s")} {list} {(unused.Count == 1 ? "is" : "are")} not used in the SQL block.");
+        }
+
+        return output.ToString();
+    }
+
+    /// <summary>
+    /// Scans SQL code in <paramref name="sqlText"/> for named parameter markers (<c>?name</c>)
+    /// using <paramref name="dialect"/>'s lexical rules, returning each distinct marker name found.
+    /// </summary>
+    public static IReadOnlyList<string> FindNamedParameterMarkers(
+        string sqlText,
+        SqlParameterDialect dialect = SqlParameterDialect.Generic)
+    {
+        if (string.IsNullOrEmpty(sqlText)) return Array.Empty<string>();
+        var found = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int i = 0;
+        while (i < sqlText.Length)
+        {
+            int skipped = SkipNonCode(sqlText, i, dialect);
+            if (skipped > i) { i = skipped; continue; }
+
+            if (sqlText[i] == '?' && !IsQuestionMarkOperator(sqlText, i, dialect))
+            {
+                int next = i + 1;
+                if (next < sqlText.Length && (char.IsLetter(sqlText[next]) || sqlText[next] == '_'))
+                {
+                    int end = next + 1;
+                    while (end < sqlText.Length && (char.IsLetterOrDigit(sqlText[end]) || sqlText[end] == '_')) end++;
+                    string name = sqlText.Substring(next, end - next);
+                    if (seen.Add(name)) found.Add(name);
+                    i = end;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return found;
     }
 
     /// <summary>

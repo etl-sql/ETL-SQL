@@ -255,7 +255,7 @@ namespace ETL_SQL.Portal.Tests
         public async Task Verify_Subscription_E2E_Delivery(string format, string? expectedExtension, string? expectedMimeType)
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -369,7 +369,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_With_Parameters_Runs_Correctly()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -463,7 +463,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_Update_Syncs_Orchestrator_And_Script()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -575,7 +575,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_Update_While_Running_Preserves_Active_Attempt_And_Future_Config()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -642,7 +642,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Concurrent_Portal_And_Orchestrator_Sqlite_Writes_Preserve_All_Subscriptions()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -723,7 +723,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_Delete_While_Running_Cleans_Up_Without_Stuck_Work()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -783,7 +783,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_Delete_Removes_Row_Script_And_Orchestrator_Job()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -843,7 +843,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_Failure_Scenario()
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();
@@ -995,7 +995,7 @@ CREATE PAGE Page1 AS DASHBOARD(STRUCTURE = 'A', MAP ('A' = SalesTable));
         public async Task Verify_Subscription_Controlled_Failure_Scenarios(string scenario)
         {
             using var portalFactory = new PortalWebFactory();
-            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true);
+            using var orchestratorFactory = new OrchestratorWebFactory(portalFactory.TempDir, requireFederatedIdentity: true, inProcessTenant: "portal-host");
 
             using var portalClient = portalFactory.CreateClient();
             using var orchClient = orchestratorFactory.CreateClient();

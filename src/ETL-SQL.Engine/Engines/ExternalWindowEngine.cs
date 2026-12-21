@@ -108,7 +108,7 @@ public class ExternalWindowEngine
 
         var groups = BuildWindowGroups(allWindowCalls);
 
-        _logger.WriteLine($"[yellow]HYPER-SCALE: Processing {allWindowCalls.Count} window functions across {groups.Count} signature groups.[/]");
+        _logger.WriteLine($"HYPER-SCALE: Processing {allWindowCalls.Count} window functions across {groups.Count} signature groups.", ConsoleColor.Yellow);
         _context.Telemetry.PartitionsCount = groups.Count;
         PlanDecisionRecorder.Record(_context, "external-window", "ExternalWindow",
             PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
@@ -172,7 +172,7 @@ public class ExternalWindowEngine
         long? knownRowCount,
         long? knownInputBytes)
     {
-        _logger.WriteLine($"[blue]   - Group: {group.Columns.Count} cols, PARTITION BY ({(group.Signature.PartitionBy?.Count ?? 0)} expressions)[/]");
+        _logger.WriteLine($"   - Group: {group.Columns.Count} cols, PARTITION BY ({(group.Signature.PartitionBy?.Count ?? 0)} expressions)", ConsoleColor.Blue);
 
         // Unpartitioned deep-spill windows (e.g. ROW_NUMBER() OVER (ORDER BY val)) stream
         // directly into the single-pass sort/window pipeline without first spilling the whole
@@ -203,7 +203,7 @@ public class ExternalWindowEngine
 
                 if (useDeepSpill && IsOrderedPartitionValueReplayCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * ORDERED-VALUE-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted value replay.[/]");
+                    _logger.WriteLine($"     * ORDERED-VALUE-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted value replay.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketOrderedValueReplay(info.Name, group))
                     {
                         yield return row;
@@ -211,7 +211,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsDistributionReplayCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * DISTRIBUTION-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted cardinality replay.[/]");
+                    _logger.WriteLine($"     * DISTRIBUTION-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted cardinality replay.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketDistributionReplay(info.Name, group))
                     {
                         yield return row;
@@ -219,7 +219,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsLeadSpillCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * LEAD-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via bounded lookahead.[/]");
+                    _logger.WriteLine($"     * LEAD-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via bounded lookahead.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketLeadSpill(info.Name, group))
                     {
                         yield return row;
@@ -227,7 +227,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsDeepSpillCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * DEEP-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via streaming.[/]");
+                    _logger.WriteLine($"     * DEEP-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via streaming.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketDeepSpill(info.Name, group, stmt))
                     {
                         yield return row;
@@ -235,7 +235,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsPartitionReplayCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * PARTITION-REPLAY-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via two-pass streaming state.[/]");
+                    _logger.WriteLine($"     * PARTITION-REPLAY-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via two-pass streaming state.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketPartitionReplaySpill(info.Name, group))
                     {
                         yield return row;

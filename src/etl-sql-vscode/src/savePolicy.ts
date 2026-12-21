@@ -89,6 +89,267 @@ export function hasUsePasswordPrompt(text: string): boolean {
     return /\bUSE\s+PASSWORD\s+PROMPT\b/i.test(cleaned);
 }
 
+/** Marks every character inside a quoted literal of comment-free text. */
+function stringLiteralMask(text: string): boolean[] {
+    const mask = new Array<boolean>(text.length).fill(false);
+    let i = 0;
+    while (i < text.length) {
+        const quote = text[i];
+        if (quote !== '\'' && quote !== '"') {
+            i++;
+            continue;
+        }
+        mask[i++] = true;
+        while (i < text.length) {
+            mask[i] = true;
+            if (text[i] !== quote) {
+                i++;
+                continue;
+            }
+            if (i + 1 < text.length && text[i + 1] === quote) {
+                mask[i + 1] = true;
+                i += 2;
+                continue;
+            }
+            i++;
+            break;
+        }
+    }
+    return mask;
+}
+
+/**
+ * A DECLARE whose whole initial value is one string literal; group 2 holds the type and modifiers.
+ * Mirrors `DeclareLiteralRegex` in the engine's SecurityService.cs: the cases in
+ * tests/fixtures/protected-declaration-save-cases.json are checked against both.
+ */
+const DECLARE_LITERAL = /\bDECLARE\s+(@\w+)((?:\s+\w+(?:\s*\([^)]*\))?)*?)\s*=\s*('(?:[^']|'')*'|"(?:[^"]|"")*")(?=\s*(?:;|$|--|\/\*|[A-Za-z_]))/gim;
+const PROTECTED_DECLARE_WORDS = new Set(['ENCRYPTED', 'SECRET', 'SENSITIVE', 'PASSWORD']);
+
+function isProtectedDeclareWords(words: string): boolean {
+    return words.split(/\s+/).some(raw => {
+        const paren = raw.indexOf('(');
+        const word = paren >= 0 ? raw.slice(0, paren) : raw;
+        return PROTECTED_DECLARE_WORDS.has(word.toUpperCase());
+    });
+}
+
+/** Plaintext that sealing would encrypt: not empty, sealed, a reference, a template or a placeholder. */
+function isUnsealedLiteral(literal: string): boolean {
+    const quote = literal[0];
+    const value = literal.slice(1, -1).split(quote + quote).join(quote);
+    return value.length > 0
+        && !/^(?:ENC|SECRET|SHARED):/i.test(value)
+        && !value.includes('${')
+        && value !== '<secret>';
+}
+
+/**
+ * True when the script declares a protected variable (`ENCRYPTED`, its aliases `SECRET` and
+ * `SENSITIVE`, or the `PASSWORD` modifier) with a plaintext literal that saving must seal.
+ * Comments and DECLAREs inside string literals (dynamic SQL) do not count.
+ */
+export function hasUnsealedProtectedDeclaration(text: string): boolean {
+    const cleaned = stripSqlComments(text);
+    const mask = stringLiteralMask(cleaned);
+    const pattern = new RegExp(DECLARE_LITERAL.source, DECLARE_LITERAL.flags);
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(cleaned)) !== null) {
+        if (mask[match.index]) {
+            pattern.lastIndex = match.index + 1;
+            continue;
+        }
+        if (isProtectedDeclareWords(match[2]) && isUnsealedLiteral(match[3])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Mirrors `ConnRegex`, `FilePathConnectorTypes`, and `SecretResolvableFields.CredentialKeys` in
+ * the engine's SecurityService.cs: tests/fixtures/connection-credential-save-cases.json is checked
+ * against both so the engine and VS Code cannot drift.
+ */
+const CONN_REGEX = /CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(\w+)\s*\(([\s\S]*?)\)/gi;
+const ENCRYPT_OFF_REGEX = /\bENCRYPT\s*=\s*OFF\b/i;
+const URL_WITH_PASSWORD_REGEX = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]*@/i;
+const STRING_OPTION_REGEX = /\b([A-Z_][A-Z0-9_]*)\s*=\s*(['"])([\s\S]*?)\2/gi;
+const FILE_PATH_CONNECTOR_TYPES = new Set([
+    'FLATFILE', 'CSV', 'EXCEL', 'JSON', 'XML', 'PARQUET', 'AVRO', 'DIRECTORY'
+]);
+const CREDENTIAL_OPTION_KEYS = new Set([
+    'PASSWORD',
+    'PWD',
+    'API_KEY',
+    'APIKEY',
+    'TOKEN',
+    'ACCESS_TOKEN',
+    'REFRESH_TOKEN',
+    'CLIENT_SECRET',
+    'CLIENTSECRET',
+    'SECRET',
+    'SECRET_KEY',
+    'SECRETKEY',
+    'ACCESS_KEY',
+    'ACCESSKEY',
+    'SAS_TOKEN',
+    'ACCOUNT_KEY',
+    'ACCOUNTKEY',
+    'PASSPHRASE',
+    'PRIVATE_KEY_PASSPHRASE',
+    'PRIVATE_KEY_PWD',
+    'PRIVATE_KEY',
+    'SASL_PASSWORD',
+    'SASL_JAAS_CONFIG'
+]);
+
+function isSealedOrIndirectCredential(value: string): boolean {
+    return /^(?:ENC|SECRET|SHARED):/i.test(value);
+}
+
+function isWholeTemplateValue(value: string): boolean {
+    return value.startsWith('${') && value.endsWith('}') && value.indexOf('}') === value.length - 1;
+}
+
+function hasFileExtension(value: string): boolean {
+    const lastSlash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
+    const fileName = lastSlash >= 0 ? value.slice(lastSlash + 1) : value;
+    const dot = fileName.lastIndexOf('.');
+    return dot >= 0 && dot < fileName.length - 1;
+}
+
+const CREDENTIAL_KEY_FRAGMENTS = [
+    'password', 'pwd', 'key', 'secret', 'token', 'signature', 'credential', 'passphrase'
+];
+
+function isCredentialKey(key: string): boolean {
+    const trimmed = key.trim().toLowerCase();
+    return trimmed === 'sas' || CREDENTIAL_KEY_FRAGMENTS.some(f => trimmed.includes(f));
+}
+
+function carriesCredential(value: string): boolean {
+    if (URL_WITH_PASSWORD_REGEX.test(value)) {
+        return true;
+    }
+    if (!value.includes('=')) {
+        return false;
+    }
+    for (const part of value.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq <= 0) {
+            continue;
+        }
+        const key = part.slice(0, eq).trim();
+        const val = part.slice(eq + 1).trim();
+        if (isCredentialKey(key) && isUnsealedCredentialOptionValue(val)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function extractFirstQuotedString(content: string): { inner: string; endExclusive: number } | null {
+    let i = 0;
+    while (i < content.length && /\s/.test(content[i])) {
+        i++;
+    }
+    if (i >= content.length || (content[i] !== '\'' && content[i] !== '"')) {
+        return null;
+    }
+    const quote = content[i];
+    let end = i + 1;
+    while (end < content.length) {
+        if (content[end] === quote) {
+            if (end + 1 < content.length && content[end + 1] === quote) {
+                end += 2;
+                continue;
+            }
+            const raw = content.slice(i + 1, end);
+            const inner = raw.split(quote + quote).join(quote);
+            return { inner, endExclusive: end + 1 };
+        }
+        end++;
+    }
+    return null;
+}
+
+function isUnsealedPositionalTarget(connectorType: string, inner: string): boolean {
+    if (!inner || isSealedOrIndirectCredential(inner) || inner === '<secret>' || isWholeTemplateValue(inner)) {
+        return false;
+    }
+    const isFilePathConnector = FILE_PATH_CONNECTOR_TYPES.has(connectorType.toUpperCase());
+    if (carriesCredential(inner)) {
+        return true;
+    }
+    if (inner.includes('=')) {
+        return false;
+    }
+    return !isFilePathConnector && !hasFileExtension(inner);
+}
+
+function isUnsealedCredentialOptionValue(value: string): boolean {
+    return value.length > 0
+        && !isSealedOrIndirectCredential(value)
+        && !value.includes('${')
+        && value !== '<secret>';
+}
+
+function hasConnectionStatementOutsideStrings(cleaned: string, mask: boolean[]): boolean {
+    const pattern = new RegExp(CONN_REGEX.source, CONN_REGEX.flags);
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(cleaned)) !== null) {
+        if (mask[match.index]) {
+            pattern.lastIndex = match.index + 1;
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * True when the script contains a CREATE [OR ALTER] CONNECTION with a plaintext positional target
+ * (connection string, URL with userinfo password, or opaque non-file-path token) or a plaintext
+ * credential-named option, respecting per-connection ENCRYPT=OFF and sealed/indirect/runtime values.
+ */
+function hasUnsealedConnectionCredential(text: string): boolean {
+    const cleaned = stripSqlComments(text);
+    const mask = stringLiteralMask(cleaned);
+    const pattern = new RegExp(CONN_REGEX.source, CONN_REGEX.flags);
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(cleaned)) !== null) {
+        if (mask[match.index]) {
+            pattern.lastIndex = match.index + 1;
+            continue;
+        }
+        const connectorType = match[1];
+        const parenContent = match[2];
+        if (ENCRYPT_OFF_REGEX.test(parenContent)) {
+            continue;
+        }
+        let optionsStart = 0;
+        const firstQuoted = extractFirstQuotedString(parenContent);
+        if (firstQuoted !== null) {
+            if (isUnsealedPositionalTarget(connectorType, firstQuoted.inner)) {
+                return true;
+            }
+            optionsStart = firstQuoted.endExclusive;
+        }
+        const optPattern = new RegExp(STRING_OPTION_REGEX.source, STRING_OPTION_REGEX.flags);
+        const optionsPart = parenContent.slice(optionsStart);
+        let optMatch: RegExpExecArray | null;
+        while ((optMatch = optPattern.exec(optionsPart)) !== null) {
+            const key = optMatch[1];
+            const val = optMatch[3];
+            if (CREDENTIAL_OPTION_KEYS.has(key.toUpperCase()) && isUnsealedCredentialOptionValue(val)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 export interface SealPasswordRequirement {
     needsPassword: boolean;
     literalUsePassword?: string;
@@ -99,18 +360,18 @@ export interface SealPasswordRequirement {
  */
 function inspectScriptSaveState(text: string) {
     const cleaned = stripSqlComments(text);
+    const mask = stringLiteralMask(cleaned);
     const allowPlaintextSecrets = lastOnOffSetting(cleaned, 'ALLOW_PLAINTEXT_SECRETS');
     const noSaveSensitive = lastOnOffSetting(cleaned, 'NO_SAVE_SENSITIVE');
     const noSaveConnection = lastOnOffSetting(cleaned, 'NO_SAVE_CONNECTION');
     const connectionEncryption = lastOnOffSetting(cleaned, 'CONNECTION_ENCRYPTION');
 
-    const withoutUsePassword = cleaned.replace(/\bUSE\s+PASSWORD\s*=\s*(?:'(?:''|[^'])*'|"[^"]*")\s*;?/gi, ' ');
     const hasPlainTextCreds =
-        /\b(PASSWORD|API_KEY|APIKEY|SECRET_KEY|CLIENT_SECRET|PRIVATE_KEY|PASSPHRASE|SAS_TOKEN|CONNECTION_STRING|ACCESS_TOKEN)\s*=\s*'(?!ENC:|SECRET:|<secret>)[^']+'/i.test(withoutUsePassword) ||
-        /\bPassword\s*=\s*(?!['\s]|ENC:|SECRET:|<secret>)[^;'\s]+/i.test(withoutUsePassword);
+        hasUnsealedProtectedDeclaration(cleaned) ||
+        hasUnsealedConnectionCredential(cleaned);
     const literalUsePassword = extractLiteralUsePassword(cleaned);
     const hasLiteralUsePassword = literalUsePassword !== undefined;
-    const hasConnection = /\bCREATE\s+CONNECTION\b/i.test(cleaned);
+    const hasConnection = hasConnectionStatementOutsideStrings(cleaned, mask);
     const needsPassword = !noSaveConnection && ((connectionEncryption && hasConnection) || (!noSaveSensitive && hasPlainTextCreds));
     const hasSaveWork = hasPlainTextCreds || hasLiteralUsePassword || noSaveSensitive || noSaveConnection || (connectionEncryption && hasConnection);
 
@@ -168,5 +429,5 @@ export function requiresRunPasswordPrompt(scriptText: string): boolean {
     if (extractLiteralUsePassword(scriptText) !== undefined) {
         return false;
     }
-    return hasUsePasswordPrompt(scriptText) || scriptText.includes('ENC:');
+    return hasUsePasswordPrompt(scriptText) || /ENC:/i.test(scriptText);
 }

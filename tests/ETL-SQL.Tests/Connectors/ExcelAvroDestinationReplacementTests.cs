@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using ETL_SQL.App;
+using ETL_SQL.Core.Parser;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace ETL_SQL.Tests.Connectors;
+
+/// <summary>
+/// GitHub #254: SELECT INTO (and the other replacing statements) an EXCEL or AVRO destination failed with
+/// "TRUNCATE is not supported", because the destination was emptied before it was written. Both connectors
+/// write a non-append result to a staging file and publish it only after the last row, so they replace by
+/// staging like FLATFILE and JSON: the statement replaces the file, and a failure or cancellation leaves the
+/// previous file as it was.
+/// </summary>
+public sealed class ExcelAvroDestinationReplacementTests : IDisposable
+{
+    private readonly string _root;
+
+    public ExcelAvroDestinationReplacementTests()
+    {
+        _root = Path.GetFullPath($"xar_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(P("src.csv"), "a,b\n1,x\n2,y\n3,z\n");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    public static TheoryData<string> Formats => new() { "EXCEL", "AVRO" };
+
+    private string P(string name) => Path.Combine(_root, name).Replace('\\', '/');
+
+    private static string Extension(string format) => format == "EXCEL" ? "xlsx" : "avro";
+
+    private string Connections(string format) => $"""
+        CREATE CONNECTION s AS FLATFILE(PATH='{P("src.csv")}');
+        CREATE CONNECTION m AS FLATFILE(PATH='{P("missing.csv")}');
+        CREATE CONNECTION d AS {format}(PATH='{P("dest." + Extension(format))}');
+        CREATE CONNECTION lite AS SQLITE(DATABASE='{P("lite.db")}');
+        CREATE TABLE #a (a VARCHAR(10), b VARCHAR(10));
+        INSERT INTO #a VALUES ('1', 'x'), ('9', 'w');
+        """;
+
+    /// <summary>Writes the previous contents (two "keep" rows) through the connector and returns the file's bytes.</summary>
+    private async Task<byte[]> Seed(string format)
+    {
+        File.Delete(P("dest." + Extension(format)));
+        var (_, error) = await Run(Connections(format) +
+            "CREATE TABLE #old (a VARCHAR(10), b VARCHAR(10));\nINSERT INTO #old VALUES ('7', 'keep'), ('8', 'keep');\nINSERT INTO d SELECT a, b FROM #old;");
+        Assert.Null(error);
+        return File.ReadAllBytes(P("dest." + Extension(format)));
+    }
+
+    // ---- replacing routes ---------------------------------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task SelectInto_ReplacesTheFile_WithTheQuerysRowsAndColumns(string format)
+    {
+        await Seed(format);
+
+        var (ev, error) = await Run(Connections(format) + "SELECT a, b INTO d FROM s;");
+        Assert.Null(error);
+        Assert.Equal(new[] { "1:x", "2:y", "3:z" }, await Rows(ev, "SELECT a, b FROM d ORDER BY a;", "a", "b"));
+
+        // A different column set replaces the old one, as for FLATFILE (#181 F-1).
+        (ev, error) = await Run(Connections(format) + "SELECT b AS z INTO d FROM s;");
+        Assert.Null(error);
+        Assert.Equal(new[] { "x", "y", "z" }, await Rows(ev, "SELECT z FROM d ORDER BY z;", "z"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task EveryReplacingRoute_ReplacesTheFile(string format)
+    {
+        foreach (var (statement, expected) in new[]
+        {
+            ("GENERATE 3 ROWS INTO d AS (id = 'SEQUENCE(1,1)');", 3),
+            ("GENERATE CALENDAR FROM '2026-01-01' TO '2026-01-04' INTO d;", 4),
+            ("COMPARE DATASETS s WITH #a KEY (a) INTO d;", 3),
+            ("TRANSFORM d FROM s USING CLEAN (COLS = 'b', RULES = 'TRIM');", 3),
+            ("EXEC ('SELECT 1 AS a, ''x'' AS b UNION ALL SELECT 2, ''y''') AT lite INTO d;", 2),
+            ("EXECUTE lite INTO d BEGIN SELECT 1 AS a, 'x' AS b UNION ALL SELECT 2, 'y'; END;", 2),
+        })
+        {
+            await Seed(format);
+
+            var (ev, error) = await Run(Connections(format) + statement);
+
+            Assert.True(error is null, $"{statement}: {error}");
+            Assert.Equal(expected, await Count(ev));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task AnEmptyResult_ReplacesTheFileWithNoRows(string format)
+    {
+        await Seed(format);
+
+        var (ev, error) = await Run(Connections(format) + "SELECT a, b INTO d FROM s WHERE a = 'none';");
+
+        Assert.Null(error);
+        Assert.Equal(0, await Count(ev));
+    }
+
+    // ---- a failed or cancelled replacement leaves the previous file -------------------------------
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task AMissingSource_LeavesTheFileUnchanged(string format)
+    {
+        var before = await Seed(format);
+
+        var (_, error) = await Run(Connections(format) + "SELECT a, b INTO d FROM m;");
+
+        Assert.Contains("missing.csv", Assert.IsAssignableFrom<Exception>(error).Message);
+        Assert.Equal(before, File.ReadAllBytes(P("dest." + Extension(format))));
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task ASourceThatFailsAfterRows_LeavesTheFileUnchanged(string format)
+    {
+        var before = await Seed(format);
+
+        var (_, error) = await Run(Connections(format) + "SELECT a, b INTO d FROM scripted;", batchSize: 1,
+            ev => ev.Connections["scripted"] = new ScriptedSource(fail: true));
+
+        Assert.Contains(ScriptedSource.FailureMessage, Assert.IsAssignableFrom<Exception>(error).ToString());
+        Assert.Equal(before, File.ReadAllBytes(P("dest." + Extension(format))));
+        Assert.Equal(new[] { "dest." + Extension(format), "src.csv" }, Directory.EnumerateFiles(_root).Select(Path.GetFileName).Order()); // no staging file left
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task ACancelledReplacement_LeavesTheFileUnchanged(string format)
+    {
+        var before = await Seed(format);
+        var source = new ScriptedSource(fail: false);
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<ETL_SQL.Engine.Evaluator>();
+        evaluator.BatchSize = 1;
+        await evaluator.Evaluate(Parse(Connections(format)));
+        evaluator.Connections["scripted"] = source;
+        using var cts = new CancellationTokenSource();
+
+        var run = Record.ExceptionAsync(() => evaluator.Evaluate(Parse("SELECT a, b INTO d FROM scripted;"), cts.Token));
+        await source.Waiting.Task.WaitAsync(TimeSpan.FromMinutes(1));
+        await cts.CancelAsync();
+
+        Assert.IsAssignableFrom<OperationCanceledException>(await run);
+        Assert.Equal(before, File.ReadAllBytes(P("dest." + Extension(format))));
+    }
+
+    [Fact]
+    public async Task Excel_ReplacingOneSheet_KeepsTheWorkbooksOtherSheets()
+    {
+        var sql = $"""
+            CREATE CONNECTION s AS FLATFILE(PATH='{P("src.csv")}');
+            CREATE CONNECTION other AS EXCEL(PATH='{P("book.xlsx")}', SHEET='other');
+            CREATE CONNECTION data AS EXCEL(PATH='{P("book.xlsx")}', SHEET='data');
+            CREATE TABLE #o (k VARCHAR(10));
+            INSERT INTO #o VALUES ('kept');
+            INSERT INTO other SELECT k FROM #o;
+            SELECT a, b INTO data FROM s;
+            SELECT b AS z INTO data FROM s;
+            """;
+
+        var (ev, error) = await Run(sql);
+
+        Assert.Null(error);
+        Assert.Equal(new[] { "kept" }, await Rows(ev, "SELECT k FROM other;", "k"));
+        Assert.Equal(new[] { "x", "y", "z" }, await Rows(ev, "SELECT z FROM data ORDER BY z;", "z"));
+    }
+
+    // ---- helpers -----------------------------------------------------------------------------------
+
+    private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+
+    private static async Task<int> Count(ETL_SQL.Engine.Evaluator ev)
+    {
+        var rows = await ev.ExecuteQuery(Parse("SELECT COUNT(*) AS n FROM d;").Statements[0]).ToListAsync();
+        return Convert.ToInt32(rows.SelectMany(t => t.Rows).Single()["n"]);
+    }
+
+    private static async Task<string[]> Rows(ETL_SQL.Engine.Evaluator ev, string query, params string[] columns)
+    {
+        var tables = await ev.ExecuteQuery(Parse(query).Statements[0]).ToListAsync();
+        return tables.SelectMany(t => t.Rows)
+            .Select(r => string.Join(":", columns.Select(c => Convert.ToString(r[c], System.Globalization.CultureInfo.InvariantCulture))))
+            .ToArray();
+    }
+
+    private static async Task<(ETL_SQL.Engine.Evaluator Evaluator, Exception? Error)> Run(
+        string sql, int batchSize = 10000, Action<ETL_SQL.Engine.Evaluator>? setup = null)
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<ETL_SQL.Engine.Evaluator>();
+        evaluator.BatchSize = batchSize;
+        setup?.Invoke(evaluator);
+        try
+        {
+            await evaluator.Evaluate(Parse(sql));
+            return (evaluator, null);
+        }
+        catch (Exception ex) when (ex is not Xunit.Sdk.XunitException)
+        {
+            return (evaluator, ex);
+        }
+    }
+
+    /// <summary>Yields two one-row batches, then fails or signals <see cref="Waiting"/> and waits until cancelled.</summary>
+    private sealed class ScriptedSource(bool fail) : ETL_SQL.Data.IDataSource
+    {
+        public const string FailureMessage = "scripted source broke after two rows";
+
+        public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Path => "";
+        public Dictionary<string, string>? Options => null;
+        public string ConnectorType => "SCRIPTED_TEST";
+
+        public IAsyncEnumerable<ETL_SQL.Data.DataTable> ReadBatches(int batchSize = 10000) => ReadBatches(batchSize, CancellationToken.None);
+
+        public async IAsyncEnumerable<ETL_SQL.Data.DataTable> ReadBatches(int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            foreach (var (a, b) in new[] { ("1", "x"), ("2", "y") })
+            {
+                var batch = new ETL_SQL.Data.DataTable();
+                batch.SetColumns(["a", "b"]);
+                var row = batch.NewRow();
+                row["a"] = a;
+                row["b"] = b;
+                await batch.AddRowAsync(row);
+                yield return batch;
+            }
+            if (fail) throw new InvalidOperationException(FailureMessage);
+            Waiting.TrySetResult();
+            await new TaskCompletionSource().Task.WaitAsync(cancellationToken);
+        }
+
+        public Task WriteBatches(IAsyncEnumerable<ETL_SQL.Data.DataTable> batches, bool append = false) => throw new NotSupportedException();
+        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(["a", "b"]);
+        public object? Snapshot() => null;
+        public void Restore(object? snapshot) { }
+        public ETL_SQL.Data.IDataSource WithTable(string tableName) => this;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

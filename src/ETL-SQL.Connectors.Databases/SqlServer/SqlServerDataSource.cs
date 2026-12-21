@@ -213,34 +213,41 @@ namespace ETL_SQL.Connectors.SqlServer
                     : new SqlBulkCopy(conn);
                 bulkCopy.DestinationTableName = _tableName;
 
-                var isFirstBatch = true;
                 System.Data.DataTable? dt = null;
+                SqlServerBulkValueStaging.DestinationKind[] kinds = [];
 
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
                 {
                     if (batch.Rows.Count == 0) continue;
 
-                    if (isFirstBatch)
+                    var columns = batch.ColumnNames;
+                    if (dt == null)
                     {
+                        // Typed values pass only where they match the destination column's kind; text-kind and
+                        // unresolved columns keep string staging (see SqlServerBulkValueStaging).
+                        var destination = await ReadDestinationKindsAsync(conn, effectiveCancellationToken);
                         dt = new System.Data.DataTable();
-                        foreach (var col in batch.ColumnNames)
+                        kinds = new SqlServerBulkValueStaging.DestinationKind[columns.Count];
+                        for (var i = 0; i < columns.Count; i++)
                         {
-                            dt.Columns.Add(col);
-                            bulkCopy.ColumnMappings.Add(col, col);
+                            kinds[i] = destination.TryGetValue(columns[i], out var kind)
+                                ? kind
+                                : SqlServerBulkValueStaging.DestinationKind.Text;
+                            dt.Columns.Add(columns[i], kinds[i] == SqlServerBulkValueStaging.DestinationKind.Text ? typeof(string) : typeof(object));
+                            bulkCopy.ColumnMappings.Add(columns[i], columns[i]);
                         }
-                        isFirstBatch = false;
                     }
 
-                    dt!.Clear();
+                    dt.Clear();
                     foreach (var row in batch.Rows)
                     {
                         var dataRow = dt.NewRow();
-                        foreach (var col in batch.ColumnNames)
+                        for (var i = 0; i < kinds.Length; i++)
                         {
-                            var val = row[col];
-                            dataRow[col] = val is DateOnly dateOnly
-                                ? dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                                : val ?? DBNull.Value;
+                            var val = row[columns[i]];
+                            dataRow[i] = kinds[i] == SqlServerBulkValueStaging.DestinationKind.Text
+                                ? SqlServerBulkValueStaging.StageAsText(val)
+                                : SqlServerBulkValueStaging.Stage(val, kinds[i]);
                         }
                         dt.Rows.Add(dataRow);
                     }
@@ -258,6 +265,56 @@ namespace ETL_SQL.Connectors.SqlServer
             }
         }
 
+        /// <summary>
+        /// Reads the destination's column system types by name, on the bulk-copy connection and transaction. SQL Server
+        /// splits the name (<c>PARSENAME</c>, so brackets and double quotes delimit as they do for SqlBulkCopy) and
+        /// <c>OBJECT_ID</c> resolves it as a parameter. A <c>#</c> or <c>##</c> object is read from <c>tempdb</c>
+        /// (bare, bracketed, quoted, <c>tempdb..#t</c> or <c>tempdb.dbo.#t</c>), and a same-instance three-part name
+        /// from that database's catalog. The database name is only ever passed through <c>QUOTENAME</c>. A linked-server
+        /// (four-part) name, a temp table named in another database, or a name the caller cannot see returns no columns,
+        /// which keeps text staging and leaves error reporting to SqlBulkCopy; the lookup needs no permission beyond
+        /// what the write itself needs.
+        /// </summary>
+        private const string DestinationColumnsSql = """
+            DECLARE @object sysname = PARSENAME(@name, 1), @database sysname = PARSENAME(@name, 3), @catalog sysname, @lookup nvarchar(776);
+            IF PARSENAME(@name, 4) IS NULL AND @object IS NOT NULL
+            BEGIN
+                IF LEFT(@object, 1) = N'#'
+                BEGIN
+                    IF @database IS NULL OR @database = N'tempdb'
+                        SELECT @catalog = N'tempdb', @lookup = N'tempdb..' + QUOTENAME(@object);
+                END
+                ELSE
+                    SELECT @catalog = COALESCE(@database, DB_NAME()), @lookup = @name;
+                IF DB_ID(@catalog) IS NOT NULL
+                BEGIN
+                    DECLARE @sql nvarchar(max) = N'SELECT c.name, TYPE_NAME(c.system_type_id) FROM ' + QUOTENAME(@catalog)
+                        + N'.sys.columns AS c WHERE c.object_id = OBJECT_ID(@lookup);';
+                    EXEC sys.sp_executesql @sql, N'@lookup nvarchar(776)', @lookup = @lookup;
+                END
+            END
+            """;
+
+        private async Task<Dictionary<string, SqlServerBulkValueStaging.DestinationKind>> ReadDestinationKindsAsync(
+            SqlConnection conn,
+            CancellationToken cancellationToken)
+        {
+            await using var cmd = CreateCommand(DestinationColumnsSql, conn);
+            cmd.Transaction = _activeTransaction;
+            cmd.Parameters.Add(new SqlParameter("@name", System.Data.SqlDbType.NVarChar, 776)
+            {
+                Value = _tableName!,
+            });
+
+            var kinds = new Dictionary<string, SqlServerBulkValueStaging.DestinationKind>(StringComparer.OrdinalIgnoreCase);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                kinds.TryAdd(reader.GetString(0), SqlServerBulkValueStaging.KindOf(reader.IsDBNull(1) ? null : reader.GetString(1)));
+            }
+            return kinds;
+        }
+
         public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null) =>
             ExecuteRawSql(sql, parameters, CancellationToken.None);
 
@@ -265,14 +322,37 @@ namespace ETL_SQL.Connectors.SqlServer
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "SQL Server",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                ClassifyTransientException);
+
+        private static TransientFailureKind ClassifyTransientException(Exception ex)
+        {
+            if (ex is SqlException sqlEx)
+            {
+                foreach (SqlError err in sqlEx.Errors)
+                {
+                    if (err.Number == 1205) return TransientFailureKind.Deadlock;
+                    if (err.Number is 233 or 10053 or 10054 or 10060 or 20 or -1 or 64)
+                        return TransientFailureKind.ConnectionLost;
+                }
+            }
+            return ConnectorExceptionWrapper.ClassifyTransportLoss(ex);
+        }
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -295,6 +375,7 @@ namespace ETL_SQL.Connectors.SqlServer
             try
             {
                 await using var cmd = CreateCommand(sql, conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
                 cmd.StatementCompleted += (_, e) =>
                 {
@@ -395,18 +476,17 @@ namespace ETL_SQL.Connectors.SqlServer
             if (string.IsNullOrWhiteSpace(_connectionString)) return Enumerable.Empty<string>();
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand("SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var tables = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
+                return await ReadMetadataAsync("SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'", async (reader, ct) =>
                 {
-                    var schema = reader.GetString(0);
-                    var table = reader.GetString(1);
-                    tables.Add(schema == "dbo" ? table : $"{schema}.{table}");
-                }
-                return tables.Distinct();
+                    var tables = new List<string>();
+                    while (await reader.ReadAsync(ct))
+                    {
+                        var schema = reader.GetString(0);
+                        var table = reader.GetString(1);
+                        tables.Add(schema == "dbo" ? table : $"{schema}.{table}");
+                    }
+                    return tables.Distinct();
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -423,18 +503,17 @@ namespace ETL_SQL.Connectors.SqlServer
             if (string.IsNullOrWhiteSpace(_connectionString)) return Enumerable.Empty<string>();
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand("SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'VIEW'", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var views = new List<string>();
-                while (await reader.ReadAsync(effectiveCancellationToken))
+                return await ReadMetadataAsync("SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'VIEW'", async (reader, ct) =>
                 {
-                    var schema = reader.GetString(0);
-                    var table = reader.GetString(1);
-                    views.Add(schema == "dbo" ? table : $"{schema}.{table}");
-                }
-                return views.Distinct();
+                    var views = new List<string>();
+                    while (await reader.ReadAsync(ct))
+                    {
+                        var schema = reader.GetString(0);
+                        var table = reader.GetString(1);
+                        views.Add(schema == "dbo" ? table : $"{schema}.{table}");
+                    }
+                    return views.Distinct();
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -451,16 +530,15 @@ namespace ETL_SQL.Connectors.SqlServer
             if (string.IsNullOrWhiteSpace(_connectionString)) return Enumerable.Empty<string>();
             try
             {
-                await using var conn = new SqlConnection(_connectionString);
-                await conn.OpenAsync(effectiveCancellationToken);
-                await using var cmd = CreateCommand($"SELECT TOP 0 * FROM {QuoteIdentifier(tableName)}", conn);
-                await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
+                return await ReadMetadataAsync($"SELECT TOP 0 * FROM {QuoteIdentifier(tableName)}", (reader, _) =>
                 {
-                    columns.Add(reader.GetName(i));
-                }
-                return columns;
+                    var columns = new List<string>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columns.Add(reader.GetName(i));
+                    }
+                    return Task.FromResult<IEnumerable<string>>(columns);
+                }, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -548,6 +626,9 @@ namespace ETL_SQL.Connectors.SqlServer
                 throw;
             }
         }
+
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _activeTransaction;
 
         public async Task CommitAsync()
         {
@@ -679,6 +760,28 @@ namespace ETL_SQL.Connectors.SqlServer
             }
         }
 
+        // #234: inside a transaction, metadata reads (columns, tables, views) use the transaction's connection.
+        // A second connection would wait on locks the transaction itself holds (TRUNCATE takes Sch-M) until
+        // the command timed out. SQL Server requires a command on that connection to carry the transaction.
+        private async Task<T> ReadMetadataAsync<T>(
+            string sql,
+            Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> read,
+            CancellationToken cancellationToken)
+        {
+            var (conn, isShared) = await GetConnectionAsync(cancellationToken);
+            try
+            {
+                await using var cmd = CreateCommand(sql, conn);
+                if (isShared && _activeTransaction is not null) cmd.Transaction = _activeTransaction;
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                return await read(reader, cancellationToken);
+            }
+            finally
+            {
+                if (!isShared) await conn.DisposeAsync();
+            }
+        }
+
         private async Task<(SqlConnection, bool isShared)> GetConnectionAsync(CancellationToken cancellationToken = default)
         {
             if (_transactionalConnection != null) return (_transactionalConnection, true);
@@ -721,10 +824,54 @@ namespace ETL_SQL.Connectors.SqlServer
             }
         }
 
-        private static string QuoteIdentifier(string name)
+        /// <summary>
+        /// Brackets each part of a multi-part name. A part already delimited by <c>[...]</c> or <c>"..."</c> keeps its
+        /// text, and an omitted part (<c>tempdb..#t</c>) stays empty, so the statement names the same object as
+        /// SqlBulkCopy and the column lookup do.
+        /// </summary>
+        internal static string QuoteIdentifier(string name)
         {
-            var parts = name.Split('.');
-            return string.Join(".", parts.Select(p => $"[{p.Replace("]", "]]")}]"));
+            var parts = new List<string>();
+            var part = new System.Text.StringBuilder();
+            var omitted = true;
+            for (var i = 0; i < name.Length; i++)
+            {
+                var c = name[i];
+                if (c == '.')
+                {
+                    parts.Add(omitted && part.Length == 0 ? "" : Bracket(part.ToString()));
+                    part.Clear();
+                    omitted = true;
+                    continue;
+                }
+                omitted = false;
+                if ((c == '[' || c == '"') && part.Length == 0)
+                {
+                    var close = c == '[' ? ']' : '"';
+                    var end = i + 1;
+                    var text = new System.Text.StringBuilder();
+                    while (end < name.Length)
+                    {
+                        if (name[end] == close)
+                        {
+                            if (end + 1 < name.Length && name[end + 1] == close) { text.Append(close); end += 2; continue; }
+                            break;
+                        }
+                        text.Append(name[end++]);
+                    }
+                    if (end < name.Length && (end + 1 == name.Length || name[end + 1] == '.'))
+                    {
+                        part.Append(text);
+                        i = end;
+                        continue;
+                    }
+                }
+                part.Append(c);
+            }
+            parts.Add(omitted && part.Length == 0 ? "" : Bracket(part.ToString()));
+            return string.Join(".", parts);
+
+            static string Bracket(string text) => $"[{text.Replace("]", "]]")}]";
         }
 
         public async ValueTask DisposeAsync()

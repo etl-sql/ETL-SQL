@@ -29,6 +29,19 @@ public class SyntaxException : ETLException
     }
 }
 
+/// <summary>
+/// Safe, sanitized classification for transient connector errors eligible for opt-in native-block
+/// retry (<c>OPTION (RETRY = n)</c>). Set at the connector boundary without exposing raw provider
+/// exceptions.
+/// </summary>
+public enum TransientFailureKind
+{
+    None = 0,
+    Deadlock,
+    SerializationFailure,
+    ConnectionLost
+}
+
 public class ExecutionException : ETLException
 {
     public string? StatementContext { get; }
@@ -37,6 +50,7 @@ public class ExecutionException : ETLException
     public int ErrorNumber { get; }
     public int Severity { get; }
     public int State { get; }
+    public TransientFailureKind TransientKind { get; init; } = TransientFailureKind.None;
 
     public ExecutionException(string message, string? statementContext = null, int line = 0, int column = 0, int errorNumber = 50000, int severity = 16, int state = 1) : base(message)
     {

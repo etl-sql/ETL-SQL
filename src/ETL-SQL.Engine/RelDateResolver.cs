@@ -26,7 +26,9 @@ public static class RelDateResolver
     /// context directly.
     /// </summary>
     public static object? ResolveVariable(Core.IVariableContext variables, string name, object? value, DayOfWeek weekStart)
-        => value is string expression
+        => value is Core.Data.ProtectedValue
+            ? Core.Data.ProtectedValue.Lift(value, plain => ResolveVariable(variables, name, plain, weekStart))
+            : value is string expression
            && variables.TryGetVariableMetadata(name, out var metadata)
            && "RELDATE".Equals(metadata.DataType, StringComparison.OrdinalIgnoreCase)
             ? ResolveValue(expression, weekStart)

@@ -24,7 +24,7 @@ SET SPILL_ENCRYPTION ON;
 - Corresponding `appsettings.json` key: `Security:SpillEncryptionEnabled`.
 - A deployment or enrolled policy can require encryption with `Security:RequireSpillEncryption`.
   The engine then encrypts spills and rejects `OFF`. See [Resource governance](../../../SECURITY.md#6-resource-governance).
-- See also: `SET SPILL_COMPRESSION`, `SET SPILL_FORMAT`.
+- See also: `SET SPILL_COMPRESSION`, the `Security:SpillFormat` administrator setting.
 - Default: ON.
 
 ## References

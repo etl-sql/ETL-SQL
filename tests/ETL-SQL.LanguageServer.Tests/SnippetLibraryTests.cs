@@ -10,10 +10,83 @@ public class SnippetLibraryTests
     // ── Loading ───────────────────────────────────────────────────────────────
 
     [Fact]
-    public void Load_ReturnsAllSnippets()
+    public void Load_AllEmbeddedSnippetFilesLoadWithoutSilentDrops()
+    {
+        var embeddedResources = typeof(SnippetLibrary).Assembly
+            .GetManifestResourceNames()
+            .Where(n => n.StartsWith("ETL_SQL.Core.Resources.Help.Snippets.") && n.EndsWith(".md"))
+            .OrderBy(n => n)
+            .ToList();
+
+        Assert.NotEmpty(embeddedResources);
+
+        var failures = new System.Collections.Generic.List<string>();
+        var seenTriggers = new System.Collections.Generic.HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+
+        foreach (var resource in embeddedResources)
+        {
+            using var stream = typeof(SnippetLibrary).Assembly.GetManifestResourceStream(resource);
+            Assert.NotNull(stream);
+            using var reader = new StreamReader(stream!);
+            var content = reader.ReadToEnd();
+            var def = SnippetLibrary.ParseSnippet(content);
+            if (def is null)
+            {
+                failures.Add($"{resource}: malformed frontmatter (missing --- / trigger / label)");
+                continue;
+            }
+
+            if (!def.Trigger.StartsWith("$", System.StringComparison.Ordinal))
+                failures.Add($"{resource}: trigger '{def.Trigger}' must start with '$'");
+            if (string.IsNullOrWhiteSpace(def.Label))
+                failures.Add($"{resource}: label is empty");
+            if (string.IsNullOrWhiteSpace(def.Description))
+                failures.Add($"{resource}: description is empty");
+            if (!seenTriggers.Add(def.Trigger))
+                failures.Add($"{resource}: duplicate trigger '{def.Trigger}'");
+
+            // Check balanced «placeholder» pairs and no empty placeholders.
+            var depth = 0;
+            var emptyPlaceholder = def.TuiBody.Contains("«»", System.StringComparison.Ordinal);
+            if (emptyPlaceholder)
+                failures.Add($"{resource}: contains empty placeholder '«»'");
+            foreach (var ch in def.TuiBody)
+            {
+                if (ch == '«') depth++;
+                else if (ch == '»') depth--;
+                if (depth is < 0 or > 1)
+                {
+                    failures.Add($"{resource}: unbalanced placeholder delimiters in body");
+                    break;
+                }
+            }
+            if (depth != 0)
+                failures.Add($"{resource}: unclosed '«' placeholder delimiter");
+        }
+
+        Assert.True(failures.Count == 0, "Built-in snippet catalog errors:\n" + string.Join("\n", failures));
+
+        var snippets = SnippetLibrary.Instance.GetAll();
+        Assert.Equal(embeddedResources.Count, snippets.Count);
+    }
+
+    [Fact]
+    public void RepairedLayoutSnippets_ParseInReportContext()
     {
         var snippets = SnippetLibrary.Instance.GetAll();
-        Assert.Equal(80, snippets.Count);
+        var pageLayout = snippets.Single(s => s.Trigger == "$page_layout").TuiBody.Replace("«", "").Replace("»", "");
+        var pageLayoutCustom = snippets.Single(s => s.Trigger == "$page_layout_custom").TuiBody.Replace("«", "").Replace("»", "");
+        var printLayout = snippets.Single(s => s.Trigger == "$print_layout").TuiBody.Replace("«", "").Replace("»", "");
+
+        var script1 = $"CREATE PAGE P1 AS PAGINATED (TITLE = 'T', LAYOUT (STRUCTURE = 'A', MAP ('A' = V1)), {pageLayout});";
+        var script2 = $"CREATE PAGE P2 AS PAGINATED (TITLE = 'T', LAYOUT (STRUCTURE = 'A', MAP ('A' = V1)), {pageLayoutCustom});";
+        var script3 = $"CREATE VISUAL V1 AS TABLE (SOURCE = #t, {printLayout});";
+
+        foreach (var sql in new[] { script1, script2, script3 })
+        {
+            var parsed = new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(sql).Tokenize(), sql).Parse();
+            Assert.DoesNotContain(parsed.Diagnostics, d => d.Severity == ETL_SQL.Core.Common.DiagnosticSeverity.Error);
+        }
     }
 
     [Fact]
@@ -93,6 +166,9 @@ public class SnippetLibraryTests
     [InlineData("$transform-interpolate")]
     [InlineData("$transform-normalize")]
     [InlineData("$transform-dedup")]
+    [InlineData("$page_layout")]
+    [InlineData("$page_layout_custom")]
+    [InlineData("$print_layout")]
     public void Load_ExpectedTriggerExists(string trigger)
     {
         var snippets = SnippetLibrary.Instance.GetAll();
@@ -151,7 +227,7 @@ public class SnippetLibraryTests
     public void GetByPrefix_JustDollar_ReturnsAll()
     {
         var matches = SnippetLibrary.Instance.GetByPrefix("$").ToList();
-        Assert.Equal(80, matches.Count);
+        Assert.Equal(SnippetLibrary.Instance.GetAll().Count, matches.Count);
     }
 
     [Fact]
@@ -230,7 +306,7 @@ public class SnippetLibraryTests
     public void UserSnippets_MissingDirectory_LoadsBuiltInsOnly()
     {
         var lib = new SnippetLibrary(@"C:\nonexistent\path\that\does\not\exist");
-        Assert.Equal(80, lib.GetAll().Count);
+        Assert.Equal(SnippetLibrary.Instance.GetAll().Count, lib.GetAll().Count);
     }
 
     [Fact]

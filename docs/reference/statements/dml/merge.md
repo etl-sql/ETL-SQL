@@ -52,7 +52,7 @@ PRINT 'Updated inventory rows: ' + CAST(@@ROWCOUNT AS VARCHAR);
 Sync customer records from an external Postgres database into an MSSQL analytics warehouse, protecting against erroneous batch deletions:
 
 ```sql
-CREATE CONNECTION pg AS POSTGRES(HOST='crm.internal', DATABASE='customers');
+CREATE CONNECTION pg AS POSTGRES(HOST='crm.internal', DATABASE='customers', USER='svc_etl', PASSWORD='SECRET:pg_crm_password');
 CREATE CONNECTION dw AS MSSQL(SERVER='dw.internal', DATABASE='analytics');
 
 BEGIN TRY

@@ -42,6 +42,12 @@ public class DatasetMetadata
     public string? ColumnSchema { get; set; } // JSON
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// The catalog version this metadata was read at. A registry that tracks versions sets it in
+    /// <see cref="IDatasetRegistry.Lookup"/> and refuses a write based on an older one. Null skips the check.
+    /// </summary>
+    public long? Version { get; set; }
 }
 
 public interface IDatasetRegistry
@@ -49,7 +55,9 @@ public interface IDatasetRegistry
     /// <summary>
     /// Inserts or updates the dataset (keyed by tenant and <see cref="DatasetMetadata.Name"/>)
     /// and returns its stable database Id. The returned Id is used to derive the on-disk
-    /// Parquet filename via <see cref="BuildDatasetFilePath"/>.
+    /// Parquet filename via <see cref="NewDatasetFilePath"/>. A registry that tracks versions also
+    /// sets <see cref="DatasetMetadata.Id"/> and <see cref="DatasetMetadata.Version"/> on the argument,
+    /// and throws <see cref="DatasetChangedException"/> when the dataset changed since it was read.
     /// </summary>
     Task<int> RegisterOrUpdate(DatasetMetadata metadata);
     Task<DatasetMetadata?> Lookup(string name, string callerPermissions = "");
@@ -71,6 +79,12 @@ public interface IDatasetRegistry
     Task SetStale(string name);
     Task<IEnumerable<DatasetMetadata>> ListAll(string callerPermissions);
     Task Delete(string name);
+
+    /// <summary>
+    /// Removes the row a failed CREATE or PUBLISH allocated, only while it still has no data. The name
+    /// may belong to another run's finished dataset by then, which must stay.
+    /// </summary>
+    Task DeleteUnfinishedAsync(int datasetId, string name) => Delete(name);
 
     /// <summary>
     /// Registers the durable scheduler trigger that causes the portal to re-run the owning report.
@@ -107,4 +121,11 @@ public interface IDatasetRegistry
     /// human-readable prefix.
     /// </summary>
     string BuildDatasetFilePath(int datasetId, string name);
+
+    /// <summary>
+    /// The path for the next version of a dataset's data. A registry that shares datasets returns a
+    /// path that was never used before, so a write never changes a file someone else may be reading
+    /// and the catalog row is the only thing that decides which version is current.
+    /// </summary>
+    string NewDatasetFilePath(int datasetId, string name) => BuildDatasetFilePath(datasetId, name);
 }

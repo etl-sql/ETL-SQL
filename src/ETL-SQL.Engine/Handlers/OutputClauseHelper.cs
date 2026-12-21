@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -140,7 +141,7 @@ public static class OutputClauseHelper
                 {
                     alignedBatches = context.AlignColumns(alignedBatches, targetCols);
                 }
-                await intoDest.WriteBatches(alignedBatches);
+                await MutationGuard.WriteBatches(intoDest, alignedBatches);
             }
             else
             {

@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -30,15 +32,15 @@ public class FileTransferStatementHandler : IStatementHandler
     {
         var stmt = (FileTransferStatement)statement;
 
-        string localPathVal = (await context.EvaluateValue(stmt.LocalPath, new Row()))?.ToString() ?? "";
+        string localPathVal = (await context.EvaluateOperand(stmt.LocalPath, new Row()))?.ToString() ?? "";
         string localPath = context.ResolvePath(localPathVal);
-        string remotePath = (await context.EvaluateValue(stmt.RemotePath, new Row()))?.ToString() ?? "";
+        string remotePath = (await context.EvaluateOperand(stmt.RemotePath, new Row()))?.ToString() ?? "";
         var pathAuthorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
 
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovVal = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovVal = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovVal is bool b) overwrite = b;
             else if (ovVal != null) overwrite = ovVal.ToString()?.ToUpperInvariant() == "ON" || ovVal.ToString()?.ToUpperInvariant() == "TRUE";
         }
@@ -46,7 +48,7 @@ public class FileTransferStatementHandler : IStatementHandler
         bool recursive = false;
         if (stmt.Recursive != null)
         {
-            var recVal = await context.EvaluateValue(stmt.Recursive, new Row());
+            var recVal = await context.EvaluateOperand(stmt.Recursive, new Row());
             if (recVal is bool rb) recursive = rb;
             else if (recVal != null)
             {
@@ -60,7 +62,7 @@ public class FileTransferStatementHandler : IStatementHandler
         bool verify = false;
         if (stmt.Verify != null)
         {
-            var verVal = await context.EvaluateValue(stmt.Verify, new Row());
+            var verVal = await context.EvaluateOperand(stmt.Verify, new Row());
             if (verVal is bool vb) verify = vb;
             else if (verVal != null)
             {
@@ -126,7 +128,7 @@ public class FileTransferStatementHandler : IStatementHandler
 
                     _logger.WriteLine($"Sending: {localFile} -> {stmt.ConnectionName}:{remoteFile}", ConsoleColor.Cyan);
                     context.IncrementOperationCount(OperationType.FileSystem, authorizedLocalFile);
-                    await remoteFs.UploadFileAsync(authorizedLocalFile, remoteFile, overwrite, context.CancellationToken);
+                    await MutationGuard.UploadFileAsync(remoteFs, authorizedLocalFile, remoteFile, overwrite, context.CancellationToken);
                     if (verify)
                         await VerifyTransferAsync(remoteFs, remoteFile, authorizedLocalFile, deleteLocalOnMismatch: false, context.CancellationToken);
                 }
@@ -148,7 +150,7 @@ public class FileTransferStatementHandler : IStatementHandler
 
                 if (!File.Exists(localPath)) throw new ExecutionException($"Local file not found: {localPath}");
                 context.IncrementOperationCount(OperationType.FileSystem, localPath);
-                await remoteFs.UploadFileAsync(localPath, remotePath, overwrite, context.CancellationToken);
+                await MutationGuard.UploadFileAsync(remoteFs, localPath, remotePath, overwrite, context.CancellationToken);
                 if (verify)
                     await VerifyTransferAsync(remoteFs, remotePath, localPath, deleteLocalOnMismatch: false, context.CancellationToken);
                 _logger.WriteLine("Upload complete.", ConsoleColor.Green);
@@ -221,7 +223,7 @@ public class FileTransferStatementHandler : IStatementHandler
 
                     _logger.WriteLine($"Receiving: {stmt.ConnectionName}:{remoteFile.FullPath} -> {localFile}", ConsoleColor.Cyan);
                     var dir = Path.GetDirectoryName(localFile);
-                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) MutationGuard.LocalFile(ReceiveOperation, () => Directory.CreateDirectory(dir));
                     localFile = pathAuthorizer.Authorize(context, localFile,
                         FileSystemAccessKind.Write).CanonicalPath;
                     context.IncrementOperationCount(OperationType.FileSystem, localFile);
@@ -255,13 +257,16 @@ public class FileTransferStatementHandler : IStatementHandler
                 localPath = pathAuthorizer.Authorize(context, localPath,
                     FileSystemAccessKind.Write).CanonicalPath;
                 var dir = Path.GetDirectoryName(localPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) MutationGuard.LocalFile(ReceiveOperation, () => Directory.CreateDirectory(dir));
                 context.IncrementOperationCount(OperationType.FileSystem, localPath);
                 await DownloadWithOptionalVerifyAsync(remoteFs, remotePath, localPath, overwrite, verify, context.CancellationToken);
                 _logger.WriteLine("Download complete.", ConsoleColor.Green);
             }
         }
     }
+
+    /// <summary>What a register entry for a local write names: the statement, never a path.</summary>
+    private const string ReceiveOperation = "RECEIVE FILE";
 
     private static async Task DownloadWithOptionalVerifyAsync(
         IRemoteFileSystem remoteFs,
@@ -273,7 +278,7 @@ public class FileTransferStatementHandler : IStatementHandler
     {
         if (!verify)
         {
-            await remoteFs.DownloadFileAsync(remotePath, localPath, overwrite, cancellationToken);
+            await MutationGuard.DownloadFileAsync(remoteFs, remotePath, localPath, overwrite, cancellationToken);
             return;
         }
 
@@ -283,10 +288,10 @@ public class FileTransferStatementHandler : IStatementHandler
         string stagePath = $"{localPath}.etlsql-{Guid.NewGuid():N}.part";
         try
         {
-            await remoteFs.DownloadFileAsync(remotePath, stagePath, overwrite: false, cancellationToken);
+            await MutationGuard.DownloadFileAsync(remoteFs, remotePath, stagePath, overwrite: false, cancellationToken);
             await VerifyTransferAsync(remoteFs, remotePath, stagePath, deleteLocalOnMismatch: true, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(stagePath, localPath, overwrite);
+            MutationGuard.LocalFile(ReceiveOperation, () => File.Move(stagePath, localPath, overwrite));
         }
         catch
         {
@@ -397,7 +402,7 @@ public class FileTransferStatementHandler : IStatementHandler
         try
         {
             if (File.Exists(localPath))
-                File.Delete(localPath);
+                MutationGuard.LocalFile(ReceiveOperation, () => File.Delete(localPath));
         }
         catch
         {

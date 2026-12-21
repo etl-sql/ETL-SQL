@@ -90,7 +90,6 @@ public class EvaluatorOptions
     public bool IsVerbose { get; set; }
     public bool RedirectOutput { get; set; }
     public int? PreviewLimit { get; set; }
-    public bool ShowPassword { get; set; }
     public bool AllowPlaintextSecrets { get; set; }
     public bool NoSaveSensitive { get; set; }
     public bool NoSaveConnection { get; set; }

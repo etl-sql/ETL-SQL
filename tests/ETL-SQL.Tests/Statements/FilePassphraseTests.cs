@@ -81,7 +81,7 @@ public sealed class FilePassphraseTests : IDisposable
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
 
         await RunAsync(evaluator, $"""
-            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 2048, ALGORITHM = 'RSA');
+            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 3072, ALGORITHM = 'RSA');
             ENCRYPT FILE '{P("ledger.csv")}' TO '{P("ledger.csv.enc")}' KEYFILE '{P(Path.Combine("keys", "id_rsa.pub"))}';
             DECRYPT FILE '{P("ledger.csv.enc")}' TO '{P("restored.csv")}' KEYFILE '{P(Path.Combine("keys", "id_rsa"))}';
             """);

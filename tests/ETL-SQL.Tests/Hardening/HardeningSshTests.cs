@@ -35,7 +35,7 @@ namespace ETL_SQL.Tests.Hardening
             var sp = DependencyInjectionSetup.BuildServiceProvider();
             var evaluator = sp.GetRequiredService<Evaluator>();
             string scriptDir = Path.Combine(_testDir, "rsa");
-            string script = $"CREATE SSH_KEY_PAIR('{scriptDir.Replace("\\", "\\\\")}', 2048, 'RSA');";
+            string script = $"CREATE SSH_KEY_PAIR('{scriptDir.Replace("\\", "\\\\")}', 3072, 'RSA');";
 
             await evaluator.Evaluate(Parse(script));
 
@@ -71,7 +71,7 @@ namespace ETL_SQL.Tests.Hardening
             var evaluator = sp.GetRequiredService<Evaluator>();
             string scriptDir = Path.Combine(_testDir, "encrypted");
             string passphrase = "secret_passphrase";
-            string script = $"CREATE SSH_KEY_PAIR('{scriptDir.Replace("\\", "\\\\")}', 2048, 'RSA', '{passphrase}');";
+            string script = $"CREATE SSH_KEY_PAIR('{scriptDir.Replace("\\", "\\\\")}', 3072, 'RSA', '{passphrase}');";
 
             await evaluator.Evaluate(Parse(script));
 

@@ -33,6 +33,8 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("BINARY_CHECKSUM", Checksum, "BINARY_CHECKSUM(v1, v2, ...): Returns a binary-compatible hash.");
 
             registry.RegisterWithHelp("TRY_CAST", TryCast, "TRY_CAST(expr AS type): Converts to type or returns NULL on failure.");
+            registry.RegisterWithHelp("CONVERT", ConvertValue, "CONVERT(type, expr[, style]): Converts to type, optionally using a style code.");
+            registry.RegisterWithHelp("TRY_CONVERT", TryConvertValue, "TRY_CONVERT(type, expr[, style]): Converts to type (optionally using a style code) or returns NULL on failure.");
 
             registry.RegisterWithHelp("ERROR_NUMBER", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Number ?? 0, "ERROR_NUMBER(): Returns the error number of the error that caused the CATCH block to run.");
             registry.RegisterWithHelp("ERROR_MESSAGE", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Message, "ERROR_MESSAGE(): Returns the message text of the error that caused the CATCH block to run.");
@@ -88,6 +90,11 @@ namespace ETL_SQL.Engine.Functions
                 string? key = args[0]?.ToString();
                 if (string.IsNullOrEmpty(key)) return null;
 
+                if (ctx.JobId.IsAssigned && ctx.ServiceProvider.GetService(typeof(Core.Data.IAssignedJobState)) is Core.Data.IAssignedJobState assigned)
+                {
+                    // A hosted run reads the dispatch snapshot and its own changes, never a store.
+                    return assigned.TryGet(key, out var value) ? value : null;
+                }
                 if (ctx.JobId.IsAssigned)
                 {
                     var store = ctx.ServiceProvider.GetService(typeof(Core.Data.IJobHistoryStore)) as Core.Data.IJobHistoryStore;
@@ -272,6 +279,57 @@ namespace ETL_SQL.Engine.Functions
             try
             {
                 return EvaluationUtils.CastToType(args[0], args[1]?.ToString() ?? "STRING");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static object? ConvertValue(List<object?> args, IExecutionContext ctx)
+        {
+            if (args.Count < 2)
+                throw new ETL_SQL.Core.Common.Exceptions.ExecutionException("CONVERT requires a target type and an expression.");
+            var targetType = args[0]?.ToString() ?? "STRING";
+            var value = args[1];
+            if (value == null || value is DBNull)
+                return null;
+
+            if (args.Count >= 3 && args[2] != null && args[2] is not DBNull)
+            {
+                var style = Convert.ToInt32(args[2], System.Globalization.CultureInfo.InvariantCulture);
+                var upperType = targetType.Trim().ToUpperInvariant();
+                if (value is string s && (upperType is "DATE" or "DATETIME" or "DATETIME2" or "TIMESTAMP"))
+                {
+                    var fmt = style switch
+                    {
+                        101 => "MM/dd/yyyy",
+                        103 => "dd/MM/yyyy",
+                        104 => "dd.MM.yyyy",
+                        110 => "MM-dd-yyyy",
+                        112 => "yyyyMMdd",
+                        120 => "yyyy-MM-dd HH:mm:ss",
+                        121 => "yyyy-MM-dd HH:mm:ss.fff",
+                        126 => "yyyy-MM-ddTHH:mm:ss",
+                        _ => null
+                    };
+                    if (fmt != null)
+                    {
+                        var parsed = DateTime.ParseExact(s.Trim(), fmt, System.Globalization.CultureInfo.InvariantCulture);
+                        return upperType == "DATE" ? parsed.Date : parsed;
+                    }
+                }
+            }
+
+            return EvaluationUtils.CastToType(value, targetType);
+        }
+
+        private static object? TryConvertValue(List<object?> args, IExecutionContext ctx)
+        {
+            if (args.Count < 2) return null;
+            try
+            {
+                return ConvertValue(args, ctx);
             }
             catch
             {

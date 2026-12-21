@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using Google.Apis.Auth.OAuth2;
 using Google.Cloud.BigQuery.V2;
@@ -21,7 +22,12 @@ namespace ETL_SQL.Connectors.BigQuery
     /// Auth: service-account JSON file (CREDENTIAL_FILE option) or ADC when omitted.
     /// Transactions are not supported — BigQuery DML is auto-committed per statement.
     /// </summary>
-    public class BigQueryDataSource : IDatabaseSource
+    /// <remarks>
+    /// Records its own sends (route BIGQUERY, the design contract): each streaming insert, and
+    /// for a query the engine makes as an effect one operation entry per <see cref="RunQueryAsync"/> plus
+    /// one entry per job-creating send, all keyed by the job ID the sends share.
+    /// </remarks>
+    public class BigQueryDataSource : IDatabaseSource, IRecordsOwnSends
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -192,7 +198,8 @@ namespace ETL_SQL.Connectors.BigQuery
                     // retries as well as connector retries for the non-idempotent insert.
                     // COMPAT_BREAK: 0.21.0 — ambiguous inserts fail without automatic replay.
                     client.Service.HttpClient.MessageHandler.NumTries = 1;
-                    await client.InsertRowsAsync(datasetId, table, rows, null, effectiveCancellationToken);
+                    await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                        () => client.InsertRowsAsync(datasetId, table, rows, null, effectiveCancellationToken));
                 }
             }
             catch (Exception ex) when (ex is Google.GoogleApiException or HttpRequestException)
@@ -208,11 +215,22 @@ namespace ETL_SQL.Connectors.BigQuery
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
-            ConnectorExceptionWrapper.WrapAsync(ExecuteRawSqlCore(sql, parameters, cancellationToken), "BigQuery", IsProviderException);
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
+            ConnectorExceptionWrapper.WrapAsync(
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
+                "BigQuery",
+                IsProviderException);
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters,
+            int? timeoutSeconds,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -222,7 +240,7 @@ namespace ETL_SQL.Connectors.BigQuery
             BigQueryResults results;
             try
             {
-                results = await RunQueryAsync(client, commandText, bqParams, effectiveCancellationToken);
+                results = await RunQueryAsync(client, commandText, bqParams, effectiveCancellationToken, timeoutSeconds);
             }
             catch (Exception ex) when (IsProviderException(ex))
             {
@@ -402,32 +420,76 @@ namespace ETL_SQL.Connectors.BigQuery
         /// Runs a query as one job, retrying transient failures without submitting it twice. The job
         /// ID is fixed before the first attempt: when a lost response hides that the job was created,
         /// the retry gets 409 and reads the existing job instead of starting another one (a second
-        /// <c>MERGE</c> would change the rows again). Waiting for results reads the job and is safe to retry.
+        /// <c>MERGE</c> would change the rows again). Sets BigQuery's server-side <c>JobTimeoutMs</c>
+        /// and cancels the job if waiting for results times out or is cancelled, so a timed-out block
+        /// does not keep running and billing (NT05).
         /// </summary>
         private async Task<BigQueryResults> RunQueryAsync(
-            BigQueryClient client, string sql, IEnumerable<BigQueryParameter>? parameters, CancellationToken cancellationToken)
+            BigQueryClient client, string sql, IEnumerable<BigQueryParameter>? parameters, CancellationToken cancellationToken,
+            int? timeoutSeconds = null)
         {
+            var effectiveTimeoutSeconds = timeoutSeconds ?? _commandTimeout;
             var options = BuildQueryOptions() ?? new QueryOptions();
             options.JobId = "etlsql_" + Guid.NewGuid().ToString("N");
-            var resultsOptions = BuildResultsOptions();
-
-            BigQueryJob? job = null;
-            BigQueryResults? results = null;
-            await ConnectorRetryPolicy.ForBigQuery(_logger).ExecuteAsync(async ct =>
+            var existingModifier = options.JobConfigurationModifier;
+            options.JobConfigurationModifier = cfg =>
             {
-                job ??= await CreateOrGetJobAsync(client, sql, parameters, options, ct);
-                results = await client.GetQueryResultsAsync(job.Reference, resultsOptions, ct);
-            }, cancellationToken);
-            return results!;
+                existingModifier?.Invoke(cfg);
+                cfg.JobTimeoutMs = effectiveTimeoutSeconds * 1000L;
+            };
+            var resultsOptions = BuildResultsOptions(effectiveTimeoutSeconds);
+
+            // The operation entry stays open until the results are read: a timeout or cancel leaves it
+            // uncertain, since the job may have applied before it was cancelled.
+            var effect = MutationGuard.CallEffect;
+            using var operation = effect is null ? default : MutationGuard.Begin(effect.Value, MutationGuard.TargetOf(this), key: options.JobId);
+            var job = await ConnectorRetryPolicy.ForBigQuery(_logger).ExecuteAsync(
+                async ct => await CreateOrGetJobAsync(client, sql, parameters, options, effect, ct),
+                cancellationToken);
+
+            try
+            {
+                var results = await client.GetQueryResultsAsync(job.Reference, resultsOptions, cancellationToken);
+                operation.Complete();
+                return results;
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+                await TryCancelJobAsync(client, job.Reference);
+                if (ex is TimeoutException)
+                {
+                    throw new ExecutionException(
+                        $"BigQuery query timed out after {effectiveTimeoutSeconds} seconds; job '{job.Reference.JobId}' was cancelled.",
+                        ex);
+                }
+                throw;
+            }
+        }
+
+        private async Task TryCancelJobAsync(BigQueryClient client, Google.Apis.Bigquery.v2.Data.JobReference reference)
+        {
+            using var cancelCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await client.CancelJobAsync(reference, null, cancelCts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning(
+                    "BigQuery failed to cancel timed-out job {JobId}: {Message}",
+                    reference.JobId,
+                    ex.Message);
+            }
         }
 
         private async Task<BigQueryJob> CreateOrGetJobAsync(
             BigQueryClient client, string sql, IEnumerable<BigQueryParameter>? parameters, QueryOptions options,
-            CancellationToken cancellationToken)
+            EffectKind? effect, CancellationToken cancellationToken)
         {
             try
             {
-                return await client.CreateQueryJobAsync(sql, parameters, options, cancellationToken);
+                return await MutationGuard.SendAsync(effect, this,
+                    () => client.CreateQueryJobAsync(sql, parameters, options, cancellationToken), key: options.JobId);
             }
             catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.Conflict)
             {
@@ -442,7 +504,8 @@ namespace ETL_SQL.Connectors.BigQuery
             }
         }
 
-        private GetQueryResultsOptions BuildResultsOptions() => new() { Timeout = TimeSpan.FromSeconds(_commandTimeout) };
+        private GetQueryResultsOptions BuildResultsOptions(int? timeoutSeconds = null) =>
+            new() { Timeout = TimeSpan.FromSeconds(timeoutSeconds ?? _commandTimeout) };
 
         private async Task TruncateAsync(CancellationToken cancellationToken = default)
         {

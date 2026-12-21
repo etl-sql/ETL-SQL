@@ -1,6 +1,6 @@
 # eng.variables
 
-`eng.variables` lists current session variables. Sensitive and secret values are masked unless the execution context explicitly allows showing passwords.
+`eng.variables` lists current session variables, protected ones included. The value of a protected variable (`ENCRYPTED`, its aliases `SECRET` and `SENSITIVE`, or the `PASSWORD` modifier) is always masked.
 
 ## Query
 
@@ -18,7 +18,7 @@ ORDER BY variable_name;
 | `value` | Variable value, or masked text for sensitive values. |
 | `data_type` | Runtime data type inferred from the value. |
 | `scope` | Variable scope. Current rows are emitted as `Global`. |
-| `is_sensitive` | `TRUE` when the variable metadata marks the value as sensitive or secret. |
+| `is_sensitive` | `TRUE` for a protected variable. |
 
 ## Example
 

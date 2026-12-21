@@ -19,7 +19,7 @@ namespace ETL_SQL.Connectors.Avro
     /// <summary>
     /// Data source implementation for reading and writing Apache Avro files.
     /// </summary>
-    public class AvroDataSource : IDatabaseSource
+    public class AvroDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
         private readonly string? _schemaFile;
@@ -68,6 +68,7 @@ namespace ETL_SQL.Connectors.Avro
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
             string effectivePath = _filePath;
             string? tempFile = null;
 
@@ -101,6 +102,7 @@ namespace ETL_SQL.Connectors.Avro
                 // The Avro reader is synchronous. One background task decodes a whole batch; a task per
                 // row cost more in scheduling than the decode itself.
                 var records = new List<GenericRecord>(Math.Max(1, batchSize));
+                var yielded = false;
                 while (true)
                 {
                     records.Clear();
@@ -125,9 +127,14 @@ namespace ETL_SQL.Connectors.Avro
                     }
 
                     yield return currentBatch;
+                    yielded = true;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(colNames);
                 }
+
+                // #181: a file with no records still has the schema in its header. Yield it as an
+                // empty batch so the columns survive and unknown names fail, as with a header-only CSV.
+                if (!yielded) yield return currentBatch;
             }
             finally
             {
@@ -342,6 +349,17 @@ namespace ETL_SQL.Connectors.Avro
             catch { return Enumerable.Empty<string>(); }
             finally { TempFileHelper.SafeDelete(tempFile, _logger); }
         }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            FileSourceAcquisition.EnsureOpenable(_filePath);
+        }
+
+        bool IFileBackedDataSource.ReplacesByStaging => true; // #254: a non-append write is staged and published after the last row
+
+        Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using MailKit.Net.Smtp;
 using MailKit.Security;
@@ -16,8 +18,11 @@ namespace ETL_SQL.Connectors.Email
     /// <summary>
     /// Data source implementation for sending emails via SMTP.
     /// </summary>
-    public class SmtpDataSource : IDataSource
+    public class SmtpDataSource : IDataSource, IRecordsOwnSends, IEffectKindDeclaring
     {
+        /// <summary>Each message submission is one effect; a failure during it is uncertain (route SMTP).</summary>
+        public EffectKind WriteEffectKind => EffectKind.EmailSubmit;
+
         private readonly Dictionary<string, string> _options;
         private readonly IExecutionContext? _context;
 
@@ -201,10 +206,25 @@ namespace ETL_SQL.Connectors.Email
             int port = _options.TryGetValue("PORT", out var p) && int.TryParse(p, out var pt) ? pt : 587; // Security: Default to 587 (STARTTLS) instead of 25 (plaintext)
             bool useSsl = ConnectorOptionValues.IsTrue(_options, "USE_SSL");
 
-            await client.ConnectAsync(host, port, TlsMode(useSsl, port), effectiveCancellationToken);
+            bool hasCredentials = _options.ContainsKey("USERNAME") && _options.ContainsKey("PASSWORD");
+            bool allowPlaintextAuth = ConnectorOptionValues.IsTrue(_options, "ALLOW_PLAINTEXT_AUTH");
+            try
+            {
+                await client.ConnectAsync(host, port, TlsMode(useSsl, port, hasCredentials, allowPlaintextAuth), effectiveCancellationToken);
+            }
+            catch (NotSupportedException) when (!useSsl && hasCredentials && !allowPlaintextAuth)
+            {
+                // MailKit refuses before AUTH when STARTTLS is required but not offered.
+                throw new ExecutionException(
+                    $"SMTP server '{host}' on port {port} does not offer STARTTLS, so USERNAME and PASSWORD were not sent. " +
+                    "Use the server's TLS port with USE_SSL = TRUE, or set ALLOW_PLAINTEXT_AUTH = ON to send the login in clear text.");
+            }
 
             if (_options.TryGetValue("USERNAME", out var user) && _options.TryGetValue("PASSWORD", out var pass))
             {
+                if (!client.IsSecure)
+                    _context?.Logger.Warning(
+                        $"SMTP server '{host}' did not start TLS; the login is sent in clear text because ALLOW_PLAINTEXT_AUTH = ON.");
                 if (pass.StartsWith("ENC:") && _context != null)
                 {
                     pass = _context.DecryptValue(pass) ?? "";
@@ -212,7 +232,7 @@ namespace ETL_SQL.Connectors.Email
                 await client.AuthenticateAsync(user, pass, effectiveCancellationToken);
             }
 
-            await client.SendAsync(message, effectiveCancellationToken);
+            await MutationGuard.SendAsync(EffectKind.EmailSubmit, this, () => client.SendAsync(message, effectiveCancellationToken));
             await client.DisconnectAsync(true, effectiveCancellationToken);
         }
 
@@ -224,8 +244,16 @@ namespace ETL_SQL.Connectors.Email
         /// documented pairing), and FALSE meant STARTTLS only when offered, which a man in the middle
         /// can strip. FALSE keeps that opportunistic behavior for relays without TLS.
         /// </summary>
-        internal static SecureSocketOptions TlsMode(bool useSsl, int port) =>
-            !useSsl ? SecureSocketOptions.StartTlsWhenAvailable
+        internal static SecureSocketOptions TlsMode(bool useSsl, int port) => TlsMode(useSsl, port, false, false);
+
+        /// <summary>
+        /// With USERNAME and PASSWORD, TLS is required even without USE_SSL (TODO CR02): the login is
+        /// never sent to a server that did not start TLS. ALLOW_PLAINTEXT_AUTH = ON keeps the old
+        /// opportunistic behavior, and an unauthenticated relay keeps it too.
+        /// </summary>
+        // COMPAT_BREAK: 0.24. Credentials over SMTP require TLS unless ALLOW_PLAINTEXT_AUTH = ON.
+        internal static SecureSocketOptions TlsMode(bool useSsl, int port, bool hasCredentials, bool allowPlaintextAuth) =>
+            !useSsl && !(hasCredentials && !allowPlaintextAuth) ? SecureSocketOptions.StartTlsWhenAvailable
             : port == 465 ? SecureSocketOptions.SslOnConnect
             : SecureSocketOptions.StartTls;
 

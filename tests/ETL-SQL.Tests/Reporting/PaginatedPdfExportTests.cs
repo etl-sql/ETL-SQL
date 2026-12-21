@@ -236,6 +236,68 @@ public sealed class PaginatedPdfExportTests
         Assert.DoesNotContain("Widget", words, StringComparison.Ordinal);
     }
 
+    /// <summary>MX01: a seven-digit MATRIX total prints every digit, not 1.23457E+06.</summary>
+    [Fact]
+    public async Task AMatrixTotal_PrintsEveryDigit()
+    {
+        var matrix = new VisualManifest
+        {
+            Name = "big_matrix",
+            VisualType = "MATRIX",
+            Columns = ["Region", "Amount"],
+            Rows = [["North", "1234567.25"], ["North", "0.25"]],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Region",
+                ["mapping:value"] = "Amount",
+                ["GRAND_TOTAL"] = "ON",
+            },
+        };
+        matrix.ChartConfig = ETL_SQL.Reporting.Builders.MatrixPivotBuilder.Build(matrix);
+
+        var pdf = await new ReportPdfExporter().ExportAsync(PaginatedManifest([matrix]), PdfExportOptions.Static);
+
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        var text = string.Join(' ', Enumerable.Range(0, document.PageCount).Select(index => PageText(document.Pages[index])));
+        var digits = Regex.Replace(text, @"[\s,]", "");
+        Assert.Contains("1234567.5", digits, StringComparison.Ordinal);
+        Assert.DoesNotContain("E+", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>MX02: row totals and subtotals print in the static PDF, as the browser shows them.</summary>
+    [Fact]
+    public async Task AMatrixWithRowTotalsAndSubtotals_PrintsThem()
+    {
+        var matrix = new VisualManifest
+        {
+            Name = "sales",
+            VisualType = "MATRIX",
+            Columns = ["Region", "City", "Quarter", "Amount"],
+            Rows = [["North", "Oslo", "Q1", "10"], ["North", "Oslo", "Q2", "5"], ["North", "Bergen", "Q1", "20"]],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Region",
+                ["mapping:row2"] = "City",
+                ["mapping:col"] = "Quarter",
+                ["mapping:value"] = "Amount",
+                ["ROW_TOTAL"] = "ON",
+                ["SUBTOTALS"] = "ON",
+            },
+        };
+        matrix.ChartConfig = ETL_SQL.Reporting.Builders.MatrixPivotBuilder.Build(matrix);
+
+        var pdf = await new ReportPdfExporter().ExportAsync(PaginatedManifest([matrix]), PdfExportOptions.Static);
+
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        var text = string.Join(' ', Enumerable.Range(0, document.PageCount).Select(index => PageText(document.Pages[index])));
+        var words = Regex.Replace(text, @"\s+", " ");
+        Assert.Contains("Q1 Q2 Total", words, StringComparison.Ordinal);
+        Assert.Contains("Oslo 10 5 15", words, StringComparison.Ordinal);
+        Assert.Contains("North Total 30 5 35", words, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AVisualExcludedFromPrint_DoesNotReachTheExport()
     {

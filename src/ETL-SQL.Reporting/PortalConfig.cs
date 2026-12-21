@@ -616,6 +616,19 @@ public class DatasetConfig
     public bool AllowMachineFallback { get; set; }
 
     /// <summary>
+    /// How long a replaced dataset file is kept for readers that already looked it up and for online
+    /// backups, which copy the database before the files. Values under 5 are treated as 5.
+    /// </summary>
+    public int SupersededFileRetentionMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// Refuse a snapshot protected with host-bound machine encryption once <see cref="AtRestKey"/> or a
+    /// key provider is configured. Off by default: such a snapshot is re-encrypted under the key the
+    /// first time it is read, with a warning (TODO CR06). Turn it on once old snapshots are migrated.
+    /// </summary>
+    public bool RefuseMachineBoundSnapshots { get; set; }
+
+    /// <summary>
     /// Global row-weight budget for in-memory dataset preview cache entries. Each cached dataset
     /// preview is weighted by its loaded preview row count. Minimum effective value is 1.
     /// </summary>

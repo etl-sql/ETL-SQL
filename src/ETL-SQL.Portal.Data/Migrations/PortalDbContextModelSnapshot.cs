@@ -15,7 +15,7 @@ namespace ETL_SQL.Portal.Data.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.9");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("ETL_SQL.Portal.Data.AdminServiceRun", b =>
                 {
@@ -2284,6 +2284,58 @@ namespace ETL_SQL.Portal.Data.Migrations
                         .HasDatabaseName("ix_report_job_links_report_id_orchestrator_alias_job_name");
 
                     b.ToTable("report_job_links");
+                });
+
+            modelBuilder.Entity("ETL_SQL.Portal.Data.ReportRefreshTrigger", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AttemptId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTime>("ClaimedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("claimed_at");
+
+                    b.Property<string>("CompletionId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("completion_id");
+
+                    b.Property<DateTime?>("EnqueuedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("enqueued_at");
+
+                    b.Property<int>("ReportId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("report_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("state");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_report_refresh_triggers");
+
+                    b.HasIndex("CompletionId", "ReportId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_report_refresh_triggers_completion_id_report_id");
+
+                    b.ToTable("report_refresh_triggers");
                 });
 
             modelBuilder.Entity("ETL_SQL.Portal.Data.ReportScriptDraft", b =>

@@ -579,7 +579,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @keep INT = 7;"));
-            Assert.Equal(7m, eval.GetVariable("@keep"));
+            Assert.Equal(7, eval.GetVariable("@keep"));
             await eval.Evaluate(Parse("CLEAR SESSION;"));
             Assert.Null(eval.GetVariable("@keep"));
         }

@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using ETL_SQL.Core.Multitenancy;
 
 namespace ETL_SQL.Orchestrator.Execution;
 
@@ -32,6 +33,11 @@ public sealed record SandboxResourceLimits
     /// </summary>
     public required double MaxCpuCores { get; init; }
     /// <summary>
+    /// Exact decimal CPU budget captured during configuration parsing so validation and Docker
+    /// argument formatting avoid binary floating-point rounding above the approved limit.
+    /// </summary>
+    internal decimal? ExactMaxCpuCores { get; init; }
+    /// <summary>
     /// Optional block-I/O ceiling in operations per second, applied to reads and writes alike. Null
     /// means this profile makes no I/O promise; a positive value a host cannot actually enforce is a
     /// startup failure rather than a quietly dropped control.
@@ -56,9 +62,7 @@ public sealed record SandboxResourceLimits
             throw new ArgumentOutOfRangeException(
                 nameof(SandboxResourceLimits),
                 "Sandbox duration, memory, scratch, and process limits must all be positive.");
-        if (MaxCpuCores <= 0 || double.IsNaN(MaxCpuCores) || double.IsInfinity(MaxCpuCores))
-            throw new ArgumentOutOfRangeException(
-                nameof(MaxCpuCores), "The sandbox CPU limit must be a positive number of cores.");
+        SandboxCpuBudget.Validate(this);
         if (MaxIops is <= 0)
             throw new ArgumentOutOfRangeException(
                 nameof(MaxIops), "A declared sandbox IOPS limit must be positive.");
@@ -145,7 +149,11 @@ public sealed record SandboxExecutionOutcome(
     SandboxTerminalStatus Status,
     int? ExitCode = null,
     string? SanitizedDiagnostic = null,
-    ScriptExecutionResult? Result = null);
+    ScriptExecutionResult? Result = null)
+{
+    /// <summary>The result came from the workload's own envelope, not from its exit code alone.</summary>
+    public bool EnvelopeRead { get; init; }
+}
 
 /// <summary>
 /// One started sandbox. A successful <see cref="DestroyAsync"/> call is the provider's guarantee that
@@ -237,10 +245,44 @@ public sealed class SandboxExecutionCoordinator(
         ArgumentNullException.ThrowIfNull(request);
         request.Validate();
 
-        var admission = await admissions.AcquireAsync(
+        var admission = await AcquireAdmissionAsync(
             request.Assignment.Tenant,
             request.AdmissionPolicy,
             cancellationToken);
+        return await ExecuteAdmittedAsync(provider, request, admission, cancellationToken);
+    }
+
+    /// <summary>
+    /// The capacity wait of an attempt, on its own so a DD attempt takes it before AUTH. The lease passes to <see cref="ExecuteAdmittedAsync"/>, which releases or retains it;
+    /// a caller that never hands it over releases it.
+    /// </summary>
+    internal ValueTask<SandboxAdmissionLease> AcquireAdmissionAsync(
+        TenantContext tenant, ResolvedSandboxAdmissionPolicy policy, CancellationToken cancellationToken) =>
+        admissions.AcquireAsync(tenant, policy, cancellationToken);
+
+    /// <summary>
+    /// Runs one attempt under an admission already held. It owns <paramref name="admission"/> from the call on: the
+    /// lease is released after a proven teardown and retained for reconciliation otherwise.
+    /// </summary>
+    internal async Task<SandboxExecutionOutcome> ExecuteAdmittedAsync(
+        ISandboxExecutionProvider provider,
+        SandboxWorkloadRequest request,
+        SandboxAdmissionLease admission,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(provider);
+            ArgumentNullException.ThrowIfNull(request);
+            request.Validate();
+        }
+        catch
+        {
+            // Nothing was assigned or started under the lease.
+            await admission.ReleaseAsync();
+            throw;
+        }
+
         using var executionCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, admission.LeaseLost);
         var executionToken = executionCancellation.Token;

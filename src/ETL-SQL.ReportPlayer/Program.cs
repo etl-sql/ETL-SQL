@@ -6,6 +6,7 @@ using System.Net;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Orchestrator;
@@ -106,7 +107,13 @@ else
 }
 
 // ── Logging via LoggerService ──────────────────────────────────────
-var loggerService = new ETL_SQL.Common.LoggerService();
+// Query values may be protected parameters the engine has not classified yet, so no log ever gets them.
+builder.Services.AddHttpContextAccessor();
+var requestAccessor = new HttpContextAccessor();
+// A report session keeps its parameters, so a later request can log what an earlier one supplied.
+var parameterValues = new RetainedQueryValues(() => requestAccessor.HttpContext?.Request.QueryString.Value);
+builder.Services.AddRequestQueryLogProtection(parameterValues.Query);
+var loggerService = new ETL_SQL.Common.LoggerService { RequestQuery = parameterValues.Query };
 loggerService.InitializeAppLogger(
     builder.Configuration["Logging:AppLog:Directory"] ?? "logs/player",
     int.TryParse(builder.Configuration["Logging:AppLog:RetentionDays"], out var rd) ? rd : 30,
@@ -117,6 +124,8 @@ builder.Services.AddSingleton<ETL_SQL.Common.ILogger>(loggerService);
 builder.Services.AddSingleton<ETL_SQL.Common.ILoggerService>(loggerService);
 
 builder.Services.AddEtlSqlEngine(builder.Configuration);
+builder.Services.AddSingleton<ETL_SQL.Engine.Services.IPasswordPromptProvider>(
+    ETL_SQL.Engine.Services.NonInteractivePasswordPromptProvider.Instance);
 
 var app = builder.Build();
 
@@ -232,6 +241,7 @@ if (multiMode)
         {
             if (q.Key.StartsWith("@"))
             {
+                parameterValues.Retain(q.Value.ToString());
                 await svc.SetParameterAsync(q.Key, q.Value.ToString());
             }
         }
@@ -247,6 +257,7 @@ if (multiMode)
         var body = await JsonSerializer.DeserializeAsync<ParameterUpdateRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest("name is required");
+        parameterValues.Retain(body.Value);
         return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
     });
 
@@ -259,7 +270,8 @@ if (multiMode)
         if (body == null) return Results.BadRequest("body is required");
         var updates = (body.Params ?? new List<ParameterUpdateRequest>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
-            .Select(p => (p.Name!, p.Value ?? ""));
+            .Select(p => (p.Name!, p.Value ?? "")).ToList();
+        updates.ForEach(update => parameterValues.Retain(update.Item2));
         return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
     });
 
@@ -294,6 +306,7 @@ if (multiMode)
         if (svc == null) return Results.NotFound();
         var body = await JsonSerializer.DeserializeAsync<RunScriptRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrEmpty(body.ScriptPath)) return Results.BadRequest("ScriptPath is required");
+        foreach (var value in body.Parameters?.Values ?? Enumerable.Empty<string>()) parameterValues.Retain(value);
         var result = await svc.RunScriptAsync(body.ScriptPath, body.Parameters ?? new());
         return Results.Json(new { message = result.Message, refresh = result.Refresh }, noCache);
     });
@@ -354,6 +367,7 @@ else
         {
             if (q.Key.StartsWith("@"))
             {
+                parameterValues.Retain(q.Value.ToString());
                 await svc.SetParameterAsync(q.Key, q.Value.ToString());
             }
         }
@@ -365,6 +379,7 @@ else
         var body = await JsonSerializer.DeserializeAsync<ParameterUpdateRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest("name is required");
+        parameterValues.Retain(body.Value);
         return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
     });
 
@@ -374,7 +389,8 @@ else
         if (body == null) return Results.BadRequest("body is required");
         var updates = (body.Params ?? new List<ParameterUpdateRequest>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
-            .Select(p => (p.Name!, p.Value ?? ""));
+            .Select(p => (p.Name!, p.Value ?? "")).ToList();
+        updates.ForEach(update => parameterValues.Retain(update.Item2));
         return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
     });
 
@@ -400,6 +416,7 @@ else
     {
         var body = await JsonSerializer.DeserializeAsync<RunScriptRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrEmpty(body.ScriptPath)) return Results.BadRequest("ScriptPath is required");
+        foreach (var value in body.Parameters?.Values ?? Enumerable.Empty<string>()) parameterValues.Retain(value);
         var result = await svc.RunScriptAsync(body.ScriptPath, body.Parameters ?? new());
         return Results.Json(new { message = result.Message, refresh = result.Refresh }, noCache);
     });

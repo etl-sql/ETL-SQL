@@ -16,7 +16,7 @@ public sealed class WorkstationHelpService(
 
     public HoverResponse GetHover(HoverRequest request)
     {
-        var (markdown, kind) = _hover.Lookup(request.Word);
+        var (markdown, kind) = _hover.Lookup(request.Word, request.Script);
         return markdown is null ? new HoverResponse(null) : new HoverResponse(markdown, kind);
     }
 }

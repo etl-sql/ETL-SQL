@@ -331,8 +331,9 @@ public static class AstSerializer
         UseSetsStatement s => $"USE SETS !{s.Name};",
 
         // ── Security ──
+        UsePasswordStatement { VariableName: { } variable } => $"USE PASSWORD {variable};",
         UsePasswordStatement s => $"USE PASSWORD = '********';",
-        SetShowPasswordStatement s => $"SET SHOW_SECRETS {(s.Enabled ? "ON" : "OFF")};",
+        SetShowPasswordStatement => "SET SHOW_SECRETS OFF;",
         SetAllowPlaintextSecretsStatement s => $"SET ALLOW_PLAINTEXT_SECRETS {(s.Enabled ? "ON" : "OFF")};",
         SetNoSaveSensitiveStatement s => $"SET NO_SAVE_SENSITIVE {(s.Enabled ? "ON" : "OFF")};",
         SetNoSaveConnectionStatement s => $"SET NO_SAVE_CONNECTION {(s.Enabled ? "ON" : "OFF")};",
@@ -643,20 +644,36 @@ public static class AstSerializer
         return sb.ToString();
     }
 
+    private static string FormatNativeExecutionOptions(NativeExecutionOptions? options)
+    {
+        if (options == null) return "";
+        var parts = new List<string>();
+        if (options.TimeoutSeconds != null) parts.Add($"TIMEOUT_SECONDS = {options.TimeoutSeconds.ToSql()}");
+        if (options.RetryCount != null) parts.Add($"RETRY = {options.RetryCount.ToSql()}");
+        return parts.Count > 0 ? " OPTION (" + string.Join(", ", parts) + ")" : "";
+    }
+
     private static string FormatExec(ExecStatement s)
     {
         var sql = $"EXEC ({s.SqlExpression.ToSql()})";
         if (s.ConnectionName != null) sql += $" AT {s.ConnectionName.ToSql()}";
         if (s.IntoTable != null) sql += $" INTO {s.IntoTable.ToSql()}";
-        if (s.Parameters.Count > 0) sql += " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")";
+        if (s.NamedParameters.Count > 0) sql += " WITH (" + string.Join(", ", s.NamedParameters.Select(p => $"{p.Name} = {p.Value.ToSql()}")) + ")";
+        else if (s.Parameters.Count > 0) sql += " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")";
+        sql += FormatNativeExecutionOptions(s.Options);
         return sql + ";";
     }
 
     private static string FormatExecutePushdown(ExecutePushdownStatement s)
     {
         var into = s.IntoTable != null ? $" INTO {s.IntoTable.ToSql()}" : "";
-        var parameters = s.Parameters.Count > 0 ? " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")" : "";
-        return $"EXECUTE {s.ConnectionName.ToSql()}{into}{parameters} BEGIN\n{s.SqlText}\nEND;";
+        var parameters = s.NamedParameters.Count > 0
+            ? " WITH (" + string.Join(", ", s.NamedParameters.Select(p => $"{p.Name} = {p.Value.ToSql()}")) + ")"
+            : s.Parameters.Count > 0
+                ? " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")"
+                : "";
+        var options = FormatNativeExecutionOptions(s.Options);
+        return $"EXECUTE {s.ConnectionName.ToSql()}{into}{parameters}{options} BEGIN\n{s.SqlText}\nEND;";
     }
 
     private static string FormatExecuteProcedure(ExecuteStatement s)
@@ -709,7 +726,8 @@ public static class AstSerializer
         if (s.Algorithm != null) args.Add($"ALGORITHM={s.Algorithm.ToSql()}");
         if (s.Passphrase != null) args.Add($"PASSPHRASE={s.Passphrase.ToSql()}");
         if (s.Comment != null) args.Add($"COMMENT={s.Comment.ToSql()}");
-        return $"CREATE SSH_KEY_PAIR({string.Join(", ", args)});";
+        if (s.Overwrite != null) args.Add($"OVERWRITE={s.Overwrite.ToSql()}");
+        return KeyPairSql("SSH_KEY_PAIR", args);
     }
 
     private static string FormatCreatePgpKeyPair(CreatePgpKeyPairStatement s)
@@ -718,7 +736,16 @@ public static class AstSerializer
         if (s.Bits != null) args.Add($"BITS={s.Bits.ToSql()}");
         if (s.Identity != null) args.Add($"IDENTITY={s.Identity.ToSql()}");
         if (s.Passphrase != null) args.Add($"PASSPHRASE={s.Passphrase.ToSql()}");
-        return $"CREATE PGP_KEY_PAIR({string.Join(", ", args)});";
+        if (s.Overwrite != null) args.Add($"OVERWRITE={s.Overwrite.ToSql()}");
+        return KeyPairSql("PGP_KEY_PAIR", args);
+    }
+
+    // The parenthesized form is positional, so named options only re-parse in the WITH form.
+    private static string KeyPairSql(string kind, List<string> args)
+    {
+        var path = args[0];
+        var options = args.Count > 1 ? $" WITH ({string.Join(", ", args.Skip(1))})" : "";
+        return $"CREATE {kind} {path}{options};";
     }
 
     private static string FormatCreateTable(CreateTableStatement s)
@@ -771,9 +798,13 @@ public static class AstSerializer
         return $"{modeStr} VIEW {s.ViewName} AS {s.Query.ToSql()}";
     }
 
-    private static string FormatDeclare(DeclareStatement s)
+    /// <param name="maskInitialValue">Write the initializer as a masked literal, for diagnostics of a
+    /// protected declaration (see <see cref="StatementDiagnosticFormatter"/>).</param>
+    internal static string FormatDeclare(DeclareStatement s, bool maskInitialValue = false)
     {
-        var init = s.InitialValue != null ? $" = {s.InitialValue.ToSql()}" : "";
+        var init = s.InitialValue == null ? ""
+            : maskInitialValue ? $" = {StatementDiagnosticFormatter.MaskedLiteral}"
+            : $" = {s.InitialValue.ToSql()}";
         var pass = s.IsSensitive ? " PASSWORD" : "";
         var input = s.IsInput ? " INPUT" : "";
         var output = s.IsOutput ? " OUTPUT" : "";
@@ -866,6 +897,9 @@ public static class AstSerializer
         if (s.Pattern != null) opts.Add($"PATTERN={s.Pattern.ToSql()}");
         if (s.DateSuffix != null) opts.Add($"DATE_SUFFIX={s.DateSuffix.ToSql()}");
         if (s.SuffixSeparator != null) opts.Add($"SUFFIX_SEPARATOR={s.SuffixSeparator.ToSql()}");
+        if (s.PgpOptions != null)
+            foreach (var (key, value) in s.PgpOptions.OrderBy(o => o.Key, StringComparer.Ordinal))
+                opts.Add($"{key}={value.ToSql()}");
         var options = opts.Count > 0 ? " WITH(" + string.Join(", ", opts) + ")" : "";
         var ifExists = s.IfExists ? " IF EXISTS" : "";
         var at = s.ConnectionName != null ? " AT " + s.ConnectionName : "";

@@ -11,7 +11,7 @@ COPY types/ ./types/
 COPY src/ ./src/
 RUN node scripts/sync-assets.js && node scripts/sync-assets.js -Check
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS publish
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS publish
 WORKDIR /src
 
 # Keep preparation inputs and generated outputs together for .NET freshness verification.
@@ -26,7 +26,7 @@ RUN dotnet publish "tools/lean-worker-experiment/ETL-SQL.Worker.csproj" -c Relea
     /p:UseAppHost=true /p:PublishSingleFile=false /p:PublishReadyToRun=false \
     /p:NuGetAudit=false /p:TreatWarningsAsErrors=false
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:0a0e20d12b84b081fb737fddb92d8d205edce9ac2dc62796d2aab30f03804498 AS final
+FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:521b9fe16b7ddb58d74c6b8c2a9a5cce1c1b75cfa9a76a51086a88362a10f4d8 AS final
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core libgssapi-krb5-2 \

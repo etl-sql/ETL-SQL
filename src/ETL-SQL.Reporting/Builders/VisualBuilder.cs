@@ -522,9 +522,9 @@ namespace ETL_SQL.Reporting.Builders
                     {
                         cascade.SourceColumns = vm.Columns.ToList();
                         cascade.SourceRows = vm.Rows.Select(row => row.ToList()).ToList();
-                        var parameters = ctx.VarContext.Variables.ToDictionary(
-                            pair => CascadingFilterGraphCompiler.Normalize(pair.Key),
-                            pair => Convert.ToString(pair.Value, CultureInfo.InvariantCulture) ?? string.Empty,
+                        var parameters = ctx.VarContext.Variables.Keys.ToDictionary(
+                            CascadingFilterGraphCompiler.Normalize,
+                            name => Convert.ToString(ctx.VarContext.GetVariable(name), CultureInfo.InvariantCulture) ?? string.Empty,
                             StringComparer.OrdinalIgnoreCase);
                         vm.Rows = CascadingFilterState.FilterRows(cascade, parameters);
                     }
@@ -1595,8 +1595,9 @@ namespace ETL_SQL.Reporting.Builders
             }
 
             var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var v in ctx.VarContext.Variables)
-                parameters[v.Key] = v.Value;
+            // GetVariable, not the raw dictionary: an input nobody declared comes out protected.
+            foreach (var name in ctx.VarContext.Variables.Keys)
+                parameters[name] = ctx.VarContext.GetVariable(name);
             var formatting = ctx.ReportContext.EffectiveFormatting;
             string FormatHtmlValue(object? value, string format) => value switch
             {

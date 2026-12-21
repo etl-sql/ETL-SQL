@@ -13,13 +13,17 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors
 {
-    public class SharePointConnector : IRemoteFileSystem, IDataSource, IConnector
+    public class SharePointConnector : IRemoteFileSystem, IDataSource, IConnector, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route SHAREPOINT).</summary>
+        public EffectKind WriteEffectKind => EffectKind.CloudWrite;
+
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
         private readonly HttpClient _httpClient;

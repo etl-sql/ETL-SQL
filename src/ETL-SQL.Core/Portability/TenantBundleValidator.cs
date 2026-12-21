@@ -105,7 +105,8 @@ public static class TenantBundleValidator
             findings.Add(new TenantBundleFinding(
                 "bundle.signature.unverified", "Error", TenantBundle.SignatureFileName,
                 "A signature was required but no operator public key was supplied to verify it " +
-                "against. The presence of a signature file proves nothing on its own."));
+                "against. The presence of a signature file proves nothing on its own. Pass --operator-key " +
+                "with the operator's published key, or --allow-unsigned for a bundle you moved yourself."));
             return new TenantBundleValidationResult(null, findings);
         }
 

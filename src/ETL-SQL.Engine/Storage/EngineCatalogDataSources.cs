@@ -9,6 +9,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Data;
@@ -17,7 +18,7 @@ using ETL_SQL.Services;
 
 namespace ETL_SQL.Engine.Storage;
 
-public sealed class ConnectionsDataSource : IDataSource
+public sealed class ConnectionsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["connection_name", "connector_type", "details"];
@@ -74,7 +75,7 @@ public sealed class ConnectionsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class TablesDataSource : IDataSource
+public sealed class TablesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["connection_name", "table_name", "connector_type"];
@@ -136,7 +137,7 @@ public sealed class TablesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class ViewsDataSource : IDataSource
+public sealed class ViewsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["view_name", "query"];
@@ -192,7 +193,7 @@ public sealed class ViewsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class VariablesDataSource : IDataSource
+public sealed class VariablesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["variable_name", "value", "data_type", "scope", "is_sensitive"];
@@ -223,14 +224,15 @@ public sealed class VariablesDataSource : IDataSource
             cancellationToken.ThrowIfCancellationRequested();
             var val = _context.VarContext.GetVariable(name);
 
-            VariableMetadata? metadata = null;
-            if (_context.VarContext.CurrentMetadata.TryGetValue(name, out var m)) metadata = m;
-            else _context.VarContext.VariableMetadata.TryGetValue(name, out metadata);
-
-            var isSensitive = metadata?.IsSensitive == true || metadata?.IsSecret == true;
-            var value = isSensitive && !_context.ShowPassword ? "*******" : val;
-
+            // The value and its description come from the same scope: a local variable hides a global one.
             var isLocal = _context.VarContext.CurrentVariables != _context.VarContext.Variables && _context.VarContext.CurrentVariables.ContainsKey(name);
+            var scopeMetadata = isLocal ? _context.VarContext.CurrentMetadata : _context.VarContext.VariableMetadata;
+            scopeMetadata.TryGetValue(name, out var metadata);
+
+            // An alias or derived value is sensitive whatever its variable was declared as.
+            var isSensitive = val is ProtectedValue || metadata?.ShouldMaskDisplay == true;
+            var value = isSensitive ? SecretRedactor.Mask : val;
+
             var scope = isLocal ? "Local" : "Global";
 
             rows.Add(new Row
@@ -239,7 +241,7 @@ public sealed class VariablesDataSource : IDataSource
                 // Rendered, not the raw value. Variables are heterogeneous by nature, so emitting
                 // them raw made this a column holding a number in one row and a string in the next
                 // — which any columnar materialization of the view (SELECT ... INTO, a spill) then
-                // fails on. The column is documented as text and already carries "*******" for a
+                // fails on. The column is documented as text and already carries the mask for a
                 // masked value; data_type is what reports the original type.
                 ["value"] = RenderCatalogValue(value),
                 ["data_type"] = GetDataTypeName(value),
@@ -299,7 +301,7 @@ public sealed class VariablesDataSource : IDataSource
     }
 }
 
-public sealed class VersionDataSource : IDataSource
+public sealed class VersionDataSource : IDataSource, IEngineLocalDataSource
 {
     private static readonly string[] Columns = ["component", "version", "metadata"];
 
@@ -339,7 +341,7 @@ public sealed class VersionDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class SafeZonesDataSource : IDataSource
+public sealed class SafeZonesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly SecurityService _securityService;
     private static readonly string[] Columns = ["path", "is_system_path", "resolution"];
@@ -396,7 +398,7 @@ public sealed class SafeZonesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class ProfileDataSource : IDataSource
+public sealed class ProfileDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns =
@@ -507,7 +509,7 @@ public sealed class ProfileDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class ConnectionConfigDataSource : IDataSource
+public sealed class ConnectionConfigDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["connection_name", "option", "value"];
@@ -572,7 +574,7 @@ public sealed class ConnectionConfigDataSource : IDataSource
 /// eng.datasets: the datasets the caller can see, from the Portal registry when one is attached and
 /// otherwise the datasets created in this session. It replaces the retired SHOW DATASETS.
 /// </summary>
-public sealed class DatasetsDataSource : IDataSource
+public sealed class DatasetsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly Evaluator _evaluator;
     private static readonly string[] Columns =
@@ -649,7 +651,7 @@ public sealed class DatasetsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class JobsDataSource : IDataSource
+public sealed class JobsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IJobHistoryStore? _store;
     private static readonly string[] Columns = ["name", "schedule", "last_run", "next_run", "script", "enabled"];
@@ -700,7 +702,7 @@ public sealed class JobsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class JobHistoryDataSource : IDataSource
+public sealed class JobHistoryDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IJobHistoryStore? _store;
     private readonly string? _jobNameFilter;
@@ -764,7 +766,7 @@ public sealed class JobHistoryDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class DataQualityStatusDataSource : IDataSource
+public sealed class DataQualityStatusDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private readonly IJobHistoryStore? _store;
@@ -853,7 +855,7 @@ public sealed class DataQualityStatusDataSource : IDataSource
 /// <c>eng.profile</c>; persisted rows follow as <c>'HISTORY'</c>. Column names match
 /// <c>eng.profile</c> so one query shape reads either.</para>
 /// </summary>
-public sealed class JobStatementMetricsDataSource : IDataSource
+public sealed class JobStatementMetricsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private readonly IJobHistoryStore? _store;
@@ -947,7 +949,7 @@ public sealed class JobStatementMetricsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class DataQualityFailuresDataSource : IDataSource
+public sealed class DataQualityFailuresDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private readonly IJobHistoryStore? _store;
@@ -1020,7 +1022,7 @@ public sealed class DataQualityFailuresDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class JobStateDataSource : IDataSource
+public sealed class JobStateDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IJobHistoryStore? _store;
     private static readonly string[] Columns = ["job_name", "state_key", "state_value", "updated_at"];
@@ -1069,7 +1071,7 @@ public sealed class JobStateDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class HostMetricsDataSource : IDataSource
+public sealed class HostMetricsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IHostMetricsStore? _store;
     private static readonly string[] Columns = ["node_id", "captured_at", "memory_load_percent", "process_cpu_percent", "host_cpu_percent", "state_disk_free_mb", "spill_disk_free_mb"];
@@ -1121,7 +1123,7 @@ public sealed class HostMetricsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class BundlesDataSource : IDataSource
+public sealed class BundlesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IBundleStore? _store;
     private readonly IExecutionContext? _context;
@@ -1182,7 +1184,7 @@ public sealed class BundlesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class BundleFilesDataSource : IDataSource
+public sealed class BundleFilesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IBundleStore? _store;
     private readonly string? _filterBundle;
@@ -1299,7 +1301,7 @@ public sealed class BundleFilesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class BundleDependenciesDataSource : IDataSource
+public sealed class BundleDependenciesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IBundleStore? _store;
     private readonly string? _filterBundle;
@@ -1410,7 +1412,7 @@ public sealed class BundleDependenciesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class LocksDataSource : IDataSource
+public sealed class LocksDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _configuration;
     private static readonly string[] Columns = ["id", "process_id", "job_name", "acquired_at", "machine_name"];
@@ -1490,7 +1492,7 @@ public sealed class LocksDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class SessionsDataSource : IDataSource
+public sealed class SessionsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly ETL_SQL.Core.Execution.ISessionStateManager _sessionManager;
     private static readonly string[] Columns = ["session_id", "created", "last_modified", "size_mb", "temp_tables", "variables", "last_script", "user", "machine"];
@@ -1542,7 +1544,7 @@ public sealed class SessionsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class LineageHistoryDataSource : IDataSource
+public sealed class LineageHistoryDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly ILineageCatalogStore? _catalog;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _config;
@@ -1605,7 +1607,7 @@ public sealed class LineageHistoryDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class MissingTagsDataSource : IDataSource
+public sealed class MissingTagsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly ILineageCatalogStore? _catalog;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _config;
@@ -1667,7 +1669,7 @@ public sealed class MissingTagsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class ProtectedDataDataSource : IDataSource
+public sealed class ProtectedDataDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly ILineageCatalogStore? _catalog;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _config;
@@ -1744,7 +1746,7 @@ public sealed class ProtectedDataDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class ProtectedDataSuggestionsDataSource : IDataSource
+public sealed class ProtectedDataSuggestionsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly ILineageCatalogStore? _catalog;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _config;
@@ -1819,7 +1821,7 @@ public sealed class ProtectedDataSuggestionsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class DataQualityRulesDataSource : IDataSource
+public sealed class DataQualityRulesDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly Evaluator _evaluator;
     private static readonly string[] Columns = [
@@ -1895,7 +1897,7 @@ public sealed class DataQualityRulesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class StewardshipScoreDataSource : IDataSource
+public sealed class StewardshipScoreDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly Evaluator _evaluator;
     private readonly ILineageCatalogStore? _catalog;
@@ -1968,7 +1970,7 @@ public sealed class StewardshipScoreDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class StewardshipGapsDataSource : IDataSource
+public sealed class StewardshipGapsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly StewardshipScoreDataSource _scores;
     private static readonly string[] Columns = ["scope_type", "scope_name", "component", "target_table", "target_column", "requirement", "source_file", "line", "evaluated_at_utc", "definition_version"];
@@ -2006,7 +2008,7 @@ public sealed class StewardshipGapsDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class CapabilitiesDataSource : IDataSource
+public sealed class CapabilitiesDataSource : IDataSource, IEngineLocalDataSource
 {
     private static readonly string[] Columns = ["name", "size_bytes", "mounted_path", "is_available", "last_modified_utc"];
 
@@ -2062,7 +2064,7 @@ public sealed class CapabilitiesDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class TenantContextDataSource : IDataSource
+public sealed class TenantContextDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["tenant_id", "run_id", "is_sandboxed", "storage_grants_count", "capability_root"];
@@ -2119,7 +2121,7 @@ public sealed class TenantContextDataSource : IDataSource
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class EffectivePermissionsDataSource : IDataSource
+public sealed class EffectivePermissionsDataSource : IDataSource, IEngineLocalDataSource
 {
     private readonly IExecutionContext _context;
     private static readonly string[] Columns = ["principal_key", "actor_identity", "role", "group_id", "scope", "can_create", "can_mutate", "can_execute", "source"];

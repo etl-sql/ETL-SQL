@@ -13,7 +13,7 @@ namespace ETL_SQL.Tests.Architecture;
 /// that belong to higher layers (presentation, heavy infrastructure). The rules are asserted against
 /// the actual <c>src/*.csproj</c> reference graph.
 ///
-/// Today's known violations are pinned in explicit allow-lists tied to open TODO.md items. The tests
+/// Today's known violations are pinned in explicit allow-lists, each tied to an open GitHub issue. The tests
 /// assert the live set of violations equals the allow-list, so a NEW violation fails CI immediately,
 /// and resolving a pinned violation (removing the edge) forces its allow-list entry to be removed too
 /// — the lists can only shrink.
@@ -64,7 +64,7 @@ public sealed class ArchitectureBoundaryTests
         ["TenantValidator"] = 7,
     };
 
-    // Upward project references that exist today. Each is an open layering-debt item in TODO.md.
+    // Upward project references that exist today. Each must have an open layering-debt GitHub issue.
     // New upward edges are not permitted.
     private static readonly HashSet<(string From, string To)> KnownUpwardReferences =
     [
@@ -79,7 +79,7 @@ public sealed class ArchitectureBoundaryTests
             ["Engine"] = ["Spectre.Console"],
         };
 
-    // Banned package dependencies that exist today, pinned to their TODO.md items ("Restore ETL-SQL.Core
+    // Banned package dependencies that exist today, pinned to their GitHub issues ("Restore ETL-SQL.Core
     // as a contracts/domain layer" and "Correct the Engine dependency direction"). New ones are not
     // permitted; resolving one requires removing its entry here.
     private static readonly HashSet<(string Project, string Package)> KnownBannedPackages =

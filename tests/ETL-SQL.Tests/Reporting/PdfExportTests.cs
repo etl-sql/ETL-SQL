@@ -99,9 +99,10 @@ namespace ETL_SQL.Tests
 
             var text = string.Join(" ", PdfText.Pages(bytes));
             Assert.Matches(@"@region ?= ?West", text);
-            // A fractional decimal prints rounded to two places, not as its full 29-digit value.
-            Assert.Contains("581.12", text, System.StringComparison.Ordinal);
-            Assert.DoesNotContain("581.120", text, System.StringComparison.Ordinal);
+            // Without a column FORMAT the stored value prints unrounded, as in the CSV export (#185);
+            // the PDF cell length cap, not rounding, keeps long values from overflowing.
+            Assert.Contains("581.1209947", text, System.StringComparison.Ordinal);
+            Assert.DoesNotContain("581.12 ", text, System.StringComparison.Ordinal);
         }
 
         [Fact]

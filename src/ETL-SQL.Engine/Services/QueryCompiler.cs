@@ -35,7 +35,7 @@ public class QueryCompiler(Evaluator evaluator)
     {
         if (!SystemVariableProvider.IsSystemVariable(name) && !_evaluator.ContainsVariable(name))
             throw EvaluationUtils.UnknownVariable(name);
-        return _evaluator.GetVariable(name);
+        return ProtectionBoundary.ForNative(_evaluator.GetVariable(name));
     }
 
     private string CompileExpressionInternal(Expression e, ISqlDialect dialect)

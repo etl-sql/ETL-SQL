@@ -24,11 +24,14 @@ namespace ETL_SQL.Tests.Orchestration
     {
         [Fact]
         [Trait("Category", "Integration")]
-        public async Task ExecuteJobAsync_RetriesOnFailure_ExponentialBackoff()
+        public async Task ExecuteJobAsync_RetriesOnlyAttemptsThatNeverStartedTheScript()
         {
             // Arrange
             var mockExecutor = new Mock<IScriptExecutor>();
             var mockStore = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            mockStore.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             var mockLogger = new Mock<ILogger<SchedulerService>>();
             var mockConfig = new Mock<IConfiguration>();
             var mockSessionManager = new Mock<ISessionStateManager>();
@@ -67,14 +70,15 @@ namespace ETL_SQL.Tests.Orchestration
                 RetryDelaySeconds: 1
             );
 
-            // Fail first 2 times, succeed on 3rd
+            // Fail first 2 times without starting the script (refused before its first statement),
+            // succeed on 3rd. RG10: only such failures are retried automatically.
             int attempts = 0;
             mockExecutor.Setup(e => e.ExecuteTextAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<ETL_SQL.Core.Governance.ExecutionIdentity?>()))
                 .ReturnsAsync((string s, string sid, CancellationToken ct, string jn, long qw, ETL_SQL.Core.Governance.ExecutionIdentity? id) =>
                 {
                     attempts++;
                     if (attempts < 3)
-                        return new ScriptExecutionResult(false, 0, "Fake Failure", SessionId: "sess_123");
+                        return new ScriptExecutionResult(false, 0, "Fake Failure", SessionId: "sess_123", ExecutionNotStarted: true);
                     return new ScriptExecutionResult(true, 10, null, SessionId: "sess_123");
                 });
 
@@ -113,7 +117,7 @@ namespace ETL_SQL.Tests.Orchestration
             mockStore.Verify(s => s.LogJobEndAsync(It.IsAny<long>(), "SUCCESS", null, 10, It.IsAny<long>(), It.IsAny<double>(), It.IsAny<string?>(), It.IsAny<bool?>()), Times.Once());
 
             throttle.Dispose();
-            try { if (File.Exists(throttleDbPath)) File.Delete(throttleDbPath); } catch { /* best-effort temp cleanup */ }
+            try { File.Delete(throttleDbPath); } catch (IOException ex) { System.Diagnostics.Trace.WriteLine($"Temp throttle database left behind: {ex.Message}"); }
         }
 
         [Fact]
@@ -121,6 +125,9 @@ namespace ETL_SQL.Tests.Orchestration
         {
             var executor = new Mock<IScriptExecutor>();
             var store = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            store.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             store.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>())).ReturnsAsync(1L);
             store.Setup(s => s.AcquireJobLeaseAsync(
                 It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(1L);
@@ -176,6 +183,85 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.Equal(1, attempts);
             store.Verify(s => s.LogJobStartAsync(job.Id), Times.Once());
             try { if (File.Exists(throttleDbPath)) File.Delete(throttleDbPath); } catch { }
+        }
+
+        /// <summary>
+        /// RG10: a failed attempt that reached the executor is not retried, however many retries the
+        /// job allows, because the script may already have written or sent something.
+        /// </summary>
+        [Fact]
+        public async Task ExecuteJobAsync_DoesNotRetryAnAttemptThatStartedTheScript()
+        {
+            var (service, store, executor, cleanup) = RetryHarness(new ScriptExecutionResult(false, 0, "Fake Failure"));
+            try
+            {
+                var job = new JobDefinition("StartedFailure", "SELECT 1;", 1, "HOUR", null, null, null, true,
+                    MaxRetries: 3, RetryDelaySeconds: 0);
+                var method = typeof(SchedulerService).GetMethod("ExecuteJobAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                await (Task)method.Invoke(service, [job, null, null, false])!;
+
+                executor.Verify(e => e.ExecuteTextAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<ExecutionIdentity?>()), Times.Once());
+                store.Verify(s => s.LogJobStartAsync(job.Id), Times.Once());
+            }
+            finally { cleanup(); }
+        }
+
+        /// <summary>
+        /// RG10: the occurrence is recorded as run before the script starts, so an instance that dies
+        /// mid-run leaves no due occurrence for another instance to run again. When it cannot be
+        /// recorded the script does not start.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ExecuteJobAsync_RecordsTheOccurrenceBeforeTheScriptStarts(bool recorded)
+        {
+            var (service, store, executor, cleanup) = RetryHarness(new ScriptExecutionResult(true, 1, null));
+            var order = new List<string>();
+            store.Setup(s => s.TryUpdateJobLastRunFencedAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>(), It.IsAny<long>()))
+                .Callback(() => order.Add("recorded")).ReturnsAsync(recorded);
+            executor.Setup(e => e.ExecuteTextAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<ExecutionIdentity?>()))
+                .Callback(() => order.Add("started")).ReturnsAsync(new ScriptExecutionResult(true, 1, null));
+            try
+            {
+                var job = new JobDefinition("Claimed", "SELECT 1;", 1, "HOUR", null, null, null, true);
+                var method = typeof(SchedulerService).GetMethod("ExecuteJobAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                await (Task)method.Invoke(service, [job, null, null, false])!;
+
+                Assert.Equal(recorded ? ["recorded", "started", "recorded"] : ["recorded"], order);
+            }
+            finally { cleanup(); }
+        }
+
+        private static (SchedulerService Service, Mock<IJobHistoryStore> Store, Mock<IScriptExecutor> Executor, Action Cleanup) RetryHarness(ScriptExecutionResult result)
+        {
+            var store = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            store.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
+            store.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>())).ReturnsAsync(1L);
+            store.Setup(s => s.TryUpdateJobLastRunFencedAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>(), It.IsAny<long>())).ReturnsAsync(true);
+            store.Setup(s => s.TryRenewJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(true);
+            store.Setup(s => s.AcquireJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(1L);
+            var executor = new Mock<IScriptExecutor>();
+            executor.Setup(e => e.ExecuteTextAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<ExecutionIdentity?>()))
+                .ReturnsAsync(result);
+            var throttleDbPath = Path.Combine(Path.GetTempPath(), $"etlsql_rg10_throttle_{Guid.NewGuid():N}.db");
+            var throttle = new JobThrottle(Options.Create(new JobThrottleOptions { MaxConcurrentJobs = 1 }),
+                new Mock<ILogger<JobThrottle>>().Object,
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Orchestrator:DatabasePath"] = throttleDbPath }).Build());
+            var services = new ServiceCollection();
+            services.AddSingleton(executor.Object);
+            var service = new SchedulerService(services.BuildServiceProvider(), store.Object, NullLogger<SchedulerService>.Instance,
+                throttle, new ConfigurationBuilder().Build(), new Mock<ISessionStateManager>().Object, new HealthyCapacityMonitor());
+            return (service, store, executor, () =>
+            {
+                throttle.Dispose();
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                try { File.Delete(throttleDbPath); }
+                catch (IOException ex) { System.Diagnostics.Trace.WriteLine($"Temp throttle database left behind: {ex.Message}"); }
+            }
+            );
         }
 
         [Fact]

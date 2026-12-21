@@ -125,6 +125,10 @@ public class AdminController(
         {
             result = await datasetKeyRotation.RotateAsync(cancellationToken);
         }
+        catch (DatasetRotationInProgressException ex)
+        {
+            return Conflict(new { error = ex.Message });
+        }
         catch (InvalidOperationException ex)
         {
             return BadRequest(new { error = ex.Message });
