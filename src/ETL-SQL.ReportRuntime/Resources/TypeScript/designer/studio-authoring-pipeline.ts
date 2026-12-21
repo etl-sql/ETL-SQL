@@ -71,10 +71,10 @@ const PIPELINE_TASK_FIELDS: Record<string, PipelineTaskField[]> = {
             { name: 'target', label: 'To this name', placeholder: '2026-09', hint: 'A name, not a path. It stays where it is.' },
         ],
         deletedirectorycontents: [
-            { name: 'source', label: 'Empty', placeholder: 'C:\\data\\working', hint: 'The folder stays; what is inside it goes.' },
+            { name: 'source', label: 'Empty', placeholder: 'C:\\data\\working', hint: 'The folder stays; its files go. It must have no subfolders.' },
         ],
         deletedirectory: [
-            { name: 'source', label: 'Delete', placeholder: 'C:\\data\\working', hint: 'The folder and everything in it.' },
+            { name: 'source', label: 'Delete', placeholder: 'C:\\data\\working', hint: 'The folder must be empty.' },
         ],
 
         // ── Checks and messages ──────────────────────────────────────────────

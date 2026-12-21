@@ -27,7 +27,22 @@ try {
     assert.match(invalid.stdout, /broken (link|anchor)/);
   }
   assert.equal(audit('guides/../guides/topic.md#details').status, 0);
-  console.log('Documentation audit: file/directory casing, missing targets and anchors fail on every platform; exact and normalized links pass.');
+  // Root files get the link check only, so Testing.md passes although it isn't kebab-case.
+  const auditRoot = (name, href) => {
+    writeFileSync(path.join(fixture, name), `# Root\n\n[Topic](${href})\n`);
+    const result = audit('guides/topic.md');
+    rmSync(path.join(fixture, name));
+    return result;
+  };
+  const rootValid = auditRoot('Testing.md', 'docs/guides/topic.md#details');
+  assert.equal(rootValid.status, 0, rootValid.stdout + rootValid.stderr);
+  for (const [href, message] of [['docs/guides/missing.md', /Testing\.md: broken link/],
+    ['docs/guides/topic.md#missing', /Testing\.md: broken anchor/], ['#missing', /Testing\.md: broken anchor/]]) {
+    const invalid = auditRoot('Testing.md', href);
+    assert.equal(invalid.status, 1, `${href}\n${invalid.stdout}${invalid.stderr}`);
+    assert.match(invalid.stdout, message);
+  }
+  console.log('Documentation audit: file/directory casing, missing targets and anchors fail on every platform; exact and normalized links pass; root files are link-checked.');
 } finally {
   rmSync(fixture, { recursive: true, force: true });
 }

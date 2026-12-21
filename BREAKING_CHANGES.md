@@ -122,6 +122,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: A copied snapshot fails with a `CryptographicException`; a copied secret with `cannot be decrypted`.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: local directory deletes need `RECURSIVE = ON`
+- **What changed**: A local or UNC `DELETE DIRECTORY` deleted the directory and everything in it, even with `RECURSIVE = OFF`. It now fails on a non-empty directory unless the statement says `WITH (RECURSIVE = ON)`, as it already did with `AT <connection>`. `DELETE DIRECTORY_CONTENTS` deleted subdirectories by default, and with `RECURSIVE = OFF` could fail after deleting part of the directory. It now fails, with nothing deleted, on a directory that has subdirectories unless the statement says `RECURSIVE = ON`. Both also accept `1` and `0`; `0` used to be ignored.
+- **Who is affected**: Scripts that delete a local directory that still has files or subdirectories in it, or clear one that has subdirectories, without `RECURSIVE = ON`.
+- **Migration**: Add `WITH (RECURSIVE = ON)` where the contents should go too.
+- **Diagnostic**: `Directory '<path>' is not empty. Specify WITH (RECURSIVE = ON) to delete a non-empty directory.`; `Directory '<path>' has subdirectories. Specify WITH (RECURSIVE = ON) to delete them with their contents.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: a missing source file is an error, and empty files keep their schema
 - **What changed**: Reading a missing file, or a directory, through FLATFILE, JSON, PARQUET, XML, EXCEL or AVRO used to return zero rows and succeed; it now fails with a catchable error naming the file. A column name an empty source does not have used to be invented as an empty column. In a `SELECT` or `SELECT … INTO` that reads only files and temporary tables, by connection name or as `<conn>.FILE`, it now fails, as it does on a populated file, and an output alias does not hide it. `INSERT … SELECT`, `UNION`, CTEs and subqueries in `FROM` do not check names before reading, so on an empty file they still return an empty column for an unknown name. Empty files with a schema (header-only CSV, a template or inline header, zero-row Parquet, Avro with no records, a sheet with only a header) keep their columns; a source with no schema has no columns. `UPDATE`, `DELETE` and `MERGE` against a missing file fail instead of creating it. `TRUNCATE TABLE` on FLATFILE and PARQUET keeps an empty file with its columns instead of deleting it, and reading a file after `DELETE FILE` is an error. Because it reads the schema to keep it, `TRUNCATE TABLE` on a PARQUET file whose schema cannot be read (a corrupt or non-Parquet file) now fails and leaves the file as it was; it used to delete it. `SELECT … INTO` an existing FLATFILE or JSON file gets the query's columns.
 - **Who is affected**: Scripts that read a file which may not exist yet, scripts that name a column an empty file does not have, scripts that update, delete from or merge into a file that may not exist, and scripts that clear a corrupt PARQUET file with `TRUNCATE TABLE`.
@@ -135,6 +142,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration**: Remove or correct the option. The error lists the supported options.
 - **Diagnostic**: `Option '<name>' is not supported by <TYPE> connections. Supported options: …`
 - **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: an unknown `SSL_MODE` fails
 - **What changed**: Postgres and MySQL `SSL_MODE` values that the driver doesn't know used to be dropped, and the driver default (`Prefer` / `Preferred`) was used. They now fail the connection and list the valid modes. Case, `-` and `_` are ignored, so `verify-full` still works. Postgres `Allow` and MySQL `Disabled` are now accepted.
 - **Who is affected**: Scripts with a misspelled `SSL_MODE`, such as `VerifyFul`. They connected with weaker TLS than asked for.
@@ -187,7 +195,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ### v0.24.0 — Semantic: `RUN SCRIPT` OUTPUT keeps the child's protection
 - **What changed**: A value the child script declared protected stays protected in the caller, through `WITH (@child = @caller OUTPUT)` or an implicit `OUTPUT`. An existing unprotected caller variable becomes protected (keeping its type), so `PRINT @caller` and `eng.variables` show `*******`. A caller variable the child creates takes the child's type. Protection is never removed by a copy-back.
 - **Who is affected**: Scripts that `PRINT` or inspect a variable filled by a protected child OUTPUT and expect the plain value.
-- **Migration**: Use `SELECT @caller` (output you ask for) where the value must be shown.
+- **Migration**: `SELECT @caller` shows `********` too. If the caller must show or store the value, don't declare it protected in the child.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 

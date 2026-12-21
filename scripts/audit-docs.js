@@ -5,7 +5,8 @@
  * Checks that are NOT covered by audit-syntax-index.js:
  *
  *   1. Broken local Markdown links — every ](...md) or ](#anchor) target in
- *      docs/ must resolve to a file (and anchor) that exists.
+ *      docs/ and in the repository's root *.md files must resolve to a file
+ *      (and anchor) that exists. The other checks cover docs/ only.
  *   2. Filename/title policy — docs/architecture/** and prose docs must use
  *      lowercase-kebab-case; README.md and INDEX.md are the only exceptions.
  *      SQL-name files (function/statement/connector filenames that contain
@@ -374,15 +375,19 @@ function checkTemplateConformance(mdFiles) {
 // ---------------------------------------------------------------------------
 function main() {
   const allMd = walkDir(docsDir).filter(f => f.endsWith('.md'));
+  const rootMd = fs.readdirSync(repoRoot, { withFileTypes: true })
+    .filter(e => e.isFile() && e.name.endsWith('.md'))
+    .map(e => path.join(repoRoot, e.name));
 
   console.log('Documentation audit');
   console.log(`  docs/ markdown files: ${allMd.length}`);
+  console.log(`  root markdown files:  ${rootMd.length} (links only)`);
   console.log('');
 
   let failed = false;
 
   // --- Check 1: broken links ---
-  const linkIssues = checkBrokenLinks(allMd);
+  const linkIssues = checkBrokenLinks([...allMd, ...rootMd]);
   console.log(`[1] Broken local links and anchors: ${linkIssues.length} issue(s)`);
   if (linkIssues.length > 0) {
     failed = true;

@@ -531,6 +531,12 @@ internal sealed class EbnfRecognizer
     private HashSet<int> MatchLiteral(EbnfLiteral literal, int position)
     {
         if (position >= _tokens.Count) return [];
+        // A quoted terminal, "'AES256'", is a string token with that value; the lexer drops the quotes.
+        if (literal.Value.Length > 2 && literal.Value[0] == '\'' && literal.Value[^1] == '\'')
+            return _tokens[position].Type == TokenType.STRING_LITERAL
+                   && string.Equals(_tokens[position].Value, literal.Value[1..^1], StringComparison.OrdinalIgnoreCase)
+                ? [position + 1]
+                : [];
         return string.Equals(_tokens[position].Value, literal.Value, StringComparison.OrdinalIgnoreCase)
             ? [position + 1]
             : [];

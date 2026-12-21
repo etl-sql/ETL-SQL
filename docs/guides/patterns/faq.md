@@ -14,7 +14,7 @@ Quick navigation to frequently asked questions and troubleshooting guides across
 
 ## 2. Security & File Operations
 
-- **Why are file paths required to be absolute?** — See [Zero-Trust Security Boundaries](../../architecture/standards/connectors-standards.md).
+- **Do file paths have to be absolute?** — No. A relative path resolves against the script's folder. The linter warns about relative paths because an absolute path means the same thing wherever the script runs. See [path resolution](../../reference/connectors/services/directory.md#path-resolution).
 - **How do I send an email from a script?** — See [`SEND EMAIL`](../../reference/file-operations/send-email.md).
 - **How do I test destructive queries safely before running?** — See [`SET WHAT_IF ON`](../../reference/statements/session-control/config.md).
 - **How do I encrypt sensitive files or secrets?** — See [`ENCRYPT FILE`](../../reference/file-operations/encrypt-file.md) and [Secrets Management](../../administration/platform/secrets.md).

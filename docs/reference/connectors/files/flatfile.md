@@ -10,13 +10,13 @@ Aliases: `CSV`, `TSV`
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute path to the file | Yes (structured) |
+| `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `DELIMITER` | Column separator: `COMMA`, `PIPE`, `TAB`, `SEMICOLON`, `COLON`, `TILDE`, or a literal char (default: `COMMA`) | No |
 | `ROW_DELIMITER` | Row separator: `LF`, `CR`, `CRLF`, or a literal char (default: `CRLF`) | No |
 | `HEADER` | `ON`/`OFF` — treat first row as column names (default: `ON`) | No |
 | `TEXT_QUALIFIER` | Quote character: `DOUBLEQUOTE`, `SINGLEQUOTE`, or a literal char | No |
 | `ESCAPE_CHAR` | Character used to escape delimiters within fields (e.g. `'\\'`) | No |
-| `ENCODING` | `UTF8`, `ANSI`, `UTF16`, `LATIN1`, `UNICODE` (default: `UTF8`) | No |
+| `ENCODING` | `UTF8`, `ANSI`, `UTF16`, `LATIN1`, `UNICODE` (default: `UTF8`). A written `UTF8` file starts with a byte order mark (`EF BB BF`) unless `BOM=OFF` | No |
 | `BOM` | `ON`/`OFF` — start a written `UTF8`, `UTF16` or `UTF32` file with a byte order mark (default: `ON`). Use `OFF` for readers that do not expect one, such as Python's `csv` module opened with `encoding='utf-8'`, which would otherwise read the first header as `﻿id`. Appending never adds a second mark. Reading is unaffected: a byte order mark is always recognized and skipped | No |
 | `CULTURE` | Locale for reading and writing dates and numbers (e.g. `en-US`, `de-DE`). Without it, files are read and written the same on every host: dates as ISO `yyyy-MM-dd HH:mm:ss`, numbers with `.` | No |
 | `NULL_AS` | How nulls are represented. **No default** — when omitted, blank and other field values pass through unchanged. Single token: `NULL` · `EMPTY` · `BACKSLASH_N`. Multi-value list: `NULL_AS=['NULL','EMPTY']` (see [NULL_AS defaults and multi-value syntax](#null_as-defaults-and-multi-value-syntax)). | No |

@@ -122,5 +122,5 @@ DELETE FILE IF EXISTS @base + 'fn_enc.enc';
 DELETE FILE IF EXISTS @base + 'fn_dec.txt';
 DELETE FILE IF EXISTS @compd;
 DELETE DIRECTORY @dir1;
-DELETE DIRECTORY @dir2;
+DELETE DIRECTORY @dir2 WITH (RECURSIVE = ON);
 PRINT 'Advanced file operations tests complete.';

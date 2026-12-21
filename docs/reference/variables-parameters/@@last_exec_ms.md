@@ -14,7 +14,7 @@ IF @@LAST_EXEC_MS > 5000 BEGIN
 END;
 ```
 
-For aggregate timing across multiple statements, use `SET PROFILE ON` and query `eng.profile`.
+For aggregate timing across multiple statements, query `eng.profile` (collected unless you run `SET PROFILING OFF`).
 
 References:
 - [Standard Library](../../guides/onboarding/getting-started.md)

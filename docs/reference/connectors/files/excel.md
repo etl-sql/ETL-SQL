@@ -12,7 +12,7 @@ Aliases: `XLSX`, `XLS`
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute path to the workbook | Yes (structured) |
+| `PATH` | Path to the workbook: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `SHEET` | Target sheet name (default: first sheet; mutually exclusive with `SHEET_INDEX`) | No |
 | `SHEET_INDEX` | 1-based worksheet position (mutually exclusive with `SHEET`). Reads only: a write with it fails; use `SHEET` to name the sheet to write | No |
 | `START_ROW` | 1-based row number where the header or data begins, skipping banner rows without needing an explicit `RANGE` end cell. Reads only: a write with it fails | No |

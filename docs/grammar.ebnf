@@ -94,7 +94,6 @@ statement = select_statement
           | docker_statement
           | pivot_statement
           | unpivot_statement
-          | crypt_file_statement
           | reindex_statement
           | export_statement
           | job_control_statement
@@ -229,25 +228,38 @@ email_statement = "SEND" "EMAIL" "TO" expression "FROM" expression "SUBJECT" exp
 email_value_list = expression | "[" [ expression_list ] "]" ;
 file_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "FILE" expression [ "TO" [ "DIRECTORY" ] expression ]
                            [ file_operation_options ] [ "AT" identifier [ file_operation_options ] ]
-                         | ( "COMPRESS" | "DECOMPRESS" ) "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ archive_options ] [ "AT" identifier ]
+                         | "COMPRESS" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ compress_file_options ] [ "AT" identifier ]
+                         | "DECOMPRESS" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ decompress_file_options ] [ "AT" identifier ]
                          | "DELETE" "FILE" [ "IF" "EXISTS" ] expression [ "AT" identifier ]
-                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ encrypt_key_clause ] [ encrypt_options ] [ "AT" identifier ]
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ password_clause | "KEYFILE" expression ] [ crypt_file_options ] [ "AT" identifier ]
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ pgp_encrypt_options ] [ "AT" identifier ]
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression "SIGNING_KEY" expression [ "SIGNING_PASSWORD" expression ] [ pgp_encrypt_sign_options ] [ "AT" identifier ]
                          | "SIGN" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ sign_options ]
-                         | "DECRYPT" "FILE" expression [ "TO" expression ] [ decrypt_key_clause ] [ decrypt_options ] [ "AT" identifier ] ;
-archive_options = "WITH" "(" archive_option { "," archive_option } ")" ;
-archive_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" | "PATTERN" ) "=" expression ;
-encrypt_options = "WITH" "(" encrypt_option { "," encrypt_option } ")" ;
-encrypt_option = ( "OVERWRITE" | "DELETE_SOURCE" | "PGP_CIPHER" | "PGP_HASH" | "PGP_COMPRESSION" | "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression ;
-decrypt_options = "WITH" "(" decrypt_option { "," decrypt_option } ")" ;
-decrypt_option = ( "OVERWRITE" | "DELETE_SOURCE" | "PGP_REQUIRE_INTEGRITY" ) "=" expression ;
+                         | "DECRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ password_clause | "KEYFILE" expression [ password_clause ] ] [ crypt_file_options ] [ "AT" identifier ]
+                         | "DECRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ "VERIFY_KEY" expression ] [ pgp_decrypt_options ] [ "AT" identifier ] ;
+compress_file_options = "WITH" "(" compress_file_option { "," compress_file_option } ")" ;
+compress_file_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" ) "=" expression ;
+decompress_file_options = "WITH" "(" decompress_file_option { "," decompress_file_option } ")" ;
+decompress_file_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" | "PATTERN" ) "=" expression ;
+compress_directory_options = "WITH" "(" compress_directory_option { "," compress_directory_option } ")" ;
+compress_directory_option = ( "OVERWRITE" | "FORMAT" ) "=" expression ;
+decompress_directory_options = "WITH" "(" decompress_directory_option { "," decompress_directory_option } ")" ;
+decompress_directory_option = ( "OVERWRITE" | "FORMAT" | "PATTERN" ) "=" expression ;
+crypt_file_options = "WITH" "(" crypt_file_option { "," crypt_file_option } ")" ;
+crypt_file_option = ( "OVERWRITE" | "DELETE_SOURCE" ) "=" expression ;
+pgp_encrypt_options = "WITH" "(" pgp_encrypt_option { "," pgp_encrypt_option } ")" ;
+pgp_encrypt_option = crypt_file_option | ( "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression
+                   | "PGP_CIPHER" "=" ( "'AES256'" | "'AES192'" | "'AES128'" | "'CAMELLIA256'" | "'RECIPIENT'" | "'TRIPLEDES'" | variable_name )
+                   | "PGP_COMPRESSION" "=" ( "'NONE'" | "'ZIP'" | "'ZLIB'" | "'BZIP2'" | variable_name ) ;
+pgp_encrypt_sign_options = "WITH" "(" pgp_encrypt_sign_option { "," pgp_encrypt_sign_option } ")" ;
+pgp_encrypt_sign_option = pgp_encrypt_option | pgp_hash_option ;
+pgp_hash_option = "PGP_HASH" "=" ( "'SHA512'" | "'SHA384'" | "'SHA256'" | "'SHA1'" | variable_name ) ;
+pgp_decrypt_options = "WITH" "(" pgp_decrypt_option { "," pgp_decrypt_option } ")" ;
+pgp_decrypt_option = crypt_file_option | "PGP_REQUIRE_INTEGRITY" "=" expression ;
 sign_options = "WITH" "(" sign_option { "," sign_option } ")" ;
-sign_option = ( "OVERWRITE" | "PGP_HASH" | "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression ;
+sign_option = ( "OVERWRITE" | "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression | pgp_hash_option ;
 overwrite_option = "WITH" "(" "OVERWRITE" "=" expression ")" ;
 password_clause = "PASSWORD" ( "(" expression ")" | expression ) ;
-encrypt_key_clause = password_clause | "KEYFILE" expression
-                   | "PGP_KEY" expression [ "SIGNING_KEY" expression [ "SIGNING_PASSWORD" expression ] ] ;
-decrypt_key_clause = password_clause | "KEYFILE" expression [ password_clause ]
-                   | "PGP_KEY" expression [ password_clause ] [ "VERIFY_KEY" expression ] ;
 file_operation_options = "WITH" "(" file_operation_option { "," file_operation_option } ")" ;
 file_operation_option = ( "OVERWRITE" | "DATE_SUFFIX" | "SUFFIX_SEPARATOR" ) "=" expression ;
 convert_encoding_statement = "CONVERT" "FILE" "ENCODING" string_literal "TO" string_literal "WITH" "(" "FROM_ENCODING" "=" string_literal "," "TO_ENCODING" "=" string_literal ")" ;
@@ -281,9 +293,11 @@ local_drop_kind = "CONNECTION" | "PROCEDURE" | "FUNCTION" | "VIEW" | "VISUAL" | 
 create_directory_statement = "CREATE" "DIRECTORY" expression [ "WITH" "(" "OVERWRITE" "=" expression ")" ] [ "AT" identifier ] ;
 directory_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "DIRECTORY" expression [ "TO" expression ]
                                 [ directory_operation_options ] [ "AT" identifier [ directory_operation_options ] ]
-                              | ( "COMPRESS" | "DECOMPRESS" ) "DIRECTORY" expression [ "TO" expression ]
-                                [ archive_options ] [ "AT" identifier ]
-                              | "DELETE" "DIRECTORY" [ "IF" "EXISTS" ] expression [ "AT" identifier ]
+                              | "COMPRESS" "DIRECTORY" expression [ "TO" expression ]
+                                [ compress_directory_options ] [ "AT" identifier ]
+                              | "DECOMPRESS" "DIRECTORY" expression [ "TO" expression ]
+                                [ decompress_directory_options ] [ "AT" identifier ]
+                              | "DELETE" "DIRECTORY" [ "IF" "EXISTS" ] expression [ "AT" identifier ] [ "WITH" "(" "RECURSIVE" "=" expression ")" ]
                               | "DELETE" "DIRECTORY_CONTENTS" expression [ "WITH" "(" "RECURSIVE" "=" expression ")" ]
                               | ( "ENCRYPT" | "DECRYPT" ) "DIRECTORY" expression [ "TO" expression ] [ password_clause ]
                                 [ directory_operation_options ] [ "AT" identifier ] ;
@@ -344,7 +358,6 @@ docker_statement = ( "START" | "STOP" | "PAUSE" | "CLOSE" ) ( "ALL" "DOCKER" | "
 pivot_statement = "PIVOT" table_reference "ON" pivot_columns "USING" identifier "(" ( "*" | identifier ) ")" [ "GROUP" "BY" column_list ] ;
 pivot_columns = identifier [ "IN" "(" expression_list ")" ] | identifier "," column_list ;
 unpivot_statement = "UNPIVOT" table_reference "ON" column_list "INTO" "NAME" identifier "VALUE" identifier ;
-crypt_file_statement = ( "ENCRYPT" | "DECRYPT" ) "FILE" string_literal "TO" string_literal ;
 reindex_statement = "REINDEX" [ identifier ] ;
 export_statement = "EXPORT" "SCRIPT" string_literal "TO" string_literal
                  | "EXPORT" "PORTAL" "CONFIGURATION" "TO" string_literal
@@ -440,8 +453,9 @@ execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" table_reference ]
                     [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] "BEGIN"
                     ( json_document | { execute_inner_command [ ";" ] } ) "END" ;
 native_with_parameters = named_parameter_list | expression_list ;
-native_execution_options = "OPTION" "(" native_execution_option { "," native_execution_option } ")" ;
-native_execution_option = ( "TIMEOUT_SECONDS" | "RETRY" ) "=" expression ;
+native_execution_options = "OPTION" "(" ( native_timeout_option [ "," native_retry_option ] | native_retry_option [ "," native_timeout_option ] ) ")" ;
+native_timeout_option = "TIMEOUT_SECONDS" "=" expression ;
+native_retry_option = "RETRY" "=" expression ;
 named_parameter_list = identifier "=" expression { "," additional_identifier "=" expression } ;
 json_document = json_object | json_array ;
 json_object = [ "{" ] [ json_member { "," json_member } ] [ "}" ] ;

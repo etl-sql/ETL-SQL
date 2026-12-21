@@ -7,7 +7,7 @@ Document extraction with XPath addressing for nested elements. When querying an 
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute path to the file | Yes (structured) |
+| `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `ROOT_PATH` | XPath to the repeating element (e.g. `/Catalog/Book`) | No |
 | `ENCODING` | Character encoding (default: `UTF8`) | No |
 | `COMPRESS` | `ON`/`OFF` — store the file as a ZIP archive (one entry); `.zip` is added to the path if it does not end in `.zip` (default: `OFF`) | No |

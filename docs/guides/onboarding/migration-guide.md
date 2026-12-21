@@ -25,8 +25,115 @@ For current syntax, prefer [Getting Started](getting-started.md), the [Syntax In
 
 ## v0.24.0 Upgrade Notes
 
-- **Resuming a run:** `--resume` no longer accepts an edited script, or a session saved by an earlier version. Finish or restart interrupted sessions before you upgrade, and start a new run after an edit. Session folders from an earlier version can still hold credentials, so delete them from `Session:Root` after the upgrade. See [Moving from v0.23](../pipelines/script-resilience-and-checkpoints.md#moving-from-v023-failed-jobs-you-used-to-edit-and-resume).
-- **Checkpoints without a key provider:** they hold no protected values and no connection credentials. Pass protected inputs again with `--var` when you resume, and put `CREATE CONNECTION` and `ALTER CONNECTION` at the top level of the script.
+Test the upgrade on a copy of your deployment, with the same service account, tenants and connection
+permissions. [BREAKING_CHANGES.md](../../../BREAKING_CHANGES.md) has the exact error text for each change below.
+
+### Back up before you upgrade
+
+1. Finish or cancel interrupted runs. They can't be resumed after the upgrade.
+2. Back up the Portal and Orchestrator databases, the snapshot storage, `Session:Root`, the configuration
+   files and the encryption keys. Keep them together as one set.
+3. Restore the set somewhere isolated and check that it opens.
+
+**To roll back**, reinstall the previous version and restore the whole set. Older Portal builds can't read
+`ETLSNAP2` snapshots or `dp2:` and `ps2:` secrets, which v0.24.0 writes. Secrets and reports changed after
+the backup have to be entered or run again.
+
+### Protected values
+
+- **Protection follows the value.** Anything computed from a `SECRET`, `ENCRYPTED`, `SENSITIVE` or
+  `PASSWORD` value is protected too. It shows as `********` and is refused in tables (including `#temp`),
+  files, messages, native SQL, external programs and `EXEC` text. Use protected values only to authenticate
+  and as encryption keys. If a script must store or show a value, don't declare it protected.
+- **`SET SHOW_SECRETS ON` and `SET SHOW_PASSWORD ON` are syntax errors.** Delete them. `OFF` still parses
+  with a warning and is rejected from v0.25.0.
+- **`SECRET` and `SENSITIVE` now behave as `ENCRYPTED`.** Comparisons see the real value, not the `ENC:` text.
+  Put `USE PASSWORD` above protected declarations, or set `ETL_SQL_MASTER_PASSWORD`. Values last until the
+  session ends.
+- **Unattended runs stop on plaintext credentials** when no script password is available to seal them. Use
+  `SECRET:` or `SHARED:` references, sealed `ENC:` values or runtime parameters, or run the script once
+  interactively to seal it.
+- **Comments are never sealed or scrubbed.** Remove credentials from comments. The linter warns about them.
+  An `enc:` prefix now counts as sealed in any letter case.
+
+### Child scripts
+
+- **Script passwords aren't shared.** A child no longer uses its caller's `USE PASSWORD`. Set
+  `ETL_SQL_MASTER_PASSWORD`, or pass the password to a protected parameter and run
+  `USE PASSWORD @parameter` in the child.
+- **`OUTPUT` keeps the child's protection.** The caller's variable becomes protected, so it can't be printed,
+  selected or stored.
+- **`RUN SCRIPT @path` refuses an unprotected value for a protected parameter.** Declare the source protected
+  in the caller.
+- **A child named by a literal path can't change during the run.** If the script writes the child first, put
+  the path in a variable.
+
+### Resuming and checkpoints
+
+- **`--resume` needs unchanged scripts** and a session saved by v0.24.0. Start a new run after an edit or the
+  upgrade. See [Moving from v0.23](../pipelines/script-resilience-and-checkpoints.md#moving-from-v023-failed-jobs-you-used-to-edit-and-resume).
+- **Without a key provider, checkpoints hold no protected values or connection credentials.** Pass protected
+  inputs again with `--var`. Put `CREATE CONNECTION` and `ALTER CONNECTION` at the top level of the script,
+  and run `USE DOCKER` after the checkpoint label.
+- **Old session folders can still hold credentials.** Once you no longer need to roll back, delete them from
+  `Session:Root`.
+- **Don't read `metadata.db` directly.** Protected values in it are encrypted or absent.
+
+### Orchestrator jobs
+
+- **Workers don't inherit service secrets.** A job that opened `ENC:` values with the service's
+  `ETL_SQL_MASTER_PASSWORD` now stops. Publish the script as a bundle, or use `SECRET:` or `SHARED:` references.
+- **`SHARED:` entries need an access list.** Give each local catalog entry an owner, principals, groups or a
+  tenant, or admit it with `Governance:Connections:LegacyUnrestricted`.
+- **Jobs without an owner can't use direct `SECRET:` references.** Assign one with
+  `etl-sql admin orchestrator set-owner` and grant that owner a catalog connection.
+- **In-process jobs need a declared trusted host.** Set `Jobs:UseProcessSpawning=true`, which is required for
+  more than one tenant. Otherwise declare `Execution:TrustDomain=SingleTrusted` with its custodian, scope and
+  expiry. This also applies to the Portal without a remote Orchestrator, and to the TUI.
+- **Tenant sessions moved to `Session:TenantRoot`.** Add it to external backup and cleanup jobs. Rerun
+  interrupted tenant jobs from the start. A custom `Jobs:ArgumentsTemplate` must start the ETL-SQL executable.
+- **Subscriptions follow job permissions.** Give authors the OrchestratorManager role. In each tenant, create
+  earlier subscriptions again, then drop the old `SUB:` jobs.
+
+[Governance](../../administration/platform/governance.md) covers the catalog, ownership and trusted-host settings.
+
+### Portal, reports and tenant bundles
+
+- **A report's parameters are the variables it declares.** Add a declaration, such as
+  `DECLARE @region VARCHAR(50) INPUT;`, for each value a host or an exported filter list reads.
+- **Snapshots and Portal secrets can't be copied** to another key, name or tenant. Run the report again, or
+  enter the secret again.
+- **Tenant bundles need a verified signature.** Pass `--operator-key` with the operator's published key.
+  `--allow-unsigned` skips the check for a bundle you moved yourself.
+- **Forwarded client certificates need a trusted proxy.** List the TLS proxy addresses in
+  `Portal:PolicyAuthority:TrustedProxies` before you upgrade, or enrolled machines get a 403.
+
+### Connections, files and keys
+
+- **Deleting local folders needs `RECURSIVE = ON`.** `DELETE DIRECTORY` refuses a non-empty directory, and
+  `DELETE DIRECTORY_CONTENTS` refuses one with subdirectories. Add `WITH (RECURSIVE = ON)` where the script
+  means to delete everything.
+- **Reading a missing file is an error.** Guard an optional source with `IF FILE_EXISTS('<path>') BEGIN … END`.
+  Create a file with `INSERT` or `SELECT … INTO` before you update it. An empty file keeps its columns, and
+  naming a column it doesn't have can fail.
+- **File connectors reject options they don't support.** Remove or correct them, in `SHARED:` entries too.
+- **An unknown `SSL_MODE` fails** for PostgreSQL and MySQL. The error lists the valid modes.
+- **SMTP and FTP logins need TLS.** Add `USE_SSL = TRUE` for SMTP or `USE_SSL = 'EXPLICIT'` for FTP. For a
+  server without TLS, `ALLOW_PLAINTEXT_AUTH = ON` allows the login and logs a warning.
+- **RSA keys have a minimum size.** New SSH and PGP keys default to 4096 bits and can't be under 3072.
+  `ENCRYPT FILE ... KEYFILE` refuses keys under 2048. Replacing an existing key needs `OVERWRITE = ON`.
+- **PGP output uses AES-256 and SHA-512.** Check that partners can read it. If not, set `PGP_CIPHER` and
+  `PGP_HASH` on the statement.
+
+### Native SQL and generated scripts
+
+- **Native SQL joins an open ETL-SQL transaction**, so `ROLLBACK` undoes it. Move SQL that must persist outside
+  the transaction, and remove native `COMMIT` and `ROLLBACK` from inside it. Oracle is unchanged.
+- **`INTO` from native SQL loads only the last rowset.** Run one query per `INTO`, or combine them with
+  `UNION ALL`.
+- **`gen-script` enforces the published specification.** Use either the single-dataset or the multi-dataset
+  shape, set `nullable` on every column, and leave out optional fields that have no value. Scripts you already
+  generated keep working.
 
 ---
 
