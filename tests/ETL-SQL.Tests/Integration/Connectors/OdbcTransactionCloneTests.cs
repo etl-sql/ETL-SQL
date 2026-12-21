@@ -6,17 +6,63 @@ using Xunit;
 
 namespace ETL_SQL.Tests.Integration.Connectors;
 
+internal sealed class SqlServerOdbcFactAttribute : FactAttribute
+{
+    internal static string Driver =>
+        Environment.GetEnvironmentVariable("ETLSQL_ODBC_SQLSERVER_DRIVER") ?? "ODBC Driver 18 for SQL Server";
+
+    public SqlServerOdbcFactAttribute()
+    {
+        var driver = Driver;
+        if (OperatingSystem.IsWindows())
+        {
+            using var drivers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\ODBC\ODBCINST.INI\ODBC Drivers");
+            if (drivers?.GetValue(driver) != null) return;
+        }
+        else
+        {
+            // Ask unixODBC so custom configuration directories are honored. If discovery
+            // is unavailable, run the test and let the driver manager report the problem.
+            var start = new System.Diagnostics.ProcessStartInfo("odbcinst", "-q -d")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true
+            };
+            try
+            {
+                using var query = System.Diagnostics.Process.Start(start);
+                if (query == null) return;
+                var output = query.StandardOutput.ReadToEndAsync();
+                if (!query.WaitForExit(3000))
+                {
+                    query.Kill();
+                    return;
+                }
+                if (query.ExitCode != 0 || !output.Wait(1000) || output.Result.Split('\n').Any(line =>
+                    line.Trim().Equals($"[{driver}]", StringComparison.OrdinalIgnoreCase))) return;
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return;
+            }
+        }
+
+        Skip = $"Missing {driver}. Install it or set ETLSQL_ODBC_SQLSERVER_DRIVER to an installed SQL Server driver.";
+    }
+}
+
 [Trait("Category", "Integration")]
 [Trait("Connector", "ODBC")]
 [Trait("CompatBreak", "0.21.0")]
 public sealed class OdbcTransactionCloneTests
 {
-    [Fact]
+    [SqlServerOdbcFact]
     public async Task WriteThroughTableCloneRollsBackWithItsOwner()
     {
         // Requires Microsoft's ODBC Driver 18 for SQL Server (CI installs it) and a Docker runtime.
         // ETLSQL_ODBC_SQLSERVER_DRIVER names another installed driver, such as Driver 17.
-        var driver = Environment.GetEnvironmentVariable("ETLSQL_ODBC_SQLSERVER_DRIVER") ?? "ODBC Driver 18 for SQL Server";
+        var driver = SqlServerOdbcFactAttribute.Driver;
         await using var server = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
         await server.StartAsync();
         var sql = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(server.GetConnectionString());
