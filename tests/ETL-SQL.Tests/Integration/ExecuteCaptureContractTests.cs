@@ -14,23 +14,23 @@ namespace ETL_SQL.Tests.Integration;
 [Collection("Database collection")]
 public sealed class ExecuteCaptureContractTests(DatabaseFixture fixture)
 {
-    internal static async Task<ETL_SQL.Data.DataTable> Capture(Evaluator ev, string body)
+    internal static async Task<ETL_SQL.Data.DataTable> Capture(Evaluator ev, string body, int expected = 1)
     {
-        await ExecuteParameterContractTests.Run(ev, $"EXECUTE db INTO #r\nBEGIN\n{body}\nEND");
+        await ExecuteParameterContractTests.Run(ev, $"EXECUTE db INTO #r\nBEGIN\n{body}\nEND;\nIF @@RESULTSETS != {expected} THROW 'Unexpected rowset count';");
         await ExecuteParameterContractTests.Run(ev, "SELECT * FROM #r;");
         return ev.LastResult!;
     }
 
     internal static async Task AssertContract(Evaluator ev, string fromDual, string emptyFilter, string ddl, string missing)
     {
-        var r = await Capture(ev, $"SELECT 11 AS v{fromDual};\nSELECT 22 AS v{fromDual};");
+        var r = await Capture(ev, $"SELECT 11 AS v{fromDual};\nSELECT 22 AS v{fromDual};", 2);
         Assert.Equal(22L, Convert.ToInt64(Assert.Single(r.Rows)["v"]));
 
         r = await Capture(ev, $"{ddl}SELECT 5 AS v{fromDual};\n");
         Assert.Equal(5L, Convert.ToInt64(Assert.Single(r.Rows)["v"]));
 
         await ExecuteParameterContractTests.Run(ev, "DROP TABLE IF EXISTS #r;");
-        r = await Capture(ev, $"SELECT 1 AS a{fromDual};\nSELECT 2 AS b{fromDual} {emptyFilter};");
+        r = await Capture(ev, $"SELECT 1 AS a{fromDual};\nSELECT 2 AS b{fromDual} {emptyFilter};", 2);
         Assert.Empty(r.Rows);
         Assert.Contains(r.ColumnNames, c => c.Equals("b", StringComparison.OrdinalIgnoreCase));
 
@@ -67,7 +67,7 @@ public sealed class ExecuteCaptureContractTests(DatabaseFixture fixture)
             SELECT 1 AS x;
             SELECT TOP 10000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b;
             SELECT 7 AS v;
-            """);
+            """, 3);
         Assert.Equal(7L, Convert.ToInt64(Assert.Single(r.Rows)["v"]));
     }
 

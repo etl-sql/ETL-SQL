@@ -46,6 +46,46 @@ public sealed class SqliteExecuteCaptureTests
 
     private static long Num(object? value) => Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
 
+    [Theory]
+    [InlineData("EXECUTE bigquery_db INTO #a, #b BEGIN SELECT 1; END")]
+    [InlineData("EXEC ('SELECT 1') AT excel_db INTO #a, #b;")]
+    public void MultipleTargetsAreRejectedBeforeExecution(string sql)
+    {
+        var script = Parse(sql);
+        Assert.Contains(script.Diagnostics, d => d.Code == "SYNTAX" && d.Message.Contains("only one INTO target"));
+    }
+
+    [Fact]
+    public async Task CountUsesOnlyTheLatestStatement() => await WithSqlite(async (ev, _) =>
+    {
+        await ev.Evaluate(Parse("""
+            SELECT 1 AS a;
+            SELECT 2 AS b;
+            IF @@RESULTSETS != 1 THROW 'Previous statement was counted';
+            """));
+        Assert.Equal(2, ev.LastResultSets.Count);
+    });
+
+    [Fact]
+    public async Task RowCountIsNotARowsetButAnEmptySelectIs() => await WithSqlite(async (ev, _) =>
+    {
+        await ev.Evaluate(Parse("""
+            EXECUTE db INTO #counts BEGIN
+                CREATE TABLE probe(x INTEGER);
+                INSERT INTO probe VALUES (1);
+            END;
+            IF @@RESULTSETS != 0 THROW 'Synthetic count was a rowset';
+            FOREACH @rs IN @@RESULTSETS
+            BEGIN
+                THROW 'Synthetic count was iterable';
+            END;
+            EXEC ('INSERT INTO probe VALUES (2)') AT db;
+            IF @@RESULTSETS != 0 THROW 'EXEC AT counted an update';
+            EXEC ('SELECT x AS RowsAffected FROM probe WHERE 1 = 0; SELECT x FROM probe') AT db;
+            IF @@RESULTSETS != 2 THROW 'Missing real rowset';
+            """));
+    });
+
     [Fact]
     public async Task LastRowset_Wins() => await WithSqlite(async (ev, _) =>
     {
@@ -81,6 +121,7 @@ public sealed class SqliteExecuteCaptureTests
     {
         var r = await Capture(ev, "CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1), (2);");
         Assert.Equal(["RowsAffected"], r.ColumnNames);
+        Assert.Equal(2L, Num(Assert.Single(r.Rows)["RowsAffected"]));
     });
 
     [Fact]

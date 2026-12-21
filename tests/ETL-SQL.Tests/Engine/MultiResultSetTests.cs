@@ -66,13 +66,13 @@ namespace ETL_SQL.Tests.Engine
         {
             // Result Set 1
             var rs1 = new DataTable { ResultSetIndex = 0 };
-            rs1.ColumnNames.Add("Col1");
+            rs1.SetColumns(["Col1"]);
             var row1 = new Row(); row1["Col1"] = 1; rs1.Rows.Add(row1);
             yield return rs1;
 
             // Result Set 2
             var rs2 = new DataTable { ResultSetIndex = 1 };
-            rs2.ColumnNames.Add("ColA");
+            rs2.SetColumns(["ColA"]);
             var row2 = new Row(); row2["ColA"] = "A"; rs2.Rows.Add(row2);
             yield return rs2;
         }

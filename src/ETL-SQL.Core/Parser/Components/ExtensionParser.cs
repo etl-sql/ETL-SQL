@@ -768,6 +768,15 @@ public class ExtensionParser : ParserComponent
         return new WaitForStatement(condition, WaitType.Until) { Line = startToken.Line, Column = startToken.Column };
     }
 
+    private TableReference ParseNativeCaptureTarget(bool allowAlias = false)
+    {
+        var target = ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: allowAlias);
+        if (_parser.Current.Type == TokenType.COMMA)
+            throw new SyntaxException("Native execution supports only one INTO target.",
+                _parser.Current.Line, _parser.Current.Column);
+        return target;
+    }
+
     public Statement ParseExecute()
     {
         var startToken = _parser.Current;
@@ -864,7 +873,7 @@ public class ExtensionParser : ParserComponent
                 if (Match(TokenType.AT)) execConnName = ParseExpression();
 
                 TableReference? execIntoTable = null;
-                if (Match(TokenType.INTO)) execIntoTable = ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: false);
+                if (Match(TokenType.INTO)) execIntoTable = ParseNativeCaptureTarget();
 
                 List<Expression>? execParameters = null;
                 List<NamedNativeParameter>? execNamedParameters = null;
@@ -891,7 +900,7 @@ public class ExtensionParser : ParserComponent
         }
 
         TableReference? remoteIntoTable = null;
-        if (Match(TokenType.INTO)) remoteIntoTable = ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: false);
+        if (Match(TokenType.INTO)) remoteIntoTable = ParseNativeCaptureTarget();
 
         List<Expression>? remoteParameters = null;
         List<NamedNativeParameter>? remoteNamedParameters = null;
@@ -987,7 +996,7 @@ public class ExtensionParser : ParserComponent
             if (procedureInto is not null)
                 throw new SyntaxException("EXECUTE has two INTO clauses", _parser.Current.Line, _parser.Current.Column);
             Advance();
-            procedureInto = ParseTableReference(allowFunction: false, allowWithClause: false);
+            procedureInto = ParseNativeCaptureTarget(allowAlias: true);
         }
         if (remoteParameters is not null || remoteNamedParameters is not null)
             throw new SyntaxException(

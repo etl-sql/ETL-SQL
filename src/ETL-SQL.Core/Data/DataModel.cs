@@ -604,6 +604,8 @@ public class DataTable
     public int RowsAffected { get; set; } = -1; // -1 means not applicable/unknown
     public int TotalRowsMatched { get; set; }
     public int ResultSetIndex { get; set; }
+    public bool IsRowCount { get; init; }
+    public bool IsRowset => !IsRowCount && Schema.ColumnNames.Count > 0;
     public bool IsCapped { get; set; }
 
     public IDataValidator? Validator { get; set; }

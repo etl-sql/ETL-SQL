@@ -299,7 +299,9 @@ public class ExpressionEvaluator
 
         if (expr is VariableExpression v)
         {
-            var stored = EvaluateVariable(v);
+            var stored = v.Name.Equals("@@RESULTSETS", StringComparison.OrdinalIgnoreCase)
+                ? SystemVariableProvider.LatestRowsets(_context).ToArray()
+                : EvaluateVariable(v);
             var isProtected = stored is ProtectedValue;
             var val = ProtectedValue.Reveal(stored, RevealCapability.Computation);
             if (val is DataTable dt)
@@ -1036,7 +1038,7 @@ public class ExpressionEvaluator
     private object? EvaluateVariable(VariableExpression v)
     {
         if (v.Name.Equals("@@TRANCOUNT", StringComparison.OrdinalIgnoreCase)) return _context.TranCount;
-        if (v.Name.Equals("@@RESULTSETS", StringComparison.OrdinalIgnoreCase)) return _context.LastResultSets;
+        if (v.Name.Equals("@@RESULTSETS", StringComparison.OrdinalIgnoreCase)) return SystemVariableProvider.Resolve(v.Name, _context);
         if (v.Name.Equals("@@VERSION", StringComparison.OrdinalIgnoreCase)) return LanguageMetadata.GetFullVersionString();
         if (v.Name.Equals("@@ROWCOUNT", StringComparison.OrdinalIgnoreCase)) return _context.Telemetry.LastStatementRowsProcessed;
         if (v.Name.Equals("@@ERROR", StringComparison.OrdinalIgnoreCase)) return _context.PreviousErrorNumber;
