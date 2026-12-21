@@ -19,7 +19,7 @@ internal static class ResultCapture
     /// </summary>
     public static DataTable Select(IReadOnlyList<DataTable> resultSets, string target, Action<string> warn)
     {
-        var withColumns = resultSets.Where(r => r.ColumnNames.Count > 0).ToList();
+        var withColumns = resultSets.Where(r => r.IsRowset).ToList();
         // COMPAT_BREAK: 0.24.0 — INTO used to load the first rowset on SQLite, every statement's rows
         // on Oracle, and every rowset under the first one's columns for EXEC ... AT. It now loads only
         // the last rowset, and says so whenever earlier rowsets are left out.

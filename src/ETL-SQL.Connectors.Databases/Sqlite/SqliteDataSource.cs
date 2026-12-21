@@ -735,7 +735,7 @@ namespace ETL_SQL.Connectors.Sqlite
                 // A batch that returned no rowset at all (only INSERT/UPDATE/DDL) reports its count.
                 if (resultSetIndex == 0)
                 {
-                    var resultTable = new DataTable { RowsAffected = reader.RecordsAffected };
+                    var resultTable = new DataTable { RowsAffected = reader.RecordsAffected, IsRowCount = true };
                     resultTable.SetColumns(new[] { "RowsAffected" });
                     var affectedRow = resultTable.NewRow();
                     affectedRow["RowsAffected"] = reader.RecordsAffected;

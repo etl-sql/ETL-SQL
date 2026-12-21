@@ -55,6 +55,7 @@ public sealed class RemoteProcedureContractTests(DatabaseFixture fixture)
             await Run(ev, $"""
                 DECLARE @m INT = 0;
                 EXEC db.dbo.{proc} 'Closed', @m OUTPUT, @Label = 'x';
+                IF @@RESULTSETS != 2 THROW 'Expected two procedure rowsets';
                 """);
             Assert.Equal(2, ev.LastResultSets.Count);
             Assert.Equal(41, Convert.ToInt32(await Variable(ev, "@m")));

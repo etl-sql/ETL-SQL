@@ -169,7 +169,7 @@ public class ExecStatementHandler : IStatementHandler
         foreach (var group in batches.GroupBy(b => b.ResultSetIndex))
         {
             var first = group.First();
-            var resultSet = new DataTable { ResultSetIndex = first.ResultSetIndex, RowsAffected = first.RowsAffected };
+            var resultSet = new DataTable { ResultSetIndex = first.ResultSetIndex, RowsAffected = first.RowsAffected, IsRowCount = first.IsRowCount };
             resultSet.SetColumns(first.ColumnNames);
             foreach (var batch in group)
                 foreach (var row in batch.Rows)

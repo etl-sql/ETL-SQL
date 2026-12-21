@@ -86,7 +86,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
                     if (batch.ResultSetIndex != currentKey)
                     {
                         if (currentSet != null) context.LastResultSets.Add(currentSet);
-                        currentSet = new DataTable { ResultSetIndex = batch.ResultSetIndex };
+                        currentSet = new DataTable { ResultSetIndex = batch.ResultSetIndex, IsRowCount = batch.IsRowCount, RowsAffected = batch.RowsAffected };
                         currentKey = batch.ResultSetIndex;
                     }
 
@@ -127,7 +127,8 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
         if (context.IsWhatIf || stmt.IntoTable == null || context.LastResultSets.Count == 0) return;
 
         var tableName = stmt.IntoTable.TableName;
-        var lastResult = context.LastResultSets[^1];
+        var lastResult = ResultCapture.Select(context.LastResultSets, tableName,
+            message => _logger.WriteLine(message, ConsoleColor.Yellow));
         bool createdHere = false;
 
         if (tableName.StartsWith("#") && !context.Connections.ContainsKey(tableName))

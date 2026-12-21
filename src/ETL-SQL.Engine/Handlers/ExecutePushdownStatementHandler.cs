@@ -123,7 +123,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                     attemptAffected = Math.Max(attemptAffected, ResultCapture.AffectedRows([batch]));
                     if (!attemptResults.TryGetValue(batch.ResultSetIndex, out var resultTable))
                     {
-                        resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex };
+                        resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex, IsRowCount = batch.IsRowCount, RowsAffected = batch.RowsAffected };
                         resultTable.SetColumns(batch.ColumnNames);
                         attemptResults[batch.ResultSetIndex] = resultTable;
                     }

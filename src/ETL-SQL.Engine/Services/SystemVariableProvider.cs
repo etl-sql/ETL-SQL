@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 
@@ -9,12 +10,25 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 public static class SystemVariableProvider
 {
+    // Display history can include several SELECT statements. Native result indices
+    // increase within one call and restart for the next statement.
+    internal static IEnumerable<ETL_SQL.Data.DataTable> LatestRowsets(IExecutionContext context)
+    {
+        var sets = context.LastResultSets;
+        if (sets.Count == 0) yield break;
+        int start = sets.Count - 1;
+        while (start > 0 && sets[start - 1].ResultSetIndex < sets[start].ResultSetIndex)
+            start--;
+        for (int i = start; i < sets.Count; i++)
+            if (sets[i].IsRowset) yield return sets[i];
+    }
+
     public static bool IsSystemVariable(string name) => name.StartsWith("@@");
 
     public static object? Resolve(string name, IExecutionContext context)
     {
         if (name.Equals("@@TRANCOUNT", StringComparison.OrdinalIgnoreCase)) return context.TranCount;
-        if (name.Equals("@@RESULTSETS", StringComparison.OrdinalIgnoreCase)) return context.LastResultSets;
+        if (name.Equals("@@RESULTSETS", StringComparison.OrdinalIgnoreCase)) return (decimal)LatestRowsets(context).Count();
         if (name.Equals("@@VERSION", StringComparison.OrdinalIgnoreCase)) return LanguageMetadata.GetFullVersionString();
         if (name.Equals("@@ROWCOUNT", StringComparison.OrdinalIgnoreCase)) return context.Telemetry.LastStatementRowsProcessed;
         if (name.Equals("@@ERROR", StringComparison.OrdinalIgnoreCase)) return context.PreviousErrorNumber;
