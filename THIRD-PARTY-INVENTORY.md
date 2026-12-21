@@ -152,7 +152,7 @@ Downloaded for workflow validation only; not redistributed with the application.
 | tailwindcss | ^4.3.1 | runtime | MIT | https://www.npmjs.com/package/tailwindcss | src/etl-sql-vscode/ui/package.json |
 | typescript | ^6.0.3; ^5.7.3; 6.0.3 | development | Apache-2.0 | https://www.npmjs.com/package/typescript | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/typecheck/package.json |
 | typescript-eslint | ^8.62.0 | development | MIT | https://www.npmjs.com/package/typescript-eslint | src/etl-sql-vscode/ui/package.json |
-| vite | ^8.3.5 | development | MIT | https://www.npmjs.com/package/vite | src/etl-sql-vscode/ui/package.json |
+| vite | ^8.4.4 | development | MIT | https://www.npmjs.com/package/vite | src/etl-sql-vscode/ui/package.json |
 | vitest | ^4.1.12 | development | MIT | https://www.npmjs.com/package/vitest | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json |
 | vscode-languageclient | ^10.0.1 | runtime | MIT | https://www.npmjs.com/package/vscode-languageclient | src/etl-sql-vscode/package.json |
 | xml2js | 0.6.2 | development | MIT | https://www.npmjs.com/package/xml2js | scripts/vsix/package.json |
