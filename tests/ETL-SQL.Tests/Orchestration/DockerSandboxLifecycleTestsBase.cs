@@ -501,18 +501,26 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
     // ── Hardened-runtime qualification (HR-3 to HR-7) ────────────────────────────────────────
 
-    // One string under the engine's own 100 MB string guard, held in a variable so nothing can spill
-    // to disk. As a single object it is about 120 MB, more than a 128 MB container leaves the managed
-    // heap, so its allocation cannot succeed; under the 2 GB control it completes. It is cleared
-    // before the end so end-of-run processing never sees it.
-    protected const string MemoryExceedingScript = """
-        DECLARE @A VARCHAR(MAX);
-        SET @A = REPLICATE('a', 60000000);
-        DECLARE @Total BIGINT;
-        SET @Total = LEN(@A);
-        SET @A = '';
-        PRINT @Total;
-        """;
+    // Twenty-four 5-million character strings held at once in variables, so nothing can spill to
+    // disk: about 240 MB of managed memory, far above what a 128 MB container leaves the heap and far
+    // below the 2 GB control. Each value stays small: very large single values end a sandboxed run
+    // for reasons unrelated to memory. They are cleared before the end of the job.
+    protected static readonly string MemoryExceedingScript = BuildMemoryExceedingScript(24, 5_000_000);
+
+    private static string BuildMemoryExceedingScript(int strings, int length)
+    {
+        var script = new System.Text.StringBuilder();
+        for (var i = 0; i < strings; i++)
+            script.AppendLine($"DECLARE @S{i} VARCHAR(MAX);");
+        for (var i = 0; i < strings; i++)
+            script.AppendLine($"SET @S{i} = REPLICATE('{(char)('a' + i % 26)}', {length});");
+        script.AppendLine("DECLARE @Total BIGINT;");
+        script.AppendLine("SET @Total = " + string.Join(" + ", Enumerable.Range(0, strings).Select(i => $"LEN(@S{i})")) + ";");
+        for (var i = 0; i < strings; i++)
+            script.AppendLine($"SET @S{i} = '';");
+        script.AppendLine("PRINT @Total;");
+        return script.ToString();
+    }
 
     /// <summary>
     /// HR-3 from inside: the workload's kernel is not the host's. gVisor answers with its own
