@@ -51,8 +51,8 @@ public sealed class St59HostedJobsTreeTests
     [Fact]
     public async Task HostedJobsTree_LivePortalAndFederatedOrchestrator_EnforcesAuthorizationTenantIsolationRevocationAndExactCancel()
     {
-        using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
-        using var portal = new St59PortalFactory(orchestrator);
+        using var portal = new St59PortalFactory(requireFederatedIdentity: true);
+        using var orchestrator = portal.Orchestrator;
         using var http = portal.CreateClient();
 
         // 1. Seed groups, folders, users (alice = authorized, bob = Execute-only on folder without Orchestrator EXECUTE),
@@ -340,8 +340,8 @@ public sealed class St59HostedJobsTreeTests
     [Fact]
     public async Task HostedJobsTree_LegacyOrchestratorDoesNotAuthorizeThePortalCaller()
     {
-        using var orchestrator = new OrchestratorWebFactory();
-        using var portal = new St59PortalFactory(orchestrator);
+        using var portal = new St59PortalFactory(requireFederatedIdentity: false);
+        using var orchestrator = portal.Orchestrator;
         using var http = portal.CreateClient();
 
         using (var scope = portal.Services.CreateScope())
@@ -373,8 +373,8 @@ public sealed class St59HostedJobsTreeTests
     [Fact]
     public async Task HostedJobsTree_PagingRemainsStableWhenJobStatusChangesBetweenPages()
     {
-        using var orchestrator = new OrchestratorWebFactory(requireFederatedIdentity: true);
-        using var portal = new St59PortalFactory(orchestrator);
+        using var portal = new St59PortalFactory(requireFederatedIdentity: true);
+        using var orchestrator = portal.Orchestrator;
         using var http = portal.CreateClient();
 
         int folderId;
@@ -629,8 +629,11 @@ public sealed class St59HostedJobsTreeTests
         Assert.True(grantResp.IsSuccessStatusCode, $"Failed to grant EXECUTE on PIPELINE:{pipelineId}: {(int)grantResp.StatusCode}");
     }
 
-    private sealed class St59PortalFactory(OrchestratorWebFactory orchestrator) : PortalWebFactory
+    private sealed class St59PortalFactory(bool requireFederatedIdentity) : PortalWebFactory
     {
+        // Dispose this host before Portal clears the shared security outbox pool.
+        public OrchestratorWebFactory Orchestrator { get; } = new(requireFederatedIdentity: requireFederatedIdentity);
+
         protected override void CustomizePortalConfig(PortalConfig config)
         {
             config.Orchestrator.ApiUrl = "http://orchestrator.test";
@@ -640,9 +643,9 @@ public sealed class St59HostedJobsTreeTests
 
         protected override void CustomizeServices(IServiceCollection services)
         {
-            _ = orchestrator.Server;
+            _ = Orchestrator.Server;
             services.AddHttpClient<OrchestratorProxyService>()
-                .ConfigurePrimaryHttpMessageHandler(() => orchestrator.Server.CreateHandler());
+                .ConfigurePrimaryHttpMessageHandler(() => Orchestrator.Server.CreateHandler());
         }
     }
 }

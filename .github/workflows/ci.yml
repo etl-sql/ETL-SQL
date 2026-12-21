@@ -312,7 +312,7 @@ jobs:
         timeout-minutes: 27
         env:
           ENGINE_GROUP: ${{ matrix.group }}
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-CollectCoverage', '-EngineShardCount', '12', '-EngineShardGroup', $env:ENGINE_GROUP, '-EngineShardGroupCount', '3', '-ResultsDirectory', 'release-validation/engine-coverage') -EvidenceDirectory release-validation/engine-process -TimeoutSeconds 1500
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-CollectCoverage', '-EngineShardCount', '24', '-EngineShardGroup', $env:ENGINE_GROUP, '-EngineShardGroupCount', '3', '-ResultsDirectory', 'release-validation/engine-coverage') -EvidenceDirectory release-validation/engine-process -TimeoutSeconds 1500
       - name: Retain engine group results
         if: always()
         timeout-minutes: 5
@@ -365,7 +365,7 @@ jobs:
         timeout-minutes: 55
         env:
           SPILL_GROUP: ${{ matrix.group }}
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'spill', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-EngineShardCount', '12', '-EngineShardGroup', $env:SPILL_GROUP, '-EngineShardGroupCount', '3') -EvidenceDirectory release-validation/spill-process -TimeoutSeconds 3240
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'spill', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-EngineShardCount', '24', '-EngineShardGroup', $env:SPILL_GROUP, '-EngineShardGroupCount', '3') -EvidenceDirectory release-validation/spill-process -TimeoutSeconds 3240
       - name: Retain spill group diagnostics
         if: always()
         timeout-minutes: 5
@@ -415,7 +415,7 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         timeout-minutes: 7
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-ShardCount', '24', '-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
       - name: Restore coverage reporter
         timeout-minutes: 15
         if: github.event_name != 'pull_request'

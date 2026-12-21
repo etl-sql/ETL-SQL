@@ -19,7 +19,6 @@ public sealed class DatasetAtRestKeyRotationService
     private readonly PortalDbContext db;
     private readonly PortalConfig config;
     private readonly ILogger<DatasetAtRestKeyRotationService> log;
-    private readonly IKeyMaterialProvider? keyProvider;
     private readonly DatasetTenantScope _tenantScope;
     private readonly HostDerivedDatasetKeyAuthority? _keyAuthority;
     private readonly Func<DatasetRotationPhase, CancellationToken, Task>? _onPhasePersisted;
@@ -45,7 +44,6 @@ public sealed class DatasetAtRestKeyRotationService
         this.db = db;
         this.config = config;
         this.log = log;
-        this.keyProvider = keyProvider;
         _tenantScope = tenantScope ?? new DatasetTenantScope(config);
         _keyAuthority = keyProvider is null
             ? null

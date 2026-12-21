@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -141,14 +140,6 @@ public sealed class WorkerProtocolTests
 
     private static byte[] AssignmentJson(Action<JsonObject> mutate, WorkerAssignment? assignment = null) =>
         Mutate(WorkerAssignmentWriter.Serialize(assignment ?? Assignment()), mutate);
-
-    private static byte[] Frame(byte[] body)
-    {
-        var frame = new byte[4 + body.Length];
-        BinaryPrimitives.WriteUInt32BigEndian(frame, (uint)body.Length);
-        body.CopyTo(frame, 4);
-        return frame;
-    }
 
     // ── frames ──────────────────────────────────────────────────────────────────────────────────
 

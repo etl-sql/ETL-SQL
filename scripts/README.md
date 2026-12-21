@@ -135,8 +135,8 @@ the complete job inventory, not merely a green workflow badge. Diagnostic manual
 cannot qualify.
 
 The `build-and-test` impact lane runs solution verification and Portal smoke/security on separate
-workers. Push/full-certification CI also divides the existing 12 engine coverage shards into three
-groups of four. Each worker builds its focused test project from the same checkout; solution-wide
+workers. Push/full-certification CI also divides 24 engine coverage shards into three
+groups of eight. Each worker builds its focused test project from the same checkout; solution-wide
 build, formatting and dependency audit remain in `Build Verification`. PRs retain engine smoke,
 Portal smoke/security, generated contracts and the complete language-server suite.
 
