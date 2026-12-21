@@ -13,6 +13,7 @@ using ETL_SQL.Core.Execution;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Parser;
+using ETL_SQL.Core.Security;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
 using ETL_SQL.Engine.Handlers;
@@ -846,6 +847,73 @@ public sealed class ExternalToolSecurityTests : IDisposable
         });
         await Assert.ThrowsAsync<ExecutionException>(() =>
             handler.Execute(new ExecuteToolStatement("native_plain"), ctx.Object));
+    }
+
+    [Theory]
+    [InlineData("runc")]
+    [InlineData("RUNC")]
+    [InlineData("io.containerd.runc.v2")]
+    [InlineData("crun")]
+    [InlineData("runsc-but-not-really")]
+    public async Task XT06_HardenedToolProfileRefusesARuntimeOutsideTheGVisorKataAllowlist(string runtime)
+    {
+        var (handler, ctx, factory) = HardenedProfileTool(runtime);
+
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
+            handler.Execute(new ExecuteToolStatement("hardened_tool"), ctx.Object));
+
+        Assert.Contains("not an allowlisted gVisor or Kata runtime", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(factory.StartedCommands);
+    }
+
+    [Theory]
+    [InlineData("runsc")]
+    [InlineData(" io.containerd.runsc.v1 ")]
+    [InlineData("kata-qemu")]
+    public async Task XT06_HardenedToolProfileRunsOnAnAllowlistedRuntime(string runtime)
+    {
+        var (handler, ctx, factory) = HardenedProfileTool(runtime);
+
+        await handler.Execute(new ExecuteToolStatement("hardened_tool"), ctx.Object);
+
+        AssertArgumentPair(factory.StartedCommands[0].ArgumentList, "--runtime", runtime.Trim());
+    }
+
+    [Fact]
+    public void HardenedOciRuntimesAllowOnlyGVisorAndKata()
+    {
+        Assert.True(HardenedOciRuntimes.IsAllowed("runsc"));
+        Assert.True(HardenedOciRuntimes.IsAllowed("io.containerd.kata.v2"));
+        Assert.False(HardenedOciRuntimes.IsAllowed("runc"));
+        Assert.False(HardenedOciRuntimes.IsAllowed(""));
+        Assert.False(HardenedOciRuntimes.IsAllowed(null));
+        Assert.DoesNotContain(HardenedOciRuntimes.Names, name => name.Contains("runc", StringComparison.OrdinalIgnoreCase)
+            && !name.Contains("runsc", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static (ExecuteToolStatementHandler Handler, Mock<IExecutionContext> Context, RecordingProcessFactory Factory)
+        HardenedProfileTool(string configuredRuntime)
+    {
+        var catalog = new Mock<IToolCatalogProvider>();
+        catalog.Setup(c => c.ResolveAsync("hardened_tool", It.IsAny<ExecutionIdentity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ToolDefinition("hardened_tool", "CONTAINER", new Dictionary<string, string>
+            {
+                ["COMMAND"] = "worker",
+                ["IMAGE"] = "approved.io/worker@sha256:" + new string('f', 64),
+                ["ISOLATION_PROFILE"] = "Hardened"
+            }, false));
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Tools:Limits:HardenedContainerRuntime"] = configuredRuntime
+            })
+            .Build();
+        var factory = new RecordingProcessFactory();
+        var ctx = new Mock<IExecutionContext>();
+        ctx.SetupGet(c => c.CancellationToken).Returns(CancellationToken.None);
+        ctx.SetupGet(c => c.Connections).Returns(new Dictionary<string, IDataSource>());
+        var handler = new ExecuteToolStatementHandler(new Mock<ILogger>().Object, catalog.Object, config, processFactory: factory);
+        return (handler, ctx, factory);
     }
 
     private static EffectiveEnterprisePolicy CreateEnrolledPolicy(string[] allowedDockerImages)

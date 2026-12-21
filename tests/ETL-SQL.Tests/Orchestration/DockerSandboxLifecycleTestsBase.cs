@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ETL_SQL.Core.Multitenancy;
+using ETL_SQL.Core.Security;
 using ETL_SQL.Orchestrator.Execution;
 using Xunit;
 
@@ -496,6 +497,217 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         Assert.True(
             Directory.Exists(assignment.RootPath),
             "Writable state must be retained for fenced reconciliation when detachment is unproven.");
+    }
+
+    // ── Hardened-runtime qualification (HR-3 to HR-7) ────────────────────────────────────────
+
+    // One allocation far above any limit these checks set: a single string cannot spill to disk,
+    // so the only way the job continues is if the memory ceiling is not enforced.
+    protected const string MemoryExceedingScript = """
+        DECLARE @Big VARCHAR(MAX);
+        SET @Big = REPLICATE('x', 400000000);
+        PRINT LEN(@Big);
+        PRINT 'memory limit was not enforced';
+        """;
+
+    /// <summary>
+    /// HR-3 from inside: the workload's kernel is not the host's. gVisor answers with its own
+    /// emulated kernel and Kata with a guest VM kernel; a shared-kernel runtime answers with the host's.
+    /// </summary>
+    protected async Task VerifyWorkloadKernelIsNotTheHostKernel()
+    {
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync(LongRunningScript);
+        var workspace = await Workspaces().AssignAsync(Identity("tenant-a"));
+        var provider = new DockerSandboxExecutionProvider(Options(), _docker, artifacts);
+        var attempt = await provider.PrepareAsync(
+            Request(artifact, "tenant-a") with { AdmissionId = "live-kernel" }, workspace, default);
+        var container = TrackContainer(workspace.AssignmentId);
+        using var stop = new CancellationTokenSource();
+
+        var execution = attempt.RunAsync(stop.Token);
+        await WaitForRunningAsync(container);
+        var inside = await _docker.RunAsync("docker", ["exec", container, "cat", "/proc/sys/kernel/osrelease"]);
+        var host = (await File.ReadAllTextAsync("/proc/sys/kernel/osrelease")).Trim();
+        await stop.CancelAsync();
+        await execution;
+        await attempt.DestroyAsync(default);
+        await workspace.DestroyAsync();
+
+        Assert.True(inside.ExitCode == 0, $"Reading the workload kernel failed: {inside.StandardError}");
+        Assert.NotEqual(host, inside.StandardOutput.Trim());
+        WriteQualificationEvidence("hr3-kernel", $"runtime={ExpectedRuntime} host={host} workload={inside.StandardOutput.Trim()}");
+    }
+
+    /// <summary>HR-4: a real job completes through the worker-protocol v2 gate on this runtime.</summary>
+    protected async Task VerifyProtocolV2GatedRunCompletesARealJob()
+    {
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync(HarmlessScript);
+        var workspace = await Workspaces().AssignAsync(Identity("tenant-a"));
+        var provider = new DockerSandboxExecutionProvider(
+            Options() with { RequireWorkerProtocolV2 = true }, _docker, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact, "tenant-a") with { AdmissionId = "live-v2" }, workspace, default);
+        var container = TrackContainer(workspace.AssignmentId);
+        var host = (await InspectAsync(container)).GetProperty("HostConfig");
+        Assert.Equal(ExpectedRuntime, host.GetProperty("Runtime").GetString());
+        Assert.Equal(Tier, attempt.Evidence.IsolationTier);
+
+        var outcome = await attempt.RunAsync(default);
+
+        AssertSucceeded(outcome);
+        Assert.True(File.Exists(Path.Combine(workspace.OutputPath, "result.csv")));
+        await attempt.DestroyAsync(default);
+        Assert.False(await ContainerExistsAsync(container));
+        await workspace.DestroyAsync();
+        WriteQualificationEvidence("hr4-v2", $"runtime={ExpectedRuntime} status={outcome.Status} exit={outcome.ExitCode}");
+    }
+
+    /// <summary>HR-5 (time): the server-owned duration limit stops a job that runs past it.</summary>
+    protected async Task VerifyDurationLimitStopsAJobThatExceedsIt()
+    {
+        var limit = TimeSpan.FromSeconds(15);
+        var (outcome, container, elapsed) = await RunWithLimitsAsync(
+            LongRunningScript, "live-time", limits => limits with { MaxDuration = limit });
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.Contains("duration limit", outcome.Result?.ErrorMessage ?? "", StringComparison.Ordinal);
+        Assert.True(elapsed < limit + TimeSpan.FromSeconds(45), $"The job ran {elapsed} against a {limit} limit.");
+        Assert.False(await ContainerExistsAsync(container));
+        WriteQualificationEvidence("hr5-time", $"limit={limit.TotalSeconds}s elapsed={elapsed.TotalSeconds:F1}s status={outcome.Status}");
+    }
+
+    /// <summary>HR-5 (memory): the memory ceiling stops a job whose allocation exceeds it.</summary>
+    protected async Task VerifyMemoryLimitStopsAJobThatExceedsIt()
+    {
+        const long limit = 256L * 1024 * 1024;
+        var (outcome, container, _) = await RunWithLimitsAsync(
+            MemoryExceedingScript, "live-memory", limits => limits with { MaxMemoryBytes = limit });
+
+        Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.NotEqual(0, outcome.ExitCode);
+        Assert.False(await ContainerExistsAsync(container));
+        WriteQualificationEvidence("hr5-memory",
+            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={outcome.Result?.ErrorMessage}");
+    }
+
+    /// <summary>
+    /// HR-5 (processes): a task ceiling below what the engine needs to run stops the job; the same
+    /// job passes at the profile's ordinary ceiling in the other lifecycle checks.
+    /// </summary>
+    protected async Task VerifyProcessLimitStopsAJobThatExceedsIt()
+    {
+        const int limit = 4;
+        var (outcome, container, _) = await RunWithLimitsAsync(
+            HarmlessScript, "live-pids", limits => limits with { MaxProcesses = limit });
+
+        Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.False(await ContainerExistsAsync(container));
+        WriteQualificationEvidence("hr5-pids",
+            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={outcome.Result?.ErrorMessage}");
+    }
+
+    /// <summary>
+    /// HR-5 (CPU) and HR-6: CPU is a rate ceiling, so it throttles rather than stops. The runtime must
+    /// receive it, and the host's metering must stay within it; when the runtime hides the counters,
+    /// the provider charges the unread time at the profile limits (fail-closed), and the evidence says which.
+    /// </summary>
+    protected async Task VerifyCpuCeilingIsAppliedAndMeteringIsRecorded()
+    {
+        const double cores = 1;
+        var started = DateTime.UtcNow;
+        var (outcome, container, elapsed) = await RunWithLimitsAsync(
+            HarmlessScript, "live-cpu", limits => limits with { MaxCpuCores = cores }, inspectHostConfig: host =>
+                Assert.Equal(1_000_000_000L, host.GetProperty("NanoCpus").GetInt64()));
+
+        AssertSucceeded(outcome);
+        var result = outcome.Result!;
+        var chargedAtLimits = result.PeakMemoryBytes >= 512L * 1024 * 1024;
+        Assert.True(result.CpuTimeSeconds > 0, "No CPU time was metered for a completed job.");
+        Assert.True(result.PeakMemoryBytes > 0, "No peak memory was metered for a completed job.");
+        if (!chargedAtLimits)
+        {
+            // Measured, not charged: the host's own counters must respect the ceiling it enforced.
+            Assert.True(result.CpuTimeSeconds <= cores * elapsed.TotalSeconds + 1,
+                $"Metered {result.CpuTimeSeconds:F2} CPU-s in {elapsed.TotalSeconds:F1} s at {cores} core(s).");
+        }
+
+        Assert.False(await ContainerExistsAsync(container));
+        WriteQualificationEvidence("hr6-metering",
+            $"runtime={ExpectedRuntime} cpuSeconds={result.CpuTimeSeconds:F3} peakMemoryBytes={result.PeakMemoryBytes} " +
+            $"wall={elapsed.TotalSeconds:F1}s mode={(chargedAtLimits ? "charged-at-limits" : "measured")} startedUtc={started:O}");
+    }
+
+    /// <summary>HR-7: runc, a tag-only image and an unregistered runtime are each refused, with no fallback.</summary>
+    protected async Task VerifyHardenedNegativeControlsAreRefusedWithoutFallback()
+    {
+        var artifacts = ArtifactStore();
+
+        var runc = Assert.Throws<ArgumentException>(() =>
+            new DockerSandboxExecutionProvider(Options() with { Runtime = "runc" }, _docker, artifacts));
+        Assert.Contains("allowlisted gVisor or Kata", runc.Message, StringComparison.Ordinal);
+
+        var options = Options();
+        var tagOnly = options.Image[..options.Image.IndexOf('@', StringComparison.Ordinal)] + ":v1";
+        Assert.Throws<ArgumentException>(() =>
+            new DockerSandboxExecutionProvider(options with { Image = tagOnly }, _docker, artifacts));
+
+        var registered = await _docker.RunAsync("docker", ["info", "--format", "{{json .Runtimes}}"]);
+        Assert.Equal(0, registered.ExitCode);
+        var missing = HardenedOciRuntimes.Names.FirstOrDefault(name =>
+            !registered.StandardOutput.Contains($"\"{name}\"", StringComparison.Ordinal));
+        Assert.True(missing is not null, "Every allowlisted runtime is registered; no missing-runtime control is possible.");
+
+        var artifact = await artifacts.PutScriptAsync(HarmlessScript);
+        var workspace = await Workspaces().AssignAsync(Identity("tenant-a"));
+        var provider = new DockerSandboxExecutionProvider(options with { Runtime = missing! }, _docker, artifacts);
+        await Assert.ThrowsAnyAsync<Exception>(() => provider.PrepareAsync(
+            Request(artifact, "tenant-a") with { AdmissionId = "live-missing-runtime" }, workspace, default));
+        var container = TrackContainer(workspace.AssignmentId);
+        Assert.False(await ContainerExistsAsync(container), "A refused runtime must not leave a container behind.");
+        await workspace.DestroyAsync();
+        WriteQualificationEvidence("hr7-negative", $"runc=refused tagOnly=refused missingRuntime={missing}:refused");
+    }
+
+    private async Task<(SandboxExecutionOutcome Outcome, string Container, TimeSpan Elapsed)> RunWithLimitsAsync(
+        string script,
+        string admissionId,
+        Func<SandboxResourceLimits, SandboxResourceLimits> limits,
+        Action<JsonElement>? inspectHostConfig = null)
+    {
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync(script);
+        var workspace = await Workspaces().AssignAsync(Identity("tenant-a"));
+        var provider = new DockerSandboxExecutionProvider(Options(), _docker, artifacts);
+        var request = Request(artifact, "tenant-a");
+        var attempt = await provider.PrepareAsync(
+            request with { AdmissionId = admissionId, Limits = limits(request.Limits) }, workspace, default);
+        var container = TrackContainer(workspace.AssignmentId);
+        inspectHostConfig?.Invoke((await InspectAsync(container)).GetProperty("HostConfig"));
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var outcome = await attempt.RunAsync(default);
+        clock.Stop();
+        await attempt.DestroyAsync(default);
+        await workspace.DestroyAsync();
+        return (outcome, container, clock.Elapsed);
+    }
+
+    /// <summary>
+    /// Appends one qualification line to <c>ETLSQL_HARDENED_EVIDENCE_DIR</c> when it is set, so the
+    /// run's own measurements become its HR evidence rather than a later transcription.
+    /// </summary>
+    private void WriteQualificationEvidence(string check, string detail)
+    {
+        var directory = Environment.GetEnvironmentVariable("ETLSQL_HARDENED_EVIDENCE_DIR");
+        if (string.IsNullOrWhiteSpace(directory))
+            return;
+        Directory.CreateDirectory(directory);
+        File.AppendAllText(
+            Path.Combine(directory, "hardened-qualification.log"),
+            $"{DateTime.UtcNow:O} tier={Tier} check={check} {detail}{Environment.NewLine}");
     }
 
     /// <summary>Reports what the sandbox actually said, so a failing run is diagnosable from the log.</summary>

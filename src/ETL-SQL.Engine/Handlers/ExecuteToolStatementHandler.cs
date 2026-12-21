@@ -954,6 +954,15 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
                         null, stmt.Line, stmt.Column);
                 }
 
+                // A configured name is not proof of isolation: runc (or any other shared-kernel
+                // runtime) under a Hardened label would emit the claim without the boundary.
+                if (!ETL_SQL.Core.Security.HardenedOciRuntimes.IsAllowed(configuredRuntime))
+                {
+                    throw new ExecutionException(
+                        $"Tool '{stmt.ToolAlias}' claims isolation profile '{profile}', but the configured container runtime '{configuredRuntime.Trim()}' is not an allowlisted gVisor or Kata runtime.",
+                        null, stmt.Line, stmt.Column);
+                }
+
                 hardenedRuntime = configuredRuntime.Trim();
             }
             else if (!profile.Equals("ContainerStandard", StringComparison.OrdinalIgnoreCase)

@@ -63,4 +63,34 @@ public sealed class DockerHardenedSandboxLifecycleTests : DockerSandboxLifecycle
     [DockerHardenedSandboxFact]
     public Task HardenedGrantedCapabilityIsMountedReadOnlyOnALiveRuntime() =>
         VerifyGrantedCapabilityIsMountedReadOnlyOnALiveRuntime();
+
+    // ── Release qualification of the hardened runtime (HR-3 to HR-7) ────────────────────────
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedWorkloadKernelIsNotTheHostKernel() =>
+        VerifyWorkloadKernelIsNotTheHostKernel();
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedProtocolV2GatedRunCompletesARealJob() =>
+        VerifyProtocolV2GatedRunCompletesARealJob();
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedDurationLimitStopsAJobThatExceedsIt() =>
+        VerifyDurationLimitStopsAJobThatExceedsIt();
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedMemoryLimitStopsAJobThatExceedsIt() =>
+        VerifyMemoryLimitStopsAJobThatExceedsIt();
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedProcessLimitStopsAJobThatExceedsIt() =>
+        VerifyProcessLimitStopsAJobThatExceedsIt();
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedCpuCeilingIsAppliedAndMeteringIsRecorded() =>
+        VerifyCpuCeilingIsAppliedAndMeteringIsRecorded();
+
+    [DockerHardenedSandboxFact]
+    public Task HardenedNegativeControlsAreRefusedWithoutFallback() =>
+        VerifyHardenedNegativeControlsAreRefusedWithoutFallback();
 }

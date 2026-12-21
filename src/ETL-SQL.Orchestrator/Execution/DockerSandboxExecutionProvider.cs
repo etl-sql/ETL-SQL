@@ -167,11 +167,6 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
     internal const string AdmissionLabel = "com.etlsql.sandbox.admission";
     internal const string TenantLabel = "com.etlsql.sandbox.tenant";
     internal const string AssignmentLabel = "com.etlsql.sandbox.assignment";
-    private static readonly HashSet<string> HardenedRuntimes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "runsc", "io.containerd.runsc.v1", "io.containerd.runsc.v2",
-        "kata", "kata-qemu", "io.containerd.kata.v2"
-    };
     private readonly DockerSandboxExecutionOptions _options;
     private readonly ISandboxCommandRunner _commands;
     private readonly IImmutableSandboxArtifactStore _artifacts;
@@ -632,7 +627,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 throw new ArgumentException("The sandbox image must have a canonical sha256 digest.", nameof(options));
             if (!options.Image.EndsWith("@" + digest, StringComparison.Ordinal))
                 throw new ArgumentException("The sandbox image reference must be pinned to ImageDigest.", nameof(options));
-            if (!HardenedRuntimes.Contains(options.Runtime))
+            if (!ETL_SQL.Core.Security.HardenedOciRuntimes.IsAllowed(options.Runtime))
                 throw new ArgumentException("Hardened sandbox runtime must be an allowlisted gVisor or Kata runtime.", nameof(options));
         }
         else if (options.Mode == DockerSandboxMode.Standard)
@@ -659,7 +654,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                     throw new ArgumentException("The sandbox image reference must be pinned to ImageDigest.", nameof(options));
             }
 
-            if (HardenedRuntimes.Contains(options.Runtime))
+            if (ETL_SQL.Core.Security.HardenedOciRuntimes.IsAllowed(options.Runtime))
                 throw new ArgumentException("Standard sandbox mode cannot use a Hardened runtime.", nameof(options));
         }
         if (options.HostCounterSampleInterval <= TimeSpan.Zero)
