@@ -697,7 +697,7 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         {
             Assert.True(s.CpuTimeSeconds > 0 && s.PeakMemoryBytes is > 0 and <= memory,
                 $"Counters were readable for the long run but not the short one: cpu={s.CpuTimeSeconds} peak={s.PeakMemoryBytes}.");
-            Assert.True(l.CpuTimeSeconds <= cores * longWall.TotalSeconds + 1,
+            Assert.True(l.CpuTimeSeconds <= cores * longWall.TotalSeconds + 1, // flaky-time-bound-ok: physical CPU-quota ceiling over wall time measured around the run
                 $"Metered {l.CpuTimeSeconds:F2} CPU-s in {longWall.TotalSeconds:F1} s at {cores} core(s).");
         }
         else
