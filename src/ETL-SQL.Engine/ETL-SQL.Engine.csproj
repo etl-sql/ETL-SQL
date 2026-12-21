@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ET_SQL.SqlLogicTests, PublicKey=$(AssemblyPublicKey)" />
     <InternalsVisibleTo Include="ETL-SQL.Tests, PublicKey=$(AssemblyPublicKey)" />
   </ItemGroup>
 
