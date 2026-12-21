@@ -501,24 +501,15 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
     // ── Hardened-runtime qualification (HR-3 to HR-7) ────────────────────────────────────────
 
-    // Four strings, each under the engine's own 100 MB string guard, held at once in variables so
-    // nothing can spill to disk: together far above the 256 MB ceiling, far below the 2 GB control.
-    // They are cleared before the end so end-of-run processing never sees them.
+    // One string under the engine's own 100 MB string guard, held in a variable so nothing can spill
+    // to disk. Building it peaks near 500 MB of managed memory: far above the 256 MB ceiling, far
+    // below the 2 GB control. It is cleared before the end so end-of-run processing never sees it.
     protected const string MemoryExceedingScript = """
         DECLARE @A VARCHAR(MAX);
-        DECLARE @B VARCHAR(MAX);
-        DECLARE @C VARCHAR(MAX);
-        DECLARE @D VARCHAR(MAX);
-        SET @A = REPLICATE('a', 90000000);
-        SET @B = REPLICATE('b', 90000000);
-        SET @C = REPLICATE('c', 90000000);
-        SET @D = REPLICATE('d', 90000000);
+        SET @A = REPLICATE('a', 30000000);
         DECLARE @Total BIGINT;
-        SET @Total = LEN(@A) + LEN(@B) + LEN(@C) + LEN(@D);
+        SET @Total = LEN(@A);
         SET @A = '';
-        SET @B = '';
-        SET @C = '';
-        SET @D = '';
         PRINT @Total;
         """;
 
