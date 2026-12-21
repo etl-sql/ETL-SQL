@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { inspect } from '../slt-provenance.js';
 
-for (const scenario of ['modified', 'substituted', 'renamed', 'missing', 'unexpected']) {
+for (const scenario of ['modified', 'substituted', 'renamed', 'missing', 'unexpected', 'folder']) {
   test('SLT import rejects ' + scenario + ' data', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slt-import-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -23,7 +23,8 @@ for (const scenario of ['modified', 'substituted', 'renamed', 'missing', 'unexpe
       case 'renamed': fs.renameSync(file, other); break;
       case 'missing': fs.unlinkSync(file); break;
       case 'unexpected': fs.copyFileSync(file, other); break;
+      case 'folder': fs.unlinkSync(file); fs.mkdirSync(file); break;
     }
-    assert.throws(() => inspect(root, data), /Changed|Missing|Unexpected/);
+    assert.throws(() => inspect(root, data), /Changed|Missing|Unexpected|Invalid SLT file/);
   });
 }

@@ -17,13 +17,15 @@ function inspect(root, manifest) {
   }
 
   const rows = [];
-  const names = fs.readdirSync(root, { recursive: true })
-    .map(name => name.replaceAll('\\', '/')).filter(name => /\.test$/i.test(name)).sort();
-  for (const name of names) {
+  // The listing says what each entry is, so links and folders are refused without a second lookup.
+  const listed = new Map(fs.readdirSync(root, { recursive: true, withFileTypes: true })
+    .map(item => [path.relative(root, path.join(item.parentPath, item.name)).replaceAll('\\', '/'), item])
+    .filter(([name]) => /\.test$/i.test(name)));
+  for (const name of [...listed.keys()].sort()) {
     const file = path.join(root, name);
     const entry = imported.get(name);
     if (!entry && name.includes('/')) throw Error('Unexpected SLT file: ' + name);
-    if (!fs.lstatSync(file).isFile()) throw Error('Invalid SLT file: ' + name);
+    if (!listed.get(name).isFile()) throw Error('Invalid SLT file: ' + name);
     const text = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
     if (entry && createHash('sha256').update(text).digest('hex') !== entry.sha256) {
       throw Error('Changed SLT file: ' + name);

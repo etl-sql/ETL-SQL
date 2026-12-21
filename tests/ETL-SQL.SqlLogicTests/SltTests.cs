@@ -29,7 +29,14 @@ namespace ETL_SQL.SqlLogicTests
             var failLog = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slt_failure_debug.log");
             if (File.Exists(failLog))
             {
-                try { File.Delete(failLog); } catch { }
+                try
+                {
+                    File.Delete(failLog);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Console.WriteLine($"Could not delete the previous failure log {failLog}: {ex.Message}");
+                }
             }
 
             object fileLock = new object();
