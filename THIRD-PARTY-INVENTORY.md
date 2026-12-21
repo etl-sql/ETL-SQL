@@ -137,7 +137,7 @@ Downloaded for workflow validation only; not redistributed with the application.
 | @vscode/vsce | 4.1.1 | development | MIT | https://www.npmjs.com/package/@vscode/vsce | scripts/vsix/package.json |
 | @vscode/webview-ui-toolkit | ^1.4.0 | runtime | MIT | https://www.npmjs.com/package/@vscode/webview-ui-toolkit | src/etl-sql-vscode/ui/package.json |
 | clsx | ^2.1.1 | runtime | MIT | https://www.npmjs.com/package/clsx | src/etl-sql-vscode/ui/package.json |
-| eslint | ^10.6.0; 10.10.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
+| eslint | ^10.6.0; 10.17.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | eslint-plugin-react-hooks | ^7.0.1 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-hooks | src/etl-sql-vscode/ui/package.json |
 | eslint-plugin-react-refresh | ^0.5.3 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-refresh | src/etl-sql-vscode/ui/package.json |
 | framer-motion | ^12.42.0 | runtime | MIT | https://www.npmjs.com/package/framer-motion | src/etl-sql-vscode/ui/package.json |
