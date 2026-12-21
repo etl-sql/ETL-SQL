@@ -11,7 +11,8 @@ namespace ETL_SQL.Tests.Statements;
 
 /// <summary>
 /// A local DELETE DIRECTORY removes a non-empty directory only when the script says RECURSIVE = ON.
-/// Before 0.24 it always deleted the whole tree and ignored RECURSIVE = OFF (#310).
+/// Before 0.24 it always deleted the whole tree and ignored RECURSIVE = OFF (#310). DELETE
+/// DIRECTORY_CONTENTS follows the same rule for subdirectories (#312).
 /// </summary>
 [Trait("CompatBreak", "0.24.0")]
 public sealed class DeleteDirectoryRecursiveCompatTests : IDisposable
@@ -90,13 +91,48 @@ public sealed class DeleteDirectoryRecursiveCompatTests : IDisposable
     }
 
     [Theory]
-    [InlineData("OFF")]
-    [InlineData("0")]
-    public async Task DeleteContents_WithRecursiveOff_NeverDeletesNestedFiles(string off)
+    [InlineData("")]
+    [InlineData(" WITH (RECURSIVE = OFF)")]
+    [InlineData(" WITH (RECURSIVE = 0)")]
+    public async Task Contents_WithSubdirectory_WithoutRecursiveOn_FailsAndDeletesNothing(string options)
     {
         var nested = AddNestedFile();
-        await Assert.ThrowsAnyAsync<ExecutionException>(
-            () => Run($"DELETE DIRECTORY_CONTENTS '{_dir}' WITH (RECURSIVE = {off});"));
+        var empty = Directory.CreateDirectory(Path.Combine(_dir, "empty")).FullName;
+        var top = Path.Combine(_dir, "top.txt");
+        File.WriteAllText(top, "data");
+        var error = await Assert.ThrowsAnyAsync<ExecutionException>(
+            () => Run($"DELETE DIRECTORY_CONTENTS '{_dir}'{options};"));
+        Assert.Contains("has subdirectories. Specify WITH (RECURSIVE = ON)", error.Message);
+        Assert.True(File.Exists(top));
+        Assert.True(File.Exists(nested));
+        Assert.True(Directory.Exists(empty));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" WITH (RECURSIVE = OFF)")]
+    public async Task Contents_WithFilesOnly_IsEmptiedWithoutRecursive(string options)
+    {
+        File.WriteAllText(Path.Combine(_dir, "top.txt"), "data");
+        await Run($"DELETE DIRECTORY_CONTENTS '{_dir}'{options};");
+        Assert.True(Directory.Exists(_dir));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task Contents_WithRecursiveOn_EmptiesTheTreeAndKeepsTheDirectory()
+    {
+        AddNestedFile();
+        await Run($"DELETE DIRECTORY_CONTENTS '{_dir}' WITH (RECURSIVE = ON);");
+        Assert.True(Directory.Exists(_dir));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task Contents_WhatIf_WithSubdirectoryWithoutRecursiveOn_FailsLikeTheRunWould()
+    {
+        var nested = AddNestedFile();
+        await Assert.ThrowsAnyAsync<ExecutionException>(() => Run($"SET WHAT_IF ON; DELETE DIRECTORY_CONTENTS '{_dir}';"));
         Assert.True(File.Exists(nested));
     }
 }

@@ -306,7 +306,7 @@ const pipelineTaskGroups = Object.freeze([
                 id: 'deletedirectorycontents',
                 label: 'Empty folder',
                 glyph: '\u2205',
-                hint: 'Delete what is inside a directory and keep the directory.',
+                hint: 'Delete the files in a directory and keep the directory. Fails if it has subfolders.',
             }),
             Object.freeze({
                 id: 'deletedirectory',

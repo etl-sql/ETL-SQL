@@ -122,11 +122,11 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: A copied snapshot fails with a `CryptographicException`; a copied secret with `cannot be decrypted`.
 - **Earliest removal**: N/A
 
-### v0.24.0 — Semantic: `DELETE DIRECTORY` refuses a non-empty local directory
-- **What changed**: A local or UNC `DELETE DIRECTORY` deleted the directory and everything in it, even with `RECURSIVE = OFF`. It now fails on a non-empty directory unless the statement says `WITH (RECURSIVE = ON)`, as it already did with `AT <connection>`. `RECURSIVE` also accepts `1` and `0` on local paths; `0` used to be ignored, by `DELETE DIRECTORY_CONTENTS` too.
-- **Who is affected**: Scripts that delete a local directory that still has files or subdirectories in it.
+### v0.24.0 — Semantic: local directory deletes need `RECURSIVE = ON`
+- **What changed**: A local or UNC `DELETE DIRECTORY` deleted the directory and everything in it, even with `RECURSIVE = OFF`. It now fails on a non-empty directory unless the statement says `WITH (RECURSIVE = ON)`, as it already did with `AT <connection>`. `DELETE DIRECTORY_CONTENTS` deleted subdirectories by default, and with `RECURSIVE = OFF` could fail after deleting part of the directory. It now fails, with nothing deleted, on a directory that has subdirectories unless the statement says `RECURSIVE = ON`. Both also accept `1` and `0`; `0` used to be ignored.
+- **Who is affected**: Scripts that delete a local directory that still has files or subdirectories in it, or clear one that has subdirectories, without `RECURSIVE = ON`.
 - **Migration**: Add `WITH (RECURSIVE = ON)` where the contents should go too.
-- **Diagnostic**: `Directory '<path>' is not empty. Specify WITH (RECURSIVE = ON) to delete a non-empty directory.` Nothing is deleted.
+- **Diagnostic**: `Directory '<path>' is not empty. Specify WITH (RECURSIVE = ON) to delete a non-empty directory.`; `Directory '<path>' has subdirectories. Specify WITH (RECURSIVE = ON) to delete them with their contents.`
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Connector: a missing source file is an error, and empty files keep their schema

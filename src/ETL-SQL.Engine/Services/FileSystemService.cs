@@ -68,19 +68,18 @@ public class FileSystemService
             await Task.Run(() => File.Delete(authorized));
         }
 
+        if (!recursive) return;
+
         foreach (DirectoryInfo subDir in dir.GetDirectories())
         {
-            if (recursive)
+            using (context.EnterRecursiveScope())
             {
-                using (context.EnterRecursiveScope())
-                {
-                    await DeleteDirectoryContents(subDir.FullName, true, context);
-                }
+                await DeleteDirectoryContents(subDir.FullName, true, context);
             }
             context.IncrementOperationCount(OperationType.FileSystem, subDir.FullName);
             var authorized = authorizer.Authorize(context, subDir.FullName,
                 FileSystemAccessKind.Delete, validateFileType: false).CanonicalPath;
-            await Task.Run(() => Directory.Delete(authorized, recursive));
+            await Task.Run(() => Directory.Delete(authorized, true));
         }
     }
 

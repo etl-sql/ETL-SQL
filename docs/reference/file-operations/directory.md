@@ -21,14 +21,14 @@ DECRYPT  DIRECTORY '<src_path>' TO '<dest_path>' PASSWORD('<passphrase>') [WITH 
 ## Deleting directories
 - **`DELETE DIRECTORY`** — Fails if the directory isn't empty, on local and remote paths. An empty subdirectory counts as content.
 - **`WITH (RECURSIVE = ON)`** — Deletes the directory **and everything in it**. With `AT <connection>`, the delete stops with an error on a tree deeper than the nesting limit (`Security:MaxRecursiveNestingDepth`, default `5`).
-- **`DELETE DIRECTORY_CONTENTS`** — Empties a local directory and keeps the directory itself. `RECURSIVE` is `ON` by default. `RECURSIVE = OFF` deletes the files at the top level and any empty subdirectories, then fails if it finds a subdirectory with content. It doesn't take `AT`.
+- **`DELETE DIRECTORY_CONTENTS`** — Deletes the files in a local directory and keeps the directory itself. If the directory has subdirectories, the statement fails and deletes nothing, unless you add `WITH (RECURSIVE = ON)`. It doesn't take `AT`.
 - **`IF EXISTS`** — Logs that the directory is missing and continues. Without it, a missing local directory is skipped with no message, and a missing remote directory depends on the connector.
 
 > [!WARNING]
 > `OVERWRITE` is `ON` by default. A local `MOVE` or `RENAME` onto an existing directory deletes that directory first. Add `WITH (OVERWRITE = OFF)` to fail instead.
 
 ## Preview with WHAT_IF
-Under [`SET WHAT_IF ON`](../set-commands/set-what-if.md), every directory statement logs what it would do and changes nothing. A local `DELETE DIRECTORY` that would be refused fails in the preview too. The preview names the directory, not the files inside it.
+Under [`SET WHAT_IF ON`](../set-commands/set-what-if.md), every directory statement logs what it would do and changes nothing. A local delete that would be refused fails in the preview too. The preview names the directory, not the files inside it.
 
 ## Examples
 ```sql

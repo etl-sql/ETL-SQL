@@ -344,8 +344,8 @@ public class DirectoryOperationStatementHandler(
         }
 
         // COMPAT_BREAK: 0.24. A local DELETE DIRECTORY takes a non-empty directory only with RECURSIVE = ON,
-        // like a remote one. DELETE DIRECTORY_CONTENTS still defaults to ON.
-        bool recursive = stmt.Type != DirectoryOpType.Delete;
+        // like a remote one, and DELETE DIRECTORY_CONTENTS takes subdirectories only with RECURSIVE = ON.
+        bool recursive = false;
         if (stmt.Recursive != null)
         {
             var recVal = await context.EvaluateOperand(stmt.Recursive, new Row());
@@ -370,6 +370,15 @@ public class DirectoryOperationStatementHandler(
         {
             throw new ExecutionException(
                 $"Directory '{pathVal}' is not empty. Specify WITH (RECURSIVE = ON) to delete a non-empty directory.",
+                null, stmt.Line, stmt.Column);
+        }
+
+        // Checked before any file goes, so a refused statement leaves the directory as it was.
+        if (stmt.Type == DirectoryOpType.DeleteContents && !recursive && Directory.Exists(path)
+            && Directory.EnumerateDirectories(path).Any())
+        {
+            throw new ExecutionException(
+                $"Directory '{pathVal}' has subdirectories. Specify WITH (RECURSIVE = ON) to delete them with their contents.",
                 null, stmt.Line, stmt.Column);
         }
 
