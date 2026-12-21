@@ -1,6 +1,5 @@
 # Bounded SLT-D: Established same-type DATE and TIMESTAMP regression suite.
-# Strictly same-type DATE and TIMESTAMP comparisons only (uses legacy I/T value formatting;
-# runner does not assert CLR representation here). Uses #temp tables (#dates_a, #dates_b).
+# ETL-SQL original. Same-type DATE and TIMESTAMP comparisons on temporary tables.
 # Excludes TIME/TimeSpan (FND-024), TimeOnly, DateTimeOffset, and mixed-type comparisons (#206).
 
 statement ok
@@ -45,6 +44,7 @@ SELECT id FROM #dates_a WHERE d IS NOT DISTINCT FROM NULL;
 6
 
 # 2. Same-type DATE ORDER BY, DISTINCT, GROUP BY
+# expect-clr-types: Any, DateOnly
 query IT nosort
 SELECT id, d FROM #dates_a WHERE d IS NOT NULL ORDER BY d ASC, id ASC;
 ----
@@ -112,6 +112,7 @@ SELECT id FROM #dates_a WHERE ts IS NOT NULL ORDER BY ts ASC, id ASC;
 3
 4
 
+# expect-clr-types: DateTime?, Any
 query TI rowsort
 SELECT ts, SUM(val) FROM #dates_a GROUP BY ts;
 ----

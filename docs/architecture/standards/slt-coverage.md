@@ -50,8 +50,8 @@ five operators. Extended also requires at least 35% of checked queries to spill.
 | Tier | Scope | Local memory / Arrow / JSON elapsed seconds |
 | --- | --- | --- |
 | PR | 140-row descending sort, two rows per spill chunk | 3.2 / 1.6 / 1.6 |
-| Certification | Top-level suites, 504 checked queries at measurement | 2.4 / 3.1 / 3.0 |
-| Extended | All eligible suites including upstream, 9,557 checked queries at measurement | 37 / 251 / 248 |
+| Certification | Top-level suites, 506 checked queries at measurement | 1.9 / 2.8 / 2.8 |
+| Extended | All eligible suites including upstream, 9,557 checked queries before exact_numeric was added | 37 / 251 / 248 |
 
 PR and Certification measurements include test process startup on Windows Release builds.
 Extended timings are Debug test durations. These samples guide planning, not thresholds.
@@ -110,6 +110,7 @@ history. Review coordinated file and manifest edits together. Run
 | evidence/slt_lang_reindex.test | 7 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/slt_lang_replace.test | 8 | 6 | IT | Memory and spill | Arrow and JSON eligible | Adapted |
 | evidence/slt_lang_update.test | 18 | 9 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| exact_numeric.test | 2 | 2 | DI | Memory and spill | Arrow and JSON eligible | Local |
 | expressions.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | functions.test | 2 | 9 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
