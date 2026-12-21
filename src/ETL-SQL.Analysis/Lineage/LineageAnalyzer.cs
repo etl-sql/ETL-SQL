@@ -392,6 +392,7 @@ public class LineageAnalyzer
                 // grammar, but the catalog, Portal, and SHOW DATA QUALITY RULES all read them off
                 // lineage — and this analyzer is the path that answers "what rules protect this
                 // column?" for a script that has not been run.
+                ETL_SQL.Core.Quality.ColumnExpectProjection.NormalizeInlineTags(col, inherited);
                 ETL_SQL.Core.Quality.ColumnExpectProjection.ProjectTags(col, inherited);
 
                 // @pii: true wins — if any source carries pii=true, propagate it
@@ -503,11 +504,9 @@ public class LineageAnalyzer
         else if (stmt is MergeStatement merge)
         {
             string t = merge.TargetTable.FullyQualifiedName;
-            var aliases = AliasScanner.Scan(merge.ToSql());
             Tracker.Record(t, merge.GetSourceTables(), "MERGE", line: merge.Line, column: merge.Column, endLine: merge.EndLine, endColumn: merge.EndColumn);
 
             // Static column-level lineage for MERGE actions
-            var sTable = merge.SourceTable.Alias ?? merge.SourceTable.TableName;
 
             var allClauses = merge.MatchedClauses.Cast<MergeActionClause>()
                 .Concat(merge.NotMatchedClauses);
@@ -519,7 +518,7 @@ public class LineageAnalyzer
                     foreach (var a in mergeUpd.Assignments)
                     {
                         var rawSrcTables = a.Value.GetSourceTables();
-                        var srcTables = rawSrcTables.Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(merge.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : (aliases.TryGetValue(s, out var info) ? info.TableName : s)).ToList();
+                        var srcTables = rawSrcTables.Select(merge.ResolveLineageTable).ToList();
                         var srcCols = a.Value.GetSourceColumns();
                         var inherited = Tracker.InheritMetadata(srcTables, srcCols, out var derivedUpdate)
                             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -536,7 +535,7 @@ public class LineageAnalyzer
                         var val = mergeIns.Values[i];
                         var targetCol = mergeIns.Columns![i];
                         var rawSrcTables = val.GetSourceTables();
-                        var srcTables = rawSrcTables.Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(merge.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : (aliases.TryGetValue(s, out var info) ? info.TableName : s)).ToList();
+                        var srcTables = rawSrcTables.Select(merge.ResolveLineageTable).ToList();
                         var srcCols = val.GetSourceColumns();
                         var inherited = Tracker.InheritMetadata(srcTables, srcCols, out var derivedInsert)
                             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

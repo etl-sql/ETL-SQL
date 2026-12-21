@@ -206,7 +206,7 @@ namespace ETL_SQL.Tests.Analysis.Lineage
         {
             // Arrange
             var tracker = new LineageTracker(NullLogger.Instance);
-            tracker.Record("S", Enumerable.Empty<string>(), "SEED", "X", metadata: new Dictionary<string, string> { ["d"] = "Val X" });
+            tracker.Record("#S", Enumerable.Empty<string>(), "SEED", "X", metadata: new Dictionary<string, string> { ["d"] = "Val X" });
 
             var analyzer = new LineageAnalyzer(tracker);
             var sql = @"
@@ -224,9 +224,11 @@ namespace ETL_SQL.Tests.Analysis.Lineage
             var entries = tracker.GetFullLineage().ToList();
 
             var updateEntry = entries.First(e => e.Operation == "MERGE UPDATE" && e.TargetColumn == "X");
+            Assert.Equal("#S", Assert.Single(updateEntry.SourceTables));
             Assert.Equal("Val X", updateEntry.Metadata["d"]);
 
             var insertEntry = entries.First(e => e.Operation == "MERGE INSERT" && e.TargetColumn == "X");
+            Assert.Equal("#S", Assert.Single(insertEntry.SourceTables));
             Assert.Equal("Val X", insertEntry.Metadata["d"]);
         }
 

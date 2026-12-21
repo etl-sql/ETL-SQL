@@ -1074,6 +1074,15 @@ public sealed record MergeStatement : Statement
     public List<MergeNotMatchedClause> NotMatchedClauses { get; init; }
     public OutputClause? Output { get; set; }
 
+    public string ResolveLineageTable(string qualifier)
+    {
+        if (qualifier.Equals(SourceAlias ?? SourceTable.Alias ?? SourceTable.TableName, StringComparison.OrdinalIgnoreCase))
+            return SourceTable.FullyQualifiedName;
+        if (qualifier.Equals(TargetAlias ?? TargetTable.Alias ?? TargetTable.TableName, StringComparison.OrdinalIgnoreCase))
+            return TargetTable.FullyQualifiedName;
+        return qualifier;
+    }
+
     public MergeStatement(
         TableReference targetTable,
         string? targetAlias,

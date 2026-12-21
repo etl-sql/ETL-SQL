@@ -151,7 +151,9 @@ namespace ETL_SQL.Engine.Lineage
             string jobNamespace = "etl-sql",
             IReadOnlyDictionary<string, string>? connectionNamespaces = null)
         {
-            var entries = tracker.GetFullLineage().ToList();
+            var entries = tracker.GetFullLineage()
+                .Where(e => !(e.TargetTable == "VARIABLE" && e.Operation is "DECLARE" or "FOR_LOOP" or "FOREACH_LOOP"))
+                .ToList();
             var now = DateTime.UtcNow.ToString("O");
             var runId = Guid.NewGuid().ToString();
             var jobName = scriptName ?? "etl-sql-script";
@@ -316,7 +318,7 @@ namespace ETL_SQL.Engine.Lineage
             var allTags = entries
                 .SelectMany(e => e.Metadata)
                 .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.Last())
+                .SelectMany(g => g.DistinctBy(kv => kv.Value))
                 .ToList();
 
             if (!allTags.Any()) return null;

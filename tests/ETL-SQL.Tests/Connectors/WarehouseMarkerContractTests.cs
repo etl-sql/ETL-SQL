@@ -17,6 +17,16 @@ namespace ETL_SQL.Tests.Connectors;
 public class WarehouseMarkerContractTests
 {
     [Fact]
+    public void Snowflake_BulkInsert_BindsOneBasedPositionsInColumnOrder()
+    {
+        var sql = SnowflakeDataSource.BuildInsertSql("T", ["B", "A"]);
+
+        Assert.Equal("INSERT INTO \"T\" (\"B\", \"A\") VALUES (?, ?)", sql);
+        Assert.Equal("1", SnowflakeDataSource.PositionName(0));
+        Assert.Equal("2", SnowflakeDataSource.PositionName(1));
+    }
+
+    [Fact]
     public void Snowflake_BindsOnePositionalValuePerMarker()
     {
         var (sql, bindings) = SnowflakeDataSource.PrepareRawSql(

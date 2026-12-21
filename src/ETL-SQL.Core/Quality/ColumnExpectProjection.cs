@@ -79,7 +79,18 @@ public static class ColumnExpectProjection
         SelectColumn column, IDictionary<string, string> metadata)
     {
         var merged = new Dictionary<string, string>(metadata, StringComparer.OrdinalIgnoreCase);
+        NormalizeInlineTags(column, merged);
         ProjectTags(column, merged);
         return merged;
+    }
+
+    public static void NormalizeInlineTags(SelectColumn column, IDictionary<string, string> target)
+    {
+        // Keep the original spelling in the AST for formatting and rule parsing.
+        foreach (var (key, value) in column.Metadata)
+        {
+            if (value is ['\'', .., '\''] && !ColumnRuleParser.IsRuleTagKey(key))
+                target[key] = value[1..^1].Replace("''", "'");
+        }
     }
 }

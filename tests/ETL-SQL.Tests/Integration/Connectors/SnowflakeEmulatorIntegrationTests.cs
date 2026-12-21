@@ -71,6 +71,53 @@ namespace ETL_SQL.Tests.Integration.Connectors
             Assert.DoesNotContain("password=test", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
 
+        private sealed class BindingFactAttribute : FactAttribute
+        {
+            public BindingFactAttribute()
+            {
+                if (!SnowflakeEmulatorFixture.UseBindingImage)
+                    Skip = "Run scripts/Test-SnowflakeBindings.ps1 to build the 0.0.10 fixture.";
+            }
+        }
+
+        [BindingFact]
+        public async Task ExecuteRawSql_RoundTripsEachMarkerForm()
+        {
+            var ds = new SnowflakeDataSource(MakeContext(), ConnectionString(), null, null);
+            foreach (var projection in new[] { "? AS A", "?1 AS A, ?1 AS B", "@p0 AS A" })
+            {
+                var batches = await ds.ExecuteRawSql($"SELECT {projection}", new object[] { "sentinel" }).ToListAsync();
+                var batch = Assert.Single(batches);
+                var row = Assert.Single(batch.Rows);
+                Assert.Equal("sentinel", row["A"]?.ToString());
+                if (projection.Contains(" AS B")) Assert.Equal("sentinel", row["B"]?.ToString());
+            }
+        }
+
+        [BindingFact]
+        public async Task WriteBatches_StoresBothValuesDespiteEmulatorResponseFailure()
+        {
+            var table = $"ETLSQL_{Guid.NewGuid():N}".ToUpperInvariant();
+            var ds = new SnowflakeDataSource(MakeContext(), ConnectionString(), table, null);
+            // The emulator applies DDL and DML before the driver rejects the result metadata.
+            await Assert.ThrowsAsync<ExecutionException>(async () =>
+                await ds.ExecuteRawSql($"CREATE TABLE {table} (ID VARCHAR, NAME VARCHAR)").ToListAsync());
+
+            // A control row avoids the emulator's empty-result limitation.
+            var query = $"SELECT ID, NAME FROM {table} UNION ALL SELECT 'control', 'control'";
+            var before = await ds.ExecuteRawSql(query).ToListAsync();
+            Assert.Equal("control", Assert.Single(before.SelectMany(b => b.Rows))["ID"]?.ToString());
+
+            var batches = ds.ExecuteRawSql("SELECT 'first' AS ID, 'sentinel' AS NAME");
+            var failure = await Assert.ThrowsAsync<ExecutionException>(() => ds.WriteBatches(batches, append: true));
+            Assert.Contains("Snowflake", failure.Message);
+
+            var result = await ds.ExecuteRawSql(query).ToListAsync();
+            var inserted = Assert.Single(result.SelectMany(b => b.Rows), r => r["ID"]?.ToString() != "control");
+            Assert.Equal("first", inserted["ID"]?.ToString());
+            Assert.Equal("sentinel", inserted["NAME"]?.ToString());
+        }
+
         [Fact]
         public async Task InvalidSql_WrapsAsExecutionException()
         {
