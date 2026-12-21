@@ -22,8 +22,8 @@ namespace ETL_SQL.Tests.Docs
     /// with visuals that failed to build.
     ///
     /// Covered: Quickstart blocks that use MOCKDB, the VS Code walkthrough samples, every report recipe block (inline data) except
-    /// ones that need the reader's own file or connection, and the first block of each ETL recipe
-    /// whose curated description says "Runs as-is". Each block is linted like the CLI does (lint
+    /// ones that need the reader's own file or connection, the eng.profile examples, and the first block
+    /// of each ETL recipe whose curated description says "Runs as-is". Each block is linted like the CLI does (lint
     /// errors block a run) and evaluated; report blocks must also build with no failed visual.
     /// </summary>
     public class RunnableDocSampleTests
@@ -53,6 +53,17 @@ namespace ETL_SQL.Tests.Docs
             foreach (var (id, code) in CookbookVerificationTests.ExtractSqlBlocks(File.ReadAllText(AgentSkillPath), "SKILL.md"))
             {
                 if (code.Contains("MOCKDB()", StringComparison.OrdinalIgnoreCase))
+                    yield return new object[] { id, false, code };
+            }
+
+            // These two named eng.profile columns that do not exist, which parsing can't catch (#179).
+            foreach (var page in new[] { "guides/operations/tuning-pipeline-performance.md", "reference/set-commands/set-profiling.md" })
+            {
+                var profileBlocks = CookbookVerificationTests
+                    .ExtractSqlBlocks(File.ReadAllText(Path.Combine(RepoRoot, "docs", page)), Path.GetFileName(page))
+                    .Where(b => b.Code.Contains("eng.profile", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (profileBlocks.Count == 0) throw new InvalidOperationException($"{page} has no eng.profile example to run.");
+                foreach (var (id, code) in profileBlocks)
                     yield return new object[] { id, false, code };
             }
 

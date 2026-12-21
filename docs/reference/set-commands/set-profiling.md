@@ -12,10 +12,12 @@ SET PROFILING ON|OFF;
 
 ## Example
 ```sql
+CREATE CONNECTION demo AS MOCKDB();
+
 -- Profile a slow query sequence
 SET PROFILING ON;
-SELECT region, SUM(amount) AS amount INTO #summary FROM prod.Sales GROUP BY region;
-SELECT * FROM #summary WHERE amount > 100000;
+SELECT Region, SUM(Total) AS Revenue INTO #summary FROM demo.Orders GROUP BY Region;
+SELECT Region, Revenue FROM #summary WHERE Revenue > 100;
 SELECT * INTO #timing FROM eng.profile;
 SET PROFILING OFF;
 

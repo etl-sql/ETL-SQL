@@ -51,13 +51,15 @@ A chart of lexer, parser and execution time appears above the table. The values 
 Statement timings are collected by default. To find slow statements within a script, query the [`eng.profile`](../../reference/eng/profile.md) catalog view.
 
 ```sql
+CREATE CONNECTION demo AS MOCKDB();
+
 -- Stage 1: Extract
-SELECT OrderId, Region, Amount 
-INTO #staged_orders 
-FROM remote_db.Orders;
+SELECT Region, Total
+INTO #staged_orders
+FROM demo.Orders;
 
 -- Stage 2: Aggregate
-SELECT Region, SUM(Amount) AS TotalRevenue
+SELECT Region, SUM(Total) AS TotalRevenue
 INTO #summary
 FROM #staged_orders
 GROUP BY Region;
