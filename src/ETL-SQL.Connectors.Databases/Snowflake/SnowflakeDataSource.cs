@@ -276,9 +276,7 @@ namespace ETL_SQL.Connectors.Snowflake
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     if (batch.Rows.Count == 0) continue;
 
-                    var cols = string.Join(", ", batch.ColumnNames.Select(QuoteIdentifier));
-                    var parms = string.Join(", ", Enumerable.Range(0, batch.ColumnNames.Count).Select(i => $":{i}"));
-                    var sql = $"INSERT INTO {QuoteIdentifier(_tableName)} ({cols}) VALUES ({parms})";
+                    var sql = BuildInsertSql(_tableName, batch.ColumnNames);
 
                     foreach (var row in batch.Rows)
                     {
@@ -289,7 +287,7 @@ namespace ETL_SQL.Connectors.Snowflake
                         for (int i = 0; i < batch.ColumnNames.Count; i++)
                         {
                             var p = cmd.CreateParameter();
-                            p.ParameterName = i.ToString();
+                            p.ParameterName = PositionName(i);
                             p.Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
                             cmd.Parameters.Add(p);
                         }
@@ -342,7 +340,7 @@ namespace ETL_SQL.Connectors.Snowflake
 
             var translated = ParameterUtility.ProcessParameters(sql, index =>
             {
-                bindings.Add(((bindings.Count + 1).ToString(CultureInfo.InvariantCulture), values[index] ?? DBNull.Value));
+                bindings.Add((PositionName(bindings.Count), values[index] ?? DBNull.Value));
                 return "?";
             }, SqlParameterDialect.Snowflake, values.Count);
             return (translated, bindings);
@@ -597,6 +595,15 @@ namespace ETL_SQL.Connectors.Snowflake
             cmd.CommandTimeout = _commandTimeout;
             return cmd;
         }
+
+        internal static string BuildInsertSql(string tableName, IReadOnlyList<string> columns)
+        {
+            var names = string.Join(", ", columns.Select(QuoteIdentifier));
+            var markers = string.Join(", ", Enumerable.Repeat("?", columns.Count));
+            return $"INSERT INTO {QuoteIdentifier(tableName)} ({names}) VALUES ({markers})";
+        }
+
+        internal static string PositionName(int index) => (index + 1).ToString(CultureInfo.InvariantCulture);
 
         private static string QuoteIdentifier(string name)
         {
