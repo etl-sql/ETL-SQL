@@ -595,15 +595,22 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
             MemoryExceedingScript, "live-memory-control", limits => limits with { MaxMemoryBytes = control });
 
         var error = outcome.Result?.ErrorMessage ?? "";
+        WriteQualificationEvidence("hr5-memory",
+            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={error} " +
+            $"control={control}:{controlOutcome.Status}:{controlOutcome.ExitCode}");
+
+        // Either stop is the ceiling at work: the kernel's OOM kill (exit 137), or the managed
+        // runtime refusing to grow past the memory the sandbox exposes. The control run proves the
+        // ceiling, not the job itself, is the cause; the engine's own guards are ruled out by name.
         Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
         Assert.DoesNotContain("Guardrail", error, StringComparison.OrdinalIgnoreCase);
         Assert.True(
-            outcome.ExitCode == 137 || error.Contains("out-of-memory", StringComparison.OrdinalIgnoreCase),
+            outcome.ExitCode == 137
+            || error.Contains("out-of-memory", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("OutOfMemoryException", StringComparison.Ordinal),
             $"The job was not stopped by the memory ceiling: exit={outcome.ExitCode}, error={error}");
         AssertSucceeded(controlOutcome);
         Assert.False(await ContainerExistsAsync(container));
-        WriteQualificationEvidence("hr5-memory",
-            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} error={error} control={control}:{controlOutcome.Status}");
     }
 
     /// <summary>
