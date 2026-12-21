@@ -281,16 +281,17 @@ never receives competing updates.
 - **What to keep current.** Status, Verification maturity, Priority, Workstream and Product area,
   Release Scope and milestone, parent/sub-issue links, and blockers. Use only the existing fields and
   their existing values. Do not create fields, status values or labels without owner approval.
-- **Three fields, three questions** (owner, 2026-12-20). *Status* says where the work is in its
-  lifecycle. *Milestone* says which release it ships in, and only the owner sets or changes it.
-  *Iteration* says which two-week sprint it is committed to. Never reset Status to fit a sprint.
-  Open, unstarted work stays in *Backlog* (*Triage* until assessed; *Deferred* for parked features
-  and initiatives) whether or not it has a milestone.
-- **Sprints.** Every item that is In Progress, in review, verification, Final Build Check or Awaiting
-  Owner Acceptance carries the current Iteration. At sprint planning the owner chooses what the next
-  Iteration commits to (release blockers first, then the mandatory security program, then the rest);
-  Engineering proposes the list and sets the field. Unfinished items carry over to the next
-  Iteration unchanged. The *Sprint Planning* view (`iteration:@current`) is the sprint board.
+- **Status and milestone** (owner, 2026-12-20). *Status* says where the work is in its lifecycle.
+  *Milestone* says which release it ships in, and only the owner sets or changes it. Never reset
+  Status to fit a sprint. Open, unstarted work stays in *Backlog* (*Triage* until assessed;
+  *Deferred* for parked features and initiatives) whether or not it has a milestone.
+- **Monthly sprints are milestones.** One sprint per calendar month, one release per sprint:
+  v0.24.0 is December 2026, v0.25.0 January 2027, v0.26.0 February 2027, and so on, each milestone
+  due on the month's last day. Sprint planning is choosing which open issues get next month's
+  milestone: release blockers first, then the mandatory security program, then the rest.
+  Engineering proposes the list; the owner decides. Unfinished work moves to the next milestone only
+  with the owner's word. The *Release Readiness* view (milestone, not Done) is the sprint board. The
+  Project's *Iteration* field is not used.
 - **Release blockers carry the milestone.** A release-candidate failure or other issue marked
   *Blocker* for a release must carry that release's milestone, or the *Release Readiness* view
   misses it. Ask the owner to set it when it is missing.
