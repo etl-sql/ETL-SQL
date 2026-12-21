@@ -135,6 +135,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration**: Remove or correct the option. The error lists the supported options.
 - **Diagnostic**: `Option '<name>' is not supported by <TYPE> connections. Supported options: …`
 - **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: an unknown `SSL_MODE` fails
 - **What changed**: Postgres and MySQL `SSL_MODE` values that the driver doesn't know used to be dropped, and the driver default (`Prefer` / `Preferred`) was used. They now fail the connection and list the valid modes. Case, `-` and `_` are ignored, so `verify-full` still works. Postgres `Allow` and MySQL `Disabled` are now accepted.
 - **Who is affected**: Scripts with a misspelled `SSL_MODE`, such as `VerifyFul`. They connected with weaker TLS than asked for.
@@ -187,7 +188,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ### v0.24.0 — Semantic: `RUN SCRIPT` OUTPUT keeps the child's protection
 - **What changed**: A value the child script declared protected stays protected in the caller, through `WITH (@child = @caller OUTPUT)` or an implicit `OUTPUT`. An existing unprotected caller variable becomes protected (keeping its type), so `PRINT @caller` and `eng.variables` show `*******`. A caller variable the child creates takes the child's type. Protection is never removed by a copy-back.
 - **Who is affected**: Scripts that `PRINT` or inspect a variable filled by a protected child OUTPUT and expect the plain value.
-- **Migration**: Use `SELECT @caller` (output you ask for) where the value must be shown.
+- **Migration**: `SELECT @caller` shows `********` too. If the caller must show or store the value, don't declare it protected in the child.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 

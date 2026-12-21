@@ -7,7 +7,7 @@ Document extraction with JSONPath addressing for nested data. When querying a `J
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute path to the file | Yes (structured) |
+| `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `ROOT_PATH` | Dot path to the data array when reading (`$.data.orders` or `data.orders`). Writes through a `ROOT_PATH` connection are refused | No |
 | `ENCODING` | Character encoding (default: `UTF8`) | No |
 | `COMPRESS` | `ON`/`OFF` — store the file as a ZIP archive (one entry); `.zip` is added to the path if it does not end in `.zip` (default: `OFF`) | No |

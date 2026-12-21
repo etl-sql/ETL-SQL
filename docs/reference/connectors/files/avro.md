@@ -7,7 +7,7 @@ schema file.
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute path to the file | Yes (structured) |
+| `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `SCHEMA_FILE` | Path to an external `.avsc` Avro schema file | No |
 | `ENCRYPT` | `ON`/`OFF`/`PASSWORD`/`KEYFILE`/`MACHINE`/`PORTAL` — encrypt on write and decrypt on read (default: `OFF`). Adds `.pgp` to the path | No |
 | `PASSWORD` | Password for AES encryption/decryption (required for `ENCRYPT=ON`/`PASSWORD` when `KEYFILE` is not set) | Conditional |

@@ -29,7 +29,7 @@ namespace ETL_SQL.App
         };
         private static readonly Option<string?> LogOption = new("--log", new[] { "-l" })
         {
-            Description = "Enable logging. Optional: specify path/directory.",
+            Description = "Directory for the script log (default: logs in the current directory). The application log always goes to Logging:AppLog:Directory.",
             Arity = ArgumentArity.ZeroOrOne,
             DefaultValueFactory = _ => null
         };

@@ -76,16 +76,14 @@ Output includes:
 
 ### Per-statement profiling
 
-Use `SET PROFILING ON` inside your script to capture timings at the individual statement level:
+Statement timings are collected by default. Query `eng.profile` to read them:
 
 ```sql
-SET PROFILING ON;
-
 SELECT * INTO #staging FROM src.Orders WHERE status = 'Open';
 MERGE INTO dest.dbo.Orders AS T USING #staging AS S ON T.Id = S.Id ...;
 
 SELECT * INTO #perf FROM eng.profile;
-SELECT * FROM #perf ORDER BY DurationMs DESC;
+SELECT * FROM #perf ORDER BY duration_ms DESC;
 ```
 
 ---

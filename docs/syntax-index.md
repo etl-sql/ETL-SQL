@@ -779,7 +779,7 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | Option | Category | Default | Help File |
 | :--- | :--- | :--- | :--- |
 | `WHAT_IF` | Execution | OFF | [SET WHAT_IF](reference/set-commands/set-what-if.md) |
-| `PROFILING` | Execution | OFF | [SET PROFILING](reference/set-commands/set-profiling.md) |
+| `PROFILING` | Execution | ON | [SET PROFILING](reference/set-commands/set-profiling.md) |
 | `SHOW_SECRETS` | Security | Removed in v0.24.0 — `ON` rejected, `OFF` deprecated no-op | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
 | `SHOW_PASSWORD` | Security | Removed in v0.24.0 — alias for `SHOW_SECRETS` | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
 | `ALLOW_PLAINTEXT_SECRETS` | Security | OFF | [SET ALLOW_PLAINTEXT_SECRETS](reference/set-commands/set-allow-plaintext-secrets.md) |

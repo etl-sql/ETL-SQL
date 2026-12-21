@@ -7,7 +7,7 @@ Hive, and data-lake systems — it compresses well and supports efficient column
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
-| `PATH` | Absolute path to the file | Yes (structured) |
+| `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `COMPRESSION` | Native Parquet column compression: `SNAPPY` (default), `GZIP`, `LZO`, `BROTLI`, `LZ4`, `ZSTD`, `UNCOMPRESSED` | No |
 | `ENCRYPT` | `ON`/`OFF`/`PASSWORD`/`KEYFILE`/`MACHINE`/`PORTAL` — encrypt on write and decrypt on read (default: `OFF`). Adds `.pgp` to the path | No |
 | `PASSWORD` | Password for AES encryption/decryption (required for `ENCRYPT=ON`/`PASSWORD` when `KEYFILE` is not set) | Conditional |

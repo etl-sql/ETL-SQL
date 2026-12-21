@@ -1,25 +1,49 @@
 # DIRECTORY Operations
-File-system directory management commands. These operate on the local or UNC file system without requiring a CREATE CONNECTION.
+Creates, copies, moves, renames, deletes, compresses and encrypts directories on the local or UNC file system. `CREATE`, `COPY`, `MOVE`, `RENAME` and `DELETE` also work on a remote file system with `AT <connection>`.
 
-Syntax:
-  CREATE   DIRECTORY 'path';
-  DELETE   DIRECTORY 'path';
-  DELETE   DIRECTORY_CONTENTS 'path' [WITH (RECURSIVE = ON|OFF)];
-  RENAME   DIRECTORY 'old_path' TO 'new_name';
-  MOVE     DIRECTORY 'src_path' TO 'dest_path';
-  COPY     DIRECTORY 'src_path' TO 'dest_path';
-  COMPRESS DIRECTORY 'src_path' TO 'dest.zip';
-  ENCRYPT  DIRECTORY 'src_path' TO 'dest_path' PASSWORD('passphrase');
-  DECRYPT  DIRECTORY 'src_path' TO 'dest_path' PASSWORD('passphrase');
+## Syntax
+```sql
+CREATE   DIRECTORY '<path>' [AT <connection>];
+DELETE   DIRECTORY [IF EXISTS] '<path>';
+DELETE   DIRECTORY [IF EXISTS] '<path>' AT <connection> [WITH (RECURSIVE = ON|OFF)];
+DELETE   DIRECTORY_CONTENTS '<path>' [WITH (RECURSIVE = ON|OFF)];
+RENAME   DIRECTORY '<old_path>' TO '<new_name>' [WITH (OVERWRITE = ON|OFF)] [AT <connection>];
+MOVE     DIRECTORY '<src_path>' TO '<dest_path>' [WITH (OVERWRITE = ON|OFF)] [AT <connection>];
+COPY     DIRECTORY '<src_path>' TO '<dest_path>' [WITH (OVERWRITE = ON|OFF)] [AT <connection>];
+COMPRESS DIRECTORY '<src_path>' TO '<dest.zip>' [WITH (OVERWRITE = ON|OFF)];
+ENCRYPT  DIRECTORY '<src_path>' TO '<dest_path>' PASSWORD('<passphrase>') [WITH (OVERWRITE = ON|OFF)];
+DECRYPT  DIRECTORY '<src_path>' TO '<dest_path>' PASSWORD('<passphrase>') [WITH (OVERWRITE = ON|OFF)];
+```
+
+## Local and remote paths
+- **Without `AT`** — The path is local or UNC and needs no `CREATE CONNECTION`. A `DIRECTORY` connection name also works in place of a path. Relative paths resolve against the script's folder, and every path goes through the engine's path policy.
+- **With `AT <connection>`** — The path is on an `SFTP`, `FTP`, `S3`, `AZURE_BLOB` or `SHAREPOINT` connection. `MOVE` and `RENAME` fail on a connector that can't rename directories. `COMPRESS`, `ENCRYPT` and `DECRYPT` are local only.
+
+## Deleting directories
+- **`DELETE DIRECTORY` on a local path** — Deletes the directory **and everything in it**. `RECURSIVE` has no effect on a local path, so `RECURSIVE = OFF` doesn't protect a non-empty directory.
+- **`DELETE DIRECTORY ... AT <connection>`** — Fails if the directory isn't empty, unless you add `WITH (RECURSIVE = ON)`. The recursive delete stops with an error on a tree deeper than the nesting limit (`Security:MaxRecursiveNestingDepth`, default `5`).
+- **`DELETE DIRECTORY_CONTENTS`** — Empties a local directory and keeps the directory itself. `RECURSIVE` is `ON` by default. `RECURSIVE = OFF` deletes only the files at the top level. It doesn't take `AT`.
+- **`IF EXISTS`** — Logs that the directory is missing and continues. Without it, a missing local directory is skipped with no message, and a missing remote directory depends on the connector.
+
+> [!WARNING]
+> `OVERWRITE` is `ON` by default. A local `MOVE` or `RENAME` onto an existing directory deletes that directory first. Add `WITH (OVERWRITE = OFF)` to fail instead.
+
+## Preview with WHAT_IF
+Under [`SET WHAT_IF ON`](../set-commands/set-what-if.md), every directory statement logs what it would do and changes nothing. The preview names the directory, not the files inside it.
+
+## Examples
+```sql
+-- Preview a cleanup before running it
+SET WHAT_IF ON;
+DELETE DIRECTORY IF EXISTS 'C:\exports\2024\q3';
+SET WHAT_IF OFF;
+```
 
 ```sql
--- Ensure an output folder exists
-CREATE DIRECTORY 'C:\exports\2024\q4';
-
--- Clean out temporary processing files without removing the directory itself
+-- Clear temporary files but keep the directory
 DELETE DIRECTORY_CONTENTS 'C:\exports\temp' WITH (RECURSIVE = ON);
 
--- Archive last quarter's exports
+-- Archive last quarter's exports, then remove them
 COMPRESS DIRECTORY 'C:\exports\2024\q3' TO 'C:\archives\2024_q3.zip';
 DELETE DIRECTORY 'C:\exports\2024\q3';
 
@@ -29,7 +53,14 @@ CREATE DIRECTORY @dest;
 COPY DIRECTORY 'C:\exports\latest' TO @dest;
 ```
 
-Paths are resolved through the engine's path security policy. Relative paths are resolved from the script's working directory.
+```sql
+-- Remove a non-empty remote directory
+CREATE CONNECTION partner AS SFTP(HOST='sftp.example.com', USER='etl', PASSWORD='SECRET:partner/sftp', HOST_KEY_FINGERPRINT='SHA256:replace-with-server-key');
+DELETE DIRECTORY IF EXISTS '/outbound/2024-q3' AT partner WITH (RECURSIVE = ON);
+```
 
-References:
-- [Specialized Operations](../../administration/platform/README.md)
+## References
+- [FILE Operations](file.md)
+- [SYNC DIRECTORY](sync-directory.md)
+- [SET WHAT_IF](../set-commands/set-what-if.md)
+- [File Operations index](README.md)

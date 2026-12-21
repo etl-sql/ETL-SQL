@@ -37,7 +37,7 @@ namespace ETL_SQL.Connectors.Postgres
             "  POOLING: Set to TRUE to enable connection pooling.\n" +
             "  MIN_POOL_SIZE / MAX_POOL_SIZE: Connection pooling bounds.\n" +
             "  CONNECTION_IDLE_LIFETIME: Maximum seconds an idle connection stays in the pool.\n" +
-            "  SSL_MODE: Disable, Prefer, Require, etc.\n" +
+            "  SSL_MODE: Disable, Allow, Prefer, Require, VerifyCA, VerifyFull.\n" +
             "  TRUST_SERVER_CERTIFICATE: Set to TRUE to skip cert validation.\n" +
             "  SEARCH_PATH: Comma-separated schema search path (e.g. 'analytics, public').\n" +
             "  TABLE: Pre-selects a default table context.";
@@ -53,7 +53,7 @@ namespace ETL_SQL.Connectors.Postgres
             { "MIN_POOL_SIZE", Array.Empty<string>() },
             { "MAX_POOL_SIZE", Array.Empty<string>() },
             { "CONNECTION_IDLE_LIFETIME", Array.Empty<string>() },
-            { "SSL_MODE", new[] { "Disable", "Prefer", "Require", "VerifyCA", "VerifyFull" } },
+            { "SSL_MODE", new[] { "Disable", "Allow", "Prefer", "Require", "VerifyCA", "VerifyFull" } },
             { "TRUST_SERVER_CERTIFICATE", new[] { "TRUE", "FALSE" } },
             { "SEARCH_PATH", Array.Empty<string>() },
             { "TIMEOUT_SECONDS", Array.Empty<string>() },

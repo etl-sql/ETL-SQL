@@ -23,7 +23,7 @@ ASSERT JOB <job_name> (
 
 | Predicate | Meaning |
 | :--- | :--- |
-| `ROW_COUNT <op> <n>` | Rows processed during the run, matching the count persisted to job history. |
+| `ROW_COUNT <op> <n>` | Rows processed during the run, matching the count persisted to job history. This is a running total across statements, not the rows written to the destination: see [Notes](#notes). |
 | `NULL_PERCENT(<column>) <op> <n>` | Fraction (0–1) of NULLs observed in that column across the run's sink writes. |
 | `NULL_PERCENT(<target>.<column>) <op> <n>` | Target-qualified null fraction for scripts that write the same column name to multiple sinks. `#` temp-table prefixes are accepted. |
 | `FRESHNESS(<column>) <op> '<interval>'` | Age of the newest observed timestamp in the column. |
@@ -148,6 +148,10 @@ CREATE NOTIFICATION data_quality_alerts USING dq_webhook
 
 ## Notes
 
+- `ROW_COUNT` adds up the rows of every `SELECT` and `INSERT` so far, including staging steps and result
+  sets. Loading one row into `#a`, copying `#a` to `#b` and selecting from `#b` counts as 3. To check what
+  reached the destination, use [`ASSERT`](assert.md) on a count:
+  `ASSERT (SELECT COUNT(*) FROM #clean) > 0, 'No rows loaded';`
 - The job name is a label for the metrics being asserted and for the historical lookup; it does not
   have to match a scheduled job, but it must match one for `HISTORICAL` to find prior runs.
 - `NULL_PERCENT(col)` resolves the column across the run's sink writes. If two sink statements in

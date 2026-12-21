@@ -20,7 +20,7 @@ See the [SET Commands index](README.md) for the full list of options with links 
 
 ### Execution Mode
 - **WHAT_IF = ON|OFF** — dry-run mode; plan and log without executing DML (default OFF).
-- **PROFILING = ON|OFF** — collect per-statement timing; view through `eng.profile` (default OFF).
+- **PROFILING ON|OFF** — collect per-statement timing; view through `eng.profile` (default ON).
 - **WITH_PROMPT = ON|OFF** — prompt for confirmation before applying SET operations (default OFF).
 
 ### Display & Secret Handling
@@ -74,10 +74,10 @@ DELETE FROM prod.OldOrders WHERE order_date < '2020-01-01';
 SET WHAT_IF OFF;
 
 -- Profile a slow query
-SET PROFILE ON;
+SET PROFILING ON;
 SELECT region, SUM(amount) FROM prod.Sales GROUP BY region;
 SELECT * INTO #timing FROM eng.profile;
-SET PROFILE OFF;
+SET PROFILING OFF;
 SELECT * FROM #timing ORDER BY duration_ms DESC;
 
 -- Raise spill threshold before a known large join

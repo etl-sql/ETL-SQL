@@ -11,7 +11,7 @@ These guides cover operational runtime behaviors, logging, profiling, and solo-o
 | Guide | Description |
 | :--- | :--- |
 | [Configuring Script Logging](configuring-script-logging.md) | Command-line logging flags, directory routing, file rotation, and credential redaction. |
-| [Tuning Pipeline Performance](tuning-pipeline-performance.md) | Buffer batch sizing (`--batch-size`), phase metrics (`--perf`), and statement-level profiling (`SET PROFILING ON`). |
+| [Tuning Pipeline Performance](tuning-pipeline-performance.md) | Buffer batch sizing (`--batch-size`), phase metrics (`--perf`), and statement-level profiling (`eng.profile`). |
 | [One-Person Quality Loop](../patterns/one-person-quality-loop.md) | Complete workstation runbook: workspace policy, CLI validation, local schedules, and operator reports. |
 
 ---

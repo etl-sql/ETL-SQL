@@ -8,7 +8,7 @@ COPY     FILE 'src_path' TO DIRECTORY 'dest_dir' [WITH (OVERWRITE = ON|OFF, DATE
 MOVE     FILE 'src_path' TO 'dest_path' [WITH (OVERWRITE = ON|OFF, DATE_SUFFIX = 'format', SUFFIX_SEPARATOR = '_')];
 MOVE     FILE 'src_path' TO DIRECTORY 'dest_dir' [WITH (OVERWRITE = ON|OFF, DATE_SUFFIX = 'format', SUFFIX_SEPARATOR = '_')];
 RENAME   FILE 'old_path' TO 'new_name';
-DELETE   FILE 'path';
+DELETE   FILE [IF EXISTS] 'path' [AT <connection>];
 COMPRESS FILE 'src_path' TO 'dest.zip';
 ENCRYPT  FILE 'src_path' TO 'dest_path' PASSWORD('passphrase');
 DECRYPT  FILE 'src_path' TO 'dest_path' PASSWORD('passphrase');
@@ -18,6 +18,19 @@ Options:
 - **OVERWRITE** - Replaces an existing destination file when `ON`.
 - **DATE_SUFFIX** - Appends today's date to the destination file name before the extension using a .NET date format such as `yyyyMMdd`.
 - **SUFFIX_SEPARATOR** - Separator placed between the base file name and `DATE_SUFFIX`; defaults to `_`.
+
+Deleting safely:
+- **IF EXISTS** - Logs that a local file is missing and continues. Without it, a missing local file logs a warning and the script still continues. `IF EXISTS` isn't applied with `AT <connection>`: whether a missing remote file is an error depends on the connector.
+- **SET WHAT_IF ON** - Logs the file each statement would copy, move or delete and changes nothing.
+- **Path policy** - Script files and blocked file types can't be deleted.
+
+```sql
+-- Preview the delete, then run it
+SET WHAT_IF ON;
+DELETE FILE IF EXISTS 'C:\exports\stale.csv';
+SET WHAT_IF OFF;
+DELETE FILE IF EXISTS 'C:\exports\stale.csv';
+```
 
 ```sql
 -- Archive today's report as C:\archive\daily_20260722.csv on July 22, 2026
@@ -39,4 +52,6 @@ DELETE FILE 'C:\export\payroll.enc';
 ```
 
 References:
+- [DIRECTORY Operations](directory.md)
+- [SET WHAT_IF](../set-commands/set-what-if.md)
 - [Specialized Operations](../../administration/platform/README.md)

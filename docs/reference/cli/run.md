@@ -21,7 +21,7 @@ etl-sql run <script> [options]
 | `--batch-size, -b` | The size of data chunks to process in memory. |
 | `--job-name` | Identity to record this run under. Defaults to the script's file name. |
 | `--json` | Output results and messages in structured JSON format. |
-| `--log, -l` | Enable logging. Optional: specify path/directory. |
+| `--log, -l` | Directory for the script log (default: logs in the current directory). The application log always goes to Logging:AppLog:Directory. |
 | `--no-record` | Do not record this run, overriding Engine:AuditAdHocRuns. |
 | `--output-json` | Write versioned, counts-only run evidence to the specified JSON file. |
 | `--page, -pa` | Pause and page between multiple result sets in the console. |

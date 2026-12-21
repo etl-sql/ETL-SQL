@@ -354,7 +354,7 @@ The managed Grammar of Graphics engine (`PlotPlan`) renders supported charts dir
 - Stream large datasets through supported execution paths with bounded display results.
 - Spill sort, join, aggregate, and window workloads to disk when thresholds are exceeded.
 - Cache repeated scalar subqueries within a session.
-- Profile statements with `SET PROFILING ON`, `EXPLAIN`, `EXPLAIN ANALYZE`, and `--explain`.
+- Profile statements with `eng.profile`, `EXPLAIN`, `EXPLAIN ANALYZE`, and `--explain`.
 - Inspect runtime metrics, spill totals, and memory pressure with system variables and `SHOW PROFILE`.
 
 ### Security & Governance
