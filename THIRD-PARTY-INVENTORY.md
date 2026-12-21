@@ -159,6 +159,12 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | xml2js | 0.6.2 | development | MIT | https://www.npmjs.com/package/xml2js | scripts/vsix/package.json |
 | yauzl | 3.4.0 | development | MIT | https://www.npmjs.com/package/yauzl | scripts/vsix/package.json |
 
+## SQL logic test sources
+
+[SQLite sqllogictest](https://www.sqlite.org/sqllogictest) · Public domain · test data only.
+[Mirror revision](https://github.com/gregrahn/sqllogictest/tree/c93ac416f05635ff5cc490009add936d9753d01d) · 229 retained files,
+3 adapted. See [file hashes](tests/slt_data/upstream/PROVENANCE.json).
+
 ## Review Notes
 
 - Treat packages with `TBD`, `package license file`, or license-file names as requiring manual review.

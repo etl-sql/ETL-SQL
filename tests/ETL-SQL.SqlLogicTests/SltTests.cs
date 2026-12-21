@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
+using ETL_SQL.Engine.Spill;
 
 namespace ETL_SQL.SqlLogicTests
 {
@@ -34,6 +35,7 @@ namespace ETL_SQL.SqlLogicTests
             object fileLock = new object();
             int count = 0;
             SltRunner.ResetSpillCoverage();
+            using var observation = new SpillObservation();
 
             await Parallel.ForEachAsync(testFiles, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (filePath, ct) =>
             {
@@ -82,7 +84,14 @@ namespace ETL_SQL.SqlLogicTests
                 }
             });
 
-            var spillCoverage = ReportSpillCoverage();
+            var spillCoverage = ReportSpillCoverage(observation);
+            if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_REQUIRE_MULTI_PASS") == "1")
+            {
+                Assert.True(observation.MaxPasses > 1, $"Only {observation.MaxPasses} sort passes observed.");
+                bool json = Environment.GetEnvironmentVariable("Security__SpillFormat") == "Json";
+                Assert.True(json ? observation.JsonChunks > 0 : observation.ArrowChunks > 0);
+                Assert.Equal(0L, json ? observation.ArrowChunks : observation.JsonChunks);
+            }
 
             if (failures.Any())
             {
@@ -103,7 +112,7 @@ namespace ETL_SQL.SqlLogicTests
             }
         }
 
-        private static (long Run, long Spilled, double Percent) ReportSpillCoverage()
+        private static (long Run, long Spilled, double Percent) ReportSpillCoverage(SpillObservation observation)
         {
             var run = SltRunner.QueriesRun;
             var spilled = SltRunner.QueriesSpilled;
@@ -115,7 +124,7 @@ namespace ETL_SQL.SqlLogicTests
             {
                 Directory.CreateDirectory(evidenceDir);
                 File.WriteAllText(Path.Combine(evidenceDir, "slt-spill-coverage.json"),
-                    System.Text.Json.JsonSerializer.Serialize(new { queriesRun = run, queriesSpilled = spilled, percent = Math.Round(percent, 2) }));
+                    System.Text.Json.JsonSerializer.Serialize(new { queriesRun = run, queriesSpilled = spilled, percent = Math.Round(percent, 2), spills = observation.Snapshot() }));
             }
             return (run, spilled, percent);
         }
@@ -159,6 +168,13 @@ namespace ETL_SQL.SqlLogicTests
                 .Where(f => new FileInfo(f).Length > 0)
                 .Where(f => !excluded.Contains(Path.GetFileName(f)))
                 .Where(f => !f.StartsWith(indexDir, StringComparison.OrdinalIgnoreCase));
+
+            var tier = Environment.GetEnvironmentVariable("ETL_SQL_SLT_TIER");
+            if (tier is "PR" or "Certification")
+            {
+                files = files.Where(f => Path.GetFileName(f) == "multi_pass_sort.test" ||
+                    (tier == "Certification" && Path.GetDirectoryName(f) == Path.TrimEndingDirectorySeparator(root)));
+            }
 
             if (!string.IsNullOrWhiteSpace(fileFilter))
             {

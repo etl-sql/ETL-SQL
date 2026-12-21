@@ -23,6 +23,19 @@ try {
   write('src/etl-sql-vscode/package.json', { devDependencies: { glob: '^13.0.6' } });
   const lock = { packages: { 'node_modules/glob': { version: '13.0.6', license: 'BlueOak-1.0.0' } } };
   write('src/etl-sql-vscode/package-lock.json', lock);
+  fs.copyFileSync(path.join(repo, 'scripts/slt-provenance.js'), path.join(fixture, 'scripts/slt-provenance.js'));
+  fs.mkdirSync(path.join(fixture, 'tests/slt_data/upstream'), { recursive: true });
+  fs.mkdirSync(path.join(fixture, 'docs/architecture/standards'), { recursive: true });
+  const sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const files = Array.from({ length: 229 }, (_, i) => {
+    fs.writeFileSync(path.join(fixture, 'tests/slt_data', i + '.test'), '');
+    return { path: i + '.test', source: 'test/' + i + '.test', upstreamSha256: sha256, sha256 };
+  });
+  write('tests/slt_data/upstream/PROVENANCE.json', {
+    files, origin: 'fixture', mirror: 'mirror', license: 'Public domain', revision: '0'.repeat(40)
+  });
+  fs.writeFileSync(path.join(fixture, 'docs/architecture/standards/slt-coverage.md'), '<!-- generated suite rows -->\n');
+  execFileSync(process.execPath, ['scripts/slt-provenance.js', '--update'], { cwd: fixture });
   const run = () => execFileSync(process.execPath, ['scripts/generate-third-party-inventory.js'],
     { cwd: fixture, env: environment, encoding: 'utf8' });
   run();

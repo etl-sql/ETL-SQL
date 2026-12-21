@@ -1,215 +1,358 @@
-# ETL-SQL SLT Coverage Reference
+# SQL logic test coverage
 
-## What is the SLT?
+Run `./scripts/test-lane.ps1 -Lane slt` for the runner and corpus. To focus on one file,
+set ETL_SQL_RUN_SLT=1 and ETL_SQL_SLT_FILE=transform.test in the environment before
+running `dotnet test tests/ETL-SQL.SqlLogicTests --filter FullyQualifiedName~RunAllSltTests`.
 
-The **SQLite Logic Test** (SLT) suite was created by D. Richard Hipp as a cross-engine SQL correctness test. It encodes thousands of SQL queries with hash-verified expected results so any SQL engine can run the same tests and compare output. The full suite focuses heavily on SELECT semantics — expression evaluation, NULL propagation, aggregate behavior, join ordering, and sorting.
+## Reading the inventory
 
-ETL-SQL carries a curated subset of the SLT corpus: the five primary SELECT-coverage files (`select1`–`select5`), a set of DDL/DML evidence files adapted from the original SLT evidence directory, and a growing library of ETL-SQL-specific custom test files. All SLT tests are gated behind the `ETL_SQL_RUN_SLT=1` environment variable and the `Category=SLT` trait to keep normal CI fast.
+Each row describes one retained file. Counts are column-one statement and query headers
+before filtering. One query may check many values. A matching skipif etlsql, any nonmatching
+onlyif or an applicable halt reduces execution. The runner omits empty files, the SQLite-only
+aggregate suite and index files that require regular-table indexes.
 
----
+Result codes indicate formatting exposure. They do not certify declared logical types.
+I truncates toward zero without converting integers or decimals to double.
+D preserves decimal scale. Text for either must fit a decimal exactly, including a
+maximum fractional scale of 28 even for trailing zeros. Leading signs, decimal points
+and exponents are allowed. Group separators and trailing signs fail. Floating inputs
+already carry their own rounding. D uses their round-trip representation. NaN, Inf
+and -Inf are explicit tokens. R keeps historical double conversion and three decimal
+places. T uses invariant text or hexadecimal for binary. Earlier I passes above 2^53
+and R passes below the rounding threshold cannot establish exact equality.
 
-## Active corpus inventory
+Numeric codes reject binary values, lowercase codes are accepted and unknown codes
+fail, as approved by the Product Owner on 2026-12-14 in #238.
 
-### Corpus files (`tests/slt_data/corpus/`)
+Place `# expect-clr-types: Decimal, String?` immediately before a query header
+to check runtime representations. Each concrete column must contain a non-null
+value and all such values must match. A question mark permits additional nulls.
+Null requires rows containing only nulls. Any opts a column out. A missing table
+or incorrect width fails. Accepted concrete names are Boolean, Byte, SByte, Int16,
+UInt16, Int32, UInt32, Int64, UInt64, Single, Double, Decimal, String, Byte[],
+Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly and TimeOnly.
 
-These are taken directly from the SQLite Logic Test suite. Each builds a table `t1(a,b,c,d,e INTEGER)` with 30 rows and then fires hundreds to thousands of query variations.
+To reproduce the prior false pass, run the AdjacentIntegersRemainDistinct test
+from SltAssuranceTests against the runner from 6819220ef. Both values format as
+9007199254740992 there. With the correction, the second formats as 9007199254740993.
+Run `dotnet test tests/ETL-SQL.SqlLogicTests --filter Category!=SLT` for controls.
+The [type map](../../../tests/slt_data/SLT-D-COVERAGE.md) covers
+binary, canonical UUID and same-type temporal suites.
 
-| File | Statements | Queries | What it covers |
-| :--- | ---: | ---: | :--- |
-| `select1.test` | 31 | 1,000 | Core SELECT: column references, arithmetic, CASE, scalar subqueries, ORDER BY |
-| `select2.test` | 31 | 1,000 | Same patterns as select1 with NULLs seeded in the data |
-| `select3.test` | 31 | 3,320 | Extended SELECT: correlated subqueries, multi-column CASE, complex arithmetic combos |
-| `select4.test` | 1,025 | 2,832 | Multi-table joins (join0–join499), cross-join combinations, join with aggregates |
-| `select5.test` | 704 | 732 | INSERT/SELECT patterns, type-specific result formatting, edge-case column expressions |
-| **Total** | **1,822** | **8,884** | |
+## Strategy runs
 
-### Evidence files (`tests/slt_data/evidence/`)
+Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
+Each lane checks the same expected results. The script checks equal query counts and zero
+spilled queries at normal thresholds. Both low-threshold lanes require their selected writer
+and more than one sort merge pass. Certification and Extended require evidence from all
+five operators. Extended also requires at least 35% of checked queries to spill.
 
-Adapted from the SLT evidence directory. These validate specific SQL statement semantics.
+| Tier | Scope | Local memory / Arrow / JSON elapsed seconds |
+| --- | --- | --- |
+| PR | 140-row descending sort, two rows per spill chunk | 3.2 / 1.6 / 1.6 |
+| Certification | Top-level suites, 506 checked queries at measurement | 1.9 / 2.8 / 2.8 |
+| Extended | All eligible suites including upstream, 9,557 checked queries before exact_numeric was added | 37 / 251 / 248 |
 
-| File | Records | What it covers |
-| :--- | ---: | :--- |
-| `in1.test` | 216 | IN/NOT IN: empty sets, NULL in left/right operand, scalar vs table forms |
-| `in2.test` | 54 | IN cross-engine compliance; row value expressions; multi-column subquery errors |
-| `slt_lang_createview.test` | 25 | CREATE VIEW; duplicate view error; TEMP views; DROP VIEW cascade |
-| `slt_lang_dropview.test` | 13 | DROP VIEW semantics; DROP IF EXISTS; non-existent view error |
-| `slt_lang_droptable.test` | 12 | DROP TABLE; DROP IF EXISTS; index cascade on drop |
-| `slt_lang_dropindex.test` | 8 | DROP INDEX; error on non-existent index |
-| `slt_lang_reindex.test` | 7 | REINDEX command (SQLite/Postgres; skips MSSQL/Oracle/MySQL) |
-| `slt_lang_replace.test` | 14 | REPLACE INTO; conflict resolution on PRIMARY KEY; insert-or-update semantics |
-| `slt_lang_update.test` | 27 | UPDATE with WHERE, multi-column SET, expressions (x=x+2), LIMIT/OFFSET |
+PR and Certification measurements include test process startup on Windows Release builds.
+Extended timings are Debug test durations. These samples guide planning, not thresholds.
+Each invocation writes per-lane run.json under TestResults/slt-strategies. Operator counts
+classify completed nonempty chunks by internal naming convention. Other chunks still count
+toward format totals. The pass count is the maximum for any single sort, including the final
+merge. Eligibility in the inventory does not establish that a particular query spilled.
 
-### Custom ETL-SQL tests (`tests/slt_data/*.test`)
+## Provenance
 
-Hand-authored tests covering ETL-SQL-specific features and SQL areas not in the corpus.
+The [manifest](../../../tests/slt_data/upstream/PROVENANCE.json) lists 229 imports.
+Both Git import revisions were compared with recorded hashes for the pinned SQLite mirror.
+All imports matched after CRLF normalization. The canonical Fossil revision remains unverified.
+226 files still match. Two edits adapted three files, widening one VARCHAR and skipping
+division by zero in two index suites. The local mini_select1 excerpt is counted separately.
 
-| File | Records | What it covers |
-| :--- | ---: | :--- |
-| `aggregate_distinct.test` | 11 | The standard-SQL part of `evidence/slt_lang_aggfunc.test`: `DISTINCT` in COUNT/AVG/SUM/MIN/MAX; aggregates over only NULLs; `COUNT(DISTINCT *)` rejected |
-| `aggregates.test` | 23 | SUM/AVG/COUNT/MIN/MAX; FILTER clause; GROUPING SETS/ROLLUP; COUNT(DISTINCT) |
-| `alter_table.test` | 18 | ALTER TABLE ADD COLUMN, RENAME COLUMN, DROP COLUMN; `#temp` table indexes |
-| `asof_join.test` | 33 | Nearest-match temporal/inequality joins: backward (`>=`), forward (`<=`), strict inequality (`>`), equi-partition keys, inner drops, ASOF LEFT NULL preservation, unsorted inputs, duplicate timestamps, empty left/right tables, NULL handling |
-| `basic.test` | 5 | Fundamental CREATE/INSERT/SELECT/ORDER BY/SUM smoke |
-| `case.test` | 10 | Searched CASE; simple CASE (operand matching); CASE with NULLs; nested CASE; CASE in WHERE/ORDER BY |
-| `cte.test` | 12 | Simple CTEs; chained WITH; WITH RECURSIVE; CTE in subquery |
-| `cte_scope.test` | 14 | A CTE is gone after its statement (also after a failure, a recursive CTE and a WITH on DML); a CTE named like a `#temp` table shadows it only for that statement |
-| `date_functions.test` | 11 | DATEPART, DATEDIFF, DATEADD; date string ordering |
-| `distinct.test` | 12 | SELECT DISTINCT; COUNT(DISTINCT); SUM(DISTINCT); DISTINCT with NULLs |
-| `distinct_from.test` | 18 | `IS [NOT] DISTINCT FROM`: NULL-safe equality in SELECT, WHERE and a join `ON`; never NULL; errors |
-| `dml.test` | 35 | UPDATE (WHERE, arithmetic, CASE-in-SET, subquery-in-WHERE, multi-column, unconditional, no-op); DELETE (WHERE, subquery-IN-WHERE, no-op, unconditional) |
-| `dml_output_cte.test` | 20 | `OUTPUT INSERTED.*`/`DELETED.*`/named columns on INSERT, UPDATE, DELETE; a misspelt OUTPUT column fails before any row changes; `WITH` on INSERT, UPDATE, DELETE and MERGE |
-| `expressions.test` | 7 | Arithmetic; UPPER/LOWER; CAST; CASE in expression list |
-| `functions.test` | 11 | UPPER, TRIM, ABS, ROUND, LEN, COALESCE (2-arg, multi-arg, all-NULL fallback), IIF |
-| `fuzzy_logic.test` | 10 | SOUNDEX, LEVENSHTEIN, SIMILARITY, METAPHONE, DMETAPHONE, NORMALIZE |
-| `generators.test` | 11 | GENERATE_SERIES; STRING_SPLIT; NGRAMS; CROSS APPLY |
-| `groupby.test` | 7 | GROUP BY with aggregates; HAVING; ORDER BY on aggregate; HAVING without GROUP BY (scalar aggregation pass/fail) |
-| `insert.test` | 24 | INSERT VALUES (basic, NULL, expressions); INSERT SELECT (filtered, with JOIN, with aggregate) |
-| `join.test` | 26 | INNER/LEFT/RIGHT/FULL OUTER/CROSS JOIN; comma-join syntax; 3- and 5-table joins |
-| `json_xml.test` | 18 | ISJSON; JSON_VALUE/JSON_QUERY; XMLVALUE path expressions |
-| `language_extensions.test` | 40 | GROUP BY ALL (single aggregate, empty table, constants, non-aggregates only, expressions wrapping aggregates, lateral aliases, NULL grouping, scalar aggregates, HAVING); ORDER BY ALL; `* EXCLUDE`, `REPLACE`, `RENAME`; USING SAMPLE (0%, 100%, rows, repeatable, more rows than the table, unit required, above 100 percent fails) |
-| `lateral.test` | 17 | CROSS JOIN LATERAL; LEFT JOIN LATERAL (OUTER APPLY); Comma LATERAL; CROSS APPLY; correlated subqueries with LIMIT; scalar vs grouped aggregate lateral; empty outer table; arithmetic correlation; post-filtering ON predicates; multi-row expansions |
-| `match_recognize.test` | 12 | MATCH_RECOGNIZE; PARTITION BY; PATTERN/DEFINE; V-shape detection; ALL ROWS PER MATCH classifier output; repeated match numbering; DEFINE on a variable PATTERN does not use fails; misspelt column in DEFINE fails |
-| `merge.test` | 40 | MERGE upsert (WHEN MATCHED UPDATE + WHEN NOT MATCHED INSERT); inventory top-up with conditional update; WHEN MATCHED AND condition; unmatched source rows silently ignored |
-| `mini_select1.test` | 33 | Complex CASE/arithmetic combos; hash-verified 60-value result sets |
-| `named_window.test` | 9 | `WINDOW w AS (...)`: shared by several functions; two named windows; `OVER (w ROWS ...)`; framed LAST_VALUE; undefined and duplicate names fail |
-| `null_edge_cases.test` | 17 | NULL comparison (= vs IS NULL); NULL in arithmetic; NULLIF; three-valued logic; BETWEEN with NULL |
-| `null_semantics_regressions.test` | 26 | v0.22.0 NULL and fail-closed fixes: scalar functions on NULL, STRING_AGG skipping NULL, framed FIRST/LAST_VALUE, failing text arithmetic and EXTRACT, sub-second timestamp equality, unknown names, unknown temp tables, GENERATE_SERIES step 0 |
-| `nulls.test` | 10 | COUNT(*) vs COUNT(x); SUM over NULLs; IS NULL; COALESCE |
-| `obscure_features.test` | 33 | SEMI JOIN, ANTI JOIN, LEFT SEMI/ANTI JOIN; QUALIFY (compound predicates, pipeline execution WHERE -> GROUP BY -> HAVING -> WINDOW -> QUALIFY -> ORDER BY, ties with RANK/DENSE_RANK, impossible filters `1=0` / negative / NULL, empty tables, `1=1`, LAG boundary detection, COUNT(*) window, DISTINCT deduplication, LIMIT) |
-| `pivot_unpivot.test` | 6 | PIVOT (rows→columns); UNPIVOT (columns→rows) |
-| `set_operations.test` | 30 | UNION/UNION ALL; EXCEPT; INTERSECT; NULL handling; nested set ops |
-| `standard_library_boundaries.test` | 21 | Deterministic standard library boundary tests: math, date leap year/clamping, string functions |
-| `string_functions.test` | 17 | UPPER/LOWER/TRIM/LEN/SUBSTRING/REPLACE/LEFT/RIGHT/CHARINDEX/CONCAT/REVERSE |
-| `subquery.test` | 16 | Scalar subquery in SELECT (populated and 0-match NULL); IN(SELECT); NOT IN with NULL (3-valued logic); EXISTS/NOT EXISTS; correlated subquery |
-| `transform.test` | 51 | TRANSFORM statement algorithms: FILL_DATES, INTERPOLATE (linear, forward, NOCB, boundary NULLs) |
-| `type_coercion.test` | 23 | Integer vs decimal division; CAST; truncation; NULL CAST; boolean comparison |
-| `window.test` | 14 | ROW_NUMBER; RANK; running SUM; LAG/LEAD; ROWS BETWEEN framing; NTILE |
+CI and pre-release run `node scripts/generate-third-party-inventory.js --check` to
+check current paths, normalized import hashes and the table below. They do not refetch
+history. Review coordinated file and manifest edits together. Run
+`node --test scripts/checks/test-slt-provenance.mjs` for failure controls and
+`node scripts/slt-provenance.js --update` to refresh rows after reviewing changes.
 
----
+## Suite inventory
 
-## Excluded files
-
-| File | Reason |
-| :--- | :--- |
-| `corpus/select4_debug.test` | Truncated artifact — identical 1,025 setup statements as `select4.test` but only 1,019 of its 2,832 queries (cuts off before complex join tests). No unique content; deleted from repo. |
-| `evidence/slt_lang_aggfunc.test` | SQLite-only by design. Opens with `skipif sqlite; halt` — the SLT convention for "run this only on SQLite." Tests `total()` (SQLite-only function, returns 0.0 not NULL for empty sets), `group_concat()` (SQLite-specific; standard SQL uses `STRING_AGG`/`LISTAGG`), and non-numeric string coercion to 0 in `avg()`/`sum()` — all SQLite-specific behaviors ETL-SQL correctly does not replicate. Its `halt` already stops every other engine after setup; the standard-SQL queries are ported to `aggregate_distinct.test`. |
-| `evidence/slt_lang_createtrigger.test` | ETL-SQL has no trigger support. Deleted from repo. |
-| `evidence/slt_lang_droptrigger.test` | ETL-SQL has no trigger support. Deleted from repo. |
-| `index/` subdirectories | 8 directories (`between/`, `commute/`, `delete/`, `in/`, `orderby/`, `orderby_nosort/`, `random/`, `view/`), 213 files of SLT index-optimization tests (indexed and non-indexed paths must agree). `CREATE INDEX` on regular tables now works, so the old reason no longer holds. Probed 2026-11-13, 4-way parallel: 191 files pass. 22 `random/` files fail on SQLite-specific output, where `+ col` on a TEXT column is printed as integer `0` under type `I` and ETL-SQL keeps the text. (A first probe also failed 2 files with a NullReferenceException and "Process has exited": the runner's memory check shared one `Process` object across parallel files. Fixed in `SltRunner`.) Still excluded from the `slt` lane: all 213 take about 30 minutes, against the lane's 9-minute CI limit. |
-
----
-
-## Coverage confidence matrix
-
-| SQL feature area | Confidence | Evidence |
-| :--- | :---: | :--- |
-| SELECT expressions, arithmetic, type formatting | **High** | select1–3: 5,320 queries |
-| ORDER BY (all sort modes), LIMIT/OFFSET | **High** | select1–3, custom tests |
-| CASE (searched, simple, nested, with NULLs) | **High** | select1–3: hundreds of CASE queries; case.test |
-| JOINs (INNER, LEFT, CROSS, multi-table) | **High** | select4: 2,832 join-heavy queries; join.test |
-| ASOF JOIN (temporal, nearest-match, partitioned) | **High** | asof_join.test (21 records: backward, forward, equi-partitions, inner/left, ties, unsorted, NULLs) |
-| LATERAL / APPLY (CROSS/LEFT LATERAL, APPLY) | **High** | lateral.test (11 records) + generators.test (11 records) |
-| Aggregate functions (COUNT, SUM, AVG, MIN, MAX) | **High** | select1–3, aggregates.test |
-| GROUP BY / HAVING | **High** | select1–3, groupby.test, aggregates.test |
-| GROUP BY ALL (modern extension) | **High** | language_extensions.test (24 records: expressions, literals, window functions, lateral aliases, NULL grouping, scalar aggregates, HAVING) |
-| QUALIFY (window filtering) | **High** | obscure_features.test (22 records: pipeline execution WHERE->GROUP BY->HAVING->WINDOW->QUALIFY, compound predicates, ties, empty match, LIMIT) |
-| Scalar subqueries | **High** | select1–3, subquery.test |
-| Correlated subqueries | **High** | select3, subquery.test, lateral.test |
-| EXISTS / NOT EXISTS | **High** | subquery.test |
-| IN / NOT IN (all NULL variants) | **High** | in1.test (216 records), in2.test |
-| NULL semantics (3-valued logic, aggregate exclusion) | **High** | select2 (NULL-seeded data), nulls.test, null_edge_cases.test |
-| CASE with NULL input / NULLIF | **High** | case.test, null_edge_cases.test |
-| CTEs (simple, chained, recursive) | **High** | cte.test |
-| Set operations (UNION, INTERSECT, EXCEPT) | **High** | set_operations.test |
-| Window functions (ROW_NUMBER, RANK, LAG/LEAD, frames) | **High** | window.test |
-| DISTINCT (single/multi-column, with NULLs) | **High** | distinct.test |
-| Type coercion / CAST | **High** | type_coercion.test |
-| String functions (UPPER/LOWER/TRIM/SUBSTRING etc.) | **High** | string_functions.test |
-| Standard library boundary cases | **High** | standard_library_boundaries.test (21 records: leap year, clamping, math sign/round) |
-| TRANSFORM algorithms (FILL_DATES, INTERPOLATE) | **High** | transform.test (51 records: fill dates, linear/forward/nocb interpolation) |
-| PIVOT / UNPIVOT | **Medium** | pivot_unpivot.test (6 records) |
-| Date functions (DATEPART/DATEDIFF/DATEADD) | **Medium** | date_functions.test (11 records) |
-| JSON/XML functions | **Medium** | json_xml.test (18 records) |
-| ETL-SQL generators (GENERATE_SERIES, NGRAMS) | **Medium** | generators.test (11 records) |
-| MATCH_RECOGNIZE | **Medium** | match_recognize.test (7 records: one-row measures, classifier rows, repeated matches) |
-| VIEW CREATE/DROP | **Low** | createview.test (25 records), dropview.test |
-| INSERT / REPLACE INTO | **Medium** | select5, replace.test, insert.test (VALUES with NULL and expressions; INSERT SELECT with JOIN and aggregate) |
-| UPDATE | **Medium** | update.test + dml.test (arithmetic SET, CASE-in-SET, subquery-in-WHERE, multi-column, unconditional, no-op) |
-| DELETE | **Medium** | dml.test (WHERE, subquery-in-WHERE, no-op, unconditional DELETE) |
-| MERGE | **Medium** | merge.test (upsert, conditional WHEN MATCHED AND, inventory top-up, unmatched-source-ignored) |
-| ALTER TABLE | **Medium** | alter_table.test (18 records: ADD COLUMN, RENAME COLUMN, DROP COLUMN, #temp indexes) |
-| PRIMARY KEY / UNIQUE constraints | **None** | Not in SLT scope |
-| FOREIGN KEY constraints | **None** | Not in SLT scope |
-| CHECK / DEFAULT constraints | **None** | Not in SLT scope |
-| Transactions (BEGIN/COMMIT/ROLLBACK) | **None** | Not in SLT scope |
-| Triggers | **None** | Intentionally unsupported |
-
----
-
-## Gap analysis
-
-### Modern SQL Extensions & Outlier Verification
-
-Modern SQL extensions are extensively tested against common gotchas and edge cases:
-
-1. **ASOF JOIN (`asof_join.test`)**:
-   - Directionality: Verified backward (`>=`: latest prior) and forward (`<=`: earliest next).
-   - Equi-join key partitions: Partition isolation ensures tickers/groups do not cross-match.
-   - Dropping vs. preservation: Inner `ASOF JOIN` drops rows before the earliest right timestamp; `ASOF LEFT JOIN` preserves them with `NULL`.
-   - Out-of-order data: Correct nearest candidate is identified regardless of row arrival or insertion sequence.
-   - High frequency: Multiple left events correctly match the identical right record when no newer state exists.
-   - Three-valued logic: `NULL` partition keys and `NULL` timestamps never produce false matches.
-
-2. **GROUP BY ALL (`language_extensions.test`)**:
-   - Expressions: Non-aggregate calculations (`UPPER(col)`, `price * qty`) are grouped automatically.
-   - Literals: String and numeric constant expressions in the `SELECT` list are safely handled without breaking group-by expansion.
-   - Window functions: Window expressions (`ROW_NUMBER()`, `RANK()`) are excluded from group keys.
-   - Lateral column aliases: Referencing earlier aliases in the same `SELECT` list expands and groups correctly.
-   - Null values: `NULL` values in grouping columns are consolidated into a single distinct group.
-   - Total aggregates: Queries with only aggregate expressions evaluate as a single scalar summary row.
-
-3. **QUALIFY Clause (`obscure_features.test`)**:
-   - Pipeline ordering: Strictly verifies that execution order is `WHERE` &rarr; `GROUP BY` &rarr; `HAVING` &rarr; `WINDOW FUNCTIONS` &rarr; `QUALIFY` &rarr; `ORDER BY` &rarr; `LIMIT`.
-   - Compound predicates: Supports compound boolean expressions combining window function aliases and regular scalar columns.
-   - Ties handling: Validates `RANK()` ties preservation vs. `DENSE_RANK()`.
-   - Empty results: Predicates matching 0 rows terminate cleanly with empty result sets.
-
-4. **LATERAL / APPLY (`lateral.test`, `generators.test`)**:
-   - Correlation: Inner subqueries reference outer table columns dynamically.
-   - Outer preservation: `LEFT JOIN LATERAL ... ON true` and `OUTER APPLY` preserve outer rows even when inner subqueries return 0 rows.
-   - Comma syntax: Supports `, LATERAL (...)` as `CROSS APPLY`.
-
-### What matters for ETL-SQL use cases
-
-ETL-SQL is a scripting engine for data movement and transformation, not an OLTP application database. The majority of user scripts are SELECT-heavy pipelines. Evaluated through that lens:
-
-**DML & Schema gaps closed**: `dml.test`, `insert.test`, `merge.test`, and `alter_table.test` bring UPDATE, DELETE, INSERT SELECT, MERGE, and ALTER TABLE on `#temp` tables to **Medium** confidence. The remaining gaps are intentionally out of scope for an ETL scripting engine:
-
-- Constraint enforcement (PRIMARY KEY, FOREIGN KEY, CHECK) — ETL-SQL processes data; it does not enforce application schema rules
-- Transactions — ETL-SQL pipelines are single-session scripts, not concurrent OLTP workloads
-- Triggers — explicitly unsupported
-
----
-
-## How to run
-
-```bash
-# Skip SLT (normal CI — runs nothing, 7 tests skipped)
-dotnet test ETL-SQL.slnx --filter "Category=SLT"
-
-# CorpusRegressionTests only — CI gate, ~2s, no env var needed... wait, these need the gate too
-# Set ETL_SQL_RUN_SLT=1 first
-
-# Full SLT suite (manual / release validation)
-$env:ETL_SQL_RUN_SLT = "1"
-dotnet test ETL-SQL.slnx --filter "Category=SLT"
-
-# Via script (saves TRX + log to slt_results/)
-.\scripts\Test-SltCorpus.ps1
-.\scripts\Parse-SltResults.ps1   # parse most recent run
-
-# Corpus-only (large files, OOM risk on select4/select5 — run with care)
-.\scripts\Test-SltCorpus.ps1 -CorpusOnly
-```
-
-> **OOM note**: `select4.test` (1,167 KB, 2,832 queries) and `select5.test` (686 KB, 732 queries) run large multi-table join workloads. On machines with < 8 GB available RAM, run `-CorpusOnly` separately or use `CorpusRegressionTests` (targeted hand-crafted equivalents) for routine validation.
+| File | Statements | Queries | Result codes | Execution | Spill format | Origin |
+| --- | ---: | ---: | --- | --- | --- | --- |
+<!-- generated suite rows -->
+| aggregate_distinct.test | 4 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| aggregates.test | 10 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| alter_table.test | 14 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| asof_join.test | 21 | 12 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| basic.test | 3 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
+| binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| case.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| convert_function_187.test | 2 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| corpus/select1.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select2.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select3.test | 31 | 3320 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select4.test | 1025 | 2832 | IT | Memory and spill | Arrow and JSON eligible | Mirror |
+| corpus/select5.test | 704 | 732 | T | Memory and spill | Arrow and JSON eligible | Mirror |
+| cte.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
+| date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| distinct_from.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| dml.test | 19 | 16 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| dml_output_cte.test | 10 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
+| evidence/in1.test | 29 | 187 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/in2.test | 9 | 45 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_aggfunc.test | 13 | 67 | IRT | Excluded | — | Mirror |
+| evidence/slt_lang_createview.test | 23 | 2 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_dropindex.test | 8 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_droptable.test | 12 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_dropview.test | 11 | 2 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_reindex.test | 7 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
+| evidence/slt_lang_replace.test | 8 | 6 | IT | Memory and spill | Arrow and JSON eligible | Adapted |
+| evidence/slt_lang_update.test | 18 | 9 | I | Memory and spill | Arrow and JSON eligible | Mirror |
+| exact_numeric.test | 2 | 2 | DI | Memory and spill | Arrow and JSON eligible | Local |
+| expressions.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| functions.test | 2 | 9 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| generators.test | 4 | 7 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| groupby.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| index/between/1/slt_good_0.test | 22 | 10000 | I | Excluded | — | Mirror |
+| index/between/10/slt_good_0.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/between/10/slt_good_1.test | 29 | 10000 | I | Excluded | — | Mirror |
+| index/between/10/slt_good_2.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/between/10/slt_good_3.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/between/10/slt_good_4.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/between/10/slt_good_5.test | 31 | 10000 | I | Excluded | — | Mirror |
+| index/between/100/slt_good_0.test | 123 | 10000 | I | Excluded | — | Mirror |
+| index/between/100/slt_good_1.test | 125 | 10000 | I | Excluded | — | Mirror |
+| index/between/100/slt_good_2.test | 121 | 10000 | I | Excluded | — | Mirror |
+| index/between/100/slt_good_3.test | 121 | 10000 | I | Excluded | — | Mirror |
+| index/between/100/slt_good_4.test | 125 | 10000 | I | Excluded | — | Mirror |
+| index/between/1000/slt_good_0.test | 1021 | 2771 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_0.test | 34 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_1.test | 30 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_10.test | 32 | 4229 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_11.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_12.test | 31 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_13.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_14.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_15.test | 30 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_16.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_17.test | 31 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_18.test | 34 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_19.test | 31 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_2.test | 33 | 10004 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_20.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_21.test | 30 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_22.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_23.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_24.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_25.test | 30 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_26.test | 31 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_27.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_28.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_29.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_3.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_30.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_31.test | 33 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_32.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_33.test | 34 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_34.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_4.test | 30 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_5.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_6.test | 36 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_7.test | 34 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_8.test | 32 | 10000 | I | Excluded | — | Mirror |
+| index/commute/10/slt_good_9.test | 34 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_0.test | 122 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_1.test | 120 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_10.test | 124 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_11.test | 123 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_12.test | 123 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_2.test | 123 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_3.test | 121 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_4.test | 124 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_5.test | 121 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_6.test | 122 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_7.test | 123 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_8.test | 122 | 10000 | I | Excluded | — | Mirror |
+| index/commute/100/slt_good_9.test | 123 | 10000 | I | Excluded | — | Mirror |
+| index/commute/1000/slt_good_0.test | 1021 | 3720 | I | Excluded | — | Mirror |
+| index/commute/1000/slt_good_1.test | 1021 | 9562 | I | Excluded | — | Mirror |
+| index/commute/1000/slt_good_2.test | 1021 | 10000 | I | Excluded | — | Mirror |
+| index/commute/1000/slt_good_3.test | 1025 | 10000 | I | Excluded | — | Mirror |
+| index/delete/1/slt_good_0.test | 7146 | 3761 | I | Excluded | — | Mirror |
+| index/delete/10/slt_good_0.test | 6476 | 4254 | I | Excluded | — | Mirror |
+| index/delete/10/slt_good_1.test | 6515 | 4259 | I | Excluded | — | Mirror |
+| index/delete/10/slt_good_2.test | 5625 | 3765 | I | Excluded | — | Mirror |
+| index/delete/10/slt_good_3.test | 6204 | 3861 | I | Excluded | — | Mirror |
+| index/delete/10/slt_good_4.test | 6584 | 4015 | I | Excluded | — | Mirror |
+| index/delete/10/slt_good_5.test | 6182 | 4171 | I | Excluded | — | Mirror |
+| index/delete/100/slt_good_0.test | 8024 | 3121 | I | Excluded | — | Mirror |
+| index/delete/100/slt_good_1.test | 8280 | 2615 | I | Excluded | — | Mirror |
+| index/delete/100/slt_good_2.test | 8071 | 2962 | I | Excluded | — | Mirror |
+| index/delete/100/slt_good_3.test | 8205 | 2737 | I | Excluded | — | Mirror |
+| index/delete/1000/slt_good_0.test | 11493 | 431 | I | Excluded | — | Mirror |
+| index/delete/1000/slt_good_1.test | 11467 | 371 | I | Excluded | — | Mirror |
+| index/delete/10000/slt_good_0.test | 20145 | 202 | I | Excluded | — | Mirror |
+| index/in/10/slt_good_0.test | 30 | 10005 | I | Excluded | — | Mirror |
+| index/in/10/slt_good_1.test | 31 | 10005 | I | Excluded | — | Mirror |
+| index/in/10/slt_good_2.test | 30 | 10005 | I | Excluded | — | Mirror |
+| index/in/10/slt_good_3.test | 32 | 10005 | I | Excluded | — | Mirror |
+| index/in/10/slt_good_4.test | 33 | 10005 | I | Excluded | — | Mirror |
+| index/in/10/slt_good_5.test | 33 | 10005 | I | Excluded | — | Mirror |
+| index/in/100/slt_good_0.test | 123 | 10005 | I | Excluded | — | Mirror |
+| index/in/100/slt_good_1.test | 122 | 10005 | I | Excluded | — | Mirror |
+| index/in/100/slt_good_2.test | 123 | 10005 | I | Excluded | — | Mirror |
+| index/in/100/slt_good_3.test | 121 | 10005 | I | Excluded | — | Mirror |
+| index/in/100/slt_good_4.test | 122 | 10005 | I | Excluded | — | Mirror |
+| index/in/1000/slt_good_0.test | 1023 | 10005 | I | Excluded | — | Mirror |
+| index/in/1000/slt_good_1.test | 1019 | 10005 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_0.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_1.test | 34 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_10.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_11.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_12.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_13.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_14.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_15.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_16.test | 30 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_17.test | 34 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_18.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_19.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_2.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_20.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_21.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_22.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_23.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_24.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_25.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_3.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_4.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_5.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_6.test | 28 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_7.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_8.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/10/slt_good_9.test | 30 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/100/slt_good_0.test | 121 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/100/slt_good_1.test | 120 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/100/slt_good_2.test | 122 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/100/slt_good_3.test | 120 | 10020 | I | Excluded | — | Mirror |
+| index/orderby/1000/slt_good_0.test | 1023 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_0.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_1.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_10.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_11.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_12.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_13.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_14.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_15.test | 34 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_16.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_17.test | 30 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_18.test | 30 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_19.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_2.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_20.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_21.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_22.test | 34 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_23.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_24.test | 34 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_25.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_26.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_27.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_28.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_29.test | 30 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_3.test | 31 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_30.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_31.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_32.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_33.test | 30 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_34.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_35.test | 29 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_36.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_37.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_38.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_39.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_4.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_5.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_6.test | 33 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_7.test | 32 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_8.test | 34 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/10/slt_good_9.test | 35 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_0.test | 123 | 10026 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_1.test | 121 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_2.test | 122 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_3.test | 123 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_4.test | 121 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_5.test | 122 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/100/slt_good_6.test | 124 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/1000/slt_good_0.test | 1020 | 10020 | I | Excluded | — | Mirror |
+| index/orderby_nosort/1000/slt_good_1.test | 1023 | 10020 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_0.test | 32 | 12140 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_1.test | 34 | 12255 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_10.test | 34 | 12195 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_11.test | 31 | 12220 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_12.test | 33 | 12185 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_13.test | 32 | 12220 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_14.test | 31 | 12130 | I | Excluded | — | Adapted |
+| index/random/10/slt_good_2.test | 34 | 12090 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_3.test | 34 | 12120 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_4.test | 33 | 12205 | I | Excluded | — | Adapted |
+| index/random/10/slt_good_5.test | 34 | 11835 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_6.test | 34 | 12010 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_7.test | 31 | 12040 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_8.test | 32 | 12085 | I | Excluded | — | Mirror |
+| index/random/10/slt_good_9.test | 31 | 12060 | I | Excluded | — | Mirror |
+| index/random/100/slt_good_0.test | 123 | 11905 | I | Excluded | — | Mirror |
+| index/random/100/slt_good_1.test | 123 | 12055 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_0.test | 1022 | 1280 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_1.test | 1021 | 40 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_2.test | 1022 | 5 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_3.test | 1023 | 10 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_4.test | 1022 | 15 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_5.test | 1023 | 3980 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_6.test | 1021 | 11930 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_7.test | 1022 | 11990 | I | Excluded | — | Mirror |
+| index/random/1000/slt_good_8.test | 1022 | 4609 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_0.test | 0 | 0 | — | Excluded | — | Mirror |
+| index/view/10/slt_good_1.test | 4293 | 3907 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_2.test | 4411 | 4017 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_3.test | 4052 | 3687 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_4.test | 4534 | 4127 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_5.test | 4355 | 3962 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_6.test | 3693 | 3357 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_7.test | 4174 | 3797 | I | Excluded | — | Mirror |
+| index/view/100/slt_good_0.test | 4684 | 4182 | I | Excluded | — | Mirror |
+| index/view/100/slt_good_1.test | 4320 | 3852 | I | Excluded | — | Mirror |
+| index/view/100/slt_good_2.test | 4441 | 3962 | I | Excluded | — | Mirror |
+| index/view/100/slt_good_3.test | 3840 | 3412 | I | Excluded | — | Mirror |
+| index/view/100/slt_good_4.test | 4201 | 3742 | I | Excluded | — | Mirror |
+| index/view/100/slt_good_5.test | 4440 | 3962 | I | Excluded | — | Mirror |
+| index/view/1000/slt_good_0.test | 4501 | 3192 | I | Excluded | — | Mirror |
+| index/view/10000/slt_good_0.test | 10380 | 332 | I | Excluded | — | Mirror |
+| insert.test | 14 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| join.test | 18 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| json_xml.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| language_extensions.test | 9 | 31 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| lateral.test | 5 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| match_recognize.test | 8 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| merge.test | 27 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| mini_select1.test | 31 | 2 | I | Memory and spill | Arrow and JSON eligible | Local excerpt |
+| multi_pass_sort.test | 0 | 1 | I | Memory and spill | Arrow and JSON eligible | Local |
+| named_window.test | 4 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| null_edge_cases.test | 4 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| null_semantics_regressions.test | 10 | 16 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| nulls.test | 2 | 8 | I | Memory and spill | Arrow and JSON eligible | Local |
+| obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| set_operations.test | 14 | 16 | I | Memory and spill | Arrow and JSON eligible | Local |
+| standard_library_boundaries.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| string_functions.test | 2 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| subquery.test | 7 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| temp_table_window_regression.test | 2 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
+| temporal_same_type.test | 4 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| window.test | 4 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| with_in_query_expression.test | 3 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |

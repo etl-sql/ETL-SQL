@@ -87,6 +87,63 @@ namespace ETL_SQL.SqlLogicTests
             Assert.True(records[2].AppliesTo("etlsql"));
         }
 
+        [Theory]
+        [InlineData("# expect-clr-types:")]
+        [InlineData("# expect-clr-types: BigInt")]
+        [InlineData("# expect-clr-types: Decimal,")]
+        [InlineData("# expect-types: Decimal")]
+        [InlineData("# expect clr types: Decimal")]
+        [InlineData("## expect-clr-types: Decimal")]
+        public void RejectMalformedAssertions(string directive)
+        {
+            Assert.Throws<FormatException>(() => Parse(directive, "query I", "SELECT 1"));
+        }
+
+        [Fact]
+        public void AssertionsCannotBeDetachedOrSilentlyDropped()
+        {
+            const string directive = "# expect-clr-types: Decimal";
+            Assert.Throws<FormatException>(() => Parse(directive));
+            Assert.Throws<FormatException>(() => Parse(directive, directive, "query I", "SELECT 1"));
+            Assert.Throws<FormatException>(() => Parse(directive, "", "query I", "SELECT 1"));
+            Assert.Throws<FormatException>(() => Parse(directive, "statement ok", "SELECT 1"));
+            Assert.Throws<FormatException>(() => Parse("query X", "SELECT 1"));
+        }
+
+        [Fact]
+        public async Task RuntimeChecksApplyEvenWhenFormattedValuesMatch()
+        {
+            using var runner = new SltRunner();
+            var record = Assert.Single(Parse("# expect-clr-types: Decimal", "query i", "SELECT 1", "----", "1"));
+            await runner.RunTestAsync(record);
+            var wrong = Assert.Single(Parse("# expect-clr-types: String", "query i", "SELECT 1", "----", "1"));
+            var failure = await Assert.ThrowsAnyAsync<Exception>(() => runner.RunTestAsync(wrong));
+            Assert.Contains("expected String", failure.Message);
+        }
+
+        [Fact]
+        public async Task ConcreteTypesRequireObservedValues()
+        {
+            var data = new ETL_SQL.Data.DataTable();
+            data.SetColumns(["id"]);
+            string[] types = ["Decimal?"];
+            Assert.Throws<InvalidDataException>(() => SltRuntimeTypes.Verify(types, null, 1));
+            Assert.Throws<InvalidDataException>(() => SltRuntimeTypes.Verify(types, data, 1));
+            SltRuntimeTypes.Verify(["Any"], data, 1);
+            var row = data.NewRow();
+            row[0] = DBNull.Value;
+            await data.AddRowAsync(row);
+            Assert.Throws<InvalidDataException>(() => SltRuntimeTypes.Verify(types, data, 1));
+            Assert.Throws<InvalidDataException>(() => SltRuntimeTypes.Verify(["Decimal"], data, 1));
+            Assert.Throws<InvalidDataException>(() => SltRuntimeTypes.Verify(["Any", "Any"], data, 1));
+            SltRuntimeTypes.Verify(["Null"], data, 1);
+            var next = data.NewRow();
+            next[0] = 1m;
+            await data.AddRowAsync(next);
+            SltRuntimeTypes.Verify(types, data, 1);
+            Assert.Throws<InvalidDataException>(() => SltRuntimeTypes.Verify(["Null"], data, 1));
+        }
+
         private static SltRecord[] Parse(params string[] lines)
         {
             var path = Path.Combine(Path.GetTempPath(), $"slt-parser-{Guid.NewGuid():N}.test");

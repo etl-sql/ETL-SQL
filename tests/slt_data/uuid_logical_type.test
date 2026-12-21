@@ -3,8 +3,7 @@
 # Does NOT assert alternate brace/URN/uppercase formats or UUID-to-BLOB byte order.
 # Ordering note: Test UUIDs increase monotonically across .NET Guid, lexical string, and SQL Server
 # orderings, so no specific UUID byte-ordering contract is pinned by ORDER BY assertions here.
-# Excluded paths (Q4): Uses regular tables (uuid_a, uuid_b) rather than #temp tables because #temp
-# window queries with a UUID partition key currently return NULL under referred defect SLT-D-DEFECT-2.
+# ETL-SQL original. The companion temp_table_window_regression suite covers #temp windows.
 # Covers equality, inequality, NULL 3VL, IS [NOT] DISTINCT FROM, ORDER BY, DISTINCT,
 # GROUP BY, INNER/LEFT JOIN, set operations, WINDOW PARTITION BY, and malformed UUID rejection.
 
@@ -175,6 +174,7 @@ SELECT id, SUM(amt) OVER (PARTITION BY u) AS part_sum FROM uuid_a WHERE id IN (1
 60
 
 # 10. Positive control for malformed-UUID rejection (same SELECT CAST(...) form without FROM; Q2)
+# expect-clr-types: Guid
 query T
 SELECT CAST('11111111-2222-3333-4444-555555555555' AS UNIQUEIDENTIFIER);
 ----
