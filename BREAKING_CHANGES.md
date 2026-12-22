@@ -234,6 +234,90 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `gen-script` exits with code 1 and reports a validation error.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: ETL-SQL evaluates every SQLite query, and refuses writes it can't do safely
+- **What changed**: ETL-SQL used to compile queries, `UPDATE` and `DELETE` on a `SQLITE` connection into SQLite SQL, whose results could differ from ETL-SQL's (text compared as text, decimals rounded to doubles). SQLite now only stores and returns rows, and ETL-SQL evaluates the query. These are refused before anything is written, `SET WHAT_IF ON` included: `UPDATE`, `DELETE`, `INSERT OR REPLACE`, names with a schema or database part, `SELECT ... INTO`, `TRANSFORM`, `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS` and `EXEC`/`EXECUTE ... INTO` into a SQLite table, and a write to another persistent table or file from a query that reads SQLite.
+- **Who is affected**: Scripts that change or replace rows in a SQLite table with ETL-SQL statements, load a file or database table directly from a SQLite query, or use names such as `local_db.main.t`. Data-quality status updates, `REPLAY QUARANTINE` and Portal steward disposition don't work on quarantine tables held in SQLite. A query over text columns can return different rows, because ETL-SQL's comparison rules now apply.
+- **Migration**: Run SQLite's own SQL in `EXECUTE local_db BEGIN ... END`. To load another destination, select into a `#temp` table first, then write from it. `INSERT INTO` a SQLite table still appends. The [SQLite page](docs/reference/connectors/databases/sqlite.md) has a before-and-after table.
+- **Diagnostic**: `ETLSQL-SQLITE-PROFILE-<rule>`, for example `ETLSQL-SQLITE-PROFILE-Mutation`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Connector: SQLite writes refuse integers the column can't hold exactly
+- **What changed**: An integer that ETL-SQL computed or cast was written to an `INTEGER` or `NUMERIC` column through a double, so a large value was rounded without an error. It is now stored exactly. A value outside the 64-bit range, or an integer a `REAL` column can't hold exactly, fails the write, and nothing from that write is kept.
+- **Who is affected**: Scripts that write integers beyond 2^53 to a `REAL` column, or beyond the 64-bit range to any numeric column.
+- **Migration**: Use an `INTEGER` column for large integers, or a `TEXT` column for values beyond 64 bits.
+- **Diagnostic**: An error that names the column and the value.
+- **Earliest removal**: N/A
+
+### v0.24.0 — TypeSystem: integer casts enforce their range and keep their type
+- **What changed**: `CAST(300 AS TINYINT)` returned 300. `CAST` to `TINYINT`, `SMALLINT`, `INT` or `BIGINT` now fails on a value outside the type's range, and `TRY_CAST` returns `NULL`. Temporary-table columns of these types and `CASTABLE AS` rules follow the same rule. The result keeps its integer type, so a new Parquet file stores an `INT` cast as `INT32` (it was `DECIMAL`), and a 32-bit integer column as `INT32` (it was `INT64`).
+- **Who is affected**: Scripts that cast or insert out-of-range integers, and readers that expect the old Parquet column types.
+- **Migration**: Cast to a wider type, or use `TRY_CAST` and handle `NULL`. Cast to `BIGINT` where a reader needs `INT64`.
+- **Diagnostic**: `<value> is outside the <type> range <min> to <max>.` N/A for the Parquet type.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `AVG` over integers keeps the fraction
+- **What changed**: `AVG` of integer inputs, such as an integer column read from a database, was truncated in the row engine: `AVG` of 1 and 0 was 0. It is now 0.5. `DISTINCT` inside an aggregate now counts an integer and a decimal of the same value (`5` and `5.0`) once.
+- **Who is affected**: Scripts that average integer columns and store or compare the truncated result.
+- **Migration**: Use `CAST(AVG(x) AS INT)` or `FLOOR(AVG(x))` where a whole number is wanted.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `TIME` values order by duration
+- **What changed**: `TIME` values that are negative, or 24 hours or longer, were ordered as text. They now compare and sort by their signed length. `TIME` joins to text or dates give the same rows in every join strategy, and each statement uses the date on which it started.
+- **Who is affected**: Scripts that sort, compare or join `TIME` values outside 00:00 to 24:00, or join `TIME` to text or dates in large joins.
+- **Migration**: None for time-of-day values. Write `CAST('-02:00:00' AS TIME)` to compare such text as a duration.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: a scheduled job that started isn't retried
+- **What changed**: `MAX_RETRIES` retried any failed attempt. A scheduled job is now retried only when the attempt failed before its script started, because a started script may already have written or sent something. If the Orchestrator stops during a run, the run is marked `INTERRUPTED` and isn't repeated. In unattended Orchestrator runs, native blocks ignore `OPTION (RETRY = n)`, webhooks resend only after `408` or `429`, and API writes resend only with `IDEMPOTENCY_KEY_COLUMN` or after `408` or `429`.
+- **Who is affected**: Jobs that rely on `MAX_RETRIES` to recover from an error inside the script, such as a dropped database connection.
+- **Migration**: Set up an alert for failed runs, check what the run wrote, and start it again. Set `IDEMPOTENCY_KEY_COLUMN` for API writes that are safe to repeat. Scripts you run yourself are unchanged.
+- **Diagnostic**: `Job <name> will not be retried automatically: attempt <n> had started the script`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: a Portal admin administers only a dedicated Orchestrator
+- **What changed**: On an Orchestrator that uses Portal identities and has no `Orchestrator:TenantId`, any Portal admin could act as host administrator. Such a host now counts as shared: stopping the scheduler, managing host-wide secrets and connections, and seeing other tenants' fleet details are refused.
+- **Who is affected**: Single-Portal deployments that don't set `Orchestrator:TenantId`. The Docker Compose files in the repository now set it.
+- **Migration**: Set `Orchestrator:TenantId` to the Portal's tenant (`Portal:TenantId`, default `portal-host`). The Orchestrator's startup log says whether it is `Dedicated` or `Shared`.
+- **Diagnostic**: Startup log: `Tenancy: Shared (Orchestrator:TenantId is not set).`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: Docker Compose needs its secrets from you
+- **What changed**: The root `docker-compose.yml` contained fixed keys and a fixed admin password, which are public in the repository. It now reads `ORCH_API_KEY`, `ORCH_IDENTITY_SIGNING_SECRET`, `PORTAL_JWT_SECRET`, `PORTAL_DATASET_KEY` and `PORTAL_ADMIN_PASSWORD` from the environment or a `.env` file beside it, and doesn't start without them. `deploy/docker/docker-compose.environment.yml` also needs `ORCH_IDENTITY_SIGNING_SECRET`.
+- **Who is affected**: Deployments that use either file. If you ran the old root file on a reachable server, treat its keys as known to others.
+- **Migration**: Create the `.env` file described in the [installation guide](docs/administration/platform/installation.md). To keep uploaded datasets, first set `PORTAL_DATASET_KEY` to the old key given in the guide, then rotate it. Users have to sign in again.
+- **Diagnostic**: Compose stops with a message naming the missing variable.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: Hardened tools need gVisor or Kata
+- **What changed**: `EXECUTE TOOL` with a Hardened isolation profile accepted any runtime named in `Tools:Limits:HardenedContainerRuntime`, `runc` included. It now accepts only gVisor and Kata runtimes.
+- **Who is affected**: Hosts that run Hardened tools on another container runtime.
+- **Migration**: Install gVisor or Kata and name it in the setting, or use the `ContainerStandard` profile if that isolation is enough.
+- **Diagnostic**: `the configured container runtime '<name>' is not an allowlisted gVisor or Kata runtime.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: invalid security settings stop startup
+- **What changed**: An empty `Security:AllowedHosts` list used to be ignored, which left all hosts allowed. It now denies all hosts. Invalid path protection modes, network ranges and destinations in the `Security` settings stop configuration loading. A Portal or Orchestrator setting stored as `ENC:` that this machine can't decrypt stops startup; it used to be passed on as text.
+- **Who is affected**: Hosts with an empty `AllowedHosts` list, invalid `Security` entries, or encrypted settings copied from another machine.
+- **Migration**: Remove `AllowedHosts` to keep the default, or list the hosts you allow. Correct invalid entries. Encrypt copied settings again on the machine that uses them.
+- **Diagnostic**: `Connection to host '<host>' is denied.`; for a setting, a startup error with the setting's name.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: OpenLineage job names come from the script or job
+- **What changed**: OpenLineage `job.name` could default to the operating-system user name. It is now the job's name, the script's `@job` or `@name`, the script's file name, or `etl-sql-script`. Author metadata is sent only when the script declares `@author`.
+- **Who is affected**: Lineage consumers that group or filter runs by the old job name.
+- **Migration**: Add `@job`, and `@author` if you need it, to the script header. Two scripts with the same file name share a job name unless they declare `@job`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: `gen-script` treats a destination path as the output file
+- **What changed**: Without a `naming_pattern`, a FLATFILE destination `path` named a directory, and the file inside it got a default name. The path is now the output file, and one that ends in `/` or `\` is rejected. `duplicate_policy` `first_wins` and `last_wins` now generate `TRANSFORM ... USING DEDUPLICATE` instead of a uniqueness rule.
+- **Who is affected**: Specifications whose `path` names a directory and have no `naming_pattern`, and specifications that use those duplicate policies. Scripts you already generated don't change.
+- **Migration**: Add a `naming_pattern` to keep writing into a directory.
+- **Diagnostic**: `path ends with a path separator, so it names a directory.`
+- **Earliest removal**: N/A
+
 ### v0.23.1 — Runtime: enforced native tools require an approved artifact
 - **What changed**: With `Governance:Tools:RequireArtifactApproval` enabled, native tools require a verified executable in protected storage. Restricted Linux workers support direct ELF executables and fixed dash scripts with an additional script digest. Restricted Windows workers support direct x64 PE executables under the dedicated virtual service account. Persistent sessions reject a change to a bound approval.
 - **Who is affected**: Operators enabling native artifact approval for `EXECUTE TOOL`.

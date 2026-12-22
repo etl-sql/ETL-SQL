@@ -4,6 +4,7 @@
 
 | Page | Description |
 | :--- | :--- |
+| [ETL-SQL v0.24.0](v0.24.0.md) | Protected values, native SQL, scheduled-job safety and hosted clients. **Status:** Draft |
 | [v0.24.0 Code Review](v0.24.0-code-review.md) | P0 correctness, P1 security/multi-tenancy, and P2 reliability review findings for v0.24.0. |
 | [v0.23.0 and v0.23.1 Release Timeline Reconciliation](v0.23-release-timeline-reconciliation.md) | Candidate, tag, publication, and Marketplace timestamps split by engineering, queue, approval, and Marketplace waits. |
 | [ETL-SQL v0.23.1](v0.23.1.md) | Screen-fit report pages and external tool governance. **Released:** 2026-11-26 |

@@ -92,6 +92,17 @@ the backup have to be entered or run again.
   expiry. This also applies to the Portal without a remote Orchestrator, and to the TUI.
 - **Tenant sessions moved to `Session:TenantRoot`.** Add it to external backup and cleanup jobs. Rerun
   interrupted tenant jobs from the start. A custom `Jobs:ArgumentsTemplate` must start the ETL-SQL executable.
+- **A job that started isn't retried.** `MAX_RETRIES` now covers only failures before the script starts. Set up
+  an alert for failed runs, check what the run wrote, then start it again.
+- **Set `Orchestrator:TenantId` when one Portal owns the Orchestrator.** Use the Portal's tenant (default
+  `portal-host`). Without it, Portal admins can't stop the scheduler or manage host-wide secrets.
+- **Docker Compose reads its secrets from `.env`.** Create it before you start the new files. See the
+  [installation guide](../../administration/platform/installation.md).
+- **Hardened tools need gVisor or Kata.** Other container runtimes are refused.
+- **Check the `Security` settings.** An empty `AllowedHosts` list now denies every host, and invalid entries stop
+  startup.
+- **OpenLineage job names no longer use the operating-system user.** Declare `@job` in the script header to
+  choose the name.
 - **Subscriptions follow job permissions.** Give authors the OrchestratorManager role. In each tenant, create
   earlier subscriptions again, then drop the old `SUB:` jobs.
 
@@ -107,6 +118,26 @@ the backup have to be entered or run again.
   `--allow-unsigned` skips the check for a bundle you moved yourself.
 - **Forwarded client certificates need a trusted proxy.** List the TLS proxy addresses in
   `Portal:PolicyAuthority:TrustedProxies` before you upgrade, or enrolled machines get a 403.
+
+### SQLite connections
+
+- **`UPDATE`, `DELETE` and `INSERT OR REPLACE` on SQLite are refused.** Run them in
+  `EXECUTE local_db BEGIN ... END`.
+- **SQLite tables can't be replaced by ETL-SQL statements.** `SELECT ... INTO`, `TRANSFORM`, `GENERATE`,
+  `COMPARE DATASETS` and `EXEC ... INTO` a SQLite table fail. Use `INSERT INTO`, which appends.
+- **Load other destinations through a `#temp` table.** A query that reads SQLite can't write directly to a
+  file or another database.
+- **Check queries over text columns.** ETL-SQL's comparison rules now apply, not SQLite's.
+
+[What is refused](../../reference/connectors/databases/sqlite.md#what-is-refused) has the full list, with
+alternatives.
+
+### Numbers and times
+
+- **Integer casts check the range.** `CAST(300 AS TINYINT)` fails, and `TRY_CAST` returns `NULL`. New Parquet
+  files store `INT` as `INT32`. Cast to `BIGINT` if a reader needs `INT64`.
+- **`AVG` over integers keeps the fraction.** Cast the result where a whole number is wanted.
+- **`TIME` values below zero or of 24 hours and more sort by duration**, not as text.
 
 ### Connections, files and keys
 
@@ -132,8 +163,8 @@ the backup have to be entered or run again.
 - **`INTO` from native SQL loads only the last rowset.** Run one query per `INTO`, or combine them with
   `UNION ALL`.
 - **`gen-script` enforces the published specification.** Use either the single-dataset or the multi-dataset
-  shape, set `nullable` on every column, and leave out optional fields that have no value. Scripts you already
-  generated keep working.
+  shape, set `nullable` on every column, and leave out optional fields that have no value. Without a
+  `naming_pattern`, `path` is now the output file, not a directory. Scripts you already generated keep working.
 
 ---
 
