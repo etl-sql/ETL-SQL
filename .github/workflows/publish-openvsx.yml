@@ -34,6 +34,8 @@ jobs:
     permissions:
       contents: read
       attestations: read
+    outputs:
+      sha256: ${{ steps.packages.outputs.sha256 }}
     steps:
       - name: Download the VSIX files of the published release
         timeout-minutes: 5
@@ -54,6 +56,7 @@ jobs:
 
       # Open VSX reads the identity and target from inside the package, so check those, not the name.
       - name: Verify provenance, identity, target and size
+        id: packages
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,6 +88,7 @@ jobs:
           if [ "$(find dist -type f | wc -l)" -ne 4 ]; then
             echo "::error::$TAG_NAME has a VSIX for a platform this workflow does not know."; exit 1
           fi
+          { echo 'sha256<<EOF'; sha256sum dist/*.vsix; echo EOF; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.publish
         timeout-minutes: 8
@@ -111,7 +115,9 @@ jobs:
         timeout-minutes: 3
         with:
           persist-credentials: false
-          sparse-checkout: .node-version
+          sparse-checkout: |
+            /.node-version
+            /scripts/openvsx/
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         timeout-minutes: 3
@@ -122,12 +128,19 @@ jobs:
         with:
           name: verified-vsix
           path: dist
+      # This job can publish, so it runs only the locked publisher and no install scripts.
+      - name: Install the locked publisher
+        timeout-minutes: 4
+        run: npm ci --ignore-scripts --prefix scripts/openvsx
       - name: Publish the platform VSIXs
         timeout-minutes: 35
+        env:
+          VERIFIED: ${{ needs.verify.outputs.sha256 }}
         run: |
           set -euo pipefail
+          sha256sum --check --strict <<< "$VERIFIED"
           for vsix in dist/*.vsix; do
-            timeout 8m npx --yes ovsx@1.5.0 publish --trusted-publishing --skip-duplicate --packagePath "$vsix"
+            timeout 8m scripts/openvsx/node_modules/.bin/ovsx publish --trusted-publishing --skip-duplicate --packagePath "$vsix"
           done
       # An accepted upload is processed before it is listed. This also catches an already published
       # version, skipped above, whose files differ from the release.
@@ -135,13 +148,14 @@ jobs:
         timeout-minutes: 35
         env:
           TAG_NAME: ${{ inputs.tag }}
+          VERIFIED: ${{ needs.verify.outputs.sha256 }}
         run: |
           set -euo pipefail
           version=${TAG_NAME#v}
           fetch() { curl -fsSL --connect-timeout 10 --max-time 30 "$1"; }
           deadline=$((SECONDS + 30 * 60))
           for target in win32-x64 linux-x64 darwin-x64 darwin-arm64; do
-            expected=$(sha256sum "dist/etl-sql-vscode-$version-$target.vsix" | cut -d ' ' -f 1)
+            expected=$(awk -v file="dist/etl-sql-vscode-$version-$target.vsix" '$2 == file { print $1 }' <<< "$VERIFIED")
             url="https://open-vsx.org/api/Octocolee/etl-sql-vscode/$target/$version"
             until actual=$(fetch "$url" | jq -er .files.sha256) && actual=$(fetch "$actual"); do
               if (( SECONDS > deadline )); then

@@ -501,7 +501,7 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          foreach ($root in @('scripts/typecheck', 'scripts/lint', 'scripts/codemirror', 'scripts/vsix')) {
+          foreach ($root in @('scripts/typecheck', 'scripts/lint', 'scripts/codemirror', 'scripts/vsix', 'scripts/openvsx')) {
             npm audit --prefix $root
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

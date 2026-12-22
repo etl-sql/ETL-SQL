@@ -267,6 +267,7 @@ scripts/knip/node_modules/
 *.__test-*.mjs
 /.browser-assets.lock
 scripts/vsix/node_modules/
+scripts/openvsx/node_modules/
 # >>> generated browser outputs: node scripts/browser-asset-ownership.mjs --write-ignore >>>
 /src/ETL-SQL.Portal/wwwroot/css/report-runtime.css
 /src/ETL-SQL.Portal/wwwroot/css/tabulator.min.css

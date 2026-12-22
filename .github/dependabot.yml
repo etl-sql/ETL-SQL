@@ -64,3 +64,8 @@ updates:
     directory: "/scripts/vsix"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "npm"
+    directory: "/scripts/openvsx"
+    schedule:
+      interval: "weekly"

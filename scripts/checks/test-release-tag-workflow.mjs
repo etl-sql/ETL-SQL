@@ -145,7 +145,11 @@ assert.ok(!/OVSX_PAT|--pat\b|secrets\./.test(openVsx), 'Open VSX publishing uses
 assert.match(openVsxJobs.verify, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME"/);
 assert.match(openVsxJobs.publish, /^    needs: verify\n    if: inputs\.publish && github\.ref == 'refs\/heads\/main'$/m);
 assert.match(openVsxJobs.publish, /^    environment: open-vsx$/m);
-assert.deepEqual(openVsx.match(/ovsx@\S+ publish[^\n]*/g), ['ovsx@1.5.0 publish --trusted-publishing --skip-duplicate --packagePath "$vsix"']);
+assert.ok(!/\bnpx\b/.test(openVsx), 'the job that can publish runs only the locked publisher');
+assert.match(openVsxJobs.publish, /npm ci --ignore-scripts --prefix scripts\/openvsx$/m);
+assert.match(JSON.parse(read('scripts/openvsx/package.json')).devDependencies.ovsx, /^\d+\.\d+\.\d+$/);
+assert.deepEqual(openVsx.match(/ovsx publish[^\n]*/g), ['ovsx publish --trusted-publishing --skip-duplicate --packagePath "$vsix"']);
+assert.match(openVsxJobs.publish, /sha256sum --check --strict <<< "\$VERIFIED"\n\s+for vsix/, 'uploads only the files the verify job checked');
 assert.deepEqual(Object.keys(openVsxJobs).filter(job => /id-token: write/.test(openVsxJobs[job])), ['publish']);
 
 console.log('Tag Release: dispatch-only on a release-branch HEAD, every Release gate before the tag, tag reused never moved, Release started on the tag; Marketplace publish pinned and rerunnable.');

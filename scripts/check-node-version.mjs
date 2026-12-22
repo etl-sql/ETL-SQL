@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Packages whose `engines.node` pin the version guards in scripts/lib read.
-export const ENGINE_PACKAGES = ['scripts/typecheck', 'scripts/vsix'];
+export const ENGINE_PACKAGES = ['scripts/typecheck', 'scripts/vsix', 'scripts/openvsx'];
 const SKIP = new Set(['.git', 'node_modules', 'artifacts', 'release-validation', 'scratch', 'bin', 'obj']);
 
 function walk(root, relative, keep, found = []) {
