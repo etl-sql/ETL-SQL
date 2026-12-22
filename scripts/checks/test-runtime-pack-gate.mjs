@@ -448,6 +448,7 @@ for (const platform of platforms) {
   const project = path.join(root, 'src/ETL-SQL.App/ETL-SQL.App.csproj');
   const restore = restoreArguments(project, L, '/a'), publish = publishArguments(project, L, '/a', '/o');
   assertEquivalent(restore, publish);
+  assertEquivalent(restoreArguments(project, L, '/a', true, 'rc.1'), publishArguments(project, L, '/a', '/o', true, 'rc.1'));
   const swap = (args, from, to) => args.map(arg => arg === from ? to : arg);
   for (const [label, r, p] of [
     ['different property', restore, swap(publish, '-p:PublishReadyToRun=true', '-p:PublishReadyToRun=false')],
@@ -568,10 +569,11 @@ let orchestrationMutants = 0;
   for (const [label, from, to] of [
     ['publish restores again', "'--no-restore', ", ''],
     ['publish uses another artifacts path', "'--artifacts-path', artifactsPath, '-o'", "'--artifacts-path', artifactsPath + '-other', '-o'"],
-    ['restore drops the publish properties', "...properties(shared), '--artifacts-path'", "'--artifacts-path'"],
+    ['restore drops the publish properties', "...properties(shared), ...suffix(versionSuffix), '--artifacts-path'", "...suffix(versionSuffix), '--artifacts-path'"],
+    ['restore drops the version suffix', "...suffix(versionSuffix), '--artifacts-path'", "'--artifacts-path'"],
   ]) {
     const mutant = await mutate({ label, orchestration: replaceOnce(orchestrationText, from, to, label) });
-    assert.throws(() => assertEquivalent(mutant.api.restoreArguments(project, L, '/a'), mutant.api.publishArguments(project, L, '/a', '/o')), undefined, `mutant "${label}" was not detected`);
+    assert.throws(() => assertEquivalent(mutant.api.restoreArguments(project, L, '/a', true, 'rc.1'), mutant.api.publishArguments(project, L, '/a', '/o', true, 'rc.1')), undefined, `mutant "${label}" was not detected`);
     orchestrationMutants++;
   }
 }
