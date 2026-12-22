@@ -16,6 +16,7 @@ namespace ETL_SQL.Tests.Engine;
 /// <para>Expected values are written by hand. The type's limits are spelled out as literals; nothing
 /// is computed through TypeConverter.</para>
 /// </summary>
+[Trait("CompatBreak", "0.24")]
 public sealed class IntegerCastRangeTests
 {
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();

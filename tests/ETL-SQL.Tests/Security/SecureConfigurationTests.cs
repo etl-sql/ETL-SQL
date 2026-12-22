@@ -25,6 +25,7 @@ public sealed class SecureConfigurationTests
     }
 
     [Fact]
+    [Trait("CompatBreak", "0.24")]
     public void AValueThatCannotBeDecryptedStopsStartupNamingOnlyTheKey()
     {
         var foreign = CryptoUtils.Encrypt("Server=db;Password=s3cret", "a key from another machine");

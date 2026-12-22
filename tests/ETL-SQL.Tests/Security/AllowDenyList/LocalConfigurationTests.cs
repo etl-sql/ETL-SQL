@@ -27,6 +27,7 @@ public class LocalConfigurationTests
     [InlineData("\"AllowedHosts\":[]", null)]
     [InlineData("\"AllowedHosts\":[\"*\"]", "*")]
     [InlineData("\"AllowedHosts\":[\"example.org\"]", "example.org")]
+    [Trait("CompatBreak", "0.24")]
     public void Hosts(string settings, string? expected)
     {
         var hosts = Load(settings).AllowedHosts;
@@ -43,6 +44,7 @@ public class LocalConfigurationTests
     [InlineData("AllowedHosts", "\"invalid-private\"")]
     [InlineData("DeniedEgressRanges", "[\"invalid-private\"]")]
     [InlineData("EgressFenceExemptions", "[\"invalid-private/path\"]")]
+    [Trait("CompatBreak", "0.24")]
     public void InvalidSetting(string key, string value)
     {
         var error = Assert.Throws<InvalidOperationException>(() => Load($"\"{key}\":{value}"));

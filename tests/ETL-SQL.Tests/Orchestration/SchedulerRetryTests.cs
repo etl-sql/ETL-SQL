@@ -190,6 +190,7 @@ namespace ETL_SQL.Tests.Orchestration
         /// job allows, because the script may already have written or sent something.
         /// </summary>
         [Fact]
+        [Trait("CompatBreak", "0.24")]
         public async Task ExecuteJobAsync_DoesNotRetryAnAttemptThatStartedTheScript()
         {
             var (service, store, executor, cleanup) = RetryHarness(new ScriptExecutionResult(false, 0, "Fake Failure"));

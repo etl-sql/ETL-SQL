@@ -855,6 +855,7 @@ public sealed class ExternalToolSecurityTests : IDisposable
     [InlineData("io.containerd.runc.v2")]
     [InlineData("crun")]
     [InlineData("runsc-but-not-really")]
+    [Trait("CompatBreak", "0.24")]
     public async Task XT06_HardenedToolProfileRefusesARuntimeOutsideTheGVisorKataAllowlist(string runtime)
     {
         var (handler, ctx, factory) = HardenedProfileTool(runtime);

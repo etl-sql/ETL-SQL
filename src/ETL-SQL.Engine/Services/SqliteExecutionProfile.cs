@@ -41,6 +41,7 @@ public static class SqliteExecutionProfile
 {
     public const string DiagnosticPrefix = "ETLSQL-SQLITE-PROFILE-";
 
+    // COMPAT_BREAK: 0.24 — queries, UPDATE and DELETE used to be compiled to SQLite SQL.
     /// <summary>True when <paramref name="source"/> is a SQLite connection (the minimal profile applies).</summary>
     public static bool Applies(IDataSource? source) =>
         source is IPushdownSemanticsCapability { PreservesExactDecimal: false };

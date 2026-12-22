@@ -175,6 +175,7 @@ namespace ETL_SQL.Tests.Connectors
         [InlineData(true, 503, 1)]
         [InlineData(true, 429, 2)]
         [InlineData(true, 408, 2)]
+        [Trait("CompatBreak", "0.24")]
         public async Task AHostedRunResendsOnlyAfterAStatusThatProvesNoProcessing(bool hosted, int status, int expectedRequests)
         {
             var handler = new RecordingHandler(

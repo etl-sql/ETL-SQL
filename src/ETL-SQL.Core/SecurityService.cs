@@ -139,6 +139,7 @@ public partial class SecurityService
         {
             // Validate the whole group before changing any process-wide fence settings.
             var settings = section.GetChildren().ToDictionary(child => child.Key, StringComparer.OrdinalIgnoreCase);
+            // COMPAT_BREAK: 0.24 — an invalid entry used to be ignored.
             static InvalidOperationException Invalid(string path) =>
                 new($"Invalid local configuration setting '{path}'.");
 
@@ -215,6 +216,7 @@ public partial class SecurityService
                 ProtectionMode = requested;
             }
 
+            // COMPAT_BREAK: 0.24 — an empty list used to be ignored, which left every host allowed.
             if (hosts is not null)
             {
                 AllowedHosts.Clear();

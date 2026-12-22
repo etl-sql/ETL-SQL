@@ -2827,6 +2827,7 @@ namespace ETL_SQL.Orchestrator.Service
             if (OrchestratorAuthorizationMode.IsLegacy(cfg)) return true;
             var caller = RequestCaller(ctx);
             if (caller.IsInRole("PortalSystem")) return true;
+            // COMPAT_BREAK: 0.24 — any Portal admin used to administer a host with no Orchestrator:TenantId.
             if (IsTenantScopedOnSharedHost(caller, cfg)) return false;
             return IsObjectAdministrator(caller);
         }

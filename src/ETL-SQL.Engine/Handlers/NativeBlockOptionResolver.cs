@@ -164,6 +164,7 @@ internal static class NativeBlockOptionResolver
     /// </summary>
     private static bool MayRetryOnThisRun(IExecutionContext context, string connectionName, TransientFailureKind kind)
     {
+        // COMPAT_BREAK: 0.24 — OPTION (RETRY = n) used to apply in hosted runs too.
         if (!HostedExecution.IsActive) return true;
         context.Log(
             $"Native SQL on {connectionName} hit transient {kind}. Hosted runs do not retry it automatically, " +

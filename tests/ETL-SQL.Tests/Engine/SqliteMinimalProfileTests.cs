@@ -21,6 +21,7 @@ namespace ETL_SQL.Tests.Engine;
 /// <para>Expected rows are written out by hand from ETL-SQL's semantics, or (for conflict and trigger
 /// behaviour) from SQLite's documented semantics for the table as declared. Fixtures are synthetic.</para>
 /// </summary>
+[Trait("CompatBreak", "0.24")]
 public sealed class SqliteMinimalProfileTests
 {
     private const string Profile = "ETLSQL-SQLITE-PROFILE-";

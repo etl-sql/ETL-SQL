@@ -26,6 +26,7 @@ public static class LineageJobName
             if (metadata.TryGetValue("job", out var declaredJob) && Declared(declaredJob) is { } fromJob) return fromJob;
             if (metadata.TryGetValue("name", out var declaredName) && Declared(declaredName) is { } fromName) return fromName;
         }
+        // COMPAT_BREAK: 0.24 — the name could default to the operating-system user name.
         return FileStem(scriptPath) ?? Anonymous;
     }
 

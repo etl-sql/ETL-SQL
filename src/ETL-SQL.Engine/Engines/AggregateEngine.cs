@@ -1046,6 +1046,7 @@ public class AggregateEngine
                 ? CompoundKey.GetBinaryHashCode(bytes)
                 : Key(obj).GetHashCode();
 
+        // COMPAT_BREAK: 0.24 — an integer and a decimal of the same value used to count as two.
         private static object Key(object value) => value switch
         {
             byte or sbyte or short or ushort or int or uint or long or ulong
@@ -1127,6 +1128,7 @@ public class AggregateEngine
         protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
         {
             if (_count == 0) return new ValueTask<object?>((object?)null);
+            // COMPAT_BREAK: 0.24 — an integer AVG used to be truncated.
             // avg.md: AVG never applies integer division, whatever the input type (#233 made INT
             // columns and casts CLR integers, which this used to truncate).
             return new ValueTask<object?>(_sum / _count);

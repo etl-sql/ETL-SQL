@@ -20,6 +20,7 @@ namespace ETL_SQL.Tests.Engine;
 /// (it was rounded through a double above 2^53), a value no such column or a REAL column can hold
 /// exactly is refused with nothing written, and TEXT or untyped columns store what they stored before.</para>
 /// </summary>
+[Trait("CompatBreak", "0.24")]
 public sealed class SqliteIntegerFidelityTests
 {
     private const string NotExact = "cannot store the integer";

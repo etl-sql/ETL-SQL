@@ -1368,6 +1368,7 @@ namespace ETL_SQL.Connectors.Rest
         /// not act on the request (408, 429); a 5xx or a transport failure (<paramref name="status"/> null) can follow
         /// processing. Standalone runs keep the configured retries.
         /// </summary>
+        // COMPAT_BREAK: 0.24 — hosted runs used to resend a keyless write after any configured status.
         private static bool MayResend(long retryMark, string? idempotencyKeyCol, int? status) =>
             !string.IsNullOrWhiteSpace(idempotencyKeyCol)
             || (MutationGuard.MayRetry(retryMark) && (!HostedExecution.IsActive || status is 408 or 429));

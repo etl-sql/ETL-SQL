@@ -1377,6 +1377,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     // RG10: an attempt that reached the executor may have written or sent something
                     // before it failed, so running the script again could repeat it. Only an attempt
                     // known not to have started is retried automatically.
+                    // COMPAT_BREAK: 0.24 — MAX_RETRIES used to retry any failed attempt.
                     if (attempt < maxAttempts && scriptStarted && lastResult?.ExecutionNotStarted != true)
                     {
                         _logger.LogError(

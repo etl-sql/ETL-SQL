@@ -247,6 +247,7 @@ public sealed class IntegerCastTypeFidelityTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("CompatBreak", "0.24")]
     public Task Aggregates_AverageExactly_AndCountMixedIntegerAndDecimalValuesOnce(bool persistent) => WithEvaluator(persistent, async ev =>
     {
         // avg.md: AVG never applies integer division. 1 and 0 average to 0.5, also for INT input.

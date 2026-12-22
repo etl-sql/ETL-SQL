@@ -17,6 +17,7 @@ namespace ETL_SQL.Tests.App
     /// duplicate policy, the destination file path and the header setting. Each run test generates
     /// the script, completes its <c>#staging</c> step, runs it and reads the file it wrote.
     /// </summary>
+    [Trait("CompatBreak", "0.24")]
     public sealed class GenScriptSpecIntentTests : IDisposable
     {
         private readonly string _dir = Path.Combine(Path.GetTempPath(), "etlsql_genscript_intent_" + Guid.NewGuid().ToString("N"));

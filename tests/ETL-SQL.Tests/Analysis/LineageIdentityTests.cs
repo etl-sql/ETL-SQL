@@ -16,6 +16,7 @@ namespace ETL_SQL.Tests.Analysis
     /// Lineage identity: the OpenLineage job name comes from explicit job or script identity, script author metadata is
     /// present only when declared, and the account the process runs as reaches neither lineage tags nor exports.
     /// </summary>
+    [Trait("CompatBreak", "0.24")]
     public class LineageIdentityTests
     {
         // ── job.name precedence ──────────────────────────────────────────────

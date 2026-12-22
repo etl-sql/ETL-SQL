@@ -784,6 +784,7 @@ namespace ETL_SQL.App
         /// </summary>
         private static string AppendDuplicatePolicy(StringBuilder sb, SpecPipeline spec, string? duplicatePolicy)
         {
+            // COMPAT_BREAK: 0.24 — first_wins and last_wins used to generate a uniqueness rule.
             var keep = duplicatePolicy switch { "first_wins" => "FIRST", "last_wins" => "LAST", _ => null };
             if (keep == null) return "#cleaned_data";
 
@@ -1152,6 +1153,7 @@ namespace ETL_SQL.App
 
             // GitHub #182: without a naming_pattern a file destination's path is the output file,
             // so a path ending in a separator names a directory and no file.
+            // COMPAT_BREAK: 0.24 — such a path used to get a default file name.
             if (destination.NamingPattern == null
                 && string.Equals(destination.ConnectorType, "FLATFILE", StringComparison.OrdinalIgnoreCase)
                 && destination.Path is { Length: > 0 } destinationPath

@@ -524,6 +524,7 @@ namespace ETL_SQL.Connectors.Sqlite
             {
                 case null:
                     return DBNull.Value;
+                // COMPAT_BREAK: 0.24 — large integers used to be rounded through a double without an error.
                 case decimal d when (affinity is SqliteAffinity.Integer or SqliteAffinity.Numeric) && d == decimal.Truncate(d):
                     if (d < long.MinValue || d > long.MaxValue)
                         throw NotExact(value, column, "is outside SQLite's 64-bit integer range");

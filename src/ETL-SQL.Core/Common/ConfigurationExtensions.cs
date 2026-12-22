@@ -184,6 +184,7 @@ public static class ConfigurationExtensions
                     {
                         // Keeping the ENC: text would only fail later, as a wrong password or
                         // connection string far from its cause. Stop at startup instead.
+                        // COMPAT_BREAK: 0.24 — the ENC: text used to be passed on as the value.
                         throw new InvalidOperationException(
                             $"Configuration value '{pair.Key}' is encrypted (ENC:) but cannot be decrypted with this machine's key. " +
                             "Encrypt it again on this machine or replace it with the plain value.", ex);

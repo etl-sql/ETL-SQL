@@ -1,6 +1,7 @@
 # Every secret comes from the environment or a .env file beside this one; none is a checked-in
 # value, because this file is meant to be copied to a server as-is. Compose refuses to start
 # while any is missing. See docs/administration/platform/installation.md for a .env recipe.
+# COMPAT_BREAK: 0.24 — this file used to contain fixed keys and a fixed admin password.
 services:
   orchestrator-srv:
     image: etl-sql/orchestrator:latest

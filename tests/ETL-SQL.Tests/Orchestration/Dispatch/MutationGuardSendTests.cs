@@ -138,6 +138,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
         [InlineData(true, false, 503, 1)]
         [InlineData(true, true, 503, 3)]
         [InlineData(true, false, 429, 3)]
+        [Trait("CompatBreak", "0.24")]
         public async Task AHostedRestWriteIsResentOnlyUnderAKeyOrAfterAStatusThatProvesNoProcessing(
             bool hosted, bool keyed, int status, int expectedRequests)
         {
@@ -204,6 +205,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
         [InlineData(true, TransientFailureKind.ConnectionLost, 1)]
         [InlineData(true, TransientFailureKind.Deadlock, 1)]
         [InlineData(true, TransientFailureKind.SerializationFailure, 1)]
+        [Trait("CompatBreak", "0.24")]
         public async Task AHostedRunNeverRetriesANativeBlock(bool hosted, TransientFailureKind kind, int expectedAttempts)
         {
             var attempts = 0;

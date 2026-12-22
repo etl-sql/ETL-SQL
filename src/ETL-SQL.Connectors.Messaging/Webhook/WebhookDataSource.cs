@@ -339,6 +339,7 @@ namespace ETL_SQL.Connectors.Webhook
         /// </summary>
         private bool MayRetryOnThisRun(int status)
         {
+            // COMPAT_BREAK: 0.24 — hosted runs used to resend after any configured status.
             if (!HostedExecution.IsActive || status is 408 or 429) return true;
             _logger.Warning("WEBHOOK: {Host} responded {Status}; hosted runs do not resend after a status that may follow processing.",
                 _uri.Host, status);

@@ -956,6 +956,7 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
 
                 // A configured name is not proof of isolation: runc (or any other shared-kernel
                 // runtime) under a Hardened label would emit the claim without the boundary.
+                // COMPAT_BREAK: 0.24 — any configured runtime used to be accepted.
                 if (!ETL_SQL.Core.Security.HardenedOciRuntimes.IsAllowed(configuredRuntime))
                 {
                     throw new ExecutionException(

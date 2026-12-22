@@ -117,6 +117,7 @@ public static class EvaluationUtils
         if (a is long la && b is long lb) return la.CompareTo(lb);
         if (a is int ia && b is int ib) return ia.CompareTo(ib);
         if (a is DateOnly daOnly && b is DateOnly dbOnly) return daOnly.CompareTo(dbOnly);
+        // COMPAT_BREAK: 0.24 — negative durations and those of 24 hours or more used to compare as text.
         if (a is TimeSpan spanA && b is TimeSpan spanB) return spanA.CompareTo(spanB);
 
         // Numeric comparison via decimal (handles mixed numeric types and numeric-looking strings).

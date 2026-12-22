@@ -108,6 +108,7 @@ public static class TypeConverter
     private static decimal ToInteger(object value, string type, decimal min, decimal max)
     {
         var truncated = Math.Truncate(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+        // COMPAT_BREAK: 0.24 — an out-of-range value used to pass through unchanged.
         if (truncated < min || truncated > max)
             throw new OverflowException(
                 $"{truncated.ToString(CultureInfo.InvariantCulture)} is outside the {type} range "

@@ -299,6 +299,7 @@ public class OrchestratorConnectionCatalogApiTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("CompatBreak", "0.24")]
     public async Task TenantAdmin_ConnectionCatalogAdministration_RequiresDedicatedOrchestrator(bool dedicated)
     {
         using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true);

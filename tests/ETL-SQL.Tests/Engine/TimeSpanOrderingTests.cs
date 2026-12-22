@@ -21,6 +21,7 @@ namespace ETL_SQL.Tests.Engine;
 /// durations under 24 hours parsed as times of day and ordered before every other duration, and
 /// negative or 24-hour-plus durations compared as text, so <c>-1h</c> sorted before <c>-2h</c>.
 /// </summary>
+[Trait("CompatBreak", "0.24")]
 public sealed class TimeSpanOrderingTests
 {
     // The fixture from HND-008, by id: 1 +26h, 2 zero, 3 -53h, 4 +30m.1234567, 5 -1h0.5s,
