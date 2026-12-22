@@ -8,6 +8,7 @@
  *
  * Auto-refreshes when the .rptsql file is saved.
  */
+import { bundledBin } from './shadowCopy';
 import * as vscode from 'vscode';
 import * as cp from 'child_process';
 import * as path from 'path';
@@ -340,7 +341,7 @@ export class ReportPreviewPanel {
         // 1. Try bundled path first (search for both ETL-SQL-Report.exe and ETL-SQL-Report)
         const possibleExtensions = os.platform() === 'win32' ? ['.exe', ''] : ['', '.exe'];
         for (const ext of possibleExtensions) {
-            const bundledPath = path.join(this._extensionUri.fsPath, 'bin', `ETL-SQL-Report${ext}`);
+            const bundledPath = path.join(bundledBin(this._extensionUri.fsPath), `ETL-SQL-Report${ext}`);
             if (fs.existsSync(bundledPath)) {
                 this._ensureExecutable(bundledPath);
                 return { exe: bundledPath, baseArgs: [] };

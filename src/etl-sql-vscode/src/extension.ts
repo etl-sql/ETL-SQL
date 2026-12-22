@@ -25,7 +25,7 @@ import * as logger from './logger';
 import { ensureExecutable } from './permissions';
 import { getTerminalCommand } from './terminalCommandBuilder';
 import { cleanupTempFiles } from './cleanupService';
-import { shadowCopyExecutable as shadowCopyToStorage, cleanupShadowDirectory as cleanupShadowStorage } from './shadowCopy';
+import { bundledBin, prepareSharedBin, releaseSharedBin, shadowCopyExecutable as shadowCopyToStorage, cleanupShadowDirectory as cleanupShadowStorage } from './shadowCopy';
 import { sanitizeVariableForClient, sanitizeVariablesForClient } from './clientSanitizer';
 import { ETL_DOCUMENT_SELECTOR, ETL_FILE_WATCH_GLOB } from './lspSelectors';
 import { generateScriptFromSpec } from './generateScriptFromSpec';
@@ -104,6 +104,9 @@ export async function activate(context: vscode.ExtensionContext) {
     // Clean up temporary script files asynchronously on startup
     void cleanupTempFiles();
     void cleanupShadowDirectory(context);
+    if (os.platform() === 'win32') {
+        await prepareSharedBin(context.extensionPath, context.globalStorageUri.fsPath);
+    }
     
     const config = vscode.workspace.getConfiguration('etlsql');
     ReplManager.getInstance().setOutputChannel(outputChannel);
@@ -262,7 +265,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     if (!serverPath) {
         // 2. Try bundled path
-        const bundledServer = path.join(context.extensionPath, 'bin', os.platform() === 'win32' ? 'ETL-SQL-LSP.exe' : 'ETL-SQL-LSP');
+        const bundledServer = path.join(bundledBin(context.extensionPath), os.platform() === 'win32' ? 'ETL-SQL-LSP.exe' : 'ETL-SQL-LSP');
         if (await fileExists(bundledServer)) {
             serverPath = await shadowCopyExecutable(context, bundledServer);
             ensureExecutable(serverPath);
@@ -801,7 +804,7 @@ export async function getExecutablePath(context: vscode.ExtensionContext, config
     }
 
     // 2. Try bundled path
-    const bundledPath = path.join(context.extensionPath, 'bin', os.platform() === 'win32' ? 'ETL-SQL.exe' : 'ETL-SQL');
+    const bundledPath = path.join(bundledBin(context.extensionPath), os.platform() === 'win32' ? 'ETL-SQL.exe' : 'ETL-SQL');
     if (await fileExists(bundledPath)) {
         const shadowPath = await shadowCopyExecutable(context, bundledPath);
         ensureExecutable(shadowPath);
@@ -898,6 +901,7 @@ export async function deactivate(): Promise<void> {
             outputChannel?.appendLine(`[Extension] Error stopping LSP client: ${err}`);
         }
     }
+    await releaseSharedBin();
 }
 
 async function findInPath(command: string): Promise<string | undefined> {
@@ -962,7 +966,7 @@ function getReportExecutablePath(context: vscode.ExtensionContext): { exe: strin
 
     // 1. Try bundled path
     const ext = os.platform() === 'win32' ? '.exe' : '';
-    const bundledPath = path.join(context.extensionPath, 'bin', `ETL-SQL-Report${ext}`);
+    const bundledPath = path.join(bundledBin(context.extensionPath), `ETL-SQL-Report${ext}`);
     if (fs.existsSync(bundledPath)) {
         ensureExecutable(bundledPath);
         return { exe: bundledPath, baseArgs: [] };

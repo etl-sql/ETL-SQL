@@ -8,11 +8,18 @@
     <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 
-  <ItemGroup>
+  <!-- Match the other three VSIX hosts' runtime assemblies instead of mixing NuGet and runtime-pack copies. -->
+  <ItemGroup Condition="'$(SharedVsix)' == 'true'">
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(SharedVsix)' != 'true'">
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="OmniSharp.Extensions.LanguageServer" />
   </ItemGroup>
 

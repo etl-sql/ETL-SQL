@@ -568,7 +568,7 @@ let orchestrationMutants = 0;
   for (const [label, from, to] of [
     ['publish restores again', "'--no-restore', ", ''],
     ['publish uses another artifacts path', "'--artifacts-path', artifactsPath, '-o'", "'--artifacts-path', artifactsPath + '-other', '-o'"],
-    ['restore drops the publish properties', "...selfContainedPublishProperties, '--artifacts-path'", "'--artifacts-path'"],
+    ['restore drops the publish properties', "...properties(shared), '--artifacts-path'", "'--artifacts-path'"],
   ]) {
     const mutant = await mutate({ label, orchestration: replaceOnce(orchestrationText, from, to, label) });
     assert.throws(() => assertEquivalent(mutant.api.restoreArguments(project, L, '/a'), mutant.api.publishArguments(project, L, '/a', '/o')), undefined, `mutant "${label}" was not detected`);

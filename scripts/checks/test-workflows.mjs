@@ -368,17 +368,26 @@ exit ([int]$env:FIXTURE_EXIT)
 `);
   for (const rid of ['win-x64', 'linux-x64', 'osx-x64', 'osx-arm64']) {
     mkdirSync(path.join(directory, `artifacts/native-packages/${rid}`), { recursive: true });
-    for (const exit of [0, 7, 124]) {
+    for (const [event, head, exit, shared] of [
+      ['workflow_dispatch', '', 0, false],
+      ['pull_request', 'unrelated', 0, false],
+      ['pull_request', 'codex/shared-vsix-298', 0, true],
+      ['pull_request', 'codex/shared-vsix-298', 7, true],
+      ['workflow_dispatch', '', 124, false],
+    ]) {
       const receipt = path.join(directory, 'native-publish-receipt.json');
       const result = spawnSync('pwsh', ['-NoProfile', '-File', path.join(directory, 'native-publish.ps1')], {
         cwd: directory, encoding: 'utf8', windowsHide: true, timeout: 10000,
-        env: { ...process.env, PACKAGE_RID: rid, WORKFLOW_RECEIPT: receipt, FIXTURE_EXIT: String(exit) },
+        env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_HEAD_REF: head,
+          PACKAGE_RID: rid, WORKFLOW_RECEIPT: receipt, FIXTURE_EXIT: String(exit) },
       });
       assert.equal(result.error, undefined);
       assert.equal(result.status, exit === 0 ? 0 : 1, `${rid}/${exit}: ${result.stdout} ${result.stderr}`);
       const actual = JSON.parse(readFileSync(receipt, 'utf8'));
       assert.equal(actual.ScriptPath, rid === 'win-x64' ? 'scripts/Build-WindowsNativePackages.ps1' : 'scripts/publish-release.ps1');
-      assert.deepEqual(actual.ScriptArguments ?? [], rid === 'win-x64' ? [] : ['-Platforms', rid]);
+      const expectedArgs = rid === 'win-x64' ? [] : ['-Platforms', rid];
+      if (shared) expectedArgs.push('-SharedVsix');
+      assert.deepEqual(actual.ScriptArguments ?? [], expectedArgs);
       assert.equal(actual.TimeoutSeconds, 4500);
       assert.equal(actual.EvidenceDirectory, `artifacts/native-packages/${rid}/publish-process`);
       const output = readFileSync(path.join(directory, `artifacts/native-packages/${rid}/publish.log`), 'utf8');
