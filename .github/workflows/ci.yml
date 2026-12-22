@@ -1230,9 +1230,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 12
         run: |
-          ./scripts/Invoke-CertificationProcess.ps1 -Command sudo -CommandArguments @('bash', './scripts/enable-hardened-sandbox-lane.sh', 'etlsql-sandbox-worker-test:local') -EvidenceDirectory release-validation/integration/hardened -TimeoutSeconds 600
+          ./scripts/Invoke-CertificationProcess.ps1 -Command sudo -CommandArguments @('bash', './scripts/enable-hardened-sandbox-lane.sh', 'etlsql-sandbox-worker-test:local', 'release-validation/integration/hardened-runtime.json') -EvidenceDirectory release-validation/integration/hardened -TimeoutSeconds 600
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "ETLSQL_SANDBOX_WORKER_DIGEST_IMAGE=$((Get-Content /tmp/etlsql-pinned-worker-image -Raw).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # The job's artifacts must identify the runtime that was tested.
+          if (-not (Test-Path release-validation/integration/hardened-runtime.json)) { throw 'The hardened runtime record is missing.' }
 
       - name: Run Docker Integration Tests
         shell: pwsh
