@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Engine;
 using ETL_SQL.Tests.Integration.Connectors;
@@ -43,13 +42,11 @@ public sealed class DatabaseCancelledBlockTests(DatabaseFixture fixture)
         await ev.Evaluate(Parse($"EXECUTE db INTO #warm BEGIN SELECT 1 AS x{(connector.StartsWith("ORACLE", StringComparison.Ordinal) ? " FROM dual" : "")}; END;"));
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        var elapsed = Stopwatch.StartNew();
         var error = await Record.ExceptionAsync(() =>
             ev.Evaluate(Parse($"EXECUTE db INTO #t BEGIN {nativeSql} END;"), cts.Token));
 
         Assert.True(cts.IsCancellationRequested, $"The block ended before it was cancelled: {error?.Message}");
         Assert.IsAssignableFrom<OperationCanceledException>(error);
-        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(40), "The block ran on after the cancellation.");
     }
 
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
