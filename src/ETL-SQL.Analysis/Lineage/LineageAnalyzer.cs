@@ -553,6 +553,14 @@ public class LineageAnalyzer
             // Recursive analysis of the block
             AnalyzeStatements(execBlock.Body.Statements);
         }
+        else if (stmt is ExecutePushdownStatement { IntoTables.Count: > 0 }
+            or ExecStatement { IntoTables.Count: > 0 } or ExecuteStatement { IntoTables.Count: > 0 })
+        {
+            var sources = stmt.GetSourceTables().ToList();
+            foreach (var destination in stmt.NativeDestinations())
+                Tracker.Record(destination.TableName, sources, "NATIVE CAPTURE", line: stmt.Line, column: stmt.Column,
+                    endLine: stmt.EndLine, endColumn: stmt.EndColumn);
+        }
         else if (stmt is ExecutePushdownStatement pushdown)
         {
             var sources = pushdown.GetSourceTables().ToList();

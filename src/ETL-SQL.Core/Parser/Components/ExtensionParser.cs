@@ -768,13 +768,44 @@ public class ExtensionParser : ParserComponent
         return new WaitForStatement(condition, WaitType.Until) { Line = startToken.Line, Column = startToken.Column };
     }
 
-    private TableReference ParseNativeCaptureTarget(bool allowAlias = false)
+    private TableReference? ParseNativeCaptureTarget(out IReadOnlyList<TableReference?> slots, bool local = false, bool allowAlias = false)
     {
-        var target = ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: allowAlias);
-        if (_parser.Current.Type == TokenType.COMMA)
-            throw new SyntaxException("Native execution supports only one INTO target.",
-                _parser.Current.Line, _parser.Current.Column);
-        return target;
+        var targets = new List<TableReference?>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        do
+        {
+            var token = _parser.Current;
+            if (token.Type is TokenType.LPAREN or TokenType.COMMA || (!local && token.Type == TokenType.VARIABLE))
+                throw new SyntaxException($"Expected #temp or _ at INTO slot {targets.Count + 1}.", token.Line, token.Column);
+            var target = ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: allowAlias);
+            // A delimited [_] remains a real single destination.
+            bool discard = !local && token.Type == TokenType.IDENTIFIER && token.Value == "_" &&
+                token.EndOffset - token.Offset <= 1 && target.FullyQualifiedName == "_";
+            if (local && _parser.Current.Type == TokenType.COMMA)
+                throw new SyntaxException("Local EXEC supports only one INTO target.", token.Line, token.Column);
+            if (!local && _parser.Current.Type == TokenType.LPAREN)
+                throw new SyntaxException("Variable capture is reserved and not yet supported.", token.Line, token.Column);
+            if (targets.Count == 0 && _parser.Current.Type != TokenType.COMMA && !discard)
+            {
+                slots = [];
+                return target;
+            }
+            if (!discard)
+            {
+                if (token.Type == TokenType.STRING_LITERAL || !target.TableName.StartsWith('#') ||
+                    target.ConnectionName != null || target.Alias != null ||
+                    target.SchemaName != null || target.DatabaseName != null || target.Subquery != null)
+                    throw new SyntaxException($"Expected an unqualified #temp table or _ at INTO slot {targets.Count + 1}.", token.Line, token.Column);
+                if (!names.Add(target.TableName))
+                    throw new SyntaxException($"Duplicate INTO target {target.TableName}.", token.Line, token.Column);
+            }
+            targets.Add(discard ? null : target);
+        } while (Match(TokenType.COMMA));
+
+        if (targets.Count > 1 && names.Count == 0)
+            throw new SyntaxException("An INTO list must retain at least one result.", _parser.Current.Line, _parser.Current.Column);
+        slots = targets.AsReadOnly();
+        return null;
     }
 
     public Statement ParseExecute()
@@ -872,8 +903,9 @@ public class ExtensionParser : ParserComponent
                 Expression? execConnName = null;
                 if (Match(TokenType.AT)) execConnName = ParseExpression();
 
+                IReadOnlyList<TableReference?> execSlots = [];
                 TableReference? execIntoTable = null;
-                if (Match(TokenType.INTO)) execIntoTable = ParseNativeCaptureTarget();
+                if (Match(TokenType.INTO)) execIntoTable = ParseNativeCaptureTarget(out execSlots, local: execConnName == null);
 
                 List<Expression>? execParameters = null;
                 List<NamedNativeParameter>? execNamedParameters = null;
@@ -885,7 +917,7 @@ public class ExtensionParser : ParserComponent
                 var execOptions = ParseNativeExecutionOptions();
 
                 if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-                return new ExecStatement(sqlExpr, execConnName, execIntoTable, execParameters, execNamedParameters, execOptions);
+                return new ExecStatement(sqlExpr, execConnName, execIntoTable, execParameters, execNamedParameters, execOptions) { IntoTables = execSlots };
             }
         }
 
@@ -899,8 +931,9 @@ public class ExtensionParser : ParserComponent
             identifierExpr = ParseExpression();
         }
 
+        IReadOnlyList<TableReference?> remoteSlots = [];
         TableReference? remoteIntoTable = null;
-        if (Match(TokenType.INTO)) remoteIntoTable = ParseNativeCaptureTarget();
+        if (Match(TokenType.INTO)) remoteIntoTable = ParseNativeCaptureTarget(out remoteSlots);
 
         List<Expression>? remoteParameters = null;
         List<NamedNativeParameter>? remoteNamedParameters = null;
@@ -919,7 +952,7 @@ public class ExtensionParser : ParserComponent
             catch (SyntaxException) { unbalanced = true; }
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
             return new ExecutePushdownStatement(identifierExpr, sqlText, remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions)
-            { Line = startToken.Line, Column = startToken.Column, HasUnbalancedBlocks = unbalanced };
+            { Line = startToken.Line, Column = startToken.Column, IntoTables = remoteSlots, HasUnbalancedBlocks = unbalanced };
         }
 
         if (_parser.Current.Type == TokenType.LPAREN)
@@ -928,7 +961,7 @@ public class ExtensionParser : ParserComponent
             var sqlExpr = ParseExpression();
             _parser.Consume(TokenType.RPAREN, "Expected ')' after EXEC expression");
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-            return new ExecStatement(sqlExpr, identifierExpr, remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions);
+            return new ExecStatement(sqlExpr, identifierExpr, remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions) { IntoTables = remoteSlots };
         }
 
         if (_parent.IsStatementStart(_parser.Current.Type))
@@ -970,7 +1003,7 @@ public class ExtensionParser : ParserComponent
                         if (needsSpace) sqlText += " ";
                     }
                     if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-                    return new ExecutePushdownStatement(identifierExpr, sqlText.Trim(), remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions) { Line = startToken.Line, Column = startToken.Column };
+                    return new ExecutePushdownStatement(identifierExpr, sqlText.Trim(), remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions) { IntoTables = remoteSlots, Line = startToken.Line, Column = startToken.Column };
                 }
             }
 
@@ -993,10 +1026,10 @@ public class ExtensionParser : ParserComponent
         var procedureInto = remoteIntoTable;
         if (_parser.Current.Type == TokenType.INTO)
         {
-            if (procedureInto is not null)
+            if (procedureInto is not null || remoteSlots.Count > 0)
                 throw new SyntaxException("EXECUTE has two INTO clauses", _parser.Current.Line, _parser.Current.Column);
             Advance();
-            procedureInto = ParseNativeCaptureTarget(allowAlias: true);
+            procedureInto = ParseNativeCaptureTarget(out remoteSlots, allowAlias: true);
         }
         if (remoteParameters is not null || remoteNamedParameters is not null)
             throw new SyntaxException(
@@ -1007,6 +1040,7 @@ public class ExtensionParser : ParserComponent
         return new ExecuteStatement(procedureName, procParameters)
         {
             IntoTable = procedureInto,
+            IntoTables = remoteSlots,
             Line = startToken.Line,
             Column = startToken.Column
         };

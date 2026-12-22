@@ -34,6 +34,7 @@ public class ExecuteStatementHandler : IStatementHandler
         // Check if it's a script file
         if (ScriptSource.IsScriptFile(stmt.ProcedureName))
         {
+            if (stmt.IntoTables.Count > 0) throw new ExecutionException("Script calls do not support native result lists.");
             await ExecuteScript(stmt, context);
             return;
         }
@@ -46,10 +47,11 @@ public class ExecuteStatementHandler : IStatementHandler
         {
             // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
             ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXECUTE", stmt.IntoTable, context);
+            NativeCapture.Validate(stmt.IntoTables, connection, context);
             await ExecuteRemoteProcedure(stmt, stmt.ProcedureName[..dot], stmt.ProcedureName[(dot + 1)..], connection, context);
             return;
         }
-        if (stmt.IntoTable is not null)
+        if (stmt.IntoTable is not null || stmt.IntoTables.Count > 0)
             throw new ExecutionException(
                 $"INTO takes the rowset of a database procedure (EXECUTE conn.schema.proc ... INTO #t); {stmt.ProcedureName} is not one.");
         if (!context.ProcedureExists(stmt.ProcedureName) && context.Connections.TryGetValue(stmt.ProcedureName, out var named)
@@ -112,6 +114,7 @@ public class ExecuteStatementHandler : IStatementHandler
         _logger.Debug("Calling procedure {ProcedureName} on {ConnectionName}", procedureName, connectionName);
         var result = await MutationGuard.ExecuteProcedureAsync(procedures, procedureName, arguments, context.CancellationToken);
 
+        await NativeCapture.LoadAsync(stmt.IntoTables, result.ResultSets, context, stmt);
         foreach (var (position, variable) in outputVariables)
             context.VarContext.SetVariable(variable, result.OutputValues.GetValueOrDefault(position));
 

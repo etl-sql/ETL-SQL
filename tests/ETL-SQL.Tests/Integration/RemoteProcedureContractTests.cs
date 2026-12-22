@@ -54,10 +54,12 @@ public sealed class RemoteProcedureContractTests(DatabaseFixture fixture)
             // Positional, with the optional parameter named.
             await Run(ev, $"""
                 DECLARE @m INT = 0;
-                EXEC db.dbo.{proc} 'Closed', @m OUTPUT, @Label = 'x';
+                EXEC db.dbo.{proc} 'Closed', @m OUTPUT, @Label = 'x' INTO #header, #details;
                 IF @@RESULTSETS != 2 THROW 'Expected two procedure rowsets';
                 """);
             Assert.Equal(2, ev.LastResultSets.Count);
+            Assert.True(ev.Connections.ContainsKey("#header"));
+            Assert.True(ev.Connections.ContainsKey("#details"));
             Assert.Equal(41, Convert.ToInt32(await Variable(ev, "@m")));
 
             var ex = await Assert.ThrowsAnyAsync<Exception>(() => Run(ev, $"EXECUTE db.dbo.{proc} @Nope = 1;"));
@@ -97,6 +99,12 @@ public sealed class RemoteProcedureContractTests(DatabaseFixture fixture)
                 EXECUTE db.public.{proc} @p_status = 'Active', @p_count = @n OUTPUT;
                 """);
             Assert.Equal(42, Convert.ToInt32(await Variable(ev, "@n")));
+
+            var mismatch = await Assert.ThrowsAnyAsync<Exception>(() => Run(ev,
+                $"DECLARE @p INT = 2; EXECUTE db.{proc} 'Closed', @p OUTPUT INTO #one, #two;"));
+            Assert.Contains("2 slots", mismatch.Message);
+            Assert.Contains("1 rowset", mismatch.Message);
+            Assert.False(ev.Connections.ContainsKey("#one"));
 
             // Positional, without a schema; the INOUT row is the call's rowset.
             await Run(ev, $"""
@@ -148,6 +156,12 @@ public sealed class RemoteProcedureContractTests(DatabaseFixture fixture)
 
             await Run(ev, $"DECLARE @m INT = 7;\nEXECUTE db.{proc} 'Closed', @m OUTPUT;");
             Assert.Equal(48, Convert.ToInt32(await Variable(ev, "@m")));
+
+            var mismatch = await Assert.ThrowsAnyAsync<Exception>(() => Run(ev,
+                $"DECLARE @p INT = 2; EXECUTE db.{proc} 'Closed', @p OUTPUT INTO #one, #two;"));
+            Assert.Contains("2 slots", mismatch.Message);
+            Assert.Contains("0 rowsets", mismatch.Message);
+            Assert.False(ev.Connections.ContainsKey("#two"));
 
             // Oracle does not join ETL-SQL transactions: the call stays after ROLLBACK.
             await Run(ev, $"BEGIN TRANSACTION;\nDECLARE @k INT = 9;\nEXECUTE db.{proc} 'Tx', @k OUTPUT;\nROLLBACK;");
@@ -211,6 +225,7 @@ public sealed class MySqlRemoteProcedureContractTests(MySqlFixture fixture)
                 CREATE PROCEDURE {proc}(IN p_status VARCHAR(20), INOUT p_count INT)
                 BEGIN
                     INSERT INTO {proc}_t VALUES (p_count);
+                    SELECT p_count AS before_count;
                     SELECT p_status AS status;
                     SET p_count = p_count + 41;
                 END
@@ -227,6 +242,11 @@ public sealed class MySqlRemoteProcedureContractTests(MySqlFixture fixture)
             Assert.Equal(42, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["v"]));
             await Run(ev, "SELECT * FROM #out;");
             Assert.Equal("Active", Assert.Single(ev.LastResult!.Rows)["status"]);
+            await Run(ev, $"DECLARE @p INT = 2; EXECUTE db.{proc} 'Closed', @p OUTPUT INTO #one, #two;");
+            await Run(ev, "SELECT * FROM #one;");
+            Assert.Equal(2, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["before_count"]));
+            await Run(ev, "SELECT * FROM #two;");
+            Assert.Equal("Closed", Assert.Single(ev.LastResult!.Rows)["status"]);
 
             await Run(ev, $"BEGIN TRANSACTION;\nDECLARE @k INT = 9;\nEXECUTE db.{proc} 'Tx', @k OUTPUT;\nROLLBACK;");
             var row = await Row(ev, $"EXECUTE db INTO #out\nBEGIN\n    SELECT COUNT(*) AS n FROM {proc}_t WHERE x = 9;\nEND");

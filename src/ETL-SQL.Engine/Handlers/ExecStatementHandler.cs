@@ -36,6 +36,7 @@ public class ExecStatementHandler : IStatementHandler
 
             if (context.Connections.TryGetValue(connName, out var source) && source is IDatabaseSource db)
             {
+                NativeCapture.Validate(stmt.IntoTables, source, context);
                 var dialect = ParameterUtility.DialectOf(db.Dialect);
                 bool hasNamed = stmt.NamedParameters.Count > 0;
                 string displaySql = sql;
@@ -99,13 +100,16 @@ public class ExecStatementHandler : IStatementHandler
 
                 sw.Stop();
                 // @@ROWCOUNT: the rows loaded INTO the target, otherwise the rows the database changed.
-                if (stmt.IntoTable == null) context.Telemetry.RowsProcessed += ResultCapture.AffectedRows(results);
+                if (stmt.IntoTable == null && stmt.IntoTables.Count == 0) context.Telemetry.RowsProcessed += ResultCapture.AffectedRows(results);
+                if (results.Count == 0 && stmt.IntoTables.Count > 0)
+                    await NativeCapture.LoadAsync(stmt.IntoTables, results, context, stmt);
                 if (results.Count > 0)
                 {
                     // One entry per rowset, not per batch: a rowset over 10,000 rows arrives in
                     // several batches, which @@RESULTSETS counted as separate result sets and
                     // LastResult cut to the final batch.
                     var resultSets = await GroupByResultSet(results);
+                    await NativeCapture.LoadAsync(stmt.IntoTables, resultSets, context, stmt);
                     context.LastResult = resultSets[^1];
                     context.LastResultSets.Clear();
                     context.LastResultSets.AddRange(resultSets);

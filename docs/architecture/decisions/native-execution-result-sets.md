@@ -1,9 +1,11 @@
 # Native execution result sets
 
 Status: Accepted for v0.24.0 (owner decision, 2026-12-02): **the last result-producing rowset
-wins** for a single `INTO` target. Explicit capture of several rowsets is planned for v0.25.0 in
-[ROADMAP.md](../../../ROADMAP.md) ("Native Execution — Multiple INTO Targets for EXECUTE and
-EXEC").
+wins** for a single `INTO` target. [Issue #217](https://github.com/etl-sql/ETL-SQL/issues/217) extends this rule to explicit lists.
+`ResultCapture.Map` assigns rowsets to slots before `NativeCapture` stages each retained result
+in an unregistered engine table. Only temporary tables and discard slots are allowed in lists.
+The [execution reference](../../reference/statements/execution-blocks.md#capturing-several-rowsets)
+describes count mismatches and discards.
 
 Proposed by Codex in `345f9f133`, which compared first-rowset, last-rowset, single-rowset and
 explicit-selection defaults against the behavior before v0.24.0. The owner chose the last-rowset

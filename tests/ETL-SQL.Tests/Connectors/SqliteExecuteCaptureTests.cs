@@ -47,13 +47,58 @@ public sealed class SqliteExecuteCaptureTests
     private static long Num(object? value) => Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
 
     [Theory]
-    [InlineData("EXECUTE bigquery_db INTO #a, #b BEGIN SELECT 1; END")]
-    [InlineData("EXEC ('SELECT 1') AT excel_db INTO #a, #b;")]
-    public void MultipleTargetsAreRejectedBeforeExecution(string sql)
+    [InlineData("EXECUTE db INTO #a, warehouse.b BEGIN SELECT 1; END")]
+    [InlineData("EXECUTE db INTO warehouse.a, warehouse.b BEGIN SELECT 1; END")]
+    [InlineData("EXECUTE db.dbo.GetRows @id = 1 INTO #a, warehouse.b;")]
+    [InlineData("EXEC ('SELECT 1') AT db INTO db.#a, _;")]
+    public void PermanentTargetsAreRejectedBeforeExecution(string sql)
     {
         var script = Parse(sql);
-        Assert.Contains(script.Diagnostics, d => d.Code == "SYNTAX" && d.Message.Contains("only one INTO target"));
+        Assert.Contains(script.Diagnostics, d => d.Code == "SYNTAX" && d.Message.Contains("#temp"));
     }
+
+    [Fact]
+    public async Task RollbackRestoresOriginalAndRemovesNewCapture() => await WithSqlite(async (ev, _) =>
+    {
+        await ev.Evaluate(Parse("SELECT 5 AS v INTO #a;"));
+        var original = ev.Connections["#a"];
+        await ev.Evaluate(Parse("""
+            BEGIN TRANSACTION;
+            EXECUTE db INTO #a, #b BEGIN SELECT 1 AS v; SELECT 2 AS v; END;
+            ROLLBACK;
+            """));
+        Assert.Same(original, ev.Connections["#a"]);
+        Assert.False(ev.Connections.ContainsKey("#b"));
+    });
+
+    [Fact]
+    public async Task FailedSecondWritePreservesBothTargets() => await WithSqlite(async (ev, _) =>
+    {
+        await ev.Evaluate(Parse("SELECT 5 AS v INTO #a; CREATE TABLE #b (v INT NOT NULL); INSERT INTO #b VALUES (9);"));
+        var first = ev.Connections["#a"];
+        var second = ev.Connections["#b"];
+        await Assert.ThrowsAnyAsync<Exception>(() => ev.Evaluate(Parse(
+            "EXECUTE db INTO #a, #b BEGIN SELECT 1 AS v; SELECT NULL AS v; END;")));
+        Assert.Same(first, ev.Connections["#a"]);
+        Assert.Same(second, ev.Connections["#b"]);
+    });
+
+    [Fact]
+    public async Task CaptureListsAndDynamicExecution() => await WithSqlite(async (ev, _) =>
+    {
+        await Integration.ExecuteCaptureContractTests.AssertMultiple(ev, "");
+        await ev.Evaluate(Parse("EXEC ('SELECT 10 AS v; SELECT 20 AS v;') AT db INTO _, #last;"));
+        await ev.Evaluate(Parse("SELECT * FROM #last;"));
+        Assert.Equal(20L, Num(Assert.Single(ev.LastResult!.Rows)["v"]));
+    });
+
+    [Theory]
+    [InlineData("EXECUTE db INTO #a, #A BEGIN SELECT 1; END")]
+    [InlineData("EXECUTE db INTO _, _ BEGIN SELECT 1; END")]
+    [InlineData("EXECUTE db INTO #a, (@x) BEGIN SELECT 1; END")]
+    [InlineData("EXEC ('SELECT 1') INTO #a, #b;")]
+    public void InvalidListsAreRejected(string sql) =>
+        Assert.Contains(Parse(sql).Diagnostics, d => d.Code == "SYNTAX");
 
     [Fact]
     public async Task CountUsesOnlyTheLatestStatement() => await WithSqlite(async (ev, _) =>

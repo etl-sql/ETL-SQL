@@ -547,15 +547,15 @@ namespace ETL_SQL.LSP
             }
             else if (stmt is ExecuteRemoteBlockStatement erbs)
                 await DiscoverMetadataRecursiveAsync(erbs.Body, uri, activeConnections, activeTempTables);
-            else if (stmt is ExecutePushdownStatement eps)
+            else if (stmt is ExecutePushdownStatement or ExecStatement or ExecuteStatement)
             {
                 // For pushdown, if 'INTO' is used, we should register it at least as a 'known' table
-                if (eps.IntoTable != null && eps.IntoTable.TableName.StartsWith("#"))
+                foreach (var target in stmt.NativeDestinations().Where(t => t.TableName.StartsWith('#')))
                 {
                     // We don't know the columns easily without parsing the SQLText (which is native),
                     // but we can register it with no columns to avoid "Table not found" errors.
-                    _metadata.RegisterTempTable(uri, eps.IntoTable.TableName, new List<string>());
-                    activeTempTables.Add(eps.IntoTable.TableName);
+                    _metadata.RegisterTempTable(uri, target.TableName, new List<string>());
+                    activeTempTables.Add(target.TableName);
                 }
             }
             else if (stmt is BlockStatement block)

@@ -44,8 +44,10 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
         if (!evaluator.Connections.TryGetValue(connectionName, out var dataSource))
             throw new ExecutionException($"Connection not found: {connectionName}");
 
+        NativeCapture.Validate(stmt.IntoTables, dataSource, context);
         if (dataSource is IPortalAdminConnection adminConn)
         {
+            if (stmt.IntoTables.Count > 0) throw new ExecutionException("Admin blocks do not support native result lists.");
             await ExecuteAdminBlockAsync(stmt, adminConn, connectionName, context);
             return;
         }
@@ -138,9 +140,10 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
 
         // @@ROWCOUNT: with INTO, LoadIntoTable counts the rows it loads; without, the rows the
         // database changed.
-        if (stmt.IntoTable == null) evaluator.Telemetry.RowsProcessed += affectedRows;
+        if (stmt.IntoTable == null && stmt.IntoTables.Count == 0) evaluator.Telemetry.RowsProcessed += affectedRows;
 
         var allResultSets = resultMap.Values.OrderBy(r => r.ResultSetIndex).ToList();
+        await NativeCapture.LoadAsync(stmt.IntoTables, allResultSets, context, stmt);
         if (allResultSets.Count > 0)
         {
             evaluator.LastResult = allResultSets.Last();

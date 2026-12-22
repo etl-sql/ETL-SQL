@@ -49,6 +49,15 @@ public sealed class ExecuteIntoLastRowsetCompatTests
     }
 
     [Fact]
+    public async Task PreviewShowsTheListWithoutWriting() => await WithSqlite(async (ev, messages) =>
+    {
+        await ev.Evaluate(Parse("SET WHAT_IF ON; EXECUTE db INTO #a, _, #b BEGIN SELECT 1; SELECT 2; SELECT 3; END;"));
+        Assert.Contains(messages, m => m.Contains("INTO #a, _, #b"));
+        Assert.False(ev.Connections.ContainsKey("#a"));
+        Assert.False(ev.Connections.ContainsKey("#b"));
+    });
+
+    [Fact]
     public async Task Block_LoadsTheLastRowset_AndWarns() => await WithSqlite(async (ev, messages) =>
     {
         await ev.Evaluate(Parse("EXECUTE db INTO #b\nBEGIN\nSELECT 11 AS v; SELECT 22 AS v;\nEND"));
