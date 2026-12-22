@@ -178,6 +178,7 @@ public sealed class SandboxCpuBudgetTests : IDisposable
         Assert.Equal("4", SandboxCpuBudget.FormatDockerCpus(mismatched));
     }
 
+    [Trait("CompatBreak", "0.24")]
     [Theory]
     [InlineData("Hardened", "268435455", false)]
     [InlineData("Dedicated", "268435455", false)]

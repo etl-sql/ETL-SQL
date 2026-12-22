@@ -23,6 +23,7 @@ internal static class SandboxMemoryBudget
     internal static long HeapLimitBytes(long containerBytes) =>
         Math.Min(containerBytes / 4 * 3, Math.Max(containerBytes - RuntimeReserveBytes, containerBytes / 2));
 
+    // COMPAT_BREAK: 0.24 — any positive limit used to be accepted.
     internal static void RequireHardenedMinimum(long containerBytes, string source)
     {
         if (containerBytes < HardenedMinimumBytes)

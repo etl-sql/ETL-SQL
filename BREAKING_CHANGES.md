@@ -290,6 +290,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: Compose stops with a message naming the missing variable.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Runtime: hardened sandbox profiles need 256 MB
+- **What changed**: A `Hardened` or `Dedicated` sandbox profile accepted any positive `MaxMemoryBytes`. The Orchestrator now refuses to start when the value is below 268435456 (256 MB), because a smaller container could stall instead of failing.
+- **Who is affected**: Hosts with a `Hardened` or `Dedicated` profile under `Orchestration:SandboxExecution:Profiles` below 256 MB. `Standard` profiles are not affected.
+- **Migration**: Raise `MaxMemoryBytes` to at least 268435456 before upgrading.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: Hardened tools need gVisor or Kata
 - **What changed**: `EXECUTE TOOL` with a Hardened isolation profile accepted any runtime named in `Tools:Limits:HardenedContainerRuntime`, `runc` included. It now accepts only gVisor and Kata runtimes.
 - **Who is affected**: Hosts that run Hardened tools on another container runtime.

@@ -99,6 +99,8 @@ the backup have to be entered or run again.
 - **Docker Compose reads its secrets from `.env`.** Create it before you start the new files. See the
   [installation guide](../../administration/platform/installation.md).
 - **Hardened tools need gVisor or Kata.** Other container runtimes are refused.
+- **Hardened and Dedicated sandbox profiles need 256 MB.** The Orchestrator doesn't start if `MaxMemoryBytes` is
+  below 268435456.
 - **Check the `Security` settings.** An empty `AllowedHosts` list now denies every host, and invalid entries stop
   startup.
 - **OpenLineage job names no longer use the operating-system user.** Declare `@job` in the script header to
