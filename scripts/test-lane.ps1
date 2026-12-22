@@ -544,7 +544,8 @@ switch ($Lane) {
         Invoke-DotNetTest "tests\ETL-SQL.Portal.BrowserTests\ETL-SQL.Portal.BrowserTests.csproj" "Category=Browser"
     }
     "integration" {
-        Invoke-DotNetTest "tests\ETL-SQL.Tests\ETL-SQL.Tests.csproj" "Category=Integration"
+        # CI runs this lane on Linux and the engine lane on Windows, so the Unix-only tests run here.
+        Invoke-DotNetTest "tests\ETL-SQL.Tests\ETL-SQL.Tests.csproj" "Category=Integration|Platform=Unix"
         Invoke-DotNetTest "tests\ETL-SQL.Portal.Tests\ETL-SQL.Portal.Tests.csproj" "Category=Integration"
         # Real Docker practice journey (StudioSandboxPracticeTests); needs the sandbox worker image the CI job builds.
         Invoke-DotNetTest "tests\ETL-SQL.Portal.BrowserTests\ETL-SQL.Portal.BrowserTests.csproj" "Category=Integration"
