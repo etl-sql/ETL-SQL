@@ -69,7 +69,7 @@ try {
     for (const platform of platforms) {
         console.log(`Building ${platform} ${version}`);
         const published = new Map(tools.map(([name]) => [name, path.join(work, platform, name)]));
-        await publishVerifiedTools({ run, root, tools, platform, artifactsPath: path.join(work, platform, 'artifacts'), outputs: published, shared: 'ready-to-run', versionSuffix });
+        await publishVerifiedTools({ run, root, tools, platform, artifactsPath: path.join(work, platform, 'artifacts'), outputs: published, shared: true, versionSuffix });
         const directory = path.join(work, platform, 'package');
         const bin = path.join(directory, 'bin');
         fs.mkdirSync(bin, { recursive: true });

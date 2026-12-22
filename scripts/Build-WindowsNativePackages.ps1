@@ -16,10 +16,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Shared Windows payload selection failed; no rebuild fallback is permitted.' }
     $selection = Get-Content -LiteralPath (Join-Path $payloadRoot 'selection.json') -Raw | ConvertFrom-Json
     $packageArguments = @('-Platforms', 'win-x64', '-WindowsPayloadDirectory', $selection.payloadDirectory, '-WindowsPayloadHash', $selection.manifestSha256)
-    if ($SharedVsix) { $packageArguments += '-SharedVsix' }
+    # The shared VSIX builds and precompiles its own tools, so it needs longer than repackaging.
+    $packageTimeout = 780
+    if ($SharedVsix) { $packageArguments += '-SharedVsix'; $packageTimeout = 1800 }
     & (Join-Path $PSScriptRoot 'Invoke-CertificationProcess.ps1') -ScriptPath (Join-Path $PSScriptRoot 'publish-release.ps1') `
         -ScriptArguments $packageArguments `
-        -EvidenceDirectory (Join-Path $outDir 'package-process') -TimeoutSeconds 780
+        -EvidenceDirectory (Join-Path $outDir 'package-process') -TimeoutSeconds $packageTimeout
     if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP/VSIX packaging failed.' }
     $summaryPath = Join-Path $outDir 'certification.json'
     $summary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json

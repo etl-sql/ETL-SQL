@@ -9,9 +9,9 @@ import { assertRuntimePacks, restoredAssetsPath } from './runtime-pack-gate.mjs'
 
 export const selfContainedPublishProperties = Object.freeze(['-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:PublishReadyToRun=true']);
 
-// The shared npm folder has room for precompiled code, which halves startup; the shared VSIX leaves it out.
+// Precompiled code (ReadyToRun) adds about 45 MB to a shared package and nearly halves startup.
 const properties = shared => shared
-    ? ['-p:SharedVsix=true', '-p:PublishSingleFile=false', '-p:PublishReadyToRun=' + (shared === 'ready-to-run')]
+    ? ['-p:SharedVsix=true', '-p:PublishSingleFile=false', '-p:PublishReadyToRun=true']
     : selfContainedPublishProperties;
 
 const suffix = value => value ? ['-p:VersionSuffix=' + value] : [];
