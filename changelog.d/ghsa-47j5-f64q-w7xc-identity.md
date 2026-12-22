@@ -29,8 +29,8 @@
   (`package-vsix.mjs` build mode, run by `build-vsix.ps1` and `build-vsix.sh`). A regression test
   classifies every self-contained publish script, so a new one must be gated or explain why it is
   not.
-- The required .NET SDK version (`global.json`) is unchanged. Whichever SDK builds a self-contained
-  package must select runtime packs 10.0.16 or later, or publishing stops as described above.
+- Building ETL-SQL now needs .NET SDK 10.0.405 or later (`global.json`), which selects runtime packs
+  10.0.16. Older SDKs, such as 10.0.303 with runtime 10.0.11, are rejected.
 - Container images are not covered by these changes. The pinned base images still carry runtime
   10.0.15 and are tracked separately.
 
