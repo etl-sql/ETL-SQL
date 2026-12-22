@@ -68,6 +68,9 @@ namespace ETL_SQL.Tests.Analysis
             new object[] { "EXEC ('SELECT 1; SELECT 2') AT src INTO #a, #b (@n);" },
             new object[] { "EXECUTE src.dbo.GetRows INTO _ (@wm, @n);" },
             new object[] { "EXECUTE src INTO #a (@query);" },
+            new object[] { "EXECUTE src INTO #a (CONCAT('SELECT ', @n));" },
+            new object[] { "EXECUTE src INTO #a (@n) (CONCAT('SELECT ', CONCAT('1', '2')));" },
+            new object[] { "EXECUTE src INTO #a (@n) OPTION (RETRY = 1) BEGIN SELECT 1; END;" },
             // File operations
             new object[] { "COMPRESS FILE 'C:\\raw.csv' TO 'C:\\raw.zip' WITH (OVERWRITE = ON);" },
             new object[] { "ENCRYPT FILE 'C:\\raw.csv' TO 'C:\\raw.pgp' PASSWORD 'Secret123';" },

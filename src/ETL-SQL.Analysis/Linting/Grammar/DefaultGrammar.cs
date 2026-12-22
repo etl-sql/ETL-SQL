@@ -1877,13 +1877,25 @@ public static class DefaultGrammar
         // Further capture slots, and the parentheses after a slot: capture variables or dynamic SQL text.
         var execIntoParen = new StateNode("EXEC_INTO_PAREN");
         execIntoTable.AddTokenTransition(TokenType.COMMA, execInto, ",");
-        execIntoTable.AddTokenTransition(TokenType.LPAREN, execIntoParen, "(");
+        const string intoDepth = "ExecIntoParenDepth";
+        static int IntoDepth(TokenWalker walker) => walker.StateBag.TryGetValue(intoDepth, out var depth) ? (int)depth : 0;
+        execIntoTable.AddTokenTransition(TokenType.LPAREN, execIntoParen, "(",
+            onTransition: (_, walker) => walker.StateBag[intoDepth] = 1);
+        execIntoParen.AddTokenTransition(TokenType.LPAREN, execIntoParen, "(",
+            onTransition: (_, walker) => walker.StateBag[intoDepth] = IntoDepth(walker) + 1);
         execIntoParen.AddTransition(new StateTransition(
-            t => t.Type != TokenType.RPAREN && t.Type != TokenType.SEMICOLON,
+            t => t.Type is not (TokenType.LPAREN or TokenType.RPAREN or TokenType.SEMICOLON),
             execIntoParen,
             "<capture_variable>"
         ));
-        execIntoParen.AddTokenTransition(TokenType.RPAREN, execIntoTable, ")");
+        execIntoParen.AddTransition(new StateTransition(
+            t => t.Type == TokenType.RPAREN, execIntoParen, ")", null, null,
+            (_, walker) => walker.StateBag[intoDepth] = IntoDepth(walker) - 1,
+            contextCondition: (_, walker) => IntoDepth(walker) > 1));
+        execIntoParen.AddTransition(new StateTransition(
+            t => t.Type == TokenType.RPAREN, execIntoTable, ")", null, null,
+            (_, walker) => walker.StateBag.Remove(intoDepth),
+            contextCondition: (_, walker) => IntoDepth(walker) == 1));
 
         // Optional WITH (params)
         var execWith = new StateNode("EXEC_WITH");
