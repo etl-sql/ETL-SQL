@@ -48,6 +48,51 @@ public sealed class IntegerCastTypeFidelityTests : IDisposable
 
     private string PathOf(string name) => Path.Combine(_directory, name).Replace('\\', '/');
 
+    [Theory]
+    [InlineData(1000000, "Arrow")]
+    [InlineData(5, "Arrow")]
+    [InlineData(5, "Json")]
+    public Task TempTableIntegerWidthsSurviveReadbackAndParquetWrite(int threshold, string format) => WithEvaluator(false, async ev =>
+    {
+        ev.SpillFormat = format;
+        ev.BatchSize = 10;
+        ev.TempTableSpillThresholdRows = threshold;
+        ev.Connections["#cert"] = Scale.StreamingRowSource.GrpVal(100, 10);
+        await ev.Evaluate(Parse("""
+            SELECT grp, CAST(grp AS TINYINT) AS t, CAST(grp - 5 AS SMALLINT) AS s,
+                   CAST(grp AS INT) AS i, CAST(9007199254740993 AS BIGINT) AS b, val
+            INTO #result FROM #cert;
+            """));
+        Assert.Equal(threshold == 5, ev.Telemetry.TotalSpilledBytes > 0);
+        var rows = await Rows(ev, "SELECT grp, t, s, i, b, val FROM #result;");
+        Assert.Equal(100, rows.Count);
+        foreach (var row in rows)
+        {
+            var group = ((int)Assert.IsType<decimal>(row["val"]) - 1) % 10;
+            Assert.Equal(group, Assert.IsType<int>(row["grp"]));
+            Assert.Equal((byte)group, Assert.IsType<byte>(row["t"]));
+            Assert.Equal((short)(group - 5), Assert.IsType<short>(row["s"]));
+            Assert.Equal(group, Assert.IsType<int>(row["i"]));
+            Assert.Equal(9007199254740993L, Assert.IsType<long>(row["b"]));
+        }
+
+        var csv = PathOf("integers.csv");
+        await ev.Evaluate(Parse($"CREATE CONNECTION sink AS FLATFILE(PATH='{csv}'); SELECT t, s, i, b INTO sink FROM #result;"));
+        var lines = await File.ReadAllLinesAsync(csv, CancellationToken.None);
+        Assert.Equal(100, lines.Count(line => line.EndsWith(",9007199254740993", StringComparison.Ordinal)));
+
+        var path = PathOf("integers.parquet");
+        await ev.Evaluate(Parse($"CREATE CONNECTION dest AS PARQUET(PATH='{path}'); SELECT t, s, i, b INTO dest.FILE FROM #result;"));
+        await using var stream = File.OpenRead(path);
+        await using var reader = await ParquetReader.CreateAsync(stream);
+        var fields = reader.Schema.GetDataFields().ToDictionary(f => f.Name, f => f.ClrType);
+        Assert.Equal(typeof(byte), fields["t"]);
+        Assert.Equal(typeof(short), fields["s"]);
+        Assert.Equal(typeof(int), fields["i"]);
+        Assert.Equal(typeof(long), fields["b"]);
+    });
+
+
     public static TheoryData<bool, string, string, Type, object> Conversions()
     {
         var data = new TheoryData<bool, string, string, Type, object>();

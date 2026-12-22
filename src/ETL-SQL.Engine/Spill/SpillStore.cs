@@ -2610,13 +2610,24 @@ public partial class SpillStore : ISpillStore
             return raw.Split(AliasSeparator, StringSplitOptions.RemoveEmptyEntries);
         }
 
+        // Arrow stores all integer widths as Int64. Keep older chunks and wider mixed values
+        // on the original decimal path when the recorded width cannot represent the value.
+        private static object RestoreInteger(long value, string? logicalType) => logicalType switch
+        {
+            "TINYINT" when value is >= byte.MinValue and <= byte.MaxValue => (object)(byte)value,
+            "SMALLINT" when value is >= short.MinValue and <= short.MaxValue => (object)(short)value,
+            "INT" or "INTEGER" when value is >= int.MinValue and <= int.MaxValue => (object)(int)value,
+            "BIGINT" => (object)value,
+            _ => (decimal)value
+        };
+
         private object? ExtractValue(IArrowArray array, int index, string? logicalType, int columnIndex = -1)
         {
             if (array.IsNull(index)) return null;
 
             return array switch
             {
-                Int64Array a => (object?)(decimal?)a.GetValue(index),
+                Int64Array a => RestoreInteger(a.GetValue(index)!.Value, logicalType),
                 FixedSizeBinaryArray a when a.Data.DataType is FixedSizeBinaryType { ByteWidth: 16 } && IsDecimalLogicalType(logicalType)
                     => (object?)MemoryMarshal.Read<decimal>(a.GetBytes(index)),
                 Decimal128Array a => (object?)a.GetValue(index),

@@ -33,7 +33,8 @@ public sealed class SpillValueCheckTests
         Assert.Throws<InvalidDataException>(() => check.Add("0", 1m));
         Assert.Throws<InvalidDataException>(() => check.Add(0, 1));
         check.Add(0, 1m);
-        check.Add(1m, 2m);
+        Assert.Throws<InvalidDataException>(() => check.Add(1m, 2m));
+        check.Add(1, 2m);
         Assert.Equal(3L, check.Finish());
     }
 }
