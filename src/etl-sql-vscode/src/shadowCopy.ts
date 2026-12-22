@@ -11,13 +11,17 @@ export function bundledBin(extensionPath: string): string {
 // Keep all split hosts together. Never reuse an earlier session's writable runtime.
 export async function prepareSharedBin(extensionPath: string, storageRoot: string): Promise<void> {
     const source = path.join(extensionPath, 'bin');
-    if (!fs.existsSync(path.join(source, 'ETL-SQL.runtimeconfig.json'))) return;
+    if (!fs.existsSync(path.join(source, 'ETL-SQL.runtimeconfig.json'))) {
+        return;
+    }
     const parent = path.join(storageRoot, 'shared-runtimes');
     await fs.promises.mkdir(parent, { recursive: true, mode: 0o700 });
     // Cleanup must leave other windows alone, even across extension versions.
     for (const entry of await fs.promises.readdir(parent, { withFileTypes: true })) {
         const match = /^runtime-(\d+)-[A-Za-z0-9]{6}$/.exec(entry.name);
-        if (!entry.isDirectory() || !match) continue;
+        if (!entry.isDirectory() || !match) {
+            continue;
+        }
         try {
             process.kill(Number(match[1]), 0);
         } catch (error) {
@@ -32,7 +36,9 @@ export async function prepareSharedBin(extensionPath: string, storageRoot: strin
             recursive: true,
             filter: async file => {
                 const stat = await fs.promises.lstat(file);
-                if (!stat.isFile() && !stat.isDirectory()) throw new Error('Unexpected shared runtime entry');
+                if (!stat.isFile() && !stat.isDirectory()) {
+                    throw new Error('Unexpected shared runtime entry');
+                }
                 return true;
             }
         });
@@ -46,9 +52,11 @@ export async function prepareSharedBin(extensionPath: string, storageRoot: strin
 export async function releaseSharedBin(): Promise<void> {
     const current = activeBin;
     activeBin = undefined;
-    if (current) await fs.promises.rm(current.directory, { recursive: true, force: true }).catch(() => {
-        // A terminal can outlive the extension. The next activation will retry later.
-    });
+    if (current) {
+        await fs.promises.rm(current.directory, { recursive: true, force: true }).catch(() => {
+            // A terminal can outlive the extension. The next activation will retry later.
+        });
+    }
 }
 
 /**
@@ -70,7 +78,9 @@ export function shadowCopyExecutable(
 ): string {
     try {
         // A split apphost must stay beside its runtime and managed dependencies.
-        if (fs.existsSync(srcPath.replace(/\.exe$/i, '') + '.runtimeconfig.json')) return srcPath;
+        if (fs.existsSync(srcPath.replace(/\.exe$/i, '') + '.runtimeconfig.json')) {
+            return srcPath;
+        }
         const shadowDir = path.join(storageRoot, 'shadow', version);
         const destPath = path.join(shadowDir, path.basename(srcPath));
 
