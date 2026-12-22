@@ -15,15 +15,13 @@ internal sealed class SpillValueCheck(int rows)
     {
         if (group is null or DBNull || value is null or DBNull)
             throw new InvalidDataException("Missing spill field.");
-        // Converting any type would hide drift such as a number read back as text. The source emits
-        // int groups, and spilled #temp storage returns them as decimal, so both are accepted.
-        if (group is not (int or decimal) || value is not decimal n)
+        if (group is not int g || value is not decimal n)
             throw new InvalidDataException(
                 $"Spill changed a field type: grp {group.GetType().Name}, val {value.GetType().Name}.");
         if (n < 1 || n > rows || n != decimal.Truncate(n))
             throw new InvalidDataException("Invalid spill value.");
         int index = (int)n - 1;
-        if (Convert.ToDecimal(group) != index % 10 || seen[index])
+        if (g != index % 10 || seen[index])
             throw new InvalidDataException("Duplicate value or wrong group.");
         seen[index] = true;
         count++;

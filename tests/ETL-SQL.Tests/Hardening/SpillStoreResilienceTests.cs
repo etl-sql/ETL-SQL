@@ -17,6 +17,31 @@ namespace ETL_SQL.Tests.Hardening
 {
     public class SpillStoreResilienceTests
     {
+        [Theory]
+        [InlineData("Integer", 42L)]
+        [InlineData("TINYINT", 256L)]
+        [InlineData("SMALLINT", -32769L)]
+        [InlineData("INT", 2147483648L)]
+        public async Task ArrowReader_PreservesUnspecifiedOrOutOfRangeIntegersAsDecimal(string logicalType, long value)
+        {
+            await using var evaluator = NewEvaluator();
+            using var store = new SpillStore(evaluator);
+            using var batch = new ETL_SQL.Core.Data.ColumnBatch(
+                new ETL_SQL.Core.Data.ColumnBatchSchema(new[]
+                {
+                    new ETL_SQL.Core.Data.ColumnBatchField("Id", typeof(long), logicalType)
+                }),
+                new ETL_SQL.Core.Data.IColumnBuffer[] { new ETL_SQL.Core.Data.ColumnBuffer<long>(new[] { value }, 1) },
+                1);
+            await using (var writer = await store.CreateWriterAsync("integer_fallback"))
+                await Assert.IsAssignableFrom<IColumnarSpillWriter>(writer).WriteBatchAsync(batch);
+
+            await using var reader = await store.CreateReaderAsync("integer_fallback");
+            var row = await reader.AsEnumerableAsync().SingleAsync();
+            Assert.Equal((decimal)value, Assert.IsType<decimal>(row["Id"]));
+        }
+
+
         private static Evaluator NewEvaluator()
         {
             return DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
