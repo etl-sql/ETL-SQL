@@ -90,6 +90,13 @@ public class RecursionGuardrailSplitTests
         Assert.False(eval.AllowDeepRecursion);
         Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
             eval.SecurityService.CheckDirectoryDepth(eval, 6, root.Path, remote: true));
+
+        // The older ON form authorizes local depth only, too.
+        await eval.Evaluate(Parse("SET ALLOW_RECURSIVE_GREATER_THAN_5_LAYERS ON;"));
+        Assert.True(eval.AllowDeepRecursion);
+        eval.SecurityService.CheckDirectoryDepth(eval, 6, root.Path);
+        Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+            eval.SecurityService.CheckDirectoryDepth(eval, 6, root.Path, remote: true));
     }
 
     private static Evaluator Eval() =>

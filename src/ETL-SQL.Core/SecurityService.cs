@@ -1720,7 +1720,8 @@ public partial class SecurityService
     {
         if (context.DirectoryDepthLimit is not int limit)
         {
-            CheckRunawayProtection(OperationType.FileSystem, 0, depth, allowDeepRecursion: context.AllowDeepRecursion, path: path);
+            // Remote paths cannot prove membership in a local safe zone, so ON never covers them.
+            CheckRunawayProtection(OperationType.FileSystem, 0, depth, allowDeepRecursion: context.AllowDeepRecursion && !remote, path: path);
             return;
         }
 
