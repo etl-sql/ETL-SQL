@@ -124,7 +124,15 @@ try {
         '08_Reporting/sales_report.rptsql', '08_Reporting/slicer_test.rptsql', '99_Experimental/verify_env.etlsql'
     foreach ($sample in $samples) { Write-Fixture "samples/$sample" 'synthetic packaging bytes' }
     Write-Fixture 'scripts/publish-vsix.ps1' @'
-param($Platform, $BinSourceDir, $OutputDir)
+param($Platform, $BinSourceDir, $OutputDir, [switch]$SharedRuntime)
+if ($SharedRuntime) {
+    if ($BinSourceDir) { throw 'Shared VSIX must build from source.' }
+    $null = [IO.Directory]::CreateDirectory($OutputDir)
+    $output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64-shared.vsix'
+    [IO.File]::WriteAllText($output, 'shared')
+    $global:LASTEXITCODE = 0
+    return $output
+}
 $global:VsixInputHash = (Get-FileHash -LiteralPath (Join-Path $BinSourceDir 'ETL-SQL.exe')).Hash
 $null = [IO.Directory]::CreateDirectory($OutputDir)
 $output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64.vsix'
@@ -144,6 +152,9 @@ return $output
     if ($candle.arguments -notcontains "-dPublishDir=$(Join-Path $payload 'bin')") { throw 'WiX did not consume the shared payload.' }
     & (Join-Path $fixture 'scripts/publish-release.ps1') -Platforms win-x64 -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
     if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:VsixInputHash -cne $original) { throw 'Native packaging republished or changed VSIX inputs.' }
+    & (Join-Path $fixture 'scripts/publish-release.ps1') -Platforms win-x64 -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash -SharedVsix
+    $asset = Join-Path $fixture 'release/etl-sql-vscode-0.22.0-win32-x64.vsix'
+    if ([IO.File]::ReadAllText($asset) -cne 'shared') { throw 'Shared VSIX was not promoted under the release asset name.' }
     $archive = Join-Path $fixture 'release/ETL-SQL-v0.22.0-win-x64.zip'
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {

@@ -249,12 +249,10 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
             const sourceHash = await hash(source);
             const binary = path.join(assembly, 'bin', basename);
             fs.copyFileSync(source, binary);
-            const result = shared ? null : await run('dotnet', [inspector, binary, name, identity.version, platform], { cwd: root, label: `inspect ${name}`, capture: true });
-            if (shared && !fs.readFileSync(binary).includes(Buffer.from(name + '.dll\0')))
-                throw new Error('Unexpected apphost for ' + name);
-            const inspection = shared
-                ? { name, sha256: sourceHash, nativeLibraries: fs.readdirSync(bin).filter(file => file.includes('e_sqlite3.')) }
-                : JSON.parse(result.stdout);
+            const args = [inspector, binary, name, identity.version, platform];
+            if (shared) args.push('--shared');
+            const result = await run('dotnet', args, { cwd: root, label: `inspect ${name}`, capture: true });
+            const inspection = JSON.parse(result.stdout);
             const sqlite = ({ 'win-x64': 'e_sqlite3.dll', 'linux-x64': 'libe_sqlite3.so', 'osx-x64': 'libe_sqlite3.dylib', 'osx-arm64': 'libe_sqlite3.dylib' })[platform];
             if (!inspection.nativeLibraries.includes(sqlite) || inspection.sha256 !== sourceHash || inspection.sha256 !== await hash(binary))
                 throw new Error(`Required SQLite binding or inspected binary hash is missing: ${name}.`);
@@ -280,8 +278,13 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
         }
         fs.copyFileSync(path.join(root, 'src/appsettings.json'), path.join(assembly, 'bin/appsettings.json'));
         fs.copyFileSync(path.join(root, 'THIRD-PARTY-NOTICES.md'), path.join(assembly, 'bin/THIRD-PARTY-NOTICES.md'));
-        fs.writeFileSync(path.join(assembly, 'packaging-receipt.json'), JSON.stringify({ schemaVersion: shared ? 'shared-prototype' : 1, identity, platform, target,
-            inputSignature, node: process.versions.node, npm: npmVersion, binaries: inspections }, null, 2) + '\n');
+        const sharedHashes = {};
+        if (shared) {
+            for (const file of files(bin)) sharedHashes[posix(path.relative(bin, file))] = await hash(file);
+        }
+        fs.writeFileSync(path.join(assembly, 'packaging-receipt.json'), JSON.stringify({ schemaVersion: shared ? 2 : 1, identity, platform, target,
+            inputSignature, node: process.versions.node, npm: npmVersion, binaries: inspections,
+            ...(shared ? { layout: 'shared-runtime', files: sharedHashes } : {}) }, null, 2) + '\n');
         const selected = (await run(process.execPath, [loadVsixToolchain(root).cli, 'ls'],
             { cwd: assembly, label: 'VSIX file selection', capture: true })).stdout.trim().split(/\r?\n/);
         const selectedSet = new Set(selected.map(posix));

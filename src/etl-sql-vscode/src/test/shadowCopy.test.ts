@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { shadowCopyExecutable, cleanupShadowDirectory } from '../shadowCopy';
+import { bundledBin, prepareSharedBin, releaseSharedBin, shadowCopyExecutable, cleanupShadowDirectory } from '../shadowCopy';
 
 describe('shadowCopyExecutable', () => {
     let root: string;
@@ -18,6 +18,26 @@ describe('shadowCopyExecutable', () => {
     });
 
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    it('keeps a private runtime available while replacing the installed version', async () => {
+        const bin = path.dirname(source);
+        fs.writeFileSync(path.join(bin, 'ETL-SQL.runtimeconfig.json'), '{}');
+        fs.writeFileSync(path.join(bin, 'runtime.dll'), 'old');
+        await prepareSharedBin(root, storage);
+        const copy = bundledBin(root);
+        try {
+            expect(copy).not.toBe(bin);
+            fs.renameSync(bin, bin + '-old');
+            fs.mkdirSync(bin);
+            fs.writeFileSync(path.join(bin, 'runtime.dll'), 'new');
+            expect(fs.readFileSync(path.join(copy, 'runtime.dll'), 'utf8')).toBe('old');
+            expect(fs.readFileSync(path.join(copy, path.basename(source)), 'utf8')).toBe('real-binary');
+        } finally {
+            await releaseSharedBin();
+        }
+        expect(bundledBin(root)).toBe(bin);
+        expect(fs.existsSync(copy)).toBe(false);
+    });
 
     it.each(['', '.exe'])('keeps a shared host beside its runtime after a single-file install (%s)', suffix => {
         const host = source + suffix;
