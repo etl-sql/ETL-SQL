@@ -92,6 +92,16 @@ those rehearsals do not need to be repeated for each release and do not certify 
 > The Marketplace trusted publisher is `publish-marketplace.yml`; it covers both the dispatch and
 > the call from Release.
 >
+> **Publish to Open VSX** (`publish-openvsx.yml`) is separate and never blocks a release. After the
+> GitHub Release is published, start it from `main` with the tag. With **publish** off it checks each
+> VSIX's provenance, identity, platform and size. With it on, it waits for the owner to approve the
+> `open-vsx` environment, uploads the same files and confirms that Open VSX serves them.
+> Set up once, in this order: create the `open-vsx` environment with the owner as required reviewer
+> and deployment limited to `main` (GitHub creates a missing environment without any approval);
+> publish the first version by hand with a token; add this repository, workflow and environment as the
+> extension's trusted publisher on open-vsx.org; revoke the token. Then run the workflow with
+> **publish** on for that same version: it skips the upload and checks the files.
+>
 > Since v0.22.0 the local pre-release gate (`Test-PreRelease.ps1`) is an optional developer tool.
 > Release drivers no longer read its state, and no workstation run is part of the release. The
 > checks that used to run only there (EBNF, SLT, 10M-row spill, Smoke and Standard scale) run in

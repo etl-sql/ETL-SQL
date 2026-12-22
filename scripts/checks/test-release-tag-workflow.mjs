@@ -135,4 +135,17 @@ assert.match(npmSource, /\*-rc\.\* \]\]; then tag=rehearsal; fi/, 'a release can
 for (const os of ['windows-latest', 'ubuntu-latest', 'macos-15-intel', 'macos-15']) assert.ok(npmJobs.smoke.includes(`os: ${os} }`), `npm install test covers ${os}`);
 assert.deepEqual(Object.keys(npmJobs).filter(job => /id-token: write/.test(npmJobs[job])), ['stage']);
 
+// Open VSX: started by hand, checks by default, and publishes only verified files from main after approval.
+const openVsx = read('.github/workflows/publish-openvsx.yml'), openVsxJobs = jobsOf(openVsx);
+assert.ok(!/publish-openvsx\.yml/.test(release), 'Open VSX trusts the workflow that was started, so Release cannot call this one');
+assert.match(openVsx, /^on:\n  workflow_dispatch:\n/m);
+assert.ok(!/^  (?:push|schedule|workflow_call|workflow_run|pull_request\w*):/m.test(openVsx), 'only a person starts an Open VSX publish');
+assert.match(openVsx, /^      publish:\n(?:        [^\n]*\n)*?        default: false\n/m);
+assert.ok(!/OVSX_PAT|--pat\b|secrets\./.test(openVsx), 'Open VSX publishing uses OIDC, never a stored token');
+assert.match(openVsxJobs.verify, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME"/);
+assert.match(openVsxJobs.publish, /^    needs: verify\n    if: inputs\.publish && github\.ref == 'refs\/heads\/main'$/m);
+assert.match(openVsxJobs.publish, /^    environment: open-vsx$/m);
+assert.deepEqual(openVsx.match(/ovsx@\S+ publish[^\n]*/g), ['ovsx@1.5.0 publish --trusted-publishing --skip-duplicate --packagePath "$vsix"']);
+assert.deepEqual(Object.keys(openVsxJobs).filter(job => /id-token: write/.test(openVsxJobs[job])), ['publish']);
+
 console.log('Tag Release: dispatch-only on a release-branch HEAD, every Release gate before the tag, tag reused never moved, Release started on the tag; Marketplace publish pinned and rerunnable.');

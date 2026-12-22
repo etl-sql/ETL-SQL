@@ -1,0 +1,156 @@
+name: Publish to Open VSX
+
+# Publishes the VS Code extensions of a published GitHub Release to Open VSX. It never builds
+# anything: it takes the VSIX files attached to the release, and only after their build provenance
+# verifies against release.yml on that tag. With "publish" off it checks them and uploads nothing.
+#
+# Open VSX checks the name of the workflow that was started, not of a called one, so this file is the
+# trusted publisher and Release must not call it. The first version is published by hand with a
+# token, because a trusted publisher can only be added to an extension that exists (#246).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag whose VSIX files to publish (e.g. v0.24.0)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish to Open VSX (only from main). Off: check the packages only.'
+        required: true
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: publish-openvsx-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Check the release packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Download the VSIX files of the published release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG_NAME' is not a release tag."; exit 1
+          fi
+          state=$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+          if [ "$state" != "false false" ]; then
+            echo "::error::$TAG_NAME is not a published release (draft, prerelease: $state)."; exit 1
+          fi
+          mkdir dist
+          gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --pattern '*.vsix'
+
+      # Open VSX reads the identity and target from inside the package, so check those, not the name.
+      - name: Verify provenance, identity, target and size
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version=${TAG_NAME#v}
+          for target in win32-x64 linux-x64 darwin-x64 darwin-arm64; do
+            vsix="dist/etl-sql-vscode-$version-$target.vsix"
+            if [ ! -f "$vsix" ]; then
+              echo "::error::$TAG_NAME has no $target VSIX."; exit 1
+            fi
+            gh attestation verify "$vsix" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG_NAME"
+            identity=$(unzip -p "$vsix" extension/package.json | jq -r '"\(.publisher).\(.name)@\(.version)"')
+            if [ "$identity" != "Octocolee.etl-sql-vscode@$version" ]; then
+              echo "::error::$vsix contains $identity."; exit 1
+            fi
+            manifest=$(unzip -p "$vsix" extension.vsixmanifest)
+            if [[ "$manifest" != *"TargetPlatform=\"$target\""* ]]; then
+              echo "::error::$vsix is not packaged for $target."; exit 1
+            fi
+            size=$(stat -c %s "$vsix")
+            if (( size > 268435456 )); then
+              echo "::error::$vsix is $size bytes; Open VSX accepts at most 268435456."; exit 1
+            fi
+            echo "- $identity $target, $size bytes" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [ "$(find dist -type f | wc -l)" -ne 4 ]; then
+            echo "::error::$TAG_NAME has a VSIX for a platform this workflow does not know."; exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.publish
+        timeout-minutes: 8
+        with:
+          name: verified-vsix
+          path: dist/*.vsix
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish to Open VSX
+    needs: verify
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # The environment's reviewers are the approval. A missing environment is created without any.
+    environment: open-vsx
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          sparse-checkout: .node-version
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        timeout-minutes: 3
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        timeout-minutes: 8
+        with:
+          name: verified-vsix
+          path: dist
+      - name: Publish the platform VSIXs
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          for vsix in dist/*.vsix; do
+            timeout 8m npx --yes ovsx@1.5.0 publish --trusted-publishing --skip-duplicate --packagePath "$vsix"
+          done
+      # An accepted upload is processed before it is listed. This also catches an already published
+      # version, skipped above, whose files differ from the release.
+      - name: Check that Open VSX serves the release files
+        timeout-minutes: 35
+        env:
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version=${TAG_NAME#v}
+          fetch() { curl -fsSL --connect-timeout 10 --max-time 30 "$1"; }
+          deadline=$((SECONDS + 30 * 60))
+          for target in win32-x64 linux-x64 darwin-x64 darwin-arm64; do
+            expected=$(sha256sum "dist/etl-sql-vscode-$version-$target.vsix" | cut -d ' ' -f 1)
+            url="https://open-vsx.org/api/Octocolee/etl-sql-vscode/$target/$version"
+            until actual=$(fetch "$url" | jq -er .files.sha256) && actual=$(fetch "$actual"); do
+              if (( SECONDS > deadline )); then
+                echo "::error::Open VSX does not list $version ($target) yet. Check the extension's page, then re-run this job."; exit 1
+              fi
+              sleep 30
+            done
+            if [ "${actual%% *}" != "$expected" ]; then
+              echo "::error::Open VSX serves a different $version ($target) file than the release."; exit 1
+            fi
+            echo "- $version $target is live and matches the release" >> "$GITHUB_STEP_SUMMARY"
+          done
