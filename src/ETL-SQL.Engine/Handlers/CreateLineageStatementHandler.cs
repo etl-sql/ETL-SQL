@@ -87,7 +87,17 @@ public class CreateLineageStatementHandler : IStatementHandler
             return;
         }
 
-        context.LineageTracker.LoadState(entries);
+        // OpenLineage carries namespaces, not tracker display strings. Capture the mapped
+        // connection here so a later session restore never needs to resolve it again.
+        var tracker = context.LineageTracker;
+        string? Physical(string table) => LineageTracker.ResolvePhysicalDescriptor(
+            table, tracker.ConnectionResolver, tracker.NoSaveConnection);
+        foreach (var entry in entries)
+        {
+            entry.TargetTablePhysical = Physical(entry.TargetTable);
+            entry.SourceTablesPhysical = entry.SourceTables.Select(Physical).ToList();
+        }
+        tracker.LoadState(entries);
 
         var tableCount = entries.Select(e => e.TargetTable).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         context.Log($"Imported lineage for {tableCount} table(s), {entries.Count} entry(ies).");
