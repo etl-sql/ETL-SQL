@@ -25,14 +25,17 @@ The install test serves the tarballs over loopback and installs them into a temp
 
 [`publish-npm.yml`](../../.github/workflows/publish-npm.yml) builds the packages from the commit a published release was signed from and runs the install test on Windows x64, Linux x64, Intel macOS and Apple Silicon. It also runs when a push to `main` or a release branch changes the packaging. That run builds a release candidate version, such as `0.24.0-rc.7`, and never sends anything to npm.
 
-**Set up once.** npm sets up a trusted publisher in a package's settings, so each package must exist first:
+**Size rehearsal (done 2026-12-22).** npm accepted all five `0.24.0-rc.2` packages for staging, the largest at 164 MB. Rejecting them also removed the `0.0.0-stage` placeholders npm had created. npm then blocks a removed name for 24 hours, so don't rehearse on the day before a release.
 
-1. Run the workflow with **rehearsal** selected, or use the run a push started. Download its `npm-packages` artifact.
-2. Sign in with `npm login` as an owner of the `etl-sql` organization, with 2FA on. Run `npm stage publish ./<file>.tgz --access public --tag rehearsal` for the four platform packages, then for the launcher. npm creates a public `0.0.0-stage` placeholder for each name.
-3. Reject the staged candidates on npmjs.com.
-4. In each package's settings, add a trusted publisher: this repository, workflow `publish-npm.yml`, staged publishing only. The first publish must follow within two days, so add it just before a release. If npm doesn't offer this setting for a placeholder, stage and approve the first real version by hand, then add it.
+**First release.** npm sets up a trusted publisher in a package's settings, so the packages must exist first. Publish the first version by hand:
 
-**For each release**, after GitHub Release publication:
+1. After GitHub Release publication, run the workflow from `main` with the release tag and **stage** off. Download its `npm-packages` artifact.
+2. Sign in with `npm login` as an owner of the `etl-sql` organization, with 2FA on. Run `npm stage publish ./<file>.tgz --access public --tag latest` for the four platform packages, then for the launcher.
+3. Approve the platform packages on npmjs.com, then `etl-sql`.
+
+**Before the second release.** In each package's settings, add a trusted publisher: this repository, workflow `publish-npm.yml`, staged publishing only. It expires unless a publish succeeds within two days, so add it on release day, not earlier.
+
+**For each later release**, after GitHub Release publication:
 
 1. Run the workflow from `main` with the release tag and **stage** selected.
 2. Approve the four platform packages on npmjs.com, then `etl-sql`. Nothing is public until you do.
