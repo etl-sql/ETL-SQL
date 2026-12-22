@@ -124,6 +124,32 @@ EXEC ('CALL rebuild_daily_rollups()') AT dw_db OPTION (TIMEOUT_SECONDS = 600, RE
   local configuration and signed policy wins. Any value above its ceiling fails before any SQL is
   sent.
 
+### Capturing several rowsets
+
+Use an ordered list of engine temporary tables to keep multiple rowsets from one database call.
+Each `_` consumes one rowset without loading a table. This example uses a SQLite connection named `src`.
+
+```sql
+EXECUTE src INTO #headers, _, #lines
+BEGIN
+    SELECT 42 AS order_id;
+    SELECT 'internal' AS note;
+    SELECT 42 AS order_id, 3 AS quantity;
+END;
+SELECT * FROM #headers;
+SELECT * FROM #lines;
+```
+
+The database executes the three queries. The engine loads order 42 into `#headers` and quantity 3
+with its order ID into `#lines`. The same ordering applies to `EXEC ('SELECT 1 AS a; SELECT 2 AS b') AT src INTO #a, #b;`
+and remote procedures such as `EXECUTE src.dbo.GetOrderAndLines @Id = 42 INTO #headers, #lines;`.
+
+- Each list entry must be an unqualified, distinct `#temp` table or `_`. Permanent and mixed destinations are rejected before dispatch.
+- A single `INTO _` discards the result. A longer list must keep at least one rowset.
+- When extra rowsets arrive, the final slot takes the last rowset. Earlier slots keep their positions. A warning identifies the skipped rowsets.
+- Too few rowsets or a failed write leaves all capture tables unchanged. Capture does not roll back side effects of the database call.
+- Local `EXEC (@sql)`, BigQuery and Excel do not accept lists. Variable capture is reserved for future use.
+
 ### Capturing results with INTO
 
 `EXECUTE conn INTO #t ... BEGIN ... END` loads **the last statement that returns a rowset**:
@@ -135,9 +161,7 @@ EXEC ('CALL rebuild_daily_rollups()') AT dw_db OPTION (TIMEOUT_SECONDS = 600, RE
 - If a statement fails, `INTO` loads nothing and `#t` keeps its previous contents.
 - When `#t` already exists, the rowset is loaded into its existing columns: a column the
   table does not have is dropped. Run `DROP TABLE IF EXISTS #t;` first when the shape changes.
-- `@@RESULTSETS` counts the results the block returned (on some connectors a statement without a
-  rowset counts too). Only the last rowset is captured; to keep several, run one block per
-  `INTO` table.
+- `@@RESULTSETS` counts every rowset with columns, including empty and discarded rowsets. Update counts are excluded.
 - `@@ROWCOUNT` after a block or `EXEC (...) AT` is the number of rows loaded into the `INTO`
   target. Without `INTO` it is the number of rows the database reports as changed by the whole
   block (`INSERT`, `UPDATE`, `DELETE`, `MERGE`); a block that only selects reads 0. The database

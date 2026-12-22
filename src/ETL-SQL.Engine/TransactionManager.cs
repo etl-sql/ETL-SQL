@@ -122,6 +122,13 @@ public class TransactionManager
         connections[connectionName] = replacement;
     }
 
+    // Record the absence of a newly captured table so rollback removes it. Subsequent
+    // replacements keep this original state through ReplaceDataSource.
+    internal void RegisterNewCapture(string name, IDataSource table)
+    {
+        _snapshots.Last().DataSourceReplacements.Add(new DataSourceReplacement(name, null, table));
+    }
+
     /// <summary>Commits the current transaction level. If it's the root transaction, clears snapshots.</summary>
     public Task CommitTransaction() => CommitTransaction(CancellationToken.None);
 
@@ -151,7 +158,7 @@ public class TransactionManager
                 if (snapshot != null)
                 {
                     foreach (var replacement in snapshot.DataSourceReplacements)
-                        await replacement.Original.DisposeAsync();
+                        if (replacement.Original != null) await replacement.Original.DisposeAsync();
                 }
                 _snapshots.Clear();
             }
@@ -223,7 +230,8 @@ public class TransactionManager
                     // Restore original tables before applying row-store snapshots to them.
                     foreach (var replacement in root.DataSourceReplacements)
                     {
-                        connections[replacement.ConnectionName] = replacement.Original;
+                        if (replacement.Original == null) connections.Remove(replacement.ConnectionName);
+                        else connections[replacement.ConnectionName] = replacement.Original;
                         try
                         {
                             await replacement.Replacement.DisposeAsync();
@@ -279,4 +287,4 @@ public class TransactionSnapshot
     public List<DataSourceReplacement> DataSourceReplacements { get; set; } = new();
 }
 
-public sealed record DataSourceReplacement(string ConnectionName, IDataSource Original, IDataSource Replacement);
+public sealed record DataSourceReplacement(string ConnectionName, IDataSource? Original, IDataSource Replacement);

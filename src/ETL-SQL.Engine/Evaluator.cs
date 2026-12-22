@@ -2075,6 +2075,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// it to recover after a run (often a cancelled one), so it does not take the last run's token (#257).
     /// </summary>
     public async Task RollbackAllTransactions() => await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, System.Threading.CancellationToken.None);
+    internal void RegisterNewCapture(string name, IDataSource table)
+        => _transactionManager.RegisterNewCapture(name, table);
+
     internal void ReplaceDataSourceForTransaction(string connectionName, IDataSource original, IDataSource replacement)
         => _transactionManager.ReplaceDataSource(connectionName, original, replacement, _connections);
 

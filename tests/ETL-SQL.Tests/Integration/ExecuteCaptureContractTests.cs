@@ -21,8 +21,37 @@ public sealed class ExecuteCaptureContractTests(DatabaseFixture fixture)
         return ev.LastResult!;
     }
 
+    internal static async Task AssertMultiple(Evaluator ev, string fromDual)
+    {
+        Task Run(string sql) => ExecuteParameterContractTests.Run(ev, sql);
+        string Select(int value) => $"SELECT {value} AS v{fromDual}";
+        Task Block(string slots, string sql) => Run($"EXECUTE db INTO {slots}\nBEGIN\n{sql}\nEND;");
+        async Task Check(string name, int value)
+        {
+            await Run($"SELECT * FROM {name};");
+            Assert.Equal(value, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["v"]));
+        }
+
+        await Block("#first, _, #last", $"{Select(1)}; {Select(2)}; {Select(3)};");
+        await Check("#first", 1);
+        await Check("#last", 3);
+        Assert.False(ev.Connections.ContainsKey("_"));
+        await Block("#first, #last", $"{Select(4)}; {Select(5)}; {Select(6)};");
+        await Check("#first", 4);
+        await Check("#last", 6);
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => Block("#first, #new", $"{Select(7)};"));
+        Assert.Contains("2 slots", error.Message);
+        Assert.False(ev.Connections.ContainsKey("#new"));
+        await Assert.ThrowsAnyAsync<Exception>(() => Block("#first, #last", $"{Select(8)}; SELECT * FROM missing_capture_table;"));
+        await Check("#first", 4);
+        await Check("#last", 6);
+        await Block("_", $"{Select(9)};");
+        Assert.False(ev.Connections.ContainsKey("_"));
+    }
+
     internal static async Task AssertContract(Evaluator ev, string fromDual, string emptyFilter, string ddl, string missing)
     {
+        await AssertMultiple(ev, fromDual);
         var r = await Capture(ev, $"SELECT 11 AS v{fromDual};\nSELECT 22 AS v{fromDual};", 2);
         Assert.Equal(22L, Convert.ToInt64(Assert.Single(r.Rows)["v"]));
 

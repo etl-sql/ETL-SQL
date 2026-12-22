@@ -653,11 +653,18 @@ public static class AstSerializer
         return parts.Count > 0 ? " OPTION (" + string.Join(", ", parts) + ")" : "";
     }
 
+    private static string FormatNativeInto(TableReference? single, IReadOnlyList<TableReference?> slots)
+    {
+        if (slots.Count > 0) return " INTO " + string.Join(", ", slots.Select(t => t?.ToSql() ?? "_"));
+        if (single?.FullyQualifiedName == "_") return " INTO [_]";
+        return single == null ? "" : $" INTO {single.ToSql()}";
+    }
+
     private static string FormatExec(ExecStatement s)
     {
         var sql = $"EXEC ({s.SqlExpression.ToSql()})";
         if (s.ConnectionName != null) sql += $" AT {s.ConnectionName.ToSql()}";
-        if (s.IntoTable != null) sql += $" INTO {s.IntoTable.ToSql()}";
+        sql += FormatNativeInto(s.IntoTable, s.IntoTables);
         if (s.NamedParameters.Count > 0) sql += " WITH (" + string.Join(", ", s.NamedParameters.Select(p => $"{p.Name} = {p.Value.ToSql()}")) + ")";
         else if (s.Parameters.Count > 0) sql += " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")";
         sql += FormatNativeExecutionOptions(s.Options);
@@ -666,7 +673,7 @@ public static class AstSerializer
 
     private static string FormatExecutePushdown(ExecutePushdownStatement s)
     {
-        var into = s.IntoTable != null ? $" INTO {s.IntoTable.ToSql()}" : "";
+        var into = FormatNativeInto(s.IntoTable, s.IntoTables);
         var parameters = s.NamedParameters.Count > 0
             ? " WITH (" + string.Join(", ", s.NamedParameters.Select(p => $"{p.Name} = {p.Value.ToSql()}")) + ")"
             : s.Parameters.Count > 0
@@ -679,7 +686,7 @@ public static class AstSerializer
     private static string FormatExecuteProcedure(ExecuteStatement s)
     {
         var paramsStr = s.Parameters.Count > 0 ? " " + string.Join(", ", s.Parameters.Select(p => p.ToSql())) : "";
-        var into = s.IntoTable != null ? $" INTO {s.IntoTable.ToSql()}" : "";
+        var into = FormatNativeInto(s.IntoTable, s.IntoTables);
         return $"EXECUTE {s.ProcedureName}{paramsStr}{into};";
     }
 

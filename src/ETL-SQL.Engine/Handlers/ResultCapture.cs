@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -19,14 +20,37 @@ internal static class ResultCapture
     /// </summary>
     public static DataTable Select(IReadOnlyList<DataTable> resultSets, string target, Action<string> warn)
     {
+        return Map(resultSets, 1, target, warn)[0];
+    }
+
+    /// <summary>
+    /// Resolve every slot before writing any destination. Discard slots participate in
+    /// the mapping so that later destinations keep their original positions.
+    /// </summary>
+    internal static IReadOnlyList<DataTable> Map(IReadOnlyList<DataTable> resultSets,
+        int slots, string target, Action<string> warn)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(slots);
         var withColumns = resultSets.Where(r => r.IsRowset).ToList();
+        if (slots == 1 && withColumns.Count == 0 && resultSets.Count > 0)
+            return [resultSets[^1]];
+        if (withColumns.Count < slots)
+            throw new ExecutionException($"INTO {target} has {slots} slots but the SQL returned {withColumns.Count} rowsets.");
+        if (withColumns.Count == slots) return withColumns;
+
         // COMPAT_BREAK: 0.24.0 — INTO used to load the first rowset on SQLite, every statement's rows
         // on Oracle, and every rowset under the first one's columns for EXEC ... AT. It now loads only
         // the last rowset, and says so whenever earlier rowsets are left out.
-        if (withColumns.Count > 1)
+        if (slots == 1)
             warn($"INTO {target}: the SQL returned {withColumns.Count} rowsets; only the last is loaded. " +
                  "Run one result-producing statement per INTO to keep the others.");
-        return withColumns.Count > 0 ? withColumns[^1] : resultSets[^1];
+        else
+        {
+            string skipped = string.Join(", ", Enumerable.Range(slots, withColumns.Count - slots));
+            warn($"INTO {target}: the SQL returned {withColumns.Count} rowsets for {slots} slots. Skipped rowsets: {skipped}.");
+        }
+        withColumns.RemoveRange(slots - 1, withColumns.Count - slots);
+        return withColumns;
     }
 
     /// <summary>

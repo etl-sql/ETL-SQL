@@ -213,13 +213,21 @@ public sealed class ScriptDataModelService : IScriptDataModelProjection
                 // this parser reads, so the only honest source for what it produces is the
                 // connection it was pushed to. Naming tables out of an unparsed string would be the
                 // same invention this projection refuses everywhere else.
-                case ExecutePushdownStatement pushdown when pushdown.IntoTable is { } into:
-                    if (Reference(into, outerScope) is { } produced
-                        && ConnectionNameOf(pushdown.ConnectionName) is { } pushedTo)
+                case ExecutePushdownStatement or ExecStatement or ExecuteStatement:
+                    var pushedTo = statement switch
                     {
+                        ExecutePushdownStatement p => ConnectionNameOf(p.ConnectionName),
+                        ExecStatement { ConnectionName: { } conn } => ConnectionNameOf(conn),
+                        ExecuteStatement proc => proc.ProcedureName.Split('.')[0],
+                        _ => null
+                    };
+                    if (pushedTo == null) break;
+                    foreach (var into in statement.NativeDestinations())
+                    {
+                        if (Reference(into, outerScope) is not { } produced) continue;
                         var connectionId = EntityId("connection", pushedTo);
-                        Add(new DataModelEntity(connectionId, pushedTo, "connection", null, [], pushdown.Line));
-                        AddDerivation(connectionId, produced, pushdown.Line);
+                        Add(new DataModelEntity(connectionId, pushedTo, "connection", null, [], statement.Line));
+                        AddDerivation(connectionId, produced, statement.Line);
                         _entities[produced] = _entities[produced] with
                         {
                             Detail = "Built by SQL pushed down to " + pushedTo,
