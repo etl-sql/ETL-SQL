@@ -115,12 +115,18 @@ public static class TypeConverter
         return truncated;
     }
 
+    /// <summary>
+    /// Converts the real value and keeps it protected: the wrapper's own text is the mask, which would replace
+    /// the data. A separate method, because a lambda inside <see cref="Cast"/> would allocate its closure on every call.
+    /// </summary>
+    private static object? CastProtected(object value, string typeName) =>
+        ProtectedValue.Lift(value, inner => Cast(inner!, typeName));
+
     /// <summary>Casts a value to the specified SQL type name.</summary>
     public static object? Cast(object value, string? typeName)
     {
         if (string.IsNullOrEmpty(typeName)) return value;
-        // Convert the real value: the wrapper's own text is the mask, which would replace the data.
-        if (value is ProtectedValue) return ProtectedValue.Lift(value, inner => Cast(inner!, typeName));
+        if (value is ProtectedValue) return CastProtected(value, typeName);
         var parameterStart = typeName.IndexOf('(');
         var baseType = parameterStart < 0 ? typeName : typeName[..parameterStart].ToUpperInvariant();
         if (_converters.TryGetValue(baseType, out var converter))
