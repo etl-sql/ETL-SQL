@@ -758,6 +758,13 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         if (_lineageTracker != null)
         {
+            if (_lineageTracker is LineageTracker runtimeTracker)
+            {
+                runtimeTracker.NamespaceResolver = alias =>
+                    _connections.TryGetValue(alias, out var source) && source != null
+                        ? Engine.Lineage.OpenLineageExporter.ResolveConnectionNamespace(alias, source, NoSaveConnection)
+                        : null;
+            }
             _lineageTracker.ConnectionResolver = alias =>
             {
                 if (!_connections.TryGetValue(alias, out var ds) || ds == null)
@@ -990,7 +997,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         {
             if (kv.Value != null)
             {
-                connectionNamespaces[kv.Key] = Engine.Lineage.OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value);
+                connectionNamespaces[kv.Key] = Engine.Lineage.OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value, NoSaveConnection);
             }
         }
 

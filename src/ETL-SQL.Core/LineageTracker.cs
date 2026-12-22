@@ -58,6 +58,10 @@ public class LineageEntry
     /// </summary>
     public string? TargetTablePhysical { get; set; }
 
+    // Session-only export context. Never persist connection namespaces in history or worker payloads.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, string>? BoundNamespaces { get; internal set; }
+
     /// <summary>Physical identifiers for <see cref="SourceTables"/>, positionally aligned. An entry is null when that source has no resolvable connection.</summary>
     public List<string?> SourceTablesPhysical { get; set; } = new();
 
@@ -266,6 +270,24 @@ public class LineageTracker : ILineageTracker
         }
     }
 
+    public Func<string, string?>? NamespaceResolver { get; set; }
+
+    private void BindNamespaces(LineageEntry entry)
+    {
+        if (NamespaceResolver == null) return;
+        Dictionary<string, string>? bindings = null;
+        foreach (var table in entry.SourceTables.Prepend(entry.TargetTable))
+        {
+            int dot = table.IndexOf('.');
+            if (dot <= 0 || table[0] is '#' or '@' or '&') continue;
+            var alias = table[..dot];
+            if (bindings?.ContainsKey(alias) == true || NamespaceResolver(alias) is not { } ns) continue;
+            bindings ??= new(StringComparer.OrdinalIgnoreCase);
+            bindings[alias] = ns;
+        }
+        entry.BoundNamespaces = bindings;
+    }
+
     public void BindForExecution(Statement statement)
     {
         lock (_lock)
@@ -274,6 +296,7 @@ public class LineageTracker : ILineageTracker
             _pending.Remove(statement);
             foreach (var entry in entries)
             {
+                BindNamespaces(entry);
                 entry.TargetTablePhysical = Physical(entry.TargetTable);
                 for (int i = 0; i < entry.SourceTables.Count; i++)
                     entry.SourceTablesPhysical[i] = Physical(entry.SourceTables[i]);
@@ -364,6 +387,10 @@ public class LineageTracker : ILineageTracker
             }
 
             AddEntry(entry);
+            // An empty snapshot distinguishes restored history without a scheme from static
+            // analysis, where the caller supplies the connection map at export.
+            if (captured != null) entry.BoundNamespaces = captured.BoundNamespaces ?? System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty;
+            else if (!_analyzing) BindNamespaces(entry);
             _lookup[key] = entry;
             ApplyMetadataFromEntry(entry);
         }

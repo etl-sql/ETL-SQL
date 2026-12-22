@@ -20,6 +20,52 @@ public sealed class RuntimeLineageBindingTests : IDisposable
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 
     [Fact]
+    public async Task OpenLineageNamespacesUseConnectorLocationsAndPorts()
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        var pg = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev, "Host=pg-prod;Database=clinic;Username=test;Password=dummy");
+        var sql = new ETL_SQL.Connectors.SqlServer.SqlServerDataSource(ev, "Server=prod-sql;Database=ClinicDW");
+        var mysql = new ETL_SQL.Connectors.MySql.MySqlDataSource(ev, "Server=orders;Database=sales");
+        var oracle = new ETL_SQL.Connectors.Oracle.OracleDataSource(ev, "", options: new() { ["HOST"] = "oradb", ["SERVICE_NAME"] = "billing" });
+        Assert.Equal("postgresql://pg-prod:5432/clinic", OpenLineageExporter.ResolveConnectionNamespace("pg", pg));
+        Assert.Equal("mssql://prod-sql/ClinicDW", OpenLineageExporter.ResolveConnectionNamespace("sql", sql));
+        Assert.Equal("mysql://orders:3306/sales", OpenLineageExporter.ResolveConnectionNamespace("my", mysql));
+        Assert.Equal("oracle://oradb:1521/billing", OpenLineageExporter.ResolveConnectionNamespace("ora", oracle));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenLineageNamespacesFollowEachBinding(bool suppressServer)
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.NoSaveConnection = suppressServer;
+        foreach (var i in new[] { 1, 2 })
+        {
+            ev.Connections["db"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev,
+                $"Host=host{i}.invalid;Database=clinic{i}", options: new() { ["PORT"] = "5433" });
+            ev.LineageTracker.Record("db.public.orders", ["db.public.items"], "SELECT INTO", "id", ["id"], line: i);
+        }
+
+        var json = OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job", connectionNamespaces:
+            new Dictionary<string, string> { ["db"] = "postgresql://later.invalid:5432/other" });
+        Assert.DoesNotContain("later.invalid", json);
+        if (suppressServer) Assert.DoesNotContain(".invalid", json);
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        var data = document.RootElement;
+        Assert.Equal(2, data.GetProperty("inputs").GetArrayLength());
+        Assert.Equal(2, data.GetProperty("outputs").GetArrayLength());
+        foreach (var i in new[] { 1, 2 })
+        {
+            var expected = suppressServer ? $"postgresql:///clinic{i}" : $"postgresql://host{i}.invalid:5433/clinic{i}";
+            var output = Assert.Single(data.GetProperty("outputs").EnumerateArray(), o => o.GetProperty("namespace").GetString() == expected);
+            var fields = output.GetProperty("facets").GetProperty("columnLineage").GetProperty("fields");
+            Assert.Equal(expected, fields.GetProperty("id").GetProperty("inputFields")[0].GetProperty("namespace").GetString());
+        }
+    }
+
+    [Fact]
     public async Task AuditDisplaysLogicalAndCapturedPhysicalNames()
     {
         await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
@@ -193,6 +239,11 @@ public sealed class RuntimeLineageBindingTests : IDisposable
             SELECT id INTO #stage FROM feed.FILE;
             """));
         var entries = ev.LineageTracker.GetFullLineage().ToList();
+        var json = OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job");
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        var files = document.RootElement.GetProperty("inputs").EnumerateArray().Select(input => input.GetProperty("name").GetString()).ToList();
+        Assert.Contains(first, files);
+        Assert.Contains(second, files);
         Assert.Contains("first.csv", Assert.Single(entries, e => e.TargetColumn == "before_change").SourceTableDisplay(0));
         Assert.Contains("second.csv", Assert.Single(entries, e => e.TargetColumn == "after_change").SourceTableDisplay(0));
         Assert.All(entries.Where(e => e.TargetTable == "#stage"), entry => Assert.Null(entry.TargetTablePhysical));
@@ -235,6 +286,10 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         };
         restored.LoadState(await store.LoadLineageAsync());
         var entry = Assert.Single(restored.GetFullLineage());
+        var json = OpenLineageExporter.BuildRunEvent(restored, "run", "job", connectionNamespaces:
+            new Dictionary<string, string> { ["db"] = "mssql://second/other" });
+        Assert.DoesNotContain("second", json);
+        Assert.Contains("first:warehouse.dbo.orders", json);
         Assert.Equal("first:warehouse.dbo.orders", entry.TargetTablePhysical);
         Assert.Null(entry.SourceTablesPhysical[0]);
         Assert.Equal("first:warehouse.dbo.source", entry.SourceTablesPhysical[1]);

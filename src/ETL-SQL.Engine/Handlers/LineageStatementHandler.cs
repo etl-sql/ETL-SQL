@@ -56,7 +56,7 @@ public class LineageStatementHandler : IStatementHandler
             {
                 if (kv.Value != null)
                 {
-                    connectionNamespaces[kv.Key] = OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value);
+                    connectionNamespaces[kv.Key] = OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value, context.NoSaveConnection);
                 }
             }
 
