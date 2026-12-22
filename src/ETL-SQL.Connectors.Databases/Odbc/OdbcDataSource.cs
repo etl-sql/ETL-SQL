@@ -91,7 +91,8 @@ namespace ETL_SQL.Connectors.Odbc
             ConnectorExceptionWrapper.WrapAsync(
                 ReadBatchesCore(batchSize, cancellationToken),
                 "ODBC",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
@@ -203,7 +204,7 @@ namespace ETL_SQL.Connectors.Odbc
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 localTx?.Rollback();
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             catch
             {
@@ -235,7 +236,8 @@ namespace ETL_SQL.Connectors.Odbc
             ConnectorExceptionWrapper.WrapAsync(
                 ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "ODBC",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
@@ -341,7 +343,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -372,7 +374,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -401,7 +403,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -496,7 +498,7 @@ namespace ETL_SQL.Connectors.Odbc
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 conn.Dispose();
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, EffectiveCancellationToken(cancellationToken));
             }
         }
 

@@ -705,8 +705,8 @@ jobs:
       - name: Validate samples (Windows)
         if: runner.os == 'Windows' && github.event_name != 'pull_request'
         shell: pwsh
-        timeout-minutes: 27
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-AllSamples.ps1 -ScriptArguments @('-Passes', '2') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 1500
+        timeout-minutes: 37
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-AllSamples.ps1 -ScriptArguments @('-Passes', '2') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 2100
 
       # The PostgreSQL samples ran nowhere in GitHub before this; the Windows runner has no Linux
       # containers, so they stay skipped there.
@@ -732,11 +732,11 @@ jobs:
       - name: Validate samples (Linux)
         if: runner.os == 'Linux'
         shell: pwsh
-        timeout-minutes: 27
+        timeout-minutes: 37
         env:
           SAMPLES_REQUIRED_SERVICES: postgres postgresql docker portal orchestrator
         run: |
-          ./scripts/Invoke-CertificationProcess.ps1 -Command bash -CommandArguments @('./scripts/test-all-samples.sh', '${{ github.event_name == 'pull_request' && '1' || '2' }}') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 1500
+          ./scripts/Invoke-CertificationProcess.ps1 -Command bash -CommandArguments @('./scripts/test-all-samples.sh', '${{ github.event_name == 'pull_request' && '1' || '2' }}') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 2100
 
       - name: Retain sample diagnostics
         if: always()

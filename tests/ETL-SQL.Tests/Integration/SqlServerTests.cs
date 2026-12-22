@@ -96,7 +96,7 @@ namespace ETL_SQL.Tests.Integration
             await AssertFailurePathClearsAsync(connStr, executingLogin, "cancellation", async source =>
             {
                 using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-                var cancelled = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(async () =>
+                var cancelled = await Assert.ThrowsAsync<OperationCanceledException>(async () =>
                     await source.ExecuteRawSql("WAITFOR DELAY '00:00:05'; SELECT 1 AS value",
                         null, cancellation.Token).FirstAsync());
                 Assert.Null(cancelled.InnerException);
