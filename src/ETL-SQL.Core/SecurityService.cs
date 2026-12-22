@@ -893,7 +893,7 @@ public partial class SecurityService
 
         if (depth > maxDepth && !allowDeepRecursion)
         {
-            throw new SecurityException($"Runaway protection: Recursive operation depth ({depth}) exceeds the safety limit of {maxDepth}. Use 'SET ALLOW_RECURSIVE_LAYERS = n;' override if allowed.");
+            throw new SecurityException($"Runaway protection: Recursive operation depth ({depth}) exceeds the safety limit of {maxDepth}. A directory depth increase requires an approved safe zone and does not apply to script nesting.");
         }
 
         if (depth > maxDepth && allowDeepRecursion && !isSafeZone)
@@ -1714,6 +1714,25 @@ public partial class SecurityService
             // Swallow: return the original path so ValidatePath can still run its checks.
             return path;
         }
+    }
+
+    public void CheckDirectoryDepth(IExecutionContext context, int depth, string path, bool remote = false)
+    {
+        if (context.DirectoryDepthLimit is not int limit)
+        {
+            CheckRunawayProtection(OperationType.FileSystem, 0, depth, allowDeepRecursion: context.AllowDeepRecursion, path: path);
+            return;
+        }
+
+        if (depth > limit)
+            throw new SecurityException($"Runaway protection: Recursive operation depth ({depth}) exceeds the session limit of {limit}.");
+        if (depth <= MaxRecursiveDepth) return;
+
+        // Remote paths cannot prove membership in a local safe zone.
+        if (remote || !IsWithinSafeZone(context.CurrentScriptPath) || !IsWithinSafeZone(path))
+            throw new SecurityException($"Recursive operation depth ({depth}) exceeds the safety limit of {MaxRecursiveDepth}. An increase requires both the script and the local directory in an approved safe zone.");
+
+        CheckRunawayProtection(OperationType.FileSystem, 0, depth, allowDeepRecursion: true, path: path);
     }
 
     private bool IsWithinSafeZone(string? path)

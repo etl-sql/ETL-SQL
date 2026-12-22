@@ -478,8 +478,10 @@ public class SyncDirectoryStatementHandler : IStatementHandler
         var depth = relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries).Length - 1;
         // Directory depth is nesting, governed by Security:MaxRecursiveNestingDepth and lifted only
         // by ALLOW_RECURSIVE_LAYERS inside an approved safe zone; not the CTE iteration limit.
-        context.SecurityService.CheckRunawayProtection(
-            OperationType.FileSystem, 0, depth, allowDeepRecursion: context.AllowDeepRecursion, path: file);
+        context.SecurityService.CheckDirectoryDepth(context, depth, file);
+        if (context.ExecutionPolicy?.IsEnrolled ?? EnterprisePolicyRuntime.Current.IsEnrolled)
+            OperationPolicyBoundary.EnforceCeiling(context, "Security:MaxRecursiveNestingDepth", depth, "<recursive-nesting-depth>");
+
     }
 
     private static void DeleteEmptySubdirectories(IExecutionContext context,

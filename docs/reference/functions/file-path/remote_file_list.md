@@ -14,7 +14,7 @@ REMOTE_FILE_LIST(connection_name, path, recursive)
 
 - **connection_name** - Name of an SFTP, FTP, S3, Azure Blob, or SharePoint connection.
 - **path** - Optional remote directory path to list. Defaults to the connection root.
-- **recursive** - Optional boolean (`TRUE`/`FALSE`, `'ON'`/`'OFF'`, `1`/`0`, default `FALSE`). When enabled, traverses subdirectories up to `SET ALLOW_RECURSIVE_LAYERS` (default `5`), failing instead of truncating if the tree is deeper, and never follows symlinked folders.
+- **recursive** - Optional boolean (`TRUE`/`FALSE`, `'ON'`/`'OFF'`, `1`/`0`, default `FALSE`). When enabled, traverses subdirectories up to the configured limit (default `5`). `SET ALLOW_RECURSIVE_LAYERS` can lower this limit for remote paths. Traversal stops with an error if the tree is deeper and skips symlinked folders.
 
 ## Returns
 

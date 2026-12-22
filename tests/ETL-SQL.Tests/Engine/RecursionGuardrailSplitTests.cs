@@ -17,6 +17,79 @@ namespace ETL_SQL.Tests.Engine;
 /// </summary>
 public class RecursionGuardrailSplitTests
 {
+    [Theory]
+    [InlineData(true, true, 7, true)]
+    [InlineData(true, true, 6, false)]
+    [InlineData(false, true, 7, false)]
+    [InlineData(true, false, 7, false)]
+    public async Task DirectoryLimitIsBoundedAndRequiresApprovedPaths(bool scriptApproved, bool treeApproved, int limit, bool allowed)
+    {
+        using var root = new TemporaryTree();
+        var source = System.IO.Path.Combine(root.Path, "input");
+        var leaf = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(source, "1/2/3/4/5/6/7"));
+        await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(leaf.FullName, "row.csv"), "id\n1\n");
+        await using var eval = Eval();
+        var security = ((IExecutionContext)eval).SecurityService;
+        security.IsTestMode = false;
+        var scripts = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root.Path, "scripts"));
+        eval.CurrentScriptPath = System.IO.Path.Combine(scripts.FullName, "job.etlsql");
+        if (scriptApproved) security.ApprovedSafeZones.Add(scripts.FullName);
+        if (treeApproved) security.ApprovedSafeZones.Add(source);
+        var cte = eval.MaxRecursiveDepth;
+        var destination = System.IO.Path.Combine(root.Path, "output");
+        var sql = $"SET ALLOW_RECURSIVE_LAYERS = {limit}; SYNC DIRECTORY '{source.Replace("'", "''")}' TO '{destination.Replace("'", "''")}' WITH (RECURSIVE = ON);";
+        var error = await Record.ExceptionAsync(() => eval.Evaluate(Parse(sql)));
+        if (allowed)
+        {
+            Assert.Null(error);
+            Assert.True(System.IO.File.Exists(System.IO.Path.Combine(destination, "1/2/3/4/5/6/7/row.csv")));
+        }
+        else
+        {
+            Assert.NotNull(error);
+            Assert.Contains(limit == 6 ? "limit of 6" : "approved safe zone", error.ToString());
+        }
+        Assert.Equal(cte, eval.MaxRecursiveDepth);
+        Assert.Equal(5, security.MaxRecursiveDepth);
+    }
+
+    private sealed class TemporaryTree : System.IDisposable
+    {
+        private readonly System.IO.DirectoryInfo root = System.IO.Directory.CreateTempSubdirectory("layers-");
+        public string Path => root.FullName;
+        public void Dispose() => root.Delete(recursive: true);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    [InlineData("2147483648")]
+    public async Task InvalidLimitsDoNotReplaceAnEarlierLimit(string value)
+    {
+        await using var eval = Eval();
+        const string sql = "SET ALLOW_RECURSIVE_LAYERS = 4;";
+        Assert.Equal(sql, Parse(sql).Statements[0].ToSql());
+        await eval.Evaluate(Parse(sql));
+        var error = await Assert.ThrowsAnyAsync<System.Exception>(() =>
+            eval.Evaluate(Parse($"SET ALLOW_RECURSIVE_LAYERS = {value};")));
+        Assert.Contains("positive integer", error.Message);
+        Assert.Equal(4, eval.DirectoryDepthLimit);
+    }
+
+    [Fact]
+    public async Task LocalApprovalCannotAuthorizeRemoteDepthOrScriptNesting()
+    {
+        using var root = new TemporaryTree();
+        await using var eval = Eval();
+        eval.SecurityService.ApprovedSafeZones.Add(root.Path);
+        eval.CurrentScriptPath = System.IO.Path.Combine(root.Path, "job.etlsql");
+        await eval.Evaluate(Parse("SET ALLOW_RECURSIVE_LAYERS = 8;"));
+        Assert.False(eval.AllowDeepRecursion);
+        Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+            eval.SecurityService.CheckDirectoryDepth(eval, 6, root.Path, remote: true));
+    }
+
     private static Evaluator Eval() =>
         DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
 

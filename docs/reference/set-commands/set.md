@@ -52,7 +52,7 @@ See the [SET Commands index](README.md) for the full list of options with links 
 ### Security Overrides
 - **ALLOW_FILE_TYPE_ACCESS = ON|OFF|'.ext'** — allow file extensions outside the global whitelist.
 - **ALLOW_FILE_OPERATIONS = n** — override runaway file-op protection limit (default 100).
-- **ALLOW_RECURSIVE_LAYERS = n** — override directory recursion depth limit (default 5).
+- **ALLOW_RECURSIVE_LAYERS = n** — set the directory depth limit (default 5). Increases require approved safe zones for the script and local directory.
 - **MAX_SMTP_EMAILS_PER_SCRIPT = n** — anti-spam email limit (default 100).
 - **MAX_STRING_RESULT_SIZE = n** — maximum string result size in bytes (default 100 MB).
 - **REGEX_MATCH_TIMEOUT = n** — regex evaluation timeout in ms (default 1,000).

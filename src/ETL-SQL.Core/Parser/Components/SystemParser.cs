@@ -235,7 +235,7 @@ public class SystemParser : ParserComponent
             {
                 var expr = ParseExpression();
                 if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-                return new SetThresholdStatement(ThresholdType.MaxRecursiveDepth, expr) { Line = startToken.Line, Column = startToken.Column };
+                return new SetSecurityOverrideStatement(SecurityOverride.DeepRecursion, true, expr) { Line = startToken.Line, Column = startToken.Column };
             }
 
             if (startToken.Value == "ALLOW_RECURSIVE_LAYERS")

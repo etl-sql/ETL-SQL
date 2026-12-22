@@ -162,7 +162,7 @@ Zero-Trust security guardrails can be overridden using session-scoped `SET` stat
 | `SET ALLOW_FILE_TYPE_ACCESS = ON` | Allows non-standard file extensions in `FLATFILE` connectors |
 | `SET ALLOW_FILE_TYPE_ACCESS = '.ext'` | Whitelists a specific file extension for the session |
 | `SET ALLOW_FILE_OPERATIONS = n` | Overrides the runaway file-operation count limit (default 100) |
-| `SET ALLOW_RECURSIVE_LAYERS = n` | Overrides the `RUN SCRIPT` recursion nesting depth limit (default 5) |
+| `SET ALLOW_RECURSIVE_LAYERS = n` | Limits directory traversal. Increases require approved safe zones for the script and local directory. |
 
 > [!CAUTION]
 > These overrides bypass safety boundaries. They must only be used in scripts stored in `ApprovedSafeZones`. See `SecurityService.cs` for zone management.
@@ -734,7 +734,7 @@ RUN SCRIPT 'C:\ETL\Transforms\normalize.etlsql' WITH (@region = @region_var);
      c. context.PopScope()
 ```
 
-**Recursion limit:** The evaluator enforces `MaxRecursiveDepth` (default 5). Scripts that call themselves (directly or transitively) beyond this depth receive a `SecurityException`. The `SET ALLOW_RECURSIVE_LAYERS = n` statement overrides this for approved safe-zone scripts.
+**Recursion limit:** The evaluator enforces `MaxRecursiveDepth` (default 5). Scripts that call themselves (directly or transitively) beyond this depth receive a `SecurityException`. `SET ALLOW_RECURSIVE_LAYERS` applies only to directory traversal.
 
 **Scope isolation:** Variables declared inside the sub-script (without explicit `OUTPUT`) are invisible to the caller after it returns. Only parameters and explicitly `OUTPUT`-marked variables are returned.
 
@@ -849,7 +849,7 @@ All Orchestrator configuration is bound from `appsettings.json` in the host appl
 
 **Cause:** A chain of `RUN SCRIPT` calls has exceeded 5 levels of nesting.
 
-**Fix:** Use `SET ALLOW_RECURSIVE_LAYERS = n;` in the script if the recursion is intentional and the script is stored in an approved safe zone. Otherwise, refactor the script into a flat structure using `#temp` tables to pass data between logical steps.
+**Fix:** Reduce the nesting depth or refactor the script into a flat structure using `#temp` tables to pass data between logical steps.
 
 ### 12.5 `PARALLEL` branches produce non-deterministic `#temp` table results
 

@@ -39,7 +39,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | Key | Type | Default | Ad-Hoc SET Command | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `Security:MaxFileOperationsPerScript` | integer | `100` | `SET ALLOW_FILE_OPERATIONS = n` or `SET MAX_FILE_OPERATIONS = n` | Maximum file modifications per script run. |
-| `Security:MaxRecursiveNestingDepth` | integer | `5` | `SET ALLOW_RECURSIVE_LAYERS = n` | Maximum nesting depth when scripts call other scripts via `RUN SCRIPT`. |
+| `Security:MaxRecursiveNestingDepth` | integer | `5` | `SET ALLOW_RECURSIVE_LAYERS = n` | Maximum nesting depth for script calls and directory traversal. The session setting affects directories only. Increases require approved safe zones for the script and local path. |
 | `Security:MaxParallelDegree` | integer | `32` | `SET MAX_PARALLEL_DEGREE = n` | Maximum concurrent threads used in parallel command blocks. |
 | `Security:MaxStringResultSize` | integer | `104857600` | `SET MAX_STRING_RESULT_SIZE = n` | Maximum length in bytes for string results (default 100 MB). |
 | `Security:MaxSmtpEmailsPerScript` | integer | `100` | `SET MAX_SMTP_EMAILS_PER_SCRIPT = n` | Anti-spam ceiling on emails sent per script run. |

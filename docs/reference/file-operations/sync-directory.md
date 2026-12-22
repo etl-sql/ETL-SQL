@@ -65,7 +65,7 @@ SET WHAT_IF OFF;
 - **Path policy** — Every local read, write and delete is checked against the engine's path and file-type
   policy. A target that resolves outside the destination directory is refused.
 - **Nesting depth** — A recursive sync fails on a tree deeper than `Security:MaxRecursiveNestingDepth`
-  (default `5`). An administrator can raise the setting for deeper trees.
+  (default `5`). For deeper local trees, [SET ALLOW_RECURSIVE_LAYERS](../set-commands/set-allow-recursive-layers.md) requires approved safe zones for both the script and the traversed path.
 
 ## References
 - [Advanced File Operations](advanced-file-operations.md)
