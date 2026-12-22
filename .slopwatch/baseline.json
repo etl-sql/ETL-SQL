@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-21T03:14:16.0303463+00:00",
+  "updatedAt": "2026-12-22T13:53:07.4823812+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -93,15 +93,6 @@
       "codeSnippet": "catch\r\n                        {\r\n                            // Ignore invalid PATH entries.\r\n                        }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4780205+00:00"
-    },
-    {
-      "hash": "6556d7826f9318ec",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.App/App/ProcessCallerIdentityLoader.cs",
-      "lineNumber": 72,
-      "codeSnippet": "catch\r\n            {\r\n                // Best effort; nonces are also tracked in memory for the lifetime of the child process.\r\n            }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780225+00:00"
     },
     {
       "hash": "2c32c6cad5f341bc",
@@ -2838,15 +2829,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4786168+00:00"
-    },
-    {
-      "hash": "9d524aaebdf354c7",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.SqlLogicTests/SltTests.cs",
-      "lineNumber": 31,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4786181+00:00"
     },
     {
       "hash": "fb1704213e151686",
@@ -6645,6 +6627,15 @@
       "codeSnippet": "catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)\r\n        {\r\n            // OS policy disallows unprivileged symlinks on this host.\r\n        }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-12-21T03:14:16.0302706+00:00"
+    },
+    {
+      "hash": "66a9a547ce3c2175",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Portal.Tests/DatasetWriteIntegrityTests.cs",
+      "lineNumber": 918,
+      "codeSnippet": "Task.Delay(100)",
+      "message": "Test uses Task.Delay(100) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-12-22T13:53:07.4817332+00:00"
     }
   ]
 }

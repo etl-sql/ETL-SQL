@@ -678,6 +678,7 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
         await stopped.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         // Reopen from scratch for every post-crash assertion.
         await observer.Database.CloseConnectionAsync();
+        await WaitUntilCatalogOpensAsync();
 
         await AssertGenerationAsync(operation == "refresh" && stored ? 2 : 1);
         Assert.Equal(operation == "rotate" && stored ? "v2" : "v1", (await RowAsync()).AtRestKeyVersion);
@@ -895,6 +896,28 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
             db, config, NullLogger<DatasetAtRestKeyRotationService>.Instance, null, Scope(config)).RotateAsync();
         Assert.True(hook?.Fired != false, "The chosen interruption point was never reached.");
         return result;
+    }
+
+    /// <summary>
+    /// Windows can hold a killed process's mapping of the SQLite WAL index briefly after the process
+    /// exits, and opening the catalog then fails with SQLITE_IOERR. Only that error is retried, and a
+    /// catalog that stays unreadable fails the test with it.
+    /// </summary>
+    private async Task WaitUntilCatalogOpensAsync()
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                await RowAsync();
+                return;
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 10 && waited.Elapsed < TimeSpan.FromSeconds(15))
+            {
+                await Task.Delay(100);
+            }
+        }
     }
 
     protected async Task<Dataset> RowAsync()
