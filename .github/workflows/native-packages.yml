@@ -185,6 +185,11 @@ jobs:
           $log = "artifacts/native-packages/$env:PACKAGE_RID/publish.log"
           $script = if ($env:PACKAGE_RID -eq 'win-x64') { 'scripts/Build-WindowsNativePackages.ps1' } else { 'scripts/publish-release.ps1' }
           $arguments = if ($env:PACKAGE_RID -eq 'win-x64') { @() } else { @('-Platforms', $env:PACKAGE_RID) }
+          # Qualify the shared layout on the feature PR before changing release defaults.
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:GITHUB_HEAD_REF -eq 'codex/shared-vsix-298') {
+            $arguments += '-SharedVsix'
+            Write-Host "Qualifying shared VSIX runtime for $env:PACKAGE_RID"
+          }
           & ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath $script `
             -ScriptArguments $arguments `
             -EvidenceDirectory "artifacts/native-packages/$env:PACKAGE_RID/publish-process" -TimeoutSeconds 4500 *>&1 |
