@@ -20,6 +20,36 @@ public sealed class RuntimeLineageBindingTests : IDisposable
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 
     [Fact]
+    public async Task AuditDisplaysLogicalAndCapturedPhysicalNames()
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var ev = services.GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.NoSaveConnection = true;
+        var logger = services.GetRequiredService<ILogger>();
+        logger.SuppressConsole = true;
+        var messages = new List<string>();
+        logger.OnMessage += (msg, _, _) => messages.Add(msg);
+        ev.LineageTracker.ConnectionResolver = _ => new LineageSourceDescriptor("MSSQL", "hidden.invalid", "warehouse");
+        ev.LineageTracker.Record("db.dbo.orders", ["#local", "db.dbo.source"], "SELECT INTO");
+        var path = FileName("audit.md");
+        await ev.Evaluate(Parse($"EXPORT LINEAGE FOR db.dbo.orders AS MARKDOWN TO '{path.Replace("'", "''")}';"));
+        var markdown = await File.ReadAllTextAsync(path, CancellationToken.None);
+        const string target = "db.dbo.orders (warehouse.dbo.orders)";
+        Assert.StartsWith($"# Data Lineage Report: {target}", markdown);
+        var console = string.Join("\n", messages);
+        Assert.Contains($"Detailed Audit Log for {target}", console);
+        foreach (var output in new[] { markdown, console })
+        {
+            var rows = output.Split("Detailed Audit Log").Last().Split('\n').Where(line => line.Contains("SELECT INTO"));
+            var row = Assert.Single(rows);
+            Assert.Contains(target, row);
+            Assert.Contains("#local, db.dbo.source (warehouse.dbo.source)", row);
+            Assert.DoesNotContain("hidden.invalid", output);
+        }
+    }
+
+    [Fact]
     public async Task ImportCapturesMappedNamespaceWithoutOpeningADatabase()
     {
         await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
