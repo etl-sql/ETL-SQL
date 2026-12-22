@@ -178,6 +178,24 @@ public sealed class SandboxCpuBudgetTests : IDisposable
         Assert.Equal("4", SandboxCpuBudget.FormatDockerCpus(mismatched));
     }
 
+    [Theory]
+    [InlineData("Hardened", "268435455", false)]
+    [InlineData("Dedicated", "268435455", false)]
+    [InlineData("Hardened", "268435456", true)]
+    [InlineData("Standard", "134217728", true)]
+    public void AProfileTooSmallForAHardenedRuntimeIsRefusedAtStartup(string tier, string memory, bool accepted)
+    {
+        var config = BuildHostingConfig("1");
+        config["Orchestration:SandboxExecution:Profiles:standard:IsolationTier"] = tier;
+        config["Orchestration:SandboxExecution:Profiles:standard:MaxMemoryBytes"] = memory;
+
+        var error = Record.Exception(() => tier == "Standard"
+            ? new ServiceCollection().AddStandardDockerSandboxExecution(config)
+            : new ServiceCollection().AddHardenedSandboxExecution(config));
+
+        Assert.Equal(accepted, error?.Message.Contains("MaxMemoryBytes", StringComparison.Ordinal) != true);
+    }
+
     private static SandboxResourceLimits Limits(double cpus) => new()
     {
         MaxDuration = TimeSpan.FromMinutes(5),

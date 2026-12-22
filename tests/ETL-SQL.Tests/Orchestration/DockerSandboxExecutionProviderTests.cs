@@ -86,6 +86,8 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         // The container's --memory cap bounds the run; a host RAM floor larger than the cap would
         // refuse every grant inside it.
         Assert.Contains("Orchestration__ResourceManagement__SystemMemoryFloorMB=0", create);
+        // #306: the job's heap ends below the container's own limit, so it fails with its own error.
+        Assert.Contains("DOTNET_GCHeapHardLimit=0x18000000", create);
         Assert.Contains("Security__PathProtectionMode=Defined", create);
         Assert.Contains("Security__ApprovedSafeZones__0=/workspace", create);
         Assert.Contains("Security__ApprovedSafeZones__1=/var/lib/etl-sql/sessions", create);
@@ -769,6 +771,34 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         else
             Assert.DoesNotContain("--group-add", create);
     }
+
+    [Fact]
+    public async Task AHardenedSandboxTooSmallForItsRuntimeIsRefusedBeforeCreate()
+    {
+        var commands = new RecordingCommands(ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("SELECT 1;");
+        var request = Request(artifact);
+        var workspace = await Workspace().AssignAsync(Identity());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DockerSandboxExecutionProvider(Options(), commands, artifacts).PrepareAsync(
+                request with { AdmissionId = "small", Limits = request.Limits with { MaxMemoryBytes = 256L * 1024 * 1024 - 1 } },
+                workspace, default));
+
+        Assert.Contains("MaxMemoryBytes", error.Message, StringComparison.Ordinal);
+        Assert.Contains("268435456", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(commands.Calls, call => call.Arguments.FirstOrDefault() == "create");
+    }
+
+    [Theory]
+    [InlineData(128, 64)]     // a Standard sandbox may be this small
+    [InlineData(256, 128)]
+    [InlineData(384, 256)]
+    [InlineData(512, 384)]    // from here on, .NET's own default for a container
+    [InlineData(2048, 1536)]
+    public void TheHeapLimitLeavesRoomForTheRuntime(long containerMegabytes, long heapMegabytes) =>
+        Assert.Equal(heapMegabytes << 20, SandboxMemoryBudget.HeapLimitBytes(containerMegabytes << 20));
 
     private DockerSandboxExecutionOptions Options() => new()
     {

@@ -209,6 +209,8 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         if (request.RequiredIsolationTier >= SandboxIsolationTier.Hardened && _options.Mode == DockerSandboxMode.Standard)
             throw new InvalidOperationException("The Standard Docker provider accepts only Standard work.");
         SandboxCpuBudget.Validate(request.Limits);
+        if (_options.Mode == DockerSandboxMode.Hardened)
+            SandboxMemoryBudget.RequireHardenedMinimum(request.Limits.MaxMemoryBytes, "The sandbox profile");
         if (request.Limits.MaxIops is not null && string.IsNullOrWhiteSpace(_options.IopsThrottleDevice))
             throw new InvalidOperationException(
                 "This sandbox host declares no block device for I/O throttling and cannot enforce the " +

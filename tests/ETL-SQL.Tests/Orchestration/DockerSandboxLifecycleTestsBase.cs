@@ -501,10 +501,10 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
     // ── Hardened-runtime qualification (HR-3 to HR-7) ────────────────────────────────────────
 
-    // Twenty-four 5-million character strings held at once in variables, so nothing can spill to
-    // disk: about 240 MB of managed memory, far above what a 128 MB container leaves the heap. Each
-    // value stays small: very large single values end a sandboxed run for reasons unrelated to memory.
-    protected static readonly string MemoryExceedingScript = BuildMemoryExceedingScript(24, 5_000_000);
+    // One hundred 750,000-character strings held at once in variables, so nothing can spill to disk:
+    // 150 MB of managed memory, above the 128 MB heap of the smallest hardened sandbox. Each value stays
+    // small: a value of several million characters fails on an engine guard instead of on memory.
+    protected static readonly string MemoryExceedingScript = BuildMemoryExceedingScript(100, 750_000);
 
     private static string BuildMemoryExceedingScript(int strings, int length)
     {
@@ -513,11 +513,7 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
             script.AppendLine($"DECLARE @S{i} VARCHAR(MAX);");
         for (var i = 0; i < strings; i++)
             script.AppendLine($"SET @S{i} = REPLICATE('{(char)('a' + i % 26)}', {length});");
-        script.AppendLine("DECLARE @Total BIGINT;");
-        script.AppendLine("SET @Total = " + string.Join(" + ", Enumerable.Range(0, strings).Select(i => $"LEN(@S{i})")) + ";");
-        for (var i = 0; i < strings; i++)
-            script.AppendLine($"SET @S{i} = '';");
-        script.AppendLine("PRINT @Total;");
+        script.AppendLine($"PRINT LEN(@S0) + LEN(@S{strings - 1});");
         return script.ToString();
     }
 
@@ -588,61 +584,30 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
     }
 
     /// <summary>
-    /// HR-5 (memory): a job whose working set exceeds the container ceiling never completes. Under a
-    /// user-space kernel the stop takes different forms: a managed out-of-memory failure, or a stall
-    /// that the duration limit ends. The check therefore asserts containment, rules out the engine's
-    /// own guards, and requires teardown to be either proven or reported as failed (fail-closed),
-    /// never silently skipped. The form observed is recorded as evidence.
+    /// HR-5 (memory, #306): in the smallest sandbox a hardened host accepts, a job that needs more memory
+    /// than its heap allows fails promptly with its own out-of-memory error, and its container is removed.
     /// </summary>
     protected async Task VerifyMemoryLimitStopsAJobThatExceedsIt()
     {
-        const long limit = 128L * 1024 * 1024;
-        var cap = TimeSpan.FromSeconds(90);
-        var artifacts = ArtifactStore();
-        var artifact = await artifacts.PutScriptAsync(MemoryExceedingScript);
-        var workspace = await Workspaces().AssignAsync(Identity("tenant-a"));
-        var provider = new DockerSandboxExecutionProvider(Options(), _docker, artifacts);
-        var request = Request(artifact, "tenant-a");
-        var attempt = await provider.PrepareAsync(
-            request with
+        var (outcome, container, elapsed) = await RunWithLimitsAsync(
+            MemoryExceedingScript, "live-memory",
+            limits => limits with
             {
-                AdmissionId = "live-memory",
-                Limits = request.Limits with { MaxMemoryBytes = limit, MaxDuration = cap }
+                MaxMemoryBytes = SandboxMemoryBudget.HardenedMinimumBytes,
+                MaxDuration = TimeSpan.FromMinutes(3)
             },
-            workspace, default);
-        var container = TrackContainer(workspace.AssignmentId);
-        Assert.Equal(limit, (await InspectAsync(container)).GetProperty("HostConfig").GetProperty("Memory").GetInt64());
-
-        var outcome = await attempt.RunAsync(default);
-        string teardown;
-        try
-        {
-            await attempt.DestroyAsync(default);
-            teardown = "removed";
-        }
-        catch (InvalidOperationException ex)
-        {
-            // Fail-closed: removal that cannot be proven is reported, and the caller retains state.
-            teardown = "reported-unproven:" + ex.Message;
-        }
+            inspectHostConfig: host =>
+                Assert.Equal(SandboxMemoryBudget.HardenedMinimumBytes, host.GetProperty("Memory").GetInt64()));
 
         var error = outcome.Result?.ErrorMessage ?? "";
-        var form = error.Contains("OutOfMemoryException", StringComparison.Ordinal)
-                   || error.Contains("out-of-memory", StringComparison.OrdinalIgnoreCase)
-                   || outcome.ExitCode == 137
-            ? "out-of-memory"
-            : error.Contains("duration limit", StringComparison.Ordinal) ? "stalled-until-duration-limit" : "other";
         WriteQualificationEvidence("hr5-memory",
-            $"limit={limit} status={outcome.Status} exit={outcome.ExitCode} form={form} teardown={teardown} error={error}");
+            $"limit={SandboxMemoryBudget.HardenedMinimumBytes} status={outcome.Status} exit={outcome.ExitCode} " +
+            $"elapsed={elapsed.TotalSeconds:F1}s teardown=removed error={error}");
 
-        Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
-        Assert.DoesNotContain("Guardrail", error, StringComparison.OrdinalIgnoreCase);
-        Assert.NotEqual("other", form);
-        if (teardown == "removed")
-        {
-            Assert.False(await ContainerExistsAsync(container));
-            await workspace.DestroyAsync();
-        }
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.Equal(1, outcome.ExitCode);
+        Assert.Contains("OutOfMemoryException", error, StringComparison.Ordinal);
+        Assert.False(await ContainerExistsAsync(container));
     }
 
     /// <summary>

@@ -146,6 +146,10 @@ internal static class DockerSandboxProtocolV2
         args.Add(limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture));
         args.Add("--memory-swap");
         args.Add(limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture));
+        // .NET reads this value as hexadecimal.
+        args.Add("--env");
+        args.Add("DOTNET_GCHeapHardLimit=0x" + SandboxMemoryBudget.HeapLimitBytes(limits.MaxMemoryBytes)
+            .ToString("x", CultureInfo.InvariantCulture));
         args.Add("--tmpfs");
         args.Add($"/workspace/scratch:rw,noexec,nosuid,nodev,size={limits.MaxScratchBytes}");
     }

@@ -200,6 +200,9 @@ public static class SandboxExecutionServiceCollectionExtensions
             if (!Enum.TryParse<SandboxIsolationTier>(child["IsolationTier"], true, out var tier))
                 throw new InvalidOperationException($"Sandbox profile '{child.Key}' has an invalid isolation tier.");
             var exactCpus = RequireCpuBudget(child, "MaxCpuCores");
+            if (tier >= SandboxIsolationTier.Hardened)
+                SandboxMemoryBudget.RequireHardenedMinimum(
+                    RequirePositiveLong(child, "MaxMemoryBytes"), $"Sandbox profile '{child.Key}'");
             profiles.Add(child.Key, new SandboxExecutionProfile
             {
                 PoolId = Require(child, "PoolId"),

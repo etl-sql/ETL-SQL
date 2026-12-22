@@ -197,7 +197,7 @@ Workspace allocation writes a server-owned recovery record under `WorkspaceRoot/
 | `Orchestration:SandboxExecution:Runtime` | string | Registered `runsc`, containerd-runsc, or Kata runtime. `runc`/`crun` are never Hardened. |
 | `Orchestration:SandboxExecution:WorkspaceRoot` | path | Single-use assignment roots. Must be writable by the Orchestrator and never shared with another worker. |
 | `Orchestration:SandboxExecution:Profiles:{name}:MaxDurationSeconds` | number | Per-attempt wall-clock ceiling. |
-| `Orchestration:SandboxExecution:Profiles:{name}:MaxMemoryBytes` | integer | Hard memory and memory+swap ceiling. |
+| `Orchestration:SandboxExecution:Profiles:{name}:MaxMemoryBytes` | integer | Hard memory and memory+swap ceiling. A `Hardened` or `Dedicated` profile needs at least `268435456` (256 MB); startup refuses a smaller value. |
 | `Orchestration:SandboxExecution:Profiles:{name}:MaxCpuCores` | number | CPU cores the attempt may consume per wall-clock second. Required; an unbounded workload starves co-tenants. |
 
 > [!NOTE]
@@ -211,6 +211,16 @@ The sandbox receives only the job's own body. No host script folder and no bundl
 - A job created with `CREATE JOB ... SCRIPT '<target>'` does **not**. Its body is `RUN SCRIPT '<target>'`, and the target cannot be reached from inside the sandbox, whether it is a host file, a relative path or a pinned `orch://` bundle. A script that includes another script with `RUN SCRIPT` fails the same way.
 
 Run script jobs on an executor that is not sandboxed. Support for script jobs in the sandbox is tracked in [#294](https://github.com/etl-sql/ETL-SQL/issues/294).
+
+### Sandbox memory
+
+The memory ceiling covers the whole container: the job's data, the engine, the hardened runtime, and
+files the job writes to its scratch space. The Orchestrator gives the job's managed memory 75% of the
+ceiling, and less in a container under 512 MB so that 128 MB stays free for the rest. A job that needs
+more fails with an out-of-memory error.
+
+A job can still reach the container ceiling by other means, such as large scratch files. The container
+is then stopped without a result from the engine, and the run is reported as an out-of-memory kill.
 
 ### Sandbox CPU and memory metering
 
