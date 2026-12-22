@@ -9,6 +9,7 @@ using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Core.Profiling;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Orchestrator.Execution;
+using ETL_SQL.Orchestrator.Service;
 using ETL_SQL.Orchestrator.Storage;
 using ETL_SQL.Portal.Data;
 using ETL_SQL.Portal.Services;
@@ -697,6 +698,9 @@ public sealed class OrchestratorRemoteBridgeTests
             }
             builder.ConfigureServices(services =>
             {
+                // These tests store jobs and runs to read them back. A live scheduler would run the overdue
+                // ones, in worker processes that outlive the paired Portal and hold its files open.
+                services.Remove(services.Single(service => service.ImplementationType == typeof(OrchestratorHostedService)));
                 services.RemoveAll<ISecretProvider>();
                 services.AddSingleton<ISecretProvider>(new OsSecretStoreProvider(
                     Path.Combine(TempDir, "secrets"),
