@@ -31,8 +31,8 @@
   not.
 - Building ETL-SQL now needs .NET SDK 10.0.405 or later (`global.json`), which selects runtime packs
   10.0.16. Older SDKs, such as 10.0.303 with runtime 10.0.11, are rejected.
-- Container images are not covered by these changes. The pinned base images still carry runtime
-  10.0.15 and are tracked separately.
+- The container images move to patched base images as well: .NET and ASP.NET Core runtime 10.0.16,
+  built with SDK 10.0.405. All four Dockerfiles pin these images by digest.
 
 ### Internal
 
