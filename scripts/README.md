@@ -70,6 +70,8 @@ selection and missing comparison history always require packaging. Native checks
 preflight before builds, retain their selection report, and reject missing or invalid gate outcomes.
 Superseded native-package PR runs are cancelled within the same PR ref. Manual candidate runs use
 separate SHA identities and are preserved. A no-impact PR skip does not certify release packages.
+To qualify the shared VSIX layout (#298), start a manual run with `shared_vsix` from a branch outside
+`release/**`. Its jobs carry a different name, so Release never accepts its packages.
 
 Release promotes the Windows ZIP/VSIX from a successful manual native-package run on the frozen
 release branch. `collect-certified-windows.mjs` verifies the original job/artifact, acceptance details,
