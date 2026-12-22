@@ -26,6 +26,12 @@ The delete reports the proposed action. The query still runs and returns `2`.
 
 ## Notes
 - Ordinary reads, `PRINT`, `DECLARE`, and `SET` still run. Reads may contact a source.
+- A new direct `CREATE CONNECTION` declaration can supply a destination for a preview of
+  `SELECT … INTO`, `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS … INTO`, or `TRANSFORM`.
+  `SELECT … INTO` also checks that declared source files are readable. The engine keeps these
+  declarations separate from live connections. Ordinary reads cannot use them. `SET WHAT_IF OFF`
+  discards them. Declare the connections again before running the script with writes enabled.
+  This preview lookup excludes shared catalog and Gateway connections.
 - Guarded paths include engine DML and supported file, email, Docker, and explicit native SQL
   operations. Check the reference for the exact statement and use an isolated workspace with
   limited credentials before relying on a preview.

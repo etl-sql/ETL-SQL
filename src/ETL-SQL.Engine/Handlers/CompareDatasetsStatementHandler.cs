@@ -93,7 +93,7 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
             };
         }
 
-        var targetDs = await context.ResolveDataSourceAsync(stmt.TargetTable);
+        var targetDs = await DestinationReplacement.ResolveTargetAsync(context, stmt.TargetTable);
         if (targetDs == null) throw new ExecutionException($"Could not resolve target diff dataset: {stmt.TargetTable.TableName}");
 
         // PD-9 (#188): a persistent SQLite destination is refused before it is emptied.

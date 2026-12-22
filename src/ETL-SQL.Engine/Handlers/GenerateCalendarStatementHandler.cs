@@ -54,7 +54,7 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
             };
         }
 
-        var destination = await context.ResolveDataSourceAsync(stmt.Target);
+        var destination = await DestinationReplacement.ResolveTargetAsync(context, stmt.Target);
         if (destination == null)
         {
             throw new ExecutionException($"Could not resolve target data source: {stmt.Target.TableName}");

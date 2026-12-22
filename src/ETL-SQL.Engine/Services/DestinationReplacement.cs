@@ -22,6 +22,19 @@ namespace ETL_SQL.Engine.Services;
 /// </remarks>
 internal static class DestinationReplacement
 {
+    public static Task<IDataSource> ResolveTargetAsync(IExecutionContext context, TableReference table)
+    {
+        var name = table.ConnectionName ?? table.TableName;
+        if (context is Evaluator { IsWhatIf: true } ev && ev.PreviewConnections.TryGetValue(name, out var preview))
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (table.ConnectionName != null && SqliteExecutionProfile.Applies(preview))
+                SqliteExecutionProfile.EnsurePlainTableName(table, context);
+            return Task.FromResult(preview);
+        }
+        return context.ResolveDataSourceAsync(table);
+    }
+
     /// <summary>Whether <paramref name="destination"/> keeps its old contents until a replacement completes.</summary>
     public static bool IsStaged(IDataSource destination) =>
         destination is IFileBackedDataSource { ReplacesByStaging: true };

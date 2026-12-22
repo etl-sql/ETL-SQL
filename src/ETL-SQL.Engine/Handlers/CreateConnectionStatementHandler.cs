@@ -42,7 +42,11 @@ public class CreateConnectionStatementHandler(
         bool alreadyExists = context.Connections.TryGetValue(stmt.ConnectionName, out var existingDataSource);
         bool isInteractive = context.InteractiveMode;
 
-        if (!alreadyExists && !context.IsWhatIf)
+        var previews = context is Evaluator { IsWhatIf: true } ev ? ev.PreviewConnections : null;
+        if (!alreadyExists && previews != null)
+            alreadyExists = previews.TryGetValue(stmt.ConnectionName, out existingDataSource);
+
+        if (!alreadyExists)
             LiveObjectLimits.EnsureConnectionCapacity(context);
 
         if (stmt.Mode == ObjectCreationMode.Create && alreadyExists && !isInteractive)
@@ -130,7 +134,8 @@ public class CreateConnectionStatementHandler(
             // later in the run (a quarantine replay manifest) can then say its target is reopenable
             // through the same governed path, instead of a reader inferring it from the alias — a
             // script-local connection sharing the name is not the same connection.
-            context.CatalogBackedConnections[stmt.ConnectionName] = connectionType ?? string.Empty;
+            if (!context.IsWhatIf)
+                context.CatalogBackedConnections[stmt.ConnectionName] = connectionType ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(expanded.CatalogAlias) && context.SharedConnectionDependencies is { } dependencies)
             {
                 lock (dependencies)
@@ -242,6 +247,16 @@ public class CreateConnectionStatementHandler(
 
         if (context.IsWhatIf)
         {
+            if (previews != null && !isCatalogExpanded && !context.Connections.ContainsKey(stmt.ConnectionName))
+            {
+                ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource);
+                previews[stmt.ConnectionName] = ds;
+                if (existingDataSource != null) await existingDataSource.DisposeAsync();
+            }
+            else
+            {
+                await ds.DisposeAsync();
+            }
             _logger.WriteLine($"WHAT IF: Would {(alreadyExists ? "alter" : "create")} connection {stmt.ConnectionName}", ConsoleColor.Yellow);
             return;
         }

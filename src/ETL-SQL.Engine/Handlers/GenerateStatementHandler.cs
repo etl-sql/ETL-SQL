@@ -72,7 +72,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
                     MaxInMemoryBatches = context.MaxInMemoryBatches
                 };
             }
-            destination = await context.ResolveDataSourceAsync(stmt.Target);
+            destination = await DestinationReplacement.ResolveTargetAsync(context, stmt.Target);
         }
 
         if (destination == null)

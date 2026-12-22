@@ -3137,7 +3137,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 if (!targetTable.TableName.StartsWith("#", StringComparison.Ordinal))
                 {
-                    _ = await context.ResolveDataSourceAsync(targetTable)
+                    _ = await ETL_SQL.Engine.Services.DestinationReplacement.ResolveTargetAsync(context, targetTable)
                         ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
                 }
                 return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target: null, initialBatch);
