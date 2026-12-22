@@ -66,7 +66,7 @@ public static class ChartContractVersions
     public const string ScaledRibbonPlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v6";
     public const int ConnectPlotPlanVersion = 7;
     public const string ConnectPlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v7";
-    // COMPAT_BREAK: 0.19 — PlotPlan v3 removes the redundant per-datum tooltip string.
+    // PlotPlan v3 removes the redundant per-datum tooltip string.
     public const int PlotPlanCurrent = 3;
     // Radial plans need an envelope older renderers reject; existing plans retain v3.
     public const int RadialPlotPlanVersion = 4;

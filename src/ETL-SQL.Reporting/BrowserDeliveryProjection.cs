@@ -29,7 +29,7 @@ namespace ETL_SQL.Reporting
         /// contracts remain available to server renderers, to tests, and to the explicitly authorized
         /// diagnostic projection.
         /// </summary>
-        // COMPAT_BREAK: 0.19 — normal browser delivery no longer carries the semantic contracts.
+        // Normal browser delivery no longer carries the semantic contracts.
         public static readonly IReadOnlySet<string> ServerOnlyVisualProperties =
             new HashSet<string>(StringComparer.Ordinal)
             {

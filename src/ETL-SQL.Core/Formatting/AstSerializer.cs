@@ -1523,7 +1523,6 @@ public static class AstSerializer
         if (!string.IsNullOrEmpty(titleClause)) sb.AppendLine($"    {titleClause},");
         var subtitleClause = FormatTitleClause("SUBTITLE", s.Subtitle, s.SubtitleIsMarkdown, s.SubtitleDefinition);
         if (!string.IsNullOrEmpty(subtitleClause)) sb.AppendLine($"    {subtitleClause},");
-        // COMPAT_BREAK: 0.19 — formatted output for a visual with a TOOLTIP changes.
         // Detail surfaces are formatted here for the same reason pages, containers, and buttons
         // format theirs: omitting the clause silently deletes the author's tooltip on the next
         // format pass. Visuals were the one CREATE that dropped it.

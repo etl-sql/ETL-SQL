@@ -5185,7 +5185,7 @@ internal sealed class PlotPlanSvgRenderer
             {
                 var textX = cx + (item.Label.IsRight ? outer + 20m : -outer - 20m);
                 var lineEndX = textX + (item.Label.IsRight ? -3m : 3m);
-                // COMPAT_BREAK: 0.19 — arc-label leaders now default OFF and require explicit opt-in.
+                // Arc-label leaders now default OFF and require explicit opt-in.
                 if (IsEnabled(plan.Style, "DATA_LABELS:LEADER_LINE"))
                 {
                     var leaderColor = SafePaint(Style(plan, "DATA_LABELS:LEADER_LINE:COLOR"), "#9ca3af");
