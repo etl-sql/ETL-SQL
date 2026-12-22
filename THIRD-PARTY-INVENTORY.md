@@ -39,7 +39,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Apache.Arrow | 23.0.0 | runtime | Apache-2.0 | expression | https://arrow.apache.org/ | src/ETL-SQL.Engine/ETL-SQL.Engine.csproj; src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj |
 | Apache.Avro | 1.12.1 | runtime | LICENSE | file | https://avro.apache.org/ | src/ETL-SQL.Connectors.Files/ETL-SQL.Connectors.Files.csproj |
-| AWSSDK.S3 | 4.0.100.3 | runtime | Apache-2.0 | expression | https://github.com/aws/aws-sdk-net/ | src/ETL-SQL.Connectors.Cloud/ETL-SQL.Connectors.Cloud.csproj |
+| AWSSDK.S3 | 4.0.101.4 | runtime | Apache-2.0 | expression | https://github.com/aws/aws-sdk-net/ | src/ETL-SQL.Connectors.Cloud/ETL-SQL.Connectors.Cloud.csproj |
 | Azure.Storage.Blobs | 12.29.1 | runtime | MIT | expression | https://github.com/Azure/azure-sdk-for-net/blob/Azure.Storage.Blobs_12.29.1/sdk/storage/Azure.Storage.Blobs/README.md | src/ETL-SQL.Connectors.Cloud/ETL-SQL.Connectors.Cloud.csproj |
 | BenchmarkDotNet | 0.15.8 | test | MIT | expression | https://github.com/dotnet/BenchmarkDotNet | tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj |
 | Confluent.Kafka | 2.15.0 | runtime | Apache-2.0 | expression | https://github.com/confluentinc/confluent-kafka-dotnet/ | src/ETL-SQL.Connectors.Messaging/ETL-SQL.Connectors.Messaging.csproj |
@@ -100,7 +100,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | Serilog.Sinks.XUnit | 3.0.19 | test | MIT | expression | https://github.com/trbenning/serilog-sinks-xunit | tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | SkiaSharp.NativeAssets.Linux | 3.119.2 | runtime | MIT | expression | https://go.microsoft.com/fwlink/?linkid=868515 | src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj |
 | Snappier | 1.3.1 | runtime | BSD-3-Clause | expression | https://brantburnett.github.io/Snappier/ | src/ETL-SQL.Connectors.Files/ETL-SQL.Connectors.Files.csproj |
-| Snowflake.Data | 5.7.0 | runtime | Apache-2.0 | expression | https://github.com/snowflakedb/snowflake-connector-net | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
+| Snowflake.Data | 6.1.0 | runtime | Apache-2.0 | expression | https://github.com/snowflakedb/snowflake-connector-net | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | Spectre.Console | 0.57.2 | runtime, test | MIT | expression | https://github.com/spectreconsole/spectre.console | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | SQLitePCLRaw.bundle_e_sqlite3 | 3.0.3 | runtime | Apache-2.0 | expression | https://licenses.nuget.org/Apache-2.0 | src/ETL-SQL.Infrastructure.Sqlite/ETL-SQL.Infrastructure.Sqlite.csproj |
 | SSH.NET | 2026.0.0 | runtime | MIT | expression | https://licenses.nuget.org/MIT | src/ETL-SQL.Connectors.Remote/ETL-SQL.Connectors.Remote.csproj |

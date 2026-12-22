@@ -20,7 +20,7 @@
   <ItemGroup Label="Data / Connectors">
     <PackageVersion Include="Apache.Arrow" Version="23.0.0" />
     <PackageVersion Include="Apache.Avro" Version="1.12.1" />
-    <PackageVersion Include="AWSSDK.S3" Version="4.0.100.3" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.0.101.4" />
     <PackageVersion Include="MongoDB.Driver" Version="3.10.0" />
     <PackageVersion Include="Confluent.Kafka" Version="2.15.0" />
     <PackageVersion Include="Azure.Storage.Blobs" Version="12.29.1" />
@@ -43,11 +43,14 @@
     <PackageVersion Include="PgpCore" Version="7.2.0" />
     <PackageVersion Include="Polly" Version="8.7.0" />
     <PackageVersion Include="Snappier" Version="1.3.1" />
-    <PackageVersion Include="Snowflake.Data" Version="5.7.0" />
+    <PackageVersion Include="Snowflake.Data" Version="6.1.0" />
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <PackageVersion Include="System.Data.Odbc" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="System.DirectoryServices.Protocols" Version="8.0.2" />
     <PackageVersion Include="System.Linq.Async" Version="7.0.1" />
+    <!-- Transitive only: Snowflake.Data 6.1.0 (GHSA-q57w-g8rw-8595) moves Microsoft.IdentityModel to 8.21,
+         which pulls 10.0.2. Pinned past CVE-2026-128145 (GHSA-jhxf-6qff-p2jg). -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="$(MicrosoftExtensionsVersion)" />
     <!-- Transitive only (8.0.1, 9.0.13 and 10.0.0 via connectors and the Orchestrator). Pinned past
          CVE-2026-84008 / CVE-2026-70162 (GHSA-846f-f764-76mx, GHSA-2fmv-rv2c-59x7). -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
@@ -79,8 +82,10 @@
   <ItemGroup Label="ASP.NET Core / EF Core">
     <PackageVersion Include="Cronos" Version="0.13.0" />
     <!-- JwtBearer and Mvc.Testing are not affected by GHSA-47j5-f64q-w7xc and stay on 10.0.9: their
-         10.0.16 line moves Microsoft.IdentityModel 8.16 -> 8.19 and pulls Microsoft.Bcl.Cryptography 10.0.2,
-         which GHSA-jhxf-6qff-p2jg (CVE-2026-128145) flags. Move them together with a Bcl.Cryptography pin. -->
+         packages bring Microsoft.IdentityModel.Protocols 8.16, but Snowflake.Data moves the rest of that family
+         to 8.21. The family must stay on one version, so Protocols is pinned to match. -->
+    <PackageVersion Include="Microsoft.IdentityModel.Protocols" Version="8.21.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.21.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.9" />
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="$(EFCoreVersion)" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.9" />
