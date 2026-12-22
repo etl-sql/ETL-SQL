@@ -35,7 +35,7 @@ public sealed class JobHistoryMetricsProvider(IJobHistoryStore store, IClusterLo
             .Where(IsCompletedSuccessfully)
             .OrderByDescending(h => h.EndTime ?? h.StartTime)
             .Take(limit)
-            .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned))
+            .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned, h.RowsValidated))
             .ToList();
     }
 

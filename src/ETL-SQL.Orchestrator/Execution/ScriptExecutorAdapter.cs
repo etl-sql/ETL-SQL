@@ -231,7 +231,8 @@ namespace ETL_SQL.Orchestrator.Execution
                     process.PeakWorkingSet64, endCpu - startCpu, runContext.SessionId,
                     result.RowsQuarantined, result.RowsWarned, result.DataQualityFailures,
                     result.DataQualityColumnMetrics, result.DataQualityRuleFailures,
-                    CollectStatementMetrics(runFailed: !result.Success), result.RetryAllowed);
+                    CollectStatementMetrics(runFailed: !result.Success), result.RetryAllowed,
+                    RowsValidated: result.RowsValidated);
                 sw.Stop();
                 EngineExecutionObservability.CompleteExecutionActivity(
                     activity,

@@ -901,7 +901,8 @@ namespace ETL_SQL.App
                                 evaluator.DataQuality.RowsWarned,
                                 evaluator.DataQuality.TotalFailures > 0
                                     ? evaluator.DataQuality.ToHistoryPayload()
-                                    : null);
+                                    : null,
+                                evaluator.DataQuality.RowsValidated);
                             await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
                             await historyStore.SaveJobDataQualityFailuresAsync(auditHistoryId, evaluator.DataQuality.FailureMetrics);
                             await historyStore.SaveJobStatementMetricsAsync(
@@ -971,7 +972,8 @@ namespace ETL_SQL.App
                                 evaluator?.DataQuality.RowsWarned ?? 0,
                                 evaluator?.DataQuality.TotalFailures > 0
                                     ? evaluator.DataQuality.ToHistoryPayload()
-                                    : null);
+                                    : null,
+                                evaluator?.DataQuality.RowsValidated);
                             if (evaluator != null)
                             {
                                 await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
@@ -1023,7 +1025,8 @@ namespace ETL_SQL.App
                                 evaluator?.DataQuality.RowsWarned ?? 0,
                                 evaluator?.DataQuality.TotalFailures > 0
                                     ? evaluator.DataQuality.ToHistoryPayload()
-                                    : null);
+                                    : null,
+                                evaluator?.DataQuality.RowsValidated);
                             if (evaluator != null)
                             {
                                 await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
@@ -1124,6 +1127,7 @@ namespace ETL_SQL.App
                 cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
                 rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
                 rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
+                rowsValidated = evaluator?.DataQuality.RowsValidated,
                 dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
                     ? evaluator.DataQuality.ToHistoryPayload()
                     : null,

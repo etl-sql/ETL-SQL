@@ -1458,7 +1458,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                         || h.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase)))
                     .OrderByDescending(h => h.EndTime ?? h.StartTime)
                     .Take(limit)
-                    .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned))
+                    .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned, h.RowsValidated))
                     .ToList();
             }
 

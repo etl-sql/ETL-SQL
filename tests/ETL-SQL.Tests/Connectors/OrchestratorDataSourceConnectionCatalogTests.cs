@@ -685,6 +685,28 @@ public class OrchestratorDataSourceConnectionCatalogTests
     }
 
     [Fact]
+    public async Task AssertJob_HistoricalPercent_UsesTheValidatedRowsTheOrchestratorReports()
+    {
+        const string run = """{"id":ID,"jobName":"nightly","startTime":"2026-11-14T00:00:00Z","endTime":"2026-11-14T00:01:00Z","status":"SUCCESS","rowsProcessed":40,"rowsQuarantined":1,"rowsValidated":100}""";
+        var handler = new RecordingHandler(_ =>
+            JsonResponse($"[{string.Join(",", Enumerable.Range(1, 3).Select(i => run.Replace("ID", i.ToString())))}]"));
+        await using var source = new OrchestratorDataSource(
+            new HttpClient(handler) { BaseAddress = new Uri("http://orchestrator.test/") },
+            "key",
+            NullLogger.Instance);
+        var context = new LiteralEvalContext();
+        for (var i = 0; i < 4; i++) context.DataQuality.RecordRowValidated();
+        context.DataQuality.RecordRowQuarantined();
+
+        const string sql = "ASSERT JOB nightly (QUARANTINE_PERCENT WITHIN 0.1 OF HISTORICAL) ON FAILURE THROW;";
+        var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
+            source.ExecuteAdminStatementAsync(Assert.Single(script.Statements), context));
+        Assert.Contains("baseline 0.01", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AssertJob_WhatIf_DispatchesNothingAndSavesNoState()
     {
         var writes = new List<string>();

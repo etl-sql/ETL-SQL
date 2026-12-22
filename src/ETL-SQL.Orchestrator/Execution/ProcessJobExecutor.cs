@@ -968,6 +968,8 @@ namespace ETL_SQL.Orchestrator.Execution
                         ? q.GetInt64() : 0;
                     long warned = root.TryGetProperty("rowsWarned", out var w) && w.ValueKind == JsonValueKind.Number
                         ? w.GetInt64() : 0;
+                    long? validated = root.TryGetProperty("rowsValidated", out var v) && v.ValueKind == JsonValueKind.Number
+                        ? v.GetInt64() : null;
                     string? dqFailures = root.TryGetProperty("dataQualityFailures", out var dq) && dq.ValueKind == JsonValueKind.String
                         ? dq.GetString() : null;
                     var columnMetrics = ParseColumnMetrics(root);
@@ -988,7 +990,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     return new ScriptExecutionResult(
                         success, rows, error, peakMemory, cpuSeconds, session, quarantined, warned, dqFailures,
                         columnMetrics, ruleFailures, statementMetrics, retryAllowed,
-                        totalSpillReadBytes, totalSpilledBytes, CountersAvailable: true);
+                        totalSpillReadBytes, totalSpilledBytes, CountersAvailable: true, RowsValidated: validated);
                 }
                 catch (JsonException)
                 {
@@ -1540,7 +1542,8 @@ namespace ETL_SQL.Orchestrator.Execution
                     response.DataQualityColumnMetrics,
                     response.DataQualityRuleFailures,
                     response.StatementMetrics,
-                    response.RetryAllowed);
+                    response.RetryAllowed,
+                    RowsValidated: response.RowsValidated);
             }
         }
 
@@ -1602,5 +1605,6 @@ namespace ETL_SQL.Orchestrator.Execution
         IReadOnlyList<DataQualityColumnMetric>? DataQualityColumnMetrics = null,
         IReadOnlyList<DataQualityRuleFailureMetric>? DataQualityRuleFailures = null,
         IReadOnlyList<StatementMetricsPayload>? StatementMetrics = null,
-        bool RetryAllowed = true);
+        bool RetryAllowed = true,
+        long? RowsValidated = null);
 }

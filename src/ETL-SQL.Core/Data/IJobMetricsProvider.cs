@@ -11,7 +11,12 @@ namespace ETL_SQL.Core.Data;
 public sealed record JobRunMetrics(
     long RowsProcessed,
     long RowsQuarantined,
-    long RowsWarned);
+    long RowsWarned,
+    /// <summary>
+    /// Rows checked by data-quality rules during this run: the denominator of its quarantine and warn
+    /// percentages. Null when not recorded, which includes every run stored before this was kept.
+    /// </summary>
+    long? RowsValidated = null);
 
 /// <summary>One completed run's column-level metric for a specific sink column.</summary>
 public sealed record ColumnRunMetrics(

@@ -1650,7 +1650,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 peakMemoryBytes: result.PeakMemoryBytes, cpuTimeSeconds: result.CpuTimeSeconds,
                 scriptHashAtRunTime: currentHash, hashMatched: hashMatched,
                 rowsQuarantined: result.RowsQuarantined, rowsWarned: result.RowsWarned,
-                dataQualityFailures: result.DataQualityFailures));
+                dataQualityFailures: result.DataQualityFailures, rowsValidated: result.RowsValidated));
             await Persist("column metrics", () => _store.SaveJobColumnMetricsAsync(historyId, result.DataQualityColumnMetrics ?? []));
             await Persist("quality failures", () => _store.SaveJobDataQualityFailuresAsync(historyId, result.DataQualityRuleFailures ?? []));
             await Persist("statement metrics", () => _store.SaveJobStatementMetricsAsync(historyId, result.StatementMetrics ?? []));

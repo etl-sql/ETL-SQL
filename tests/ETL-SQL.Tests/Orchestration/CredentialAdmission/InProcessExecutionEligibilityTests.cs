@@ -147,6 +147,30 @@ public sealed class InProcessExecutionEligibilityTests : IDisposable
     }
 
     [Fact]
+    public async Task AJobReportsItsValidatedRowsApartFromTheRowsItProcessed()
+    {
+        await using var provider = Service(declared: true);
+        var adapter = Assert.IsType<ScriptExecutorAdapter>(provider.GetRequiredService<IScriptExecutor>());
+        try
+        {
+            var result = await adapter.ExecuteTextAsync("""
+                CREATE TABLE #src (Id INT);
+                INSERT INTO #src (Id) VALUES (NULL), (2), (3), (4);
+                SELECT Id EXPECT NOT NULL ON FAILURE WARN INTO #clean FROM #src;
+                """, Guid.NewGuid().ToString("N"), jobName: "Validated");
+
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.Equal(4, result.RowsValidated);
+            Assert.Equal(1, result.RowsWarned);
+            Assert.True(result.RowsProcessed > 4, $"processed {result.RowsProcessed}");
+        }
+        finally
+        {
+            await adapter.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task AJobOnADeclaredHostRunsInsideTheService()
     {
         await using var provider = Service(declared: true);

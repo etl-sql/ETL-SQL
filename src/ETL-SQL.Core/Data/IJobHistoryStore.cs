@@ -170,7 +170,12 @@ public record JobHistoryEntry(
     /// </summary>
     JobId JobId = default,
     /// <summary>Tenant binding copied from the job at run time; null is the unbound (Solo) scope.</summary>
-    string? TenantId = null
+    string? TenantId = null,
+    /// <summary>
+    /// Rows checked by data-quality rules during this run: the denominator of its quarantine and warn
+    /// percentages. Null when not recorded, which includes every run stored before this was kept.
+    /// </summary>
+    long? RowsValidated = null
 )
 {
     /// <summary>Safe API hint; the opaque session identifier itself is never serialized.</summary>
@@ -382,7 +387,7 @@ public interface IJobHistoryStore
     /// row is written with no job binding and carries <paramref name="label"/> for display.</para>
     /// </summary>
     Task<long> LogAdHocRunStartAsync(string label, string? tenantId = null);
-    Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null);
+    Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null, long? rowsValidated = null);
     /// <summary>Attaches opaque named-checkpoint resume metadata after an execution attempt.</summary>
     Task UpdateJobResumeMetadataAsync(long entryId, string? sessionId, string? checkpointLabel) => Task.CompletedTask;
     /// <summary>

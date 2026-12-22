@@ -158,7 +158,8 @@ namespace ETL_SQL.App
                 execution.DataQualityColumnMetrics,
                 execution.DataQualityRuleFailures,
                 statementMetrics,
-                execution.RetryAllowed);
+                execution.RetryAllowed,
+                execution.RowsValidated);
         }
     }
 
@@ -189,5 +190,6 @@ namespace ETL_SQL.App
         IReadOnlyList<DataQualityColumnMetric>? DataQualityColumnMetrics = null,
         IReadOnlyList<DataQualityRuleFailureMetric>? DataQualityRuleFailures = null,
         IReadOnlyList<StatementMetricsPayload>? StatementMetrics = null,
-        bool RetryAllowed = true);
+        bool RetryAllowed = true,
+        long? RowsValidated = null);
 }

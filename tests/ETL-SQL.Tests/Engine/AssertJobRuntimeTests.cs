@@ -389,6 +389,47 @@ namespace ETL_SQL.Tests.Engine
             Assert.Contains("drift 0.9", ex.Message);
         }
 
+        [Theory]
+        [InlineData("QUARANTINE_PERCENT", "QUARANTINE")]
+        [InlineData("WARN_PERCENT", "WARN")]
+        public async Task HistoricalPercent_ComparesValidatedRowsWithValidatedRows(string metric, string action)
+        {
+            // Identical runs: 1 bad row in 4 validated, while each run processed 40 rows in total.
+            var past = Enumerable.Range(0, 5)
+                .Select(_ => new JobRunMetrics(40, action == "QUARANTINE" ? 1 : 0, action == "WARN" ? 1 : 0, RowsValidated: 4))
+                .ToArray();
+            var eval = NewEvaluatorWithHistory(new FakeMetricsProvider(past));
+            await Run(eval, "CREATE TABLE #src (Id INT); INSERT INTO #src (Id) VALUES (NULL), (2), (3), (4);");
+            await Run(eval, action == "WARN"
+                ? "SELECT Id EXPECT NOT NULL ON FAILURE WARN INTO #clean FROM #src;"
+                : "import_rows: SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE INTO #clean FROM #src ON FAILURE QUARANTINE TO #q;");
+
+            await Run(eval, $"ASSERT JOB import ({metric} WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;");
+        }
+
+        [Fact]
+        public async Task HistoricalPercent_StillFailsWhenTheRateReallyMoves()
+        {
+            var past = Enumerable.Range(0, 5).Select(_ => new JobRunMetrics(40, 1, 0, RowsValidated: 100)).ToArray();
+            var eval = NewEvaluatorWithHistory(new FakeMetricsProvider(past));
+            await LoadWithQuarantine(eval, rows: 4, badRows: 1);
+
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval,
+                "ASSERT JOB import (QUARANTINE_PERCENT WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;"));
+            Assert.Contains("baseline 0.01", ex.Message);
+        }
+
+        [Fact]
+        public async Task HistoricalPercent_SkipsRunsThatDidNotRecordValidatedRows()
+        {
+            // Runs stored before the count was kept have no comparable rate, so this is a cold start.
+            var past = Enumerable.Range(0, 5).Select(_ => new JobRunMetrics(40, 1, 0)).ToArray();
+            var eval = NewEvaluatorWithHistory(new FakeMetricsProvider(past));
+            await LoadWithQuarantine(eval, rows: 4, badRows: 1);
+
+            await Run(eval, "ASSERT JOB import (QUARANTINE_PERCENT WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;");
+        }
+
         [Fact]
         public async Task Historical_BaselineIsTheMeanOfRecentRuns()
         {

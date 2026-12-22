@@ -223,10 +223,12 @@ public class AssertJobStatementHandler(
         predicate.Metric switch
         {
             JobMetricKind.RowCount => history.Select(h => (decimal)h.RowsProcessed).ToList(),
-            JobMetricKind.QuarantinePercent => history.Where(h => h.RowsProcessed > 0)
-                .Select(h => (decimal)h.RowsQuarantined / h.RowsProcessed).ToList(),
-            JobMetricKind.WarnPercent => history.Where(h => h.RowsProcessed > 0)
-                .Select(h => (decimal)h.RowsWarned / h.RowsProcessed).ToList(),
+            // Same denominator as the current run's percentage. A run that did not record its validated
+            // rows has no comparable rate, so it is left out rather than measured against another count.
+            JobMetricKind.QuarantinePercent => history.Where(h => h.RowsValidated > 0)
+                .Select(h => (decimal)h.RowsQuarantined / h.RowsValidated!.Value).ToList(),
+            JobMetricKind.WarnPercent => history.Where(h => h.RowsValidated > 0)
+                .Select(h => (decimal)h.RowsWarned / h.RowsValidated!.Value).ToList(),
             _ => []
         };
 

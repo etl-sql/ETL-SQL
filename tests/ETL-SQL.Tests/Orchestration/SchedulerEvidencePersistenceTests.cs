@@ -44,14 +44,18 @@ public sealed class SchedulerEvidencePersistenceTests
         store.Setup(s => s.ReleaseJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>())).Returns(Task.CompletedTask);
         store.Setup(s => s.TryUpdateJobLastRunFencedAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>(), It.IsAny<long>())).ReturnsAsync(true);
         var sessionManager = new Mock<ISessionStateManager>();
+        long? recordedValidated = null;
         store.Setup(s => s.LogJobEndAsync(It.IsAny<long>(), It.IsAny<string>(), It.IsAny<string?>(),
                 It.IsAny<long>(), It.IsAny<long>(), It.IsAny<double>(), It.IsAny<string?>(),
-                It.IsAny<bool?>(), It.IsAny<long>(), It.IsAny<long>(), It.IsAny<string?>()))
+                It.IsAny<bool?>(), It.IsAny<long>(), It.IsAny<long>(), It.IsAny<string?>(), It.IsAny<long?>()))
             .Returns((long id, string status, string? error, long rows, long memory, double cpu,
-                string? hash, bool? matched, long quarantined, long warned, string? failures) =>
-                stage == "history"
+                string? hash, bool? matched, long quarantined, long warned, string? failures, long? validated) =>
+            {
+                recordedValidated = validated;
+                return stage == "history"
                     ? Task.FromException(new IOException("Synthetic temporary history outage"))
-                    : Task.CompletedTask);
+                    : Task.CompletedTask;
+            });
         if (stage == "columns")
             store.Setup(s => s.SaveJobColumnMetricsAsync(It.IsAny<long>(), It.IsAny<IEnumerable<DataQualityColumnMetric>>()))
                 .ThrowsAsync(new IOException("Synthetic column metrics outage"));
@@ -71,7 +75,7 @@ public sealed class SchedulerEvidencePersistenceTests
             {
                 // Stand in for an external write that has committed before the executor reports success.
                 committedWrites.Add("committed-row");
-                return new ScriptExecutionResult(success, 1, success ? null : "Ambiguous external write", RetryAllowed: false);
+                return new ScriptExecutionResult(success, 1, success ? null : "Ambiguous external write", RetryAllowed: false, RowsValidated: 4);
             });
         var directory = Path.Combine(Path.GetTempPath(), $"etlsql-review-scheduler-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -92,6 +96,7 @@ public sealed class SchedulerEvidencePersistenceTests
             var method = typeof(SchedulerService).GetMethod("ExecuteJobAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
             await (Task)method.Invoke(service, [job, null, null, false])!;
             Assert.Single(committedWrites);
+            Assert.Equal(4, recordedValidated);
         }
         finally
         {

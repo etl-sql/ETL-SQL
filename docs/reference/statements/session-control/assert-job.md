@@ -56,6 +56,9 @@ absolute distance from that mean is greater than `n` standard deviations.
   deployments must not alert-storm.
 - Sigma predicates require `Engine:DataQuality:MinSigmaHistoryRuns` completed runs (default 10),
   and the history query expands automatically to load at least that many rows.
+- `QUARANTINE_PERCENT` and `WARN_PERCENT` baselines divide by validated rows, like the current run.
+  Runs recorded before v0.24.0 did not store that count and are left out, so these two predicates
+  start cold after an upgrade until enough new runs complete.
 - A baseline of zero is also skipped: a relative tolerance around zero is undefined.
 - Historical baselines require orchestrator run history. In a host that has none (pure engine or
   embedded use), a `HISTORICAL` predicate fails with an actionable message, while every

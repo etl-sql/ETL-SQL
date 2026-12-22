@@ -196,7 +196,8 @@ namespace ETL_SQL.Orchestrator.Storage
                     rows_warned INTEGER DEFAULT 0,
                     data_quality_failures TEXT,
                     session_id TEXT,
-                    checkpoint_label TEXT
+                    checkpoint_label TEXT,
+                    rows_validated BIGINT
                 );";
                     // The index over (TenantId, JobId) is created after the column migrations rather
                     // than here: CREATE TABLE IF NOT EXISTS leaves an existing table alone, so on a
@@ -557,6 +558,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     await command.ExecuteNonQueryAsync();
                     await EnsureToolApprovalColumnAsync(connection);
                     await EnsureStateRevisionColumnAsync(connection);
+                    await EnsureRowsValidatedColumnAsync(connection);
 
                     await ExecuteOptionalSqlAsync(
                         connection,
@@ -614,6 +616,26 @@ namespace ETL_SQL.Orchestrator.Storage
             {
                 // SQLite peers may both discover an older schema. Accept the other peer's migration.
                 if (!(await _dialect.GetColumnNamesAsync(connection, "jobs")).Contains("state_revision"))
+                    throw;
+            }
+        }
+
+        /// <summary>
+        /// The validated-row count behind a run's quarantine and warn percentages. Nullable on purpose:
+        /// a run stored before the column existed has an unknown count, not zero.
+        /// </summary>
+        private async Task EnsureRowsValidatedColumnAsync(DbConnection connection)
+        {
+            var columns = await _dialect.GetColumnNamesAsync(connection, "job_history");
+            if (columns.Contains("rows_validated")) return;
+            try
+            {
+                await ExecuteOptionalSqlAsync(connection, "ALTER TABLE job_history ADD COLUMN rows_validated BIGINT;");
+            }
+            catch (DbException)
+            {
+                // SQLite peers may both discover an older schema. Accept the other peer's migration.
+                if (!(await _dialect.GetColumnNamesAsync(connection, "job_history")).Contains("rows_validated"))
                     throw;
             }
         }
@@ -1475,13 +1497,13 @@ namespace ETL_SQL.Orchestrator.Storage
             return Convert.ToInt64((await command.ExecuteScalarAsync())!);
         }
 
-        public async Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null)
+        public async Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null, long? rowsValidated = null)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
 
-            var sql = "UPDATE job_history SET end_time = @end, status = @status, error_message = @err, rows_processed = @rows, peak_memory_bytes = @mem, cpu_time_seconds = @cpu, script_hash_at_run_time = @hash, hash_matched = @matched, rows_quarantined = @quarantined, rows_warned = @warned, data_quality_failures = @dqfail WHERE id = @id;";
+            var sql = "UPDATE job_history SET end_time = @end, status = @status, error_message = @err, rows_processed = @rows, peak_memory_bytes = @mem, cpu_time_seconds = @cpu, script_hash_at_run_time = @hash, hash_matched = @matched, rows_quarantined = @quarantined, rows_warned = @warned, data_quality_failures = @dqfail, rows_validated = @validated WHERE id = @id;";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.AddParam("@id", entryId);
@@ -1496,6 +1518,7 @@ namespace ETL_SQL.Orchestrator.Storage
             command.AddParam("@quarantined", rowsQuarantined);
             command.AddParam("@warned", rowsWarned);
             command.AddParam("@dqfail", (object?)dataQualityFailures ?? DBNull.Value);
+            command.AddParam("@validated", (object?)rowsValidated ?? DBNull.Value);
 
             await command.ExecuteNonQueryAsync();
         }
@@ -1539,10 +1562,10 @@ namespace ETL_SQL.Orchestrator.Storage
                 INSERT INTO job_history
                     (job_id, tenant_id, job_name, start_time, end_time, status, error_message, rows_processed,
                      peak_memory_bytes, cpu_time_seconds, script_hash_at_run_time, hash_matched,
-                     rows_quarantined, rows_warned, data_quality_failures, session_id, checkpoint_label)
+                     rows_quarantined, rows_warned, data_quality_failures, session_id, checkpoint_label, rows_validated)
                 VALUES
                     (@jobId, @tenant, @name, @start, @end, @status, @error, @rows,
-                     @memory, @cpu, @hash, @matched, @quarantined, @warned, @failures, @session, @checkpoint)", "id");
+                     @memory, @cpu, @hash, @matched, @quarantined, @warned, @failures, @session, @checkpoint, @validated)", "id");
             using var insert = connection.CreateCommand();
             insert.CommandText = sql;
             // The run keeps its tenant and job. Without them an imported run is invisible to every
@@ -1564,6 +1587,7 @@ namespace ETL_SQL.Orchestrator.Storage
             insert.AddParam("@failures", (object?)entry.DataQualityFailures ?? DBNull.Value);
             insert.AddParam("@session", (object?)entry.SessionId ?? DBNull.Value);
             insert.AddParam("@checkpoint", (object?)entry.CheckpointLabel ?? DBNull.Value);
+            insert.AddParam("@validated", (object?)entry.RowsValidated ?? DBNull.Value);
             return Convert.ToInt64((await insert.ExecuteScalarAsync())!);
         }
 
@@ -2547,7 +2571,8 @@ namespace ETL_SQL.Orchestrator.Storage
             ReadOptionalString(reader, "session_id"),
             ReadOptionalString(reader, "checkpoint_label"),
             JobId.From(ReadOptionalString(reader, "job_id")),
-            ReadOptionalString(reader, "tenant_id") is { Length: > 0 } tenant ? tenant : null);
+            ReadOptionalString(reader, "tenant_id") is { Length: > 0 } tenant ? tenant : null,
+            ReadNullableInt64(reader, "rows_validated"));
 
         private static DateTime? ReadOptionalDateTime(DbDataReader reader, string columnName)
         {
@@ -2573,6 +2598,12 @@ namespace ETL_SQL.Orchestrator.Storage
         {
             int ordinal = TryGetOrdinal(reader, columnName);
             return ordinal < 0 || reader.IsDBNull(ordinal) ? 0 : reader.GetInt64(ordinal);
+        }
+
+        private static long? ReadNullableInt64(DbDataReader reader, string columnName)
+        {
+            int ordinal = TryGetOrdinal(reader, columnName);
+            return ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
         }
 
         private static string? ReadOptionalString(DbDataReader reader, string columnName)

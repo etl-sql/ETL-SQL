@@ -258,6 +258,7 @@ namespace ETL_SQL.Orchestrator.Execution
             var dataQuality = evaluator.DataQuality;
             result.RowsQuarantined = dataQuality.RowsQuarantined;
             result.RowsWarned = dataQuality.RowsWarned;
+            result.RowsValidated = dataQuality.RowsValidated;
             result.DataQualityColumnMetrics = dataQuality.ColumnMetrics.ToList();
             result.DataQualityRuleFailures = dataQuality.FailureMetrics.ToList();
             if (dataQuality.TotalFailures <= 0) return;

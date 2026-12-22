@@ -98,4 +98,9 @@ public record ScriptExecutionResult(
     /// attempt automatically only when this is true or when it failed before reaching the executor:
     /// not knowing that the script started is not proof that it did not.
     /// </summary>
-    bool ExecutionNotStarted = false);
+    bool ExecutionNotStarted = false,
+    /// <summary>
+    /// Rows checked by data-quality rules during this run: the denominator of its quarantine and warn
+    /// percentages. Null when not recorded, which includes every run stored before this was kept.
+    /// </summary>
+    long? RowsValidated = null);

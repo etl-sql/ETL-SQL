@@ -211,7 +211,7 @@ namespace ETL_SQL.Tests.Orchestration
                 (await store.GetJobAsync("tenant-alpha", "alpha-quality"))!.Id);
             var betaRun = await store.LogJobStartAsync(
                 (await store.GetJobAsync("tenant-beta", "beta-quality"))!.Id);
-            await store.LogJobEndAsync(alphaRun, "SUCCESS", rowsProcessed: 1, rowsQuarantined: 1);
+            await store.LogJobEndAsync(alphaRun, "SUCCESS", rowsProcessed: 1, rowsQuarantined: 1, rowsValidated: 5_000_000_000);
             await store.LogJobEndAsync(betaRun, "SUCCESS", rowsProcessed: 2, rowsQuarantined: 2);
             await store.SaveJobDataQualityFailuresAsync(alphaRun,
                 [new DataQualityRuleFailureMetric("same.table", "id", "NOT NULL", "QUARANTINE", 1)]);
@@ -220,7 +220,10 @@ namespace ETL_SQL.Tests.Orchestration
 
             Assert.Single(await evidence.GetAllJobsAsync(alpha));
             Assert.Single(await evidence.GetJobStatesAsync(alpha));
-            Assert.Equal(alphaRun, (await evidence.GetHistoryAsync(alpha)).Single().Id);
+            var alphaHistory = (await evidence.GetHistoryAsync(alpha)).Single();
+            Assert.Equal(alphaRun, alphaHistory.Id);
+            Assert.Equal(5_000_000_000, alphaHistory.RowsValidated);
+            Assert.Null((await evidence.GetHistoryAsync(beta)).Single().RowsValidated);
             Assert.Equal(1, (await evidence.GetDataQualityFailuresForJobAsync(
                 alpha, "alpha-quality")).Single().FailureCount);
             Assert.Null(await evidence.GetJobAsync(alpha, "beta-quality"));
