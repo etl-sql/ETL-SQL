@@ -19,6 +19,17 @@ describe('shadowCopyExecutable', () => {
 
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+    it.each(['', '.exe'])('keeps a shared host beside its runtime after a single-file install (%s)', suffix => {
+        const host = source + suffix;
+        fs.writeFileSync(host, 'old-host');
+        const stale = shadowCopyExecutable(host, storage, '1.2.3');
+        expect(stale).not.toBe(host);
+        fs.writeFileSync(host, 'new-host');
+        fs.writeFileSync(source + '.runtimeconfig.json', '{}');
+        expect(shadowCopyExecutable(host, storage, '1.2.3')).toBe(host);
+        expect(fs.readFileSync(stale, 'utf8')).toBe('old-host');
+    });
+
     it('copies into the given per-user storage, never the shared temp folder', () => {
         const copy = shadowCopyExecutable(source, storage, '1.2.3');
 

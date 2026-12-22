@@ -119,6 +119,36 @@ async function hashFile(file, signal) {
 
 // Injectable command/assembly functions let regression fixtures fail real workflow boundaries.
 // Public wrappers expose no switch that skips restoration, inspection, or archive validation.
+export async function stageSharedRuntime(published, bin, platform, version, hash, inputs) {
+    const seen = new Map();
+    for (const [name, directory] of published) {
+        const deps = JSON.parse(fs.readFileSync(path.join(directory, name + '.deps.json'), 'utf8'));
+        const target = deps.runtimeTarget.name;
+        const config = JSON.parse(fs.readFileSync(path.join(directory, name + '.runtimeconfig.json'), 'utf8'));
+        if (!target.endsWith('/' + platform) || !deps.targets[target]?.[name + '/' + version]?.runtime?.[name + '.dll']
+            || !config.runtimeOptions.includedFrameworks?.some(f => f.name === 'Microsoft.NETCore.App')
+            || !fs.existsSync(path.join(directory, name + '.dll')))
+            throw new Error('Unexpected shared runtime identity for ' + name);
+        for (const source of files(directory)) {
+            const relative = posix(path.relative(directory, source));
+            if (!/^[^/]+\.(dll|so|dylib)$/i.test(relative) && !/^[\w-]+\/[^/]+\.resources\.dll$/i.test(relative)
+                && !['.deps.json', '.runtimeconfig.json', '.staticwebassets.endpoints.json'].some(s => relative === name + s)) continue;
+            const digest = await hash(source);
+            const key = relative.toLowerCase();
+            const previous = seen.get(key);
+            if (previous && (previous.digest !== digest || previous.relative !== relative))
+                throw new Error('Shared runtime conflict for ' + relative);
+            inputs.set(source, digest);
+            if (previous) continue;
+            const destination = path.join(bin, relative);
+            fs.mkdirSync(path.dirname(destination), { recursive: true });
+            fs.copyFileSync(source, destination);
+            if (await hash(destination) !== digest) throw new Error('Shared file changed during copy: ' + relative);
+            seen.set(key, { digest, relative });
+        }
+    }
+}
+
 export async function packageVsix(options, { run: invoke = runPackagingCommand, assemble = createUnsignedVsix } = {}) {
     const signal = options.signal;
     signal?.throwIfAborted();
@@ -134,7 +164,9 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
     const { platform, target } = resolveVsixPlatform(options.platform);
     const identity = packagingIdentity(root, options.version ?? process.env.ETL_SQL_VERSION);
     if (!isSupportedNodeVersion(process.version)) throw new Error(`VSIX packaging requires Node.js ${supportedNodeMajor}.`);
-    if (!['build', 'publish'].includes(options.mode)) throw new Error('Choose build or publish mode.');
+    const shared = options.mode === 'shared';
+    if (shared && options.binDirectory) throw new Error('Shared mode builds its own tools.');
+    if (!['build', 'publish', 'shared'].includes(options.mode)) throw new Error('Choose build, shared or publish mode.');
     if (options.mode === 'publish' && !options.binDirectory) throw new Error('Publish mode requires --bin-dir.');
     if (options.mode === 'publish') {
         assertNoLinks(options.binDirectory);
@@ -144,7 +176,7 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
     const npm = (args, cwd, label, capture = false) => run(process.execPath, [npmCli, ...args], { cwd, label, capture });
     const npmVersion = (await npm(['--version'], root, 'npm version', true)).stdout.trim();
     if (!/^11\./.test(npmVersion)) throw new Error(`VSIX packaging requires npm 11; found ${npmVersion}.`);
-    const outputDirectory = workspacePath(root, options.outputDirectory ?? path.join(root, 'release/vsix'));
+    const outputDirectory = workspacePath(root, options.outputDirectory ?? path.join(root, shared ? 'artifacts/shared-vsix' : 'release/vsix'));
     const lockFile = workspacePath(root, path.join(root, 'artifacts/vsix-package.lock'));
     fs.mkdirSync(path.dirname(lockFile), { recursive: true });
     const token = `${process.pid}:${randomUUID()}`;
@@ -180,8 +212,8 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
             '--artifacts-path', inspectorArtifacts, '--disable-build-servers', '--nologo'], { cwd: root, label: 'build package inspector' });
         const inspector = path.join(inspectorArtifacts, 'bin/ETL-SQL.PackageInspector/release/ETL-SQL-PackageInspector.dll');
         const published = new Map(tools.map(([name]) => [name, options.mode === 'publish' ? path.resolve(options.binDirectory) : path.join(temporary, `publish-${name}`)]));
-        if (options.mode === 'build')
-            await publishVerifiedTools({ run, root, tools, platform, artifactsPath: path.join(temporary, 'publish-dotnet'), outputs: published });
+        if (shared || options.mode === 'build')
+            await publishVerifiedTools({ run, root, tools, platform, artifactsPath: path.join(temporary, 'publish-dotnet'), shared, outputs: published });
         const assembly = path.join(temporary, 'extension');
         fs.mkdirSync(assembly);
         for (const relative of ['.vscodeignore', 'README.md', 'language-configuration.json'])
@@ -207,7 +239,9 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
         }
         const binaries = [];
         const inspections = [];
-        fs.mkdirSync(path.join(assembly, 'bin'));
+        const bin = path.join(assembly, 'bin');
+        fs.mkdirSync(bin);
+        if (shared) await stageSharedRuntime(published, bin, platform, identity.version, hash, deliveredInputs);
         for (const [name] of tools) {
             const basename = name + (platform === 'win-x64' ? '.exe' : '');
             const source = path.join(published.get(name), basename);
@@ -215,8 +249,12 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
             const sourceHash = await hash(source);
             const binary = path.join(assembly, 'bin', basename);
             fs.copyFileSync(source, binary);
-            const result = await run('dotnet', [inspector, binary, name, identity.version, platform], { cwd: root, label: `inspect ${name}`, capture: true });
-            const inspection = JSON.parse(result.stdout);
+            const result = shared ? null : await run('dotnet', [inspector, binary, name, identity.version, platform], { cwd: root, label: `inspect ${name}`, capture: true });
+            if (shared && !fs.readFileSync(binary).includes(Buffer.from(name + '.dll\0')))
+                throw new Error('Unexpected apphost for ' + name);
+            const inspection = shared
+                ? { name, sha256: sourceHash, nativeLibraries: fs.readdirSync(bin).filter(file => file.includes('e_sqlite3.')) }
+                : JSON.parse(result.stdout);
             const sqlite = ({ 'win-x64': 'e_sqlite3.dll', 'linux-x64': 'libe_sqlite3.so', 'osx-x64': 'libe_sqlite3.dylib', 'osx-arm64': 'libe_sqlite3.dylib' })[platform];
             if (!inspection.nativeLibraries.includes(sqlite) || inspection.sha256 !== sourceHash || inspection.sha256 !== await hash(binary))
                 throw new Error(`Required SQLite binding or inspected binary hash is missing: ${name}.`);
@@ -242,7 +280,7 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
         }
         fs.copyFileSync(path.join(root, 'src/appsettings.json'), path.join(assembly, 'bin/appsettings.json'));
         fs.copyFileSync(path.join(root, 'THIRD-PARTY-NOTICES.md'), path.join(assembly, 'bin/THIRD-PARTY-NOTICES.md'));
-        fs.writeFileSync(path.join(assembly, 'packaging-receipt.json'), JSON.stringify({ schemaVersion: 1, identity, platform, target,
+        fs.writeFileSync(path.join(assembly, 'packaging-receipt.json'), JSON.stringify({ schemaVersion: shared ? 'shared-prototype' : 1, identity, platform, target,
             inputSignature, node: process.versions.node, npm: npmVersion, binaries: inspections }, null, 2) + '\n');
         const selected = (await run(process.execPath, [loadVsixToolchain(root).cli, 'ls'],
             { cwd: assembly, label: 'VSIX file selection', capture: true })).stdout.trim().split(/\r?\n/);
@@ -255,9 +293,11 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
             if (selectedSet.has(relative) && relative !== 'README.md') expectedFiles[relative] = await hash(file);
         }
         assertInputs();
-        const filename = `${identity.name}-${identity.version}-${target}.vsix`;
+        const filename = `${identity.name}-${identity.version}-${target}${shared ? '-shared' : ''}.vsix`;
         const temporaryVsix = path.join(temporary, filename);
         await assemble(root, assembly, temporaryVsix, target, { executables: binaries, signal });
+        if (shared && fs.statSync(temporaryVsix).size >= 256_000_000)
+            throw new Error('Shared VSIX must be smaller than 256 MB.');
         await inspectVsix(root, temporaryVsix, { identity, target, expectedFiles, executables: binaries, signal });
         await run(process.execPath, [path.join(root, 'scripts/sync-assets.js'), '-Check'],
             { cwd: root, label: 'verify browser assets before promotion' });

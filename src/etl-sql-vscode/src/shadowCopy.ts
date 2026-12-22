@@ -19,6 +19,8 @@ export function shadowCopyExecutable(
     log: (message: string) => void = () => { }
 ): string {
     try {
+        // A split apphost must stay beside its runtime and managed dependencies.
+        if (fs.existsSync(srcPath.replace(/\.exe$/i, '') + '.runtimeconfig.json')) return srcPath;
         const shadowDir = path.join(storageRoot, 'shadow', version);
         const destPath = path.join(shadowDir, path.basename(srcPath));
 

@@ -9,23 +9,27 @@ import { assertRuntimePacks, restoredAssetsPath } from './runtime-pack-gate.mjs'
 
 export const selfContainedPublishProperties = Object.freeze(['-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:PublishReadyToRun=true']);
 
-export const restoreArguments = (project, platform, artifactsPath) => ['restore', project, '-r', platform, '-p:Configuration=Release', '-p:SelfContained=true',
-    ...selfContainedPublishProperties, '--artifacts-path', artifactsPath, '--disable-build-servers', '--nologo'];
+const properties = shared => shared
+    ? ['-p:SharedVsix=true', '-p:PublishSingleFile=false', '-p:PublishReadyToRun=false']
+    : selfContainedPublishProperties;
 
-export const publishArguments = (project, platform, artifactsPath, output) => ['publish', project, '-c', 'Release', '-r', platform, '--self-contained', 'true',
-    ...selfContainedPublishProperties, '--no-restore', '--artifacts-path', artifactsPath, '-o', output, '--disable-build-servers', '--nologo'];
+export const restoreArguments = (project, platform, artifactsPath, shared = false) => ['restore', project, '-r', platform, '-p:Configuration=Release', '-p:SelfContained=true',
+    ...properties(shared), '--artifacts-path', artifactsPath, '--disable-build-servers', '--nologo'];
+
+export const publishArguments = (project, platform, artifactsPath, output, shared = false) => ['publish', project, '-c', 'Release', '-r', platform, '--self-contained', 'true',
+    ...properties(shared), '--no-restore', '--artifacts-path', artifactsPath, '-o', output, '--disable-build-servers', '--nologo'];
 
 /**
  * Restores every tool and refuses vulnerable, missing or unrecognized runtime packs before publishing any.
  * The restore record is <artifactsPath>/obj/<project>/project.assets.json. A failed restore throws before the
  * record is read, so an older record is never consulted.
  */
-export async function publishVerifiedTools({ run, root, tools, platform, artifactsPath, outputs }) {
+export async function publishVerifiedTools({ run, root, tools, platform, artifactsPath, outputs, shared = false }) {
     const projectFile = project => path.join(root, `src/${project}/${project}.csproj`);
     for (const [name, project] of tools) {
-        await run('dotnet', restoreArguments(projectFile(project), platform, artifactsPath), { cwd: root, label: `restore tool ${name}` });
+        await run('dotnet', restoreArguments(projectFile(project), platform, artifactsPath, shared), { cwd: root, label: `restore tool ${name}` });
         assertRuntimePacks({ assetsPath: restoredAssetsPath(projectFile(project), artifactsPath), name: project, runtimeIdentifier: platform });
     }
     for (const [name, project] of tools)
-        await run('dotnet', publishArguments(projectFile(project), platform, artifactsPath, outputs.get(name)), { cwd: root, label: `publish ${name}` });
+        await run('dotnet', publishArguments(projectFile(project), platform, artifactsPath, outputs.get(name), shared), { cwd: root, label: `publish ${name}` });
 }
