@@ -15817,7 +15817,7 @@
       "spillExtentCount": 1,
       "partitionPassCount": 0,
       "resultRows": 500000,
-      "checksum": 500000,
+      "checksum": 125000250000,
       "startProcessWorkingSetMB": 329,
       "peakProcessWorkingSetMB": 499.3,
       "workingSetGrowthMB": 103.9,

@@ -68,6 +68,9 @@ finally {
 
 if (-not (Test-Path $result)) { throw "Profile report was not written to $result." }
 $report = Get-Content $result -Raw | ConvertFrom-Json
+if ($report.verification.passed -ne $true -or $report.verification.rows -ne $Rows) {
+    throw "Profile report has no passing value verification for $Rows rows: $result."
+}
 Write-Host "`nSpill allocation profile — $($report.rows) rows in $($report.elapsedMs) ms ($($report.rowsPerSecond) rows/s)" -ForegroundColor Cyan
 Write-Host ("  allocated {0:N1} MB ({1:N1} B/row), retained delta {2:N1} KB, GC {3}/{4}/{5} pause {6} ms, CPU {7} ms" -f `
     ($report.allocation.cumulativeBytes / 1MB), $report.allocation.bytesPerRow, `
@@ -75,6 +78,8 @@ Write-Host ("  allocated {0:N1} MB ({1:N1} B/row), retained delta {2:N1} KB, GC 
     $report.gc.pauseMs, $report.cpu.timeMs)
 Write-Host ("  spill {0:N1} MB; process I/O read {1:N1} MB write {2:N1} MB" -f `
     ($report.spillBytes / 1MB), ($report.io.readBytes / 1MB), ($report.io.writeBytes / 1MB))
+Write-Host ("  values verified on an unmeasured replay: {0} rows, sum {1}, spill {2:N1} MB" -f `
+    $report.verification.rows, $report.verification.valueSum, ($report.verification.spillBytes / 1MB))
 Write-Host "  top allocated types (sampled):" -ForegroundColor Cyan
 $report.topAllocations | Select-Object -First 10 | ForEach-Object {
     Write-Host ("    {0,6:N1}%  {1,12:N0} B  {2}" -f $_.sharePercent, $_.sampledBytes, $_.type)

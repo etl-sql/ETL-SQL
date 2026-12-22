@@ -144,7 +144,9 @@ namespace ETL_SQL.Tests.Scale
                     sampledBytes = sample.SampledBytes,
                     ticks = sample.Ticks,
                     sharePercent = Math.Round(sample.SampledBytes * 100d / totalSampled, 1)
-                })
+                }).ToArray(),
+                // Filled in after the measurements above are final.
+                verification = (object?)null
             };
 
             var json = JsonSerializer.Serialize(report);
@@ -154,6 +156,7 @@ namespace ETL_SQL.Tests.Scale
             {
                 var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                // Written before the replay too, so a failed value check still leaves the measurements.
                 File.WriteAllText(outputPath, json);
             }
 
@@ -168,6 +171,12 @@ namespace ETL_SQL.Tests.Scale
             var sum = await SpillValueCheck.VerifyAsync(replay, rows);
             Assert.Equal((long)rows * (rows + 1L) / 2, sum);
             output.WriteLine($"SPILL_VALUE_CHECK replay rows={rows} sum={sum} spillBytes={replayBytes}");
+            if (!string.IsNullOrWhiteSpace(outputPath))
+                File.WriteAllText(outputPath, JsonSerializer.Serialize(report with
+                {
+                    // The replay is a second, unmeasured run; it does not check the measured table.
+                    verification = new { scope = "unmeasured-replay", passed = true, rows, valueSum = sum, spillBytes = replayBytes }
+                }));
         }
 
         private static Evaluator NewEvaluator()
