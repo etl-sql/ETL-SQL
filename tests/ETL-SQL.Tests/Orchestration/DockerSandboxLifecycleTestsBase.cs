@@ -578,7 +578,9 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
         Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
         Assert.Contains("duration limit", outcome.Result?.ErrorMessage ?? "", StringComparison.Ordinal);
-        Assert.True(elapsed < limit + TimeSpan.FromSeconds(45), $"The job ran {elapsed} against a {limit} limit.");
+        // The measured span holds only the limit and ending the attached docker client: 15.0 s in local
+        // runs. The margin is for a busy hosted runner.
+        Assert.InRange(elapsed, limit, limit + TimeSpan.FromSeconds(15)); // flaky-time-bound-ok: server-owned deadline plus runner margin
         Assert.False(await ContainerExistsAsync(container));
         WriteQualificationEvidence("hr5-time", $"limit={limit.TotalSeconds}s elapsed={elapsed.TotalSeconds:F1}s status={outcome.Status}");
     }
@@ -625,7 +627,9 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
             inspectHostConfig: host => Assert.Equal(limit, host.GetProperty("PidsLimit").GetInt64()),
             afterRun: workspace => wroteOutput = File.Exists(Path.Combine(workspace.OutputPath, "result.csv")));
 
-        Assert.NotEqual(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        // The runtime itself could not start under the ceiling; any other failure proves nothing about it.
+        Assert.Contains("OCI runtime create failed", outcome.Result?.ErrorMessage ?? "", StringComparison.Ordinal);
         Assert.False(wroteOutput, "A job refused by its process ceiling must not write output.");
         Assert.False(await ContainerExistsAsync(container));
         WriteQualificationEvidence("hr5-pids",
@@ -645,23 +649,31 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         const long memory = 512L * 1024 * 1024;
         var grace = Options().HostCounterGracePeriod;
 
+        var shortReads = new CounterReadObserver(_docker);
         var (shortRun, _, shortWall) = await RunWithLimitsAsync(
             HarmlessScript, "live-cpu", limits => limits with { MaxCpuCores = cores }, inspectHostConfig: host =>
-                Assert.Equal(1_000_000_000L, host.GetProperty("NanoCpus").GetInt64()));
+                Assert.Equal(1_000_000_000L, host.GetProperty("NanoCpus").GetInt64()), docker: shortReads);
         AssertSucceeded(shortRun);
 
         var longLimit = grace + TimeSpan.FromSeconds(8);
+        var counterReads = new CounterReadObserver(_docker);
         var (longRun, container, longWall) = await RunWithLimitsAsync(
-            LongRunningScript, "live-cpu-long", limits => limits with { MaxCpuCores = cores, MaxDuration = longLimit });
+            LongRunningScript, "live-cpu-long", limits => limits with { MaxCpuCores = cores, MaxDuration = longLimit },
+            docker: counterReads);
         Assert.Equal(SandboxTerminalStatus.Failed, longRun.Status);
 
         var s = shortRun.Result!;
         var l = longRun.Result!;
-        var measured = l.PeakMemoryBytes is > 0 and < memory;
+        // Decided by whether the host read counters, not by the values: a measured peak can equal the limit.
+        var measured = counterReads.Succeeded > 0;
         if (measured)
         {
-            Assert.True(s.CpuTimeSeconds > 0 && s.PeakMemoryBytes is > 0 and <= memory,
-                $"Counters were readable for the long run but not the short one: cpu={s.CpuTimeSeconds} peak={s.PeakMemoryBytes}.");
+            Assert.InRange(l.PeakMemoryBytes, 1, memory);
+            // A run can end before its first read; inside the grace period it then records nothing.
+            Assert.True(shortReads.Succeeded > 0
+                    ? s.CpuTimeSeconds > 0 && s.PeakMemoryBytes is > 0 and <= memory
+                    : s.CpuTimeSeconds == 0 && s.PeakMemoryBytes == 0 || shortWall > grace,
+                $"The short run had {shortReads.Succeeded} counter read(s) but recorded cpu={s.CpuTimeSeconds} peak={s.PeakMemoryBytes}.");
             Assert.True(l.CpuTimeSeconds <= cores * longWall.TotalSeconds + 1, // flaky-time-bound-ok: physical CPU-quota ceiling over wall time measured around the run
                 $"Metered {l.CpuTimeSeconds:F2} CPU-s in {longWall.TotalSeconds:F1} s at {cores} core(s).");
         }
@@ -695,8 +707,9 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
 
         var options = Options();
         var tagOnly = options.Image[..options.Image.IndexOf('@', StringComparison.Ordinal)] + ":v1";
-        Assert.Throws<ArgumentException>(() =>
+        var unpinned = Assert.Throws<ArgumentException>(() =>
             new DockerSandboxExecutionProvider(options with { Image = tagOnly }, _docker, artifacts));
+        Assert.Contains("must be pinned to ImageDigest", unpinned.Message, StringComparison.Ordinal);
 
         var registered = await _docker.RunAsync("docker", ["info", "--format", "{{json .Runtimes}}"]);
         Assert.Equal(0, registered.ExitCode);
@@ -720,12 +733,13 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
         string admissionId,
         Func<SandboxResourceLimits, SandboxResourceLimits> limits,
         Action<JsonElement>? inspectHostConfig = null,
-        Action<SandboxWorkspaceAssignment>? afterRun = null)
+        Action<SandboxWorkspaceAssignment>? afterRun = null,
+        ISandboxCommandRunner? docker = null)
     {
         var artifacts = ArtifactStore();
         var artifact = await artifacts.PutScriptAsync(script);
         var workspace = await Workspaces().AssignAsync(Identity("tenant-a"));
-        var provider = new DockerSandboxExecutionProvider(Options(), _docker, artifacts);
+        var provider = new DockerSandboxExecutionProvider(Options(), docker ?? _docker, artifacts);
         var request = Request(artifact, "tenant-a");
         var attempt = await provider.PrepareAsync(
             request with { AdmissionId = admissionId, Limits = limits(request.Limits) }, workspace, default);
@@ -1000,6 +1014,22 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
             var assignment = await inner.AssignAsync(identity, cancellationToken);
             lock (Assignments) Assignments.Add(assignment);
             return assignment;
+        }
+    }
+
+    /// <summary>Counts the counter reads that returned both CPU and memory, by the provider's own parser.</summary>
+    private sealed class CounterReadObserver(ISandboxCommandRunner inner) : ISandboxCommandRunner
+    {
+        private int _succeeded;
+        public int Succeeded => Volatile.Read(ref _succeeded);
+
+        public async Task<SandboxCommandResult> RunAsync(
+            string executable, IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
+        {
+            var result = await inner.RunAsync(executable, arguments, cancellationToken);
+            if (arguments[0] == "exec" && new HostCounters().Observe(result.StandardOutput))
+                Interlocked.Increment(ref _succeeded);
+            return result;
         }
     }
 
