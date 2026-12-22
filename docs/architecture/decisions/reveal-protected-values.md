@@ -1,7 +1,18 @@
 # REVEAL: send a protected value on purpose
 
-Status: Proposed for v0.24.0 (2026-12-22). The Product Owner agreed the direction; the design needs a
-security review before any code is written. Nothing here is implemented.
+Status: Declined (Product Owner, 2026-12-22). Protected values stay refused everywhere outside the engine, with no
+exception. Nothing here was implemented. The rest of this page is the proposal as it was written.
+
+**Why it was declined:** anyone able to edit a script could add one word and store someone else's password as
+plain text. The feature can be added later, but it would be hard to remove once scripts used it.
+
+**What the block does and doesn't do:** it prevents accidental disclosure. It doesn't stop a person who can edit a
+script and run it with the secret available. A script can compare a protected value piece by piece and rebuild it,
+or send it as a password to a server that person controls. Control over who edits and runs such scripts is what
+protects against that.
+
+**Cost accepted:** a value sealed in a script can't be written to a database. The author can pass it at run time as
+an ordinary input instead, which isn't masked.
 
 ## Problem
 

@@ -382,7 +382,7 @@ Key features include:
 - **Data classification and masking**: [Schema scanning](docs/reference/cli/scan.md) suggests tags for review. Use [explicit column masking](docs/reference/transform/mask_pii.md) when the workflow needs transformed values.
 - **Linter Warning Gates**: Checks script composition at compile time, warning on common leak patterns (e.g. referencing sensitive variables directly inside `PRINT` or `SEND EMAIL` bodies).
 
-While ETL-SQL significantly reduces the risk of accidental secret leaks, a script author can still bypass these checks (e.g. by encoding secrets or obfuscating text). Security-sensitive deployments should combine these engine controls with repository access controls, script review, and least-privilege service account configurations.
+While ETL-SQL significantly reduces the risk of accidental secret leaks, someone who can edit a script and run it with the secret available can still bypass these checks. For example, a script can compare a protected value piece by piece and rebuild it, or send it as a password to a server its author controls. Treat permission to edit and run such a script as permission to read its secrets. Security-sensitive deployments should combine these engine controls with repository access controls, script review, and least-privilege service account configurations.
 
 ---
 

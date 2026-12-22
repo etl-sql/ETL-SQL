@@ -62,7 +62,7 @@ A protected value can authenticate a connection, and it can be an encryption key
 
 None of these messages contains the value. To store or show a value, don't declare it protected.
 
-Masking hides the value, not every fact about it. A script can still compare a protected value, test its length or branch on it, and show the result of that. Review scripts that take protected inputs the way you review code that handles passwords.
+Protection prevents accidents. It does not stop someone who can edit a script and run it with the secret available: a script can compare a protected value piece by piece and rebuild it, or send it as a password to a server its author controls. Limit who can edit and run scripts that receive secrets, and review those scripts the way you review code that handles passwords.
 
 A value that arrives at run time (an `INPUT` from the CLI, Portal, Orchestrator or `RUN SCRIPT`, or a later `SET`) has no literal to encrypt and never stops a first run; it is protected in the other ways. An `ENC:` value passed in is decrypted the same way. The `ENC:` prefix is recognized in any case.
 
