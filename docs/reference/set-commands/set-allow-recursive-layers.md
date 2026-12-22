@@ -26,6 +26,7 @@ SELECT Name FROM FILE_LIST('input', TRUE);
 
 ## References
 
+- [SET Commands](README.md)
 - [FILE_LIST](../functions/file-path/file_list.md)
 - [SYNC DIRECTORY](../file-operations/sync-directory.md)
 - [Security configuration](../../administration/platform/config/security-configuration.md)

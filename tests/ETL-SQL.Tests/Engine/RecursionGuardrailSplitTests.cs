@@ -55,7 +55,9 @@ public class RecursionGuardrailSplitTests
 
     private sealed class TemporaryTree : System.IDisposable
     {
-        private readonly System.IO.DirectoryInfo root = System.IO.Directory.CreateTempSubdirectory("layers-");
+        // Not the temp folder: on Windows it sits under AppData, which the path policy blocks.
+        private readonly System.IO.DirectoryInfo root = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), $"etlsql-layers-{System.Guid.NewGuid():N}"));
         public string Path => root.FullName;
         public void Dispose() => root.Delete(recursive: true);
     }
