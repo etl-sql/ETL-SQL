@@ -51,6 +51,20 @@ namespace ETL_SQL.Connectors.Shared
         }
 
         /// <summary>
+        /// Converts a provider exception, reporting a cancellation when the run was already cancelled. Some drivers
+        /// (SQL Server, ODBC) raise an ordinary database error for a command that was cancelled.
+        /// </summary>
+        public static Exception WrapOrCancel(
+            string connectorName,
+            Exception ex,
+            CancellationToken cancellationToken,
+            TransientFailureKind transientKind = TransientFailureKind.None) =>
+            cancellationToken.IsCancellationRequested
+                ? new OperationCanceledException(
+                    $"{connectorName} operation was cancelled: {SanitizeMessage(ex.Message)}", cancellationToken)
+                : Wrap(connectorName, ex, transientKind);
+
+        /// <summary>
         /// Runs an async provider operation, converting any matching provider exception into a
         /// sanitized <see cref="ExecutionException"/> at the connector boundary. Centralizes the
         /// catch-when(shouldWrap) -> Wrap pattern so providers don't each hand-roll it.
@@ -95,7 +109,7 @@ namespace ETL_SQL.Connectors.Shared
                 catch (Exception ex) when (shouldWrap(ex))
                 {
                     var kind = classifyTransient?.Invoke(ex) ?? TransientFailureKind.None;
-                    throw Wrap(connectorName, ex, kind);
+                    throw WrapOrCancel(connectorName, ex, cancellationToken, kind);
                 }
 
                 if (!moved) yield break;

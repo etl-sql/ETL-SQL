@@ -132,7 +132,8 @@ namespace ETL_SQL.Connectors.SqlServer
             ConnectorExceptionWrapper.WrapAsync(
                 ReadBatchesCore(batchSize, cancellationToken),
                 "SQL Server",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
@@ -257,7 +258,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -333,7 +334,8 @@ namespace ETL_SQL.Connectors.SqlServer
                 ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "SQL Server",
                 ShouldWrapProviderException,
-                ClassifyTransientException);
+                ClassifyTransientException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private static TransientFailureKind ClassifyTransientException(Exception ex)
         {
@@ -495,7 +497,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, effectiveCancellationToken);
             }
         }
 
@@ -522,7 +524,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, effectiveCancellationToken);
             }
         }
 
@@ -547,7 +549,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, effectiveCancellationToken);
             }
         }
 
@@ -627,7 +629,7 @@ namespace ETL_SQL.Connectors.SqlServer
             {
                 await AbortViewerTransactionAsync(conn).ConfigureAwait(false);
                 if (ShouldWrapProviderException(ex))
-                    throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                    throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, EffectiveCancellationToken(cancellationToken));
                 throw;
             }
         }
@@ -808,7 +810,7 @@ namespace ETL_SQL.Connectors.SqlServer
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 await conn.DisposeAsync();
-                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, EffectiveCancellationToken(cancellationToken));
             }
         }
 
@@ -918,7 +920,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, effectiveCancellationToken);
             }
             finally
             {

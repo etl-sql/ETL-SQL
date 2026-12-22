@@ -43,6 +43,32 @@ namespace ETL_SQL.Tests.Connectors
             if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
         }
 
+        // GitHub #314: some drivers raise an ordinary database error for a cancelled command.
+        [Theory]
+        [InlineData(true, typeof(OperationCanceledException))]
+        [InlineData(false, typeof(ExecutionException))]
+        public async Task ProviderErrorIsACancellationOnlyWhenTheRunWasCancelled(bool cancelled, Type expected)
+        {
+            static async IAsyncEnumerable<int> Failing()
+            {
+                await Task.Yield();
+                yield return 1;
+                throw new InvalidOperationException("Operation cancelled by user. Server=secret-host");
+            }
+
+            using var cts = new System.Threading.CancellationTokenSource();
+            if (cancelled) await cts.CancelAsync();
+            var error = await Record.ExceptionAsync(async () =>
+            {
+                await foreach (var _ in ETL_SQL.Connectors.Shared.ConnectorExceptionWrapper.WrapAsync(
+                    Failing(), "Test", ex => ex is InvalidOperationException, cancellationToken: cts.Token)) { }
+            });
+
+            Assert.IsType(expected, error);
+            Assert.Contains("Operation cancelled by user", error!.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-host", error.ToString(), StringComparison.Ordinal);
+        }
+
         private string WriteGarbage(string name)
         {
             var path = Path.Combine(_dir, name);

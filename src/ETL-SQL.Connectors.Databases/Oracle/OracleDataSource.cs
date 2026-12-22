@@ -67,7 +67,7 @@ namespace ETL_SQL.Connectors.Oracle
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 conn.Dispose();
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, EffectiveCancellationToken(cancellationToken));
             }
         }
 
@@ -95,7 +95,8 @@ namespace ETL_SQL.Connectors.Oracle
             ConnectorExceptionWrapper.WrapAsync(
                 ReadBatchesCore(batchSize, cancellationToken),
                 "Oracle",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
@@ -202,7 +203,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -223,7 +224,8 @@ namespace ETL_SQL.Connectors.Oracle
             ConnectorExceptionWrapper.WrapAsync(
                 ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "Oracle",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
@@ -388,7 +390,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -414,7 +416,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -438,7 +440,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -500,7 +502,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
