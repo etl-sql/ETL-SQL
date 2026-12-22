@@ -249,7 +249,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
                 if (writeTarget is InMemoryDataSource rowStore)
                 {
-                    await rowStore.WriteOwnedBatches(CountBatches(boundBatches), append: true);
+                    // COMPAT_BREAK: 0.24 — a row-store temp table used to take a protected value and keep it masked (#321).
+                    await MutationGuard.WriteOwnedBatches(rowStore, CountBatches(boundBatches), append: true, context.CancellationToken);
                 }
                 else
                     await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: !stagedReplace);

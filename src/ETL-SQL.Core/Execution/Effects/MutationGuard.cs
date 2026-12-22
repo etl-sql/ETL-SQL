@@ -119,6 +119,14 @@ public static partial class MutationGuard
         Write(destination, ProtectionBoundary.Checked(batches, cancellationToken), append, cancellationToken);
 
     /// <summary>
+    /// Writes rows to a temp table the script names and hands the batches over without copying them. A temp
+    /// table is not an effect, so nothing is recorded. A protected value is refused, as in <see cref="WriteBatches"/>.
+    /// </summary>
+    public static Task WriteOwnedBatches(InMemoryDataSource tempTable, IAsyncEnumerable<DataTable> batches, bool append = false,
+        CancellationToken cancellationToken = default) =>
+        tempTable.WriteOwnedBatches(ProtectionBoundary.Checked(batches, cancellationToken), append);
+
+    /// <summary>
     /// Writes rows to a work table of the running query (CTE, VALUES, subquery), which the script can't
     /// name or keep. Protected values stay protected in it, so they may pass.
     /// </summary>

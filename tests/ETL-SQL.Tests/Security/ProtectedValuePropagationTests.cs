@@ -137,9 +137,9 @@ public sealed class ProtectedValuePropagationTests : IDisposable
     }
 
     [Fact]
-    public async Task ProtectedValue_InARowStaysMasked_ThroughATempTable()
+    public async Task ProtectedValue_InARowStaysMasked_ThroughASubquery()
     {
-        var output = await RunOk($"DECLARE @s SECRET = '{Marker}'; SELECT 1 AS id, @s AS v INTO #t; SELECT id, v || 'x' AS w FROM #t;");
+        var output = await RunOk($"DECLARE @s SECRET = '{Marker}'; SELECT id, v || 'x' AS w FROM (SELECT 1 AS id, @s AS v) t;");
         AssertMasked(output);
     }
 
@@ -148,11 +148,11 @@ public sealed class ProtectedValuePropagationTests : IDisposable
     [InlineData("MIN(v)")]
     [InlineData("STRING_AGG(v, ',')")]
     public async Task AggregateOverAProtectedValue_IsMasked(string aggregate) =>
-        AssertMasked(await RunOk($"DECLARE @s SECRET = '{Marker}'; SELECT 1 AS id, @s AS v INTO #t; SELECT {aggregate} AS m FROM #t;"));
+        AssertMasked(await RunOk($"DECLARE @s SECRET = '{Marker}'; SELECT {aggregate} AS m FROM (SELECT 1 AS id, @s AS v) t;"));
 
     [Fact]
     public async Task SumOverAProtectedNumber_IsMasked() =>
-        AssertMasked((await RunOk("DECLARE @s INT PASSWORD = 7654321; SELECT @s AS v INTO #t; SELECT SUM(v) AS m FROM #t;")).Replace("7654321", Marker));
+        AssertMasked((await RunOk("DECLARE @s INT PASSWORD = 7654321; SELECT SUM(v) AS m FROM (SELECT @s AS v) t;")).Replace("7654321", Marker));
 
     [Fact]
     public async Task ChildOutput_ReachesTheCallerProtected()

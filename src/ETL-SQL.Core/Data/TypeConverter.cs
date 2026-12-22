@@ -119,6 +119,8 @@ public static class TypeConverter
     public static object? Cast(object value, string? typeName)
     {
         if (string.IsNullOrEmpty(typeName)) return value;
+        // Convert the real value: the wrapper's own text is the mask, which would replace the data.
+        if (value is ProtectedValue) return ProtectedValue.Lift(value, inner => Cast(inner!, typeName));
         var parameterStart = typeName.IndexOf('(');
         var baseType = parameterStart < 0 ? typeName : typeName[..parameterStart].ToUpperInvariant();
         if (_converters.TryGetValue(baseType, out var converter))

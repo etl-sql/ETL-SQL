@@ -19,7 +19,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
     public sealed class MutationPathSweepTests
     {
         private static readonly Regex Call = new(
-            @"(?<![\w.])([a-z_]\w*!?)\.(WriteBatches|WriteColumnBatches|TruncateAsync|ExecuteRawSql|ExecuteProcedureAsync)\(",
+            @"(?<![\w.])([a-z_]\w*!?)\.(WriteBatches|WriteOwnedBatches|WriteColumnBatches|TruncateAsync|ExecuteRawSql|ExecuteProcedureAsync)\(",
             RegexOptions.Compiled);
 
         private static readonly Regex GuardedStatement = new(

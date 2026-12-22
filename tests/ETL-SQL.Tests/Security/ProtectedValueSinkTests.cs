@@ -103,6 +103,61 @@ public sealed class ProtectedValueSinkTests : IDisposable
         ProtectedValueException.ToDestination,
         await Run($"CREATE TABLE #t (v VARCHAR(50)); DECLARE @s SECRET = '{Marker}'; INSERT INTO #t (v) VALUES (@s);"));
 
+    /// <summary>#321: temp tables refuse a protected value in either storage, and the failed statement leaves no table behind.</summary>
+    [Theory]
+    [InlineData("SELECT @s AS v INTO #t;")]
+    [InlineData("SELECT k, g || @s AS v INTO #t FROM #n;")]
+    [InlineData("SELECT DISTINCT @s AS v INTO #t FROM #n;")]
+    [InlineData("SELECT k, FIRST_VALUE(@s) OVER (ORDER BY k) AS v INTO #t FROM #n;")]
+    [InlineData("WITH c AS (SELECT @s AS v) SELECT v INTO #t FROM c;")]
+    public async Task SelectingAProtectedValueIntoATempTable_IsRefused(string select)
+    {
+        foreach (var persistent in new[] { true, false })
+        {
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            eval.IsPersistentSession = persistent;
+            var sql = Rows + select;
+            var error = await Assert.ThrowsAnyAsync<Exception>(async () =>
+                await eval.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse()));
+
+            Assert.Contains(ProtectedValueException.ToDestination, error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(Marker, error + string.Join("\n", eval.Messages), StringComparison.OrdinalIgnoreCase);
+            Assert.False(eval.Connections.ContainsKey("#t"), $"#t was left behind (persistent: {persistent}).");
+        }
+    }
+
+    /// <summary>A CTE used to replace the value with the literal mask, so a write stored eight asterisks and a comparison failed.</summary>
+    [Fact]
+    public async Task ACte_KeepsTheProtectedValueItself()
+    {
+        var run = await Run($"DECLARE @s SECRET = '{Marker}'; WITH c AS (SELECT @s AS v) SELECT CASE WHEN v = '{Marker}' THEN 'SAME' ELSE 'CHANGED' END AS r FROM c;");
+        Assert.Null(run.Error);
+        Assert.DoesNotContain("CHANGED", run.Output);
+
+        AssertRefused(ProtectedValueException.ToDestination, await Run(
+            $"CREATE CONNECTION dest AS FLATFILE(PATH='{At("cte.csv")}'); DECLARE @s SECRET = '{Marker}'; WITH c AS (SELECT @s AS v) SELECT v INTO dest FROM c;"));
+        Assert.False(File.Exists(At("cte.csv")) && File.ReadAllText(At("cte.csv")).Contains("****"));
+    }
+
+    [Fact]
+    public void CastingAProtectedValue_ConvertsItAndKeepsItProtected()
+    {
+        Assert.Equal(ProtectedValue.Protect(42), TypeConverter.Cast(ProtectedValue.Protect("42")!, "INT"));
+        var error = Assert.Throws<ProtectedValueException>(() => TypeConverter.Cast(ProtectedValue.Protect(Marker)!, "INT"));
+        Assert.DoesNotContain(Marker, error.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ARefusedSelectInto_KeepsTheRowsATempTableAlreadyHad()
+    {
+        var run = await Run($"SELECT 'PUBLICOK' AS v INTO #t; DECLARE @s SECRET = '{Marker}'; " +
+            "BEGIN TRY SELECT @s AS v INTO #t; END TRY BEGIN CATCH PRINT ERROR_MESSAGE(); END CATCH; SELECT v FROM #t;");
+        Assert.Null(run.Error);
+        Assert.Contains(ProtectedValueException.ToDestination, run.Output);
+        Assert.Contains("PUBLICOK", run.Output);
+        Assert.DoesNotContain(Marker, run.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("EXEC (@q);")]
     [InlineData("EXEC ('SELECT ''' || @s || ''' AS v');")]
