@@ -773,6 +773,8 @@ namespace ETL_SQL.App
                         }
                     }
 
+                    // Saving a session can write in-memory temp tables through the spill store.
+                    long executionSpilledBytes = evaluator.Telemetry.TotalSpilledBytes;
                     if (workerStorage is null && !string.IsNullOrEmpty(ctx.SessionId) && evaluator.IsPersistentSession)
                     {
                         logger.WriteLine($"Saving session {ctx.SessionId}...", ConsoleColor.Cyan);
@@ -798,7 +800,7 @@ namespace ETL_SQL.App
                                     parserMs = parseTime.ElapsedMilliseconds,
                                     executionMs = execTime.ElapsedMilliseconds,
                                     memoryMb = memUsageMb,
-                                    spilledMb = Math.Round((double)evaluator.Telemetry.TotalSpilledBytes / (1024 * 1024), 2),
+                                    spilledMb = Math.Round((double)executionSpilledBytes / (1024 * 1024), 2),
                                     partitions = evaluator.Telemetry.PartitionsCount,
                                     maxRecursion = evaluator.MaxRecursiveDepth,
                                     rowsProcessed = evaluator.Telemetry.RowsProcessed,
@@ -834,8 +836,8 @@ namespace ETL_SQL.App
                             table.AddRow("Throughput (Rows/s)", rowsPerSec.ToString("N0"));
                             table.AddRow("Approx. RAM Peak", $"{memUsageMb} MB");
 
-                            if (evaluator.Telemetry.TotalSpilledBytes > 0)
-                                table.AddRow("Disk Spilled", $"[yellow]{Math.Round((double)evaluator.Telemetry.TotalSpilledBytes / (1024 * 1024), 2)} MB[/]");
+                            if (executionSpilledBytes > 0)
+                                table.AddRow("Disk Spilled", $"[yellow]{Math.Round((double)executionSpilledBytes / (1024 * 1024), 2)} MB[/]");
 
                             if (evaluator.Telemetry.PartitionsCount > 0)
                                 table.AddRow("Partitions Used", evaluator.Telemetry.PartitionsCount.ToString());

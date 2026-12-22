@@ -2133,11 +2133,37 @@ public static class AstSerializer
         string name = s.Type switch
         {
             ThresholdType.JoinSpill => "JOIN_SPILL_THRESHOLD",
+            ThresholdType.TempTableSpill => "TEMP_TABLE_SPILL_THRESHOLD",
+            ThresholdType.WindowSpill => "WINDOW_SPILL_THRESHOLD",
             ThresholdType.ExternalHashPartitions => "EXTERNAL_HASH_PARTITIONS",
             ThresholdType.ExternalSortChunkSize => "EXTERNAL_SORT_CHUNK_SIZE",
+            ThresholdType.BatchSize => "BATCHSIZE",
+            ThresholdType.MaxRecursiveDepth => "MAX_RECURSIVE_DEPTH",
+            ThresholdType.MaxInMemoryBatches => "MAX_IN_MEMORY_BATCHES",
+            ThresholdType.ForeachPageSize => "FOREACH_PAGE_SIZE",
+            ThresholdType.MaxMessages => "MAX_MESSAGES",
+            ThresholdType.MaxFileOperations => "MAX_FILE_OPERATIONS",
+            ThresholdType.MaxParallelDegree => "MAX_PARALLEL_DEGREE",
+            ThresholdType.MaxStringResultSize => "MAX_STRING_RESULT_SIZE",
+            ThresholdType.RegexMatchTimeout => "REGEX_MATCH_TIMEOUT",
+            ThresholdType.MaxGroupingSets => "MAX_GROUPING_SETS",
+            ThresholdType.MaxSessionSize => "MAX_SESSION_SIZE",
+            ThresholdType.MaxLastResultRows => "MAX_LAST_RESULT_ROWS",
+            ThresholdType.MaxGenerateRows => "MAX_GENERATE_ROWS",
             ThresholdType.MaxSmtpEmailsPerScript => "MAX_SMTP_EMAILS_PER_SCRIPT",
+            ThresholdType.MaxInternalOperations => "MAX_INTERNAL_OPERATIONS",
+            ThresholdType.Telemetry => "TELEMETRY",
+            ThresholdType.InteractiveMode => "INTERACTIVE_MODE",
             ThresholdType.CaseSensitive => "CASE_SENSITIVE",
-            _ => "UNKNOWN"
+            ThresholdType.DataQualityDryRun => "DATA_QUALITY_DRY_RUN",
+            ThresholdType.Lineage => "LINEAGE",
+            ThresholdType.LineageNamespace => "LINEAGE_NAMESPACE",
+            ThresholdType.LineageImportCatalog => "LINEAGE_IMPORT_CATALOG",
+            ThresholdType.TruncateString => "TRUNCATE_STRING",
+            ThresholdType.SkipError => "SKIP_ERROR",
+            ThresholdType.OperatorMemoryGrant => "OPERATOR_MEMORY_GRANT",
+            ThresholdType.ConnectionPreviewLimit => "CONNECTION_PREVIEW_LIMIT",
+            _ => throw new ArgumentOutOfRangeException(nameof(s), s.Type, "Unknown SET threshold")
         };
         return $"SET {name} = {s.Value.ToSql()};";
     }
