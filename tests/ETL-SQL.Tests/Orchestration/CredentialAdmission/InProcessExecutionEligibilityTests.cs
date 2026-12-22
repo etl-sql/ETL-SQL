@@ -127,6 +127,26 @@ public sealed class InProcessExecutionEligibilityTests : IDisposable
     }
 
     [Fact]
+    public async Task AJobWhoseHostSetsNoBatchSizeRunsWithTheConfiguredDefault()
+    {
+        await using var provider = Service(declared: true);
+        var adapter = Assert.IsType<ScriptExecutorAdapter>(provider.GetRequiredService<IScriptExecutor>());
+        try
+        {
+            var result = await adapter.ExecuteTextAsync(
+                "CREATE TABLE #src (Id INT); INSERT INTO #src (Id) VALUES (1), (2);",
+                Guid.NewGuid().ToString("N"), jobName: "BatchSize");
+
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.True(adapter.LastEvaluator!.BatchSize > 0);
+        }
+        finally
+        {
+            await adapter.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task AJobOnADeclaredHostRunsInsideTheService()
     {
         await using var provider = Service(declared: true);

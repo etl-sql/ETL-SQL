@@ -130,7 +130,8 @@ namespace ETL_SQL.Orchestrator.Execution
                         new ETL_SQL.Data.VariableMetadata { IsInput = true, IsDeclared = false });
                 }
 
-                evaluator.BatchSize = _ctx.BatchSize;
+                // Zero means the host did not choose one; the evaluator already has the configured default.
+                if (_ctx.BatchSize > 0) evaluator.BatchSize = _ctx.BatchSize;
                 evaluator.IsVerbose = _ctx.IsVerbose;
                 evaluator.SessionId = _ctx.SessionId;
                 evaluator.CheckpointKeyScope = string.IsNullOrWhiteSpace(_ctx.SaasTenantId)
