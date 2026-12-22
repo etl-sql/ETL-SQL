@@ -14,6 +14,16 @@ protects against that.
 **Cost accepted:** a value sealed in a script can't be written to a database. The author can pass it at run time as
 an ordinary input instead, which isn't masked.
 
+**Also considered: a type or modifier that is encrypted only in the script file** (Product Owner, 2026-12-22). Not
+planned. It would show its value at run time, so it raises the same problem: changing `ENCRYPTED` to it in a
+`DECLARE` would print the password. If a real need appears, start from these points:
+
+- Lock the encrypted text to its declaration, so that changing the word makes it fail to open.
+- Refuse it in credential options. The engine still can't tell that a value is a password.
+- Prefer a modifier whose name states the limit, such as `ENCRYPT_IN_FILE_ONLY`, to another type.
+
+Connection details such as a host or path don't need it: a connection option accepts an `ENC:` value directly.
+
 ## Problem
 
 From v0.24.0, the engine refuses to write a protected value to a table or file, or to pass it to native SQL.
