@@ -85,7 +85,49 @@ public class LineageEntry
 public class LineageTracker : ILineageTracker
 {
     public Func<string, LineageSourceDescriptor>? ConnectionResolver { get; set; }
-    public bool NoSaveConnection { get; set; }
+    public bool NoSaveConnection
+    {
+        get => _noSaveConnection;
+        set
+        {
+            lock (_lock)
+            {
+                _noSaveConnection = value;
+                if (!value) return;
+                // Names captured before suppression was turned on would still show their server.
+                foreach (var entry in _entries)
+                {
+                    entry.TargetTablePhysical = Shareable(entry.TargetTablePhysical);
+                    for (int i = 0; i < entry.SourceTablesPhysical.Count; i++)
+                        entry.SourceTablesPhysical[i] = Shareable(entry.SourceTablesPhysical[i]);
+                }
+            }
+        }
+    }
+
+    private bool _noSaveConnection;
+
+    /// <summary>
+    /// True for an address (<c>https://host/token?key=…</c>), whose user, path or query can hold a
+    /// credential. A blob container name is not an address.
+    /// </summary>
+    public static bool IsAddress(string? value) =>
+        value != null && value.Contains("://", StringComparison.Ordinal)
+        && !value.StartsWith("azure-blob://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A captured name as it may be shown now: never an address, and without its <c>server:</c> part
+    /// while <see cref="NoSaveConnection"/> is on. The server can contain colons (a port, IPv6), so the
+    /// last one ends it.
+    /// </summary>
+    private string? Shareable(string? captured)
+    {
+        if (captured == null) return null;
+        if (IsAddress(captured)) return null;
+        if (!_noSaveConnection || captured.Contains("://", StringComparison.Ordinal) || TryGetPhysicalFilePath(captured, out _))
+            return captured;
+        return captured[(captured.LastIndexOf(':') + 1)..];
+    }
 
     private readonly List<LineageEntry> _entries = new();
     private readonly Dictionary<string, List<LineageEntry>> _entriesByTable = new(StringComparer.OrdinalIgnoreCase);
@@ -254,13 +296,13 @@ public class LineageTracker : ILineageTracker
         {
             // A restored entry describes an earlier run. Never fill a missing historical binding
             // from a live alias, which may now point to a different database.
-            string? Target() => captured == null ? Physical(target) : captured.TargetTablePhysical;
+            string? Target() => captured == null ? Physical(target) : Shareable(captured.TargetTablePhysical);
             string? Source(string name)
             {
                 if (captured == null) return Physical(name);
                 if (captured.SourceTablesPhysical is not { Count: > 0 }) return null;
                 int index = captured.SourceTables.FindIndex(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase));
-                return index >= 0 && index < captured.SourceTablesPhysical.Count ? captured.SourceTablesPhysical[index] : null;
+                return index >= 0 && index < captured.SourceTablesPhysical.Count ? Shareable(captured.SourceTablesPhysical[index]) : null;
             }
 
             var key = (target.ToLowerInvariant(), operation.ToLowerInvariant(), targetColumn?.ToLowerInvariant(), line, column, sourceFile);

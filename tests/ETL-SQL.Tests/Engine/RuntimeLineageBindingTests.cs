@@ -49,6 +49,70 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("MARKDOWN")]
+    [InlineData("OPENLINEAGE")]
+    public async Task AUrlConnectionNeverPutsItsAddressInLineage(string format)
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var ev = services.GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        var logger = services.GetRequiredService<ILogger>();
+        logger.SuppressConsole = true;
+        var messages = new List<string>();
+        logger.OnMessage += (msg, _, _) => messages.Add(msg);
+        const string address = "https://user:pw@hooks.example.invalid/services/T000/B000/sEcReTpAtH?key=qUeRyKeY";
+        foreach (var (alias, type) in new[] { ("hook", "WEBHOOK"), ("api", "API") })
+        {
+            var source = new Moq.Mock<ETL_SQL.Data.IDataSource>();
+            source.SetupGet(s => s.Path).Returns(address);
+            source.SetupGet(s => s.ConnectorType).Returns(type);
+            ev.Connections[alias] = source.Object;
+        }
+        ev.LineageTracker.Record("hook", ["api.items"], "INSERT");
+        var path = FileName("url." + format);
+
+        await ev.Evaluate(Parse($"EXPORT LINEAGE FOR hook AS {format} TO '{path.Replace("'", "''")}';"));
+
+        var entry = Assert.Single(ev.LineageTracker.GetFullLineage());
+        var output = string.Join("\n", messages.Append(await File.ReadAllTextAsync(path, CancellationToken.None))
+            .Append(entry.TargetTableDisplay).Append(entry.SourceTableDisplay(0)));
+        Assert.Contains("hook", output);
+        foreach (var hidden in new[] { "sEcReTpAtH", "qUeRyKeY", "user:pw", "hooks.example" })
+            Assert.DoesNotContain(hidden, output);
+    }
+
+    [Theory]
+    [InlineData("first.invalid:warehouse.dbo.orders", "warehouse.dbo.orders")]
+    [InlineData("tcp:first.invalid,1433:warehouse.dbo.orders", "warehouse.dbo.orders")]
+    [InlineData("[::1]:5432:warehouse.public.orders", "warehouse.public.orders")]
+    [InlineData("warehouse.dbo.orders", "warehouse.dbo.orders")]
+    [InlineData(@"FLATFILE C:\data\orders.csv", @"FLATFILE C:\data\orders.csv")]
+    public void SuppressingTheServerCoversRestoredLineage(string saved, string expected)
+    {
+        LineageEntry Saved() => new("db.dbo.orders", "INSERT")
+        {
+            TargetTablePhysical = saved,
+            SourceTables = ["db.dbo.source"],
+            SourceTablesPhysical = [saved],
+        };
+
+        // Suppression can be on before the restore, or turned on by the script after it.
+        var before = new LineageTracker(NullLogger.Instance) { NoSaveConnection = true };
+        before.LoadState([Saved()]);
+        var after = new LineageTracker(NullLogger.Instance);
+        after.LoadState([Saved()]);
+        Assert.Equal(saved, Assert.Single(after.GetFullLineage()).TargetTablePhysical);
+        after.NoSaveConnection = true;
+
+        foreach (var tracker in new[] { before, after })
+        {
+            var entry = Assert.Single(tracker.GetFullLineage());
+            Assert.Equal(expected, entry.TargetTablePhysical);
+            Assert.Equal(expected, Assert.Single(entry.SourceTablesPhysical));
+        }
+    }
+
     [Fact]
     public async Task ImportCapturesMappedNamespaceWithoutOpeningADatabase()
     {

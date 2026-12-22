@@ -745,12 +745,15 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
                 var (server, database) = ds.GetLineageLocation();
 
-                // Connectors that cannot parse their own connection string still expose a
-                // credential-free Path — the database name for SQL sources, the file for file
-                // sources. Use it rather than reporting nothing.
+                // Connectors that cannot parse their own connection string still expose a Path — the
+                // database name for SQL sources, the file for file sources. Use it rather than
+                // reporting nothing, unless it is the address of a service: that names a host, and its
+                // path or query can be the credential (a webhook URL, for example).
                 string? path = ds.Path;
                 bool pathIsPlaceholder = string.IsNullOrEmpty(path)
-                    || path.Equals(ds.ConnectorType, StringComparison.OrdinalIgnoreCase);
+                    || path.Equals(ds.ConnectorType, StringComparison.OrdinalIgnoreCase)
+                    || Core.LineageTracker.IsAddress(path)
+                    || ds.ConnectorType?.ToUpperInvariant() is "API" or "WEBHOOK" or "SMTP" or "SHAREPOINT";
                 string? usablePath = pathIsPlaceholder ? null : path;
 
                 bool isFile = Core.LineageTracker.IsFileConnector(ds.ConnectorType);
