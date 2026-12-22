@@ -101,6 +101,10 @@ Notification delivery has its own policy: if the destination is unreachable, tha
 continues. A broken notification channel never decides whether the job fails — only
 `ON FAILURE THROW` does, and it raises the assertion's failure, not the delivery error.
 
+Under [`SET WHAT_IF ON`](../../set-commands/set-what-if.md) the assertion is still evaluated and
+`ON FAILURE THROW` still fails the run, but no failure or recovery notification is sent and the saved
+alert state is left as it was. A failing assertion reports the notification it did not send.
+
 ## Examples
 
 ```sql

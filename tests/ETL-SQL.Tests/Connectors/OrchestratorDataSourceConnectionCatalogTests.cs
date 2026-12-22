@@ -683,4 +683,29 @@ public class OrchestratorDataSourceConnectionCatalogTests
         Assert.Equal("Data quality alert: nightly", dispatchedTitle);
         Assert.True(savedAlertState);
     }
+
+    [Fact]
+    public async Task AssertJob_WhatIf_DispatchesNothingAndSavesNoState()
+    {
+        var writes = new List<string>();
+        var handler = new RecordingHandler(request =>
+        {
+            if (request.Method != HttpMethod.Get)
+                writes.Add($"{request.Method} {request.RequestUri?.AbsolutePath}");
+            return JsonResponse(request.Method == HttpMethod.Get ? "[]" : "{}");
+        });
+        await using var source = new OrchestratorDataSource(
+            new HttpClient(handler) { BaseAddress = new Uri("http://orchestrator.test/") },
+            "key",
+            NullLogger.Instance);
+        var context = new LiteralEvalContext { IsWhatIf = true };
+        context.Telemetry.RowsProcessed = 10;
+
+        const string sql = "ASSERT JOB nightly (ROW_COUNT > 50) ON FAILURE NOTIFY ops_alert;";
+        var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+
+        await source.ExecuteAdminStatementAsync(Assert.Single(script.Statements), context);
+
+        Assert.Empty(writes);
+    }
 }

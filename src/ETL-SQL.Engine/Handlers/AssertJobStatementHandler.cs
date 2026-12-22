@@ -336,6 +336,16 @@ public class AssertJobStatementHandler(
         int alertRealertHours,
         string? failureSummary = null)
     {
+        if (context.IsWhatIf)
+        {
+            // A preview neither delivers nor records: saved alert state would make the next real
+            // run treat its first failure as a repeat, or lose the recovery it still owes.
+            if (failed)
+                context.Log($"WHAT IF: ASSERT JOB {stmt.JobName} failed; notification '{stmt.FailureNotification}' " +
+                    "was not sent and alert state was not changed.", ConsoleColor.Yellow);
+            return;
+        }
+
         if (provider is null)
         {
             if (failed)

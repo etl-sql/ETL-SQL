@@ -499,6 +499,63 @@ namespace ETL_SQL.Tests.Engine
         }
 
         [Fact]
+        public async Task WhatIf_FailingAssert_SendsNoAlert()
+        {
+            var eval = NewEvaluator();
+            var sink = new CapturingSink();
+            await ConfigureNotification(eval, sink);
+            await LoadWithQuarantine(eval, rows: 4, badRows: 3);
+
+            await Run(eval, "SET WHAT_IF ON; ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts;");
+            Assert.Empty(sink.Rows);
+
+            // The same assertion still alerts once the preview is off.
+            await Run(eval, "SET WHAT_IF OFF; ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts;");
+            Assert.Single(sink.Rows);
+        }
+
+        [Fact]
+        public async Task WhatIf_FailingAssert_StillThrowsWhenAsked()
+        {
+            var eval = NewEvaluator();
+            var sink = new CapturingSink();
+            await ConfigureNotification(eval, sink);
+            await LoadWithQuarantine(eval, rows: 4, badRows: 3);
+
+            await Assert.ThrowsAsync<ExecutionException>(() => Run(eval,
+                "SET WHAT_IF ON; ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts ON FAILURE THROW;"));
+
+            Assert.Empty(sink.Rows);
+        }
+
+        [Fact]
+        public async Task WhatIf_FailingAssert_DoesNotRecordAlertState()
+        {
+            var provider = new FakeMetricsProvider();
+            var sink = new CapturingSink();
+
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 3, whatIf: true);
+
+            Assert.Equal(0, provider.AlertStateSaves);
+        }
+
+        [Fact]
+        public async Task WhatIf_PassingAssert_SendsNoRecovery_AndLeavesItForTheRealRun()
+        {
+            var provider = new FakeMetricsProvider();
+            var sink = new CapturingSink();
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 3);
+            Assert.Single(sink.Rows);
+
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 0, whatIf: true);
+            Assert.Single(sink.Rows);
+
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 0);
+            Assert.Equal(2, sink.Rows.Count);
+            Assert.Equal("RECOVERY", sink.Rows[1]["AlertKind"]);
+        }
+
+        [Fact]
         public async Task NotificationDeliveryFailure_DoesNotDecideWhetherTheRunFails()
         {
             var eval = NewEvaluator();
@@ -622,11 +679,13 @@ namespace ETL_SQL.Tests.Engine
                 ON FAILURE QUARANTINE TO #q;");
         }
 
-        private static async Task RunAssertWithRows(FakeMetricsProvider provider, CapturingSink sink, int rows, int badRows)
+        private static async Task RunAssertWithRows(
+            FakeMetricsProvider provider, CapturingSink sink, int rows, int badRows, bool whatIf = false)
         {
             var eval = NewEvaluatorWithHistory(provider);
             await ConfigureNotification(eval, sink);
             await LoadWithQuarantine(eval, rows, badRows);
+            if (whatIf) await Run(eval, "SET WHAT_IF ON;");
             await Run(eval, "ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts;");
         }
 
@@ -645,6 +704,8 @@ namespace ETL_SQL.Tests.Engine
             private readonly IReadOnlyList<JobRunMetrics> _runs;
             private readonly IReadOnlyList<ColumnRunMetrics> _columnRuns;
             private readonly Dictionary<string, AssertJobAlertState> _alertStates = new(StringComparer.OrdinalIgnoreCase);
+
+            public int AlertStateSaves { get; private set; }
 
             public FakeMetricsProvider(params JobRunMetrics[] runs)
             {
@@ -694,6 +755,7 @@ namespace ETL_SQL.Tests.Engine
                 AssertJobAlertState state,
                 CancellationToken cancellationToken = default)
             {
+                AlertStateSaves++;
                 _alertStates[$"{jobName}:{assertionKey}"] = state;
                 return Task.CompletedTask;
             }
