@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using ETL_SQL.Common;
 
 namespace ETL_SQL.Core;
@@ -193,15 +194,75 @@ public class LineageTracker : ILineageTracker
             : qualified;
     }
 
-    private string? Physical(string rawTable) =>
+    // A script can create or replace an alias between two statements. Resolve each statement's
+    // analyzed entries once, when the engine reaches it, before the handler can change the binding.
+    private readonly ConditionalWeakTable<Statement, List<LineageEntry>> _pending = new();
+    private bool _analyzing;
+
+    public void AnalyzeForExecution(Statement statement, Action<Statement> analyze)
+    {
+        lock (_lock)
+        {
+            if (_analyzing)
+            {
+                analyze(statement);
+                return;
+            }
+
+            int start = _entries.Count;
+            _analyzing = true;
+            try
+            {
+                analyze(statement);
+                if (_entries.Count > start)
+                    _pending.AddOrUpdate(statement, _entries.GetRange(start, _entries.Count - start));
+            }
+            finally
+            {
+                _analyzing = false;
+            }
+        }
+    }
+
+    public void BindForExecution(Statement statement)
+    {
+        lock (_lock)
+        {
+            if (!_pending.TryGetValue(statement, out var entries)) return;
+            _pending.Remove(statement);
+            foreach (var entry in entries)
+            {
+                entry.TargetTablePhysical = Physical(entry.TargetTable);
+                for (int i = 0; i < entry.SourceTables.Count; i++)
+                    entry.SourceTablesPhysical[i] = Physical(entry.SourceTables[i]);
+            }
+        }
+    }
+
+    private string? Physical(string rawTable) => _analyzing ? null :
         ResolvePhysicalDescriptor(rawTable, ConnectionResolver, NoSaveConnection);
 
-    public void Record(string target, IEnumerable<string> sources, string operation, string? targetColumn = null, IEnumerable<string>? sourceColumns = null, Dictionary<string, string>? metadata = null, string? derivedFromDescriptions = null, int line = 0, int column = 0, int endLine = 0, int endColumn = 0, string? sourceFile = null, TransformationKind transformationKind = TransformationKind.Unknown, string? transformationExpression = null, IReadOnlyList<string>? functionsApplied = null)
+    public void Record(string target, IEnumerable<string> sources, string operation, string? targetColumn = null, IEnumerable<string>? sourceColumns = null, Dictionary<string, string>? metadata = null, string? derivedFromDescriptions = null, int line = 0, int column = 0, int endLine = 0, int endColumn = 0, string? sourceFile = null, TransformationKind transformationKind = TransformationKind.Unknown, string? transformationExpression = null, IReadOnlyList<string>? functionsApplied = null) =>
+        RecordCore(null, target, sources, operation, targetColumn, sourceColumns, metadata, derivedFromDescriptions,
+            line, column, endLine, endColumn, sourceFile, transformationKind, transformationExpression, functionsApplied);
+
+    private void RecordCore(LineageEntry? captured, string target, IEnumerable<string> sources, string operation, string? targetColumn, IEnumerable<string>? sourceColumns, Dictionary<string, string>? metadata, string? derivedFromDescriptions, int line, int column, int endLine, int endColumn, string? sourceFile, TransformationKind transformationKind, string? transformationExpression, IReadOnlyList<string>? functionsApplied)
     {
         if (string.IsNullOrEmpty(target)) return;
 
         lock (_lock)
         {
+            // A restored entry describes an earlier run. Never fill a missing historical binding
+            // from a live alias, which may now point to a different database.
+            string? Target() => captured == null ? Physical(target) : captured.TargetTablePhysical;
+            string? Source(string name)
+            {
+                if (captured == null) return Physical(name);
+                if (captured.SourceTablesPhysical is not { Count: > 0 }) return null;
+                int index = captured.SourceTables.FindIndex(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase));
+                return index >= 0 && index < captured.SourceTablesPhysical.Count ? captured.SourceTablesPhysical[index] : null;
+            }
+
             var key = (target.ToLowerInvariant(), operation.ToLowerInvariant(), targetColumn?.ToLowerInvariant(), line, column, sourceFile);
             if (_lookup.TryGetValue(key, out var existing))
             {
@@ -219,10 +280,10 @@ public class LineageTracker : ILineageTracker
                 // been resolved — take the identifiers now, or the columns whose two observations
                 // happen to collapse into one entry would be the only ones left showing an
                 // unresolved source.
-                existing.TargetTablePhysical ??= Physical(target);
+                existing.TargetTablePhysical ??= Target();
                 for (int i = 0; i < existing.SourceTablesPhysical.Count; i++)
                 {
-                    existing.SourceTablesPhysical[i] ??= Physical(existing.SourceTables[i]);
+                    existing.SourceTablesPhysical[i] ??= Source(existing.SourceTables[i]);
                 }
 
                 // Tags merged into an existing entry still have to reach the metadata indexes, or
@@ -237,9 +298,9 @@ public class LineageTracker : ILineageTracker
             var entry = new LineageEntry(target, operation)
             {
                 TargetColumn = targetColumn,
-                TargetTablePhysical = Physical(target),
+                TargetTablePhysical = Target(),
                 SourceTables = sourceList,
-                SourceTablesPhysical = sourceList.Select(Physical).ToList(),
+                SourceTablesPhysical = sourceList.Select(Source).ToList(),
                 SourceColumns = sourceColumns?.Where(c => !string.IsNullOrEmpty(c)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new List<string>(),
                 Metadata = metadata ?? new(StringComparer.OrdinalIgnoreCase),
                 DerivedFromDescriptions = derivedFromDescriptions,
@@ -679,7 +740,7 @@ public class LineageTracker : ILineageTracker
         {
             // Transformation detail has to survive the round trip, or re-imported lineage loses
             // the very thing that makes a hop worth reading — that a CAST happened here.
-            Record(entry.TargetTable, entry.SourceTables, entry.Operation, entry.TargetColumn,
+            RecordCore(entry, entry.TargetTable, entry.SourceTables, entry.Operation, entry.TargetColumn,
                 entry.SourceColumns, entry.Metadata, entry.DerivedFromDescriptions,
                 entry.Line, entry.Column, entry.EndLine, entry.EndColumn, entry.SourceFile,
                 entry.TransformationKind, entry.TransformationExpression, entry.FunctionsApplied);
@@ -723,6 +784,7 @@ public class LineageTracker : ILineageTracker
     {
         lock (_lock)
         {
+            _pending.Clear();
             _entries.Clear();
             _entriesByTable.Clear();
             _tableWideEntriesByTable.Clear();

@@ -1,0 +1,171 @@
+using ETL_SQL.App;
+using ETL_SQL.Common;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Execution;
+using ETL_SQL.Engine;
+using ETL_SQL.Engine.Lineage;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace ETL_SQL.Tests.Engine;
+
+public sealed class RuntimeLineageBindingTests : IDisposable
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("lineage-");
+
+    public void Dispose() => root.Delete(recursive: true);
+
+    private string FileName(string name) => Path.Combine(root.FullName, name);
+
+    private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+
+    [Fact]
+    public async Task AuditDisplaysLogicalAndCapturedPhysicalNames()
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var ev = services.GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.NoSaveConnection = true;
+        var logger = services.GetRequiredService<ILogger>();
+        logger.SuppressConsole = true;
+        var messages = new List<string>();
+        logger.OnMessage += (msg, _, _) => messages.Add(msg);
+        ev.LineageTracker.ConnectionResolver = _ => new LineageSourceDescriptor("MSSQL", "hidden.invalid", "warehouse");
+        ev.LineageTracker.Record("db.dbo.orders", ["#local", "db.dbo.source"], "SELECT INTO");
+        var path = FileName("audit.md");
+        await ev.Evaluate(Parse($"EXPORT LINEAGE FOR db.dbo.orders AS MARKDOWN TO '{path.Replace("'", "''")}';"));
+        var markdown = await File.ReadAllTextAsync(path, CancellationToken.None);
+        const string target = "db.dbo.orders (warehouse.dbo.orders)";
+        Assert.StartsWith($"# Data Lineage Report: {target}", markdown);
+        var console = string.Join("\n", messages);
+        Assert.Contains($"Detailed Audit Log for {target}", console);
+        foreach (var output in new[] { markdown, console })
+        {
+            var rows = output.Split("Detailed Audit Log").Last().Split('\n').Where(line => line.Contains("SELECT INTO"));
+            var row = Assert.Single(rows);
+            Assert.Contains(target, row);
+            Assert.Contains("#local, db.dbo.source (warehouse.dbo.source)", row);
+            Assert.DoesNotContain("hidden.invalid", output);
+        }
+    }
+
+    [Fact]
+    public async Task ImportCapturesMappedNamespaceWithoutOpeningADatabase()
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.NoSaveConnection = true;
+        var pg = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev, "Host=example.invalid;Database=clinic");
+        ev.Connections["pg"] = pg;
+        var producer = new LineageTracker(NullLogger.Instance);
+        producer.Record("wh.public.orders", ["wh.public.items"], "SELECT INTO", "id", ["id"]);
+        var content = OpenLineageExporter.BuildRunEvent(producer, "capture", "load", connectionNamespaces:
+            new Dictionary<string, string> { ["wh"] = OpenLineageExporter.ResolveConnectionNamespace("pg", pg) });
+        var path = FileName("lineage.json");
+        await File.WriteAllTextAsync(path, content, CancellationToken.None);
+        await ev.Evaluate(Parse($"IMPORT LINEAGE FOR pg.public.orders AS OPENLINEAGE FROM '{path.Replace("'", "''")}';"));
+        var entry = Assert.Single(ev.LineageTracker.GetLineage("pg.public.orders"), e => e.Operation == "IMPORTED");
+        Assert.Equal("clinic.public.orders", entry.TargetTablePhysical);
+        Assert.Equal("clinic.public.items", Assert.Single(entry.SourceTablesPhysical));
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    [Trait("Connector", "POSTGRES")]
+    public async Task QualifiedWritesAndUpdatesRetainThePostgresTable()
+    {
+        await using var postgres = new Testcontainers.PostgreSql.PostgreSqlBuilder("postgres:16-alpine").Build();
+        await postgres.StartAsync();
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var ev = services.GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.NoSaveConnection = true;
+        ev.Connections["pg"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev, postgres.GetConnectionString());
+        var csv = FileName("rows.csv");
+        await File.WriteAllTextAsync(csv, "id\n2\n", CancellationToken.None);
+        await ev.Evaluate(Parse($"""
+            CREATE TABLE pg.public.orders (id INT);
+            BEGIN TRANSACTION;
+            SELECT 1 AS id INTO #stage;
+            SELECT id INTO pg.public.orders FROM #stage;
+            INSERT INTO pg.public.orders (id) VALUES (3);
+            BULK INSERT pg.public.orders FROM '{csv.Replace("'", "''")}' WITH (FIRSTROW = 2);
+            UPDATE pg.public.orders SET id = 4 WHERE id = 3;
+            ROLLBACK;
+            """));
+        var entries = ev.LineageTracker.GetFullLineage().ToList();
+        Assert.DoesNotContain(entries, e => e.TargetTable == "pg");
+        foreach (var operation in new[] { "SELECT INTO", "INSERT", "BULK INSERT", "UPDATE" })
+        {
+            var writes = entries.Where(e => e.Operation == operation && e.TargetTable == "pg.public.orders").ToList();
+            Assert.NotEmpty(writes);
+            Assert.All(writes, e => Assert.Equal("postgres.public.orders", e.TargetTablePhysical));
+        }
+    }
+
+
+    [Fact]
+    public async Task StandaloneSelectUsesTheFileBoundAtExecution()
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        var first = FileName("first.csv");
+        var second = FileName("second.csv");
+        await File.WriteAllTextAsync(first, "id\n1\n", CancellationToken.None);
+        await File.WriteAllTextAsync(second, "id\n2\n", CancellationToken.None);
+        await ev.Evaluate(Parse($"""
+            CREATE CONNECTION feed AS FLATFILE(PATH='{first.Replace("'", "''")}', HEADER=TRUE);
+            SELECT id AS before_change FROM feed.FILE;
+            DROP CONNECTION feed;
+            CREATE CONNECTION feed AS FLATFILE(PATH='{second.Replace("'", "''")}', HEADER=TRUE);
+            SELECT id AS after_change FROM feed.FILE;
+            SELECT id INTO #stage FROM feed.FILE;
+            """));
+        var entries = ev.LineageTracker.GetFullLineage().ToList();
+        Assert.Contains("first.csv", Assert.Single(entries, e => e.TargetColumn == "before_change").SourceTableDisplay(0));
+        Assert.Contains("second.csv", Assert.Single(entries, e => e.TargetColumn == "after_change").SourceTableDisplay(0));
+        Assert.All(entries.Where(e => e.TargetTable == "#stage"), entry => Assert.Null(entry.TargetTablePhysical));
+    }
+
+    [Fact]
+    public async Task SelectIntoKeepsQualifiedTargetAndSource()
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        var source = FileName("input.csv");
+        var target = FileName("output.csv");
+        await File.WriteAllTextAsync(source, "id\n1\n", CancellationToken.None);
+        await ev.Evaluate(Parse($"""
+            CREATE CONNECTION feed AS FLATFILE(PATH='{source.Replace("'", "''")}', HEADER=TRUE);
+            CREATE CONNECTION dest AS FLATFILE(PATH='{target.Replace("'", "''")}', HEADER=TRUE);
+            SELECT f.id AS id INTO dest.FILE FROM feed.FILE f;
+            """));
+        var hop = Assert.Single(ev.LineageTracker.GetFullLineage(), e => e.Operation == "SELECT INTO");
+        Assert.Equal("dest.FILE", hop.TargetTable);
+        Assert.Contains("output.csv", hop.TargetTablePhysical);
+        Assert.Equal("feed.FILE", Assert.Single(hop.SourceTables));
+        Assert.Contains("input.csv", hop.SourceTableDisplay(0));
+    }
+
+    [Fact]
+    public async Task SqliteRestoreKeepsCapturedLocationsWhenAnAliasIsReused()
+    {
+        using var store = new SqliteSessionMetadataStore("capture", root.FullName, "lineage-test");
+        await store.InitializeAsync();
+        var original = new LineageTracker(NullLogger.Instance)
+        {
+            ConnectionResolver = name => new LineageSourceDescriptor("MSSQL", "first", "warehouse")
+        };
+        original.Record("db.dbo.orders", ["#local", "db.dbo.source"], "SELECT INTO");
+        await store.SaveLineageAsync(original.GetFullLineage());
+        var restored = new LineageTracker(NullLogger.Instance)
+        {
+            ConnectionResolver = name => new LineageSourceDescriptor("MSSQL", "second", "other")
+        };
+        restored.LoadState(await store.LoadLineageAsync());
+        var entry = Assert.Single(restored.GetFullLineage());
+        Assert.Equal("first:warehouse.dbo.orders", entry.TargetTablePhysical);
+        Assert.Null(entry.SourceTablesPhysical[0]);
+        Assert.Equal("first:warehouse.dbo.source", entry.SourceTablesPhysical[1]);
+    }
+}

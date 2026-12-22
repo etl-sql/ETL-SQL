@@ -94,6 +94,18 @@ public class LineageStatementHandler : IStatementHandler
             return;
         }
 
+        static string Display(string logical, string physical) =>
+            (logical == physical ? logical : $"{logical} ({physical})").ReplaceLineEndings(" ");
+
+        static string Sources(LineageEntry entry) => entry.SourceTables.Count == 0
+            ? "(Direct Values)"
+            : string.Join(", ", entry.SourceTables.Select((name, i) => Display(name, entry.SourceTableDisplay(i))));
+
+        static string Cell(string text) => text.Replace("|", "&#124;");
+
+        var targets = entries.Where(e => string.Equals(e.TargetTable, targetName, StringComparison.OrdinalIgnoreCase))
+            .Select(e => Display(e.TargetTable, e.TargetTableDisplay)).Distinct().ToList();
+        var heading = targets.Count == 0 ? targetName ?? "All tables" : string.Join(", ", targets);
         var renderer = new LineageGraphRenderer();
 
         // Handle Export
@@ -103,7 +115,7 @@ public class LineageStatementHandler : IStatementHandler
                 .Authorize(context, context.ResolvePath(stmt.ExportPath), FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
             var sb = new StringBuilder();
-            sb.AppendLine($"# Data Lineage Report: {targetName}");
+            sb.AppendLine($"# Data Lineage Report: {Cell(heading)}");
             if (stmt.ColumnName != null) sb.AppendLine($"## Column: {stmt.ColumnName}");
             sb.AppendLine();
             sb.AppendLine("## Visual Graph");
@@ -112,19 +124,19 @@ public class LineageStatementHandler : IStatementHandler
             sb.AppendLine("```");
             sb.AppendLine();
             sb.AppendLine("## Detailed Audit Log");
-            sb.AppendLine("| Timestamp | Operation | Sources | Metadata |");
-            sb.AppendLine("| :--- | :--- | :--- | :--- |");
+            sb.AppendLine("| Timestamp | Operation | Target | Sources | Metadata |");
+            sb.AppendLine("| :--- | :--- | :--- | :--- | :--- |");
 
             foreach (var entry in entries)
             {
-                string sources = entry.SourceTables.Any() ? string.Join(", ", entry.SourceTables) : "(Direct Values)";
+                string sources = Sources(entry);
                 if (entry.SourceColumns.Any()) sources += $" ({string.Join(", ", entry.SourceColumns)})";
 
                 var metaParts = entry.Metadata.Select(kv => $"**{kv.Key}**: {kv.Value}").ToList();
                 if (!string.IsNullOrEmpty(entry.DerivedFromDescriptions)) metaParts.Add($"*Derived From*: {entry.DerivedFromDescriptions}");
                 string metadataStr = string.Join("<br/>", metaParts);
 
-                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation} | {sources} | {metadataStr} |");
+                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation} | {Cell(Display(entry.TargetTable, entry.TargetTableDisplay))} | {Cell(sources)} | {metadataStr} |");
             }
 
             var dir = Path.GetDirectoryName(fullPath);
@@ -134,19 +146,19 @@ public class LineageStatementHandler : IStatementHandler
         }
 
         // Visual Tree Representation (Console)
-        _logger.WriteLine($"\nVisual Lineage for {targetName}{(stmt.ColumnName != null ? "." + stmt.ColumnName : "")}:", ConsoleColor.Cyan);
+        _logger.WriteLine($"\nVisual Lineage for {heading}{(stmt.ColumnName != null ? "." + stmt.ColumnName : "")}:", ConsoleColor.Cyan);
         string graph = renderer.Render(context.LineageTracker, targetName, stmt.ColumnName);
         _logger.WriteLine(graph, ConsoleColor.Gray);
 
-        _logger.WriteLine($"\nDetailed Audit Log for {targetName}:", ConsoleColor.Cyan);
+        _logger.WriteLine($"\nDetailed Audit Log for {heading}:", ConsoleColor.Cyan);
         _logger.WriteLine(new string('-', 80));
-        _logger.WriteLine($"{"Timestamp",-20} | {"Operation",-15} | Sources");
+        _logger.WriteLine($"{"Timestamp",-20} | {"Operation",-15} | Target | Sources");
         _logger.WriteLine(new string('-', 80));
 
         foreach (var entry in entries)
         {
-            string sources = entry.SourceTables.Any() ? string.Join(", ", entry.SourceTables) : "(Direct Values)";
-            _logger.WriteLine($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation,-15} | {sources}");
+            string sources = Sources(entry);
+            _logger.WriteLine($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation,-15} | {Display(entry.TargetTable, entry.TargetTableDisplay)} | {sources}");
 
             if (entry.TargetColumn != null)
             {

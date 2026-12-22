@@ -29,6 +29,15 @@ public class LineageAnalyzer
         Tracker = tracker;
     }
 
+    private LineageTracker? _runtimeTracker;
+
+    public void AnalyzeForExecution(Script script)
+    {
+        _runtimeTracker = Tracker as LineageTracker;
+        try { AnalyzeStatements(script.Statements); }
+        finally { _runtimeTracker = null; }
+    }
+
     public void Analyze(Script script)
     {
         RegisterConnectionsFromScript(script.Statements);
@@ -233,6 +242,14 @@ public class LineageAnalyzer
 
     private void AnalyzeStatement(Statement stmt)
     {
+        if (_runtimeTracker != null && stmt is SelectStatement or UpdateStatement or BulkInsertStatement or InsertStatement)
+            _runtimeTracker.AnalyzeForExecution(stmt, AnalyzeStatementCore);
+        else
+            AnalyzeStatementCore(stmt);
+    }
+
+    private void AnalyzeStatementCore(Statement stmt)
+    {
         if (stmt.Ctes is { Count: > 0 })
         {
             var prevTarget = _selectTargetOverride;
@@ -356,8 +373,8 @@ public class LineageAnalyzer
 
             // Create table mapping for alias/unqualified resolution
             var tableMapping = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (sel.FromTable != null) tableMapping[sel.FromTable.Alias ?? sel.FromTable.TableName] = sel.FromTable.TableName;
-            foreach (var join in sel.Joins) tableMapping[join.Table.Alias ?? join.Table.TableName] = join.Table.TableName;
+            if (sel.FromTable != null) tableMapping[sel.FromTable.Alias ?? sel.FromTable.TableName] = sel.FromTable.FullyQualifiedName;
+            foreach (var join in sel.Joins) tableMapping[join.Table.Alias ?? join.Table.TableName] = join.Table.FullyQualifiedName;
 
             for (int colIndex = 0; colIndex < sel.Columns.Count; colIndex++)
             {
@@ -459,7 +476,7 @@ public class LineageAnalyzer
                 var alias = tbl.Alias ?? tbl.TableName;
                 if (!aliases.ContainsKey(alias))
                 {
-                    aliases[alias] = new AliasInfo(tbl.TableName, tbl.Alias);
+                    aliases[alias] = new AliasInfo(tbl.FullyQualifiedName, tbl.Alias);
                 }
             }
 

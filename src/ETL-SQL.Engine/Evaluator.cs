@@ -1251,7 +1251,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (LineageEnabled)
             {
                 var analyzer = new LineageAnalyzer(LineageTracker);
-                analyzer.Analyze(script);
+                analyzer.AnalyzeForExecution(script);
             }
 
             RegisterDataQualityMetricColumns(script);
@@ -1934,6 +1934,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
                 try
                 {
+                    if (LineageEnabled && _lineageTracker is LineageTracker tracker)
+                        tracker.BindForExecution(statement);
                     await handler.Execute(statement, this);
                 }
                 finally

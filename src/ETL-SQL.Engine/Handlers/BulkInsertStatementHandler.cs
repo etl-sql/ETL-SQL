@@ -33,14 +33,14 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         if (destination == null)
             throw new ExecutionException($"Target table {stmt.TargetTable.TableName} not found.");
 
-        string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
+        string targetName = stmt.TargetTable.FullyQualifiedName;
 
         if (stmt.Columns != null && stmt.Columns.Count > 0)
         {
             foreach (var col in stmt.Columns)
             {
                 context.LineageTracker.Record(
-                    connName,
+                    targetName,
                     stmt.GetSourceTables(),
                     "BULK INSERT",
                     targetColumn: col,
@@ -53,7 +53,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         else
         {
             context.LineageTracker.Record(
-                connName,
+                targetName,
                 stmt.GetSourceTables(),
                 "BULK INSERT",
                 metadata: stmt.Metadata,
