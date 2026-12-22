@@ -148,7 +148,7 @@ and remote procedures such as `EXECUTE src.dbo.GetOrderAndLines @Id = 42 INTO #h
 - A single `INTO _` discards the result. A longer list must keep at least one rowset.
 - When extra rowsets arrive, the final slot takes the last rowset. Earlier slots keep their positions. A warning identifies the skipped rowsets.
 - Too few rowsets or a failed write leaves all capture tables unchanged. Capture does not roll back side effects of the database call.
-- Local `EXEC (@sql)`, BigQuery and Excel do not accept lists. Variable capture is reserved for future use.
+- Local `EXEC (@sql)`, BigQuery and Excel do not accept multiple result slots.
 
 ### Capturing results with INTO
 

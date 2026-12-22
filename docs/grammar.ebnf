@@ -217,6 +217,7 @@ require_statement = "REQUIRE" ">=" string_literal ;
 lint_statement = "LINT" [ string_literal ] ;
 test_connection_statement = "TEST" "CONNECTION" identifier [ "INTO" temp_table_name ] ;
 temp_table_name = "#" identifier ;
+additional_temp_table_name = "#" additional_identifier ;
 file_transfer_statement = "SEND" "FILE" expression "TO" expression "AT" identifier
                           [ "WITH" "(" send_file_option { "," send_file_option } ")" ]
                         | "RECEIVE" "FILE" "FROM" expression "TO" expression "AT" identifier
@@ -449,9 +450,12 @@ create_binding_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "BINDING" i
 run_script_statement = "RUN" "SCRIPT" expression [ "WITH" "(" parameter_assignments ")" ] ;
 parameter_assignments = variable_name "=" expression [ "OUTPUT" ] { "," variable_name "=" expression [ "OUTPUT" ] } ;
 
-execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" table_reference ]
+execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" native_capture_target ]
                     [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] "BEGIN"
                     ( json_document | { execute_inner_command [ ";" ] } ) "END" ;
+native_capture_target = native_capture_table | "_"
+                      | { "_" "," } temp_table_name { "," ( "_" | additional_temp_table_name ) } ;
+native_capture_table = identifier { "." identifier } | temp_table_name | dataset_name ;
 native_with_parameters = named_parameter_list | expression_list ;
 native_execution_options = "OPTION" "(" ( native_timeout_option [ "," native_retry_option ] | native_retry_option [ "," native_timeout_option ] ) ")" ;
 native_timeout_option = "TIMEOUT_SECONDS" "=" expression ;
@@ -516,10 +520,10 @@ execute_tool_statement = ( "EXECUTE" | "EXEC" ) "TOOL" string_literal
                          [ "FROM" table_reference ] [ "INTO" table_reference ]
                          [ "WITH" "(" identifier "=" expression { "," identifier "=" expression } ")" ]
                          [ "EXPECT" "SCHEMA" "(" identifier data_type [ "NOT" "NULL" ] { "," identifier data_type [ "NOT" "NULL" ] } ")" ] ;
-execute_expression_statement = ( "EXECUTE" | "EXEC" ) "(" expression ")" [ "AT" expression ] [ "INTO" table_reference ]
+execute_expression_statement = ( "EXECUTE" | "EXEC" ) "(" expression ")" [ "AT" expression [ "INTO" native_capture_target ] | "INTO" table_reference ]
                                [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] ;
 execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expression [ "OUTPUT" | "INPUT" ] { "," expression [ "OUTPUT" | "INPUT" ] } ]
-                              [ "INTO" table_reference ] ;
+                              [ "INTO" native_capture_target ] ;
 
 column_list = identifier { "," identifier } ;
 expression_list = expression { "," expression } ;

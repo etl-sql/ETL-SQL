@@ -516,7 +516,7 @@ internal sealed class EbnfRecognizer
             "identifier" or "additional_identifier" or "base_window_name" => IsWordToken(token),
             "variable_name" => token.Type == TokenType.VARIABLE,
             "dataset_name" => token.Value.StartsWith('&'),
-            "temp_table_name" => token.Value.StartsWith('#'),
+            "temp_table_name" or "additional_temp_table_name" => token.Value.StartsWith('#'),
             "number" or "number_literal" or "digit" => token.Type == TokenType.NUMBER,
             "string_literal" or "any_char_except_quote" => token.Type == TokenType.STRING_LITERAL,
             "letter" => IsWordToken(token),
@@ -590,6 +590,11 @@ public abstract class EbnfNode
                     text = "y ";
                     return true;
                 }
+                if (reference.Name == "additional_temp_table_name")
+                {
+                    text = "#y ";
+                    return true;
+                }
                 if (reference.Name == "retention_literal")
                 {
                     text = "'30 DAYS' ";
@@ -649,6 +654,8 @@ public class EbnfRef : EbnfNode
         if (Name == "variable_name") return "@x ";
         if (Name == "dataset_name") return "&x ";
         if (Name == "temp_table_name") return "#x ";
+        // Capture lists need distinct tables, so later entries use another name.
+        if (Name == "additional_temp_table_name") return "#y ";
         if (Name == "number" || Name == "number_literal") return "1 ";
         if (Name == "positional_parameter") return "?1 ";
         if (Name == "string_literal") return "'x' ";
