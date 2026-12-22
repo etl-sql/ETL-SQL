@@ -350,7 +350,10 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.IntoTable == null)
             RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt);
 
-        if (ColumnarJoinSelectPlan.TryCreate(stmt, out var nativeJoinPlan)
+        // The columnar plans below emit rows without evaluating EXPECT rules.
+        var allowsColumnarPlan = !HasDataQualityRules(stmt);
+        ColumnarJoinSelectPlan? nativeJoinPlan = null;
+        if (allowsColumnarPlan && ColumnarJoinSelectPlan.TryCreate(stmt, out nativeJoinPlan)
             && await nativeJoinPlan!.TryOpenAsync(context) is { } nativeJoinExecution)
         {
             RecordPlanDecision(context, "select.join", "ColumnarJoin", PlanDecisionOutcome.Accepted,
@@ -367,7 +370,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 ("fallbackDestination", "row-engine"));
         }
 
-        if (ColumnarSortSelectPlan.TryCreate(stmt, out var nativeSortPlan)
+        ColumnarSortSelectPlan? nativeSortPlan = null;
+        if (allowsColumnarPlan && ColumnarSortSelectPlan.TryCreate(stmt, out nativeSortPlan)
             && await nativeSortPlan!.TryOpenAsync(context) is { } nativeSortExecution)
         {
             RecordPlanDecision(context, "select.sort", "ColumnarSort", PlanDecisionOutcome.Accepted,
@@ -385,9 +389,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         }
 
         IColumnarGroupedAggregatePlan? groupedPlan = null;
-        if (ColumnarGroupedAggregatePlan.TryCreate(context, stmt, out var singleGroupedPlan))
+        if (allowsColumnarPlan && ColumnarGroupedAggregatePlan.TryCreate(context, stmt, out var singleGroupedPlan))
             groupedPlan = singleGroupedPlan;
-        else if (ColumnarCompositeGroupedAggregatePlan.TryCreate(context, stmt, out var compositeGroupedPlan))
+        else if (allowsColumnarPlan && ColumnarCompositeGroupedAggregatePlan.TryCreate(context, stmt, out var compositeGroupedPlan))
             groupedPlan = compositeGroupedPlan;
         if (groupedPlan == null && IsGroupedColumnarAggregateCandidate(stmt))
         {
