@@ -1874,6 +1874,16 @@ public static class DefaultGrammar
             execIntoTable,
             "<temp_table>"
         ));
+        // Further capture slots, and the parentheses after a slot: capture variables or dynamic SQL text.
+        var execIntoParen = new StateNode("EXEC_INTO_PAREN");
+        execIntoTable.AddTokenTransition(TokenType.COMMA, execInto, ",");
+        execIntoTable.AddTokenTransition(TokenType.LPAREN, execIntoParen, "(");
+        execIntoParen.AddTransition(new StateTransition(
+            t => t.Type != TokenType.RPAREN && t.Type != TokenType.SEMICOLON,
+            execIntoParen,
+            "<capture_variable>"
+        ));
+        execIntoParen.AddTokenTransition(TokenType.RPAREN, execIntoTable, ")");
 
         // Optional WITH (params)
         var execWith = new StateNode("EXEC_WITH");

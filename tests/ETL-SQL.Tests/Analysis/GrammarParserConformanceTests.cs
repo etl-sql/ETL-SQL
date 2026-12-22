@@ -62,6 +62,12 @@ namespace ETL_SQL.Tests.Analysis
             // Connections
             new object[] { "CREATE CONNECTION src AS MSSQL (PASSWORD = 'abc');" },
             new object[] { "CREATE CONNECTION f AS FLATFILE (PATH = 'C:\\data.csv', COMPRESS = ON);" },
+            // Native capture lists, capture variables, and dynamic SQL text after INTO
+            new object[] { "EXECUTE src INTO #a, _, #b BEGIN SELECT 1; SELECT 2; SELECT 3; END;" },
+            new object[] { "EXECUTE src INTO #a, _ (@wm, @n) WITH (@id) BEGIN SELECT 1; SELECT 2, 3; END;" },
+            new object[] { "EXEC ('SELECT 1; SELECT 2') AT src INTO #a, #b (@n);" },
+            new object[] { "EXECUTE src.dbo.GetRows INTO _ (@wm, @n);" },
+            new object[] { "EXECUTE src INTO #a (@query);" },
             // File operations
             new object[] { "COMPRESS FILE 'C:\\raw.csv' TO 'C:\\raw.zip' WITH (OVERWRITE = ON);" },
             new object[] { "ENCRYPT FILE 'C:\\raw.csv' TO 'C:\\raw.pgp' PASSWORD 'Secret123';" },

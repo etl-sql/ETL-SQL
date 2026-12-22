@@ -174,6 +174,7 @@ and assigns the summary values to the two variables. For a consistent view of a 
 source, use the database's snapshot or transaction facilities.
 
 - The same syntax works after `EXEC (...) AT conn` and a remote procedure call.
+- `EXECUTE conn INTO #t (@sql);` without a block still runs the text in `@sql` and loads its result into `#t`.
 - Each slot with variables requires exactly one row and one column per variable. SQL NULL assigns NULL.
 - Use a writable declared variable once per call. Bare lists such as `INTO (@wm, @cnt)` are invalid.
 - A conversion error, timestamp precision loss or failed table write leaves capture destinations unchanged.

@@ -768,7 +768,28 @@ public class ExtensionParser : ParserComponent
         return new WaitForStatement(condition, WaitType.Until) { Line = startToken.Line, Column = startToken.Column };
     }
 
-    private TableReference? ParseNativeCaptureTarget(out IReadOnlyList<NativeCaptureSlot> slots, bool local = false, bool allowAlias = false)
+    /// <summary>
+    /// <c>EXECUTE conn INTO #t (@sql)</c> runs SQL text, so after a bare connection name the parentheses are a
+    /// variable list only when more of a capture follows: another slot, a block, its options or its SQL text.
+    /// </summary>
+    private bool IsDynamicSqlAfterInto()
+    {
+        var depth = 0;
+        for (var i = 0; ; i++)
+        {
+            var type = _parser.LookAhead(i).Type;
+            if (type == TokenType.EOF) return false;
+            if (type == TokenType.LPAREN) depth++;
+            if (type != TokenType.RPAREN || --depth > 0) continue;
+
+            var next = _parser.LookAhead(i + 1);
+            var opensList = _parser.LookAhead(i + 2).Type == TokenType.LPAREN;
+            return !(next.Type is TokenType.COMMA or TokenType.BEGIN or TokenType.LPAREN
+                || opensList && (next.Type == TokenType.WITH || next.Value.Equals("OPTION", StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    private TableReference? ParseNativeCaptureTarget(out IReadOnlyList<NativeCaptureSlot> slots, bool local = false, bool allowAlias = false, bool allowDynamicSql = false)
     {
         var targets = new List<NativeCaptureSlot>();
         var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -785,7 +806,8 @@ public class ExtensionParser : ParserComponent
             if (local && _parser.Current.Type == TokenType.COMMA)
                 throw new SyntaxException("Local EXEC supports only one INTO target.", token.Line, token.Column);
             var bindings = new List<string>();
-            if (!local && Match(TokenType.LPAREN))
+            var dynamicSql = allowDynamicSql && targets.Count == 0 && _parser.Current.Type == TokenType.LPAREN && IsDynamicSqlAfterInto();
+            if (!local && !dynamicSql && Match(TokenType.LPAREN))
             {
                 do
                 {
@@ -946,7 +968,8 @@ public class ExtensionParser : ParserComponent
 
         IReadOnlyList<NativeCaptureSlot> remoteSlots = [];
         TableReference? remoteIntoTable = null;
-        if (Match(TokenType.INTO)) remoteIntoTable = ParseNativeCaptureTarget(out remoteSlots);
+        if (Match(TokenType.INTO))
+            remoteIntoTable = ParseNativeCaptureTarget(out remoteSlots, allowDynamicSql: !identifierExpr.ToSql().Contains('.'));
 
         List<Expression>? remoteParameters = null;
         List<NamedNativeParameter>? remoteNamedParameters = null;

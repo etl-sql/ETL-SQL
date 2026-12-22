@@ -40,6 +40,41 @@ public class NativeCaptureAnalysisTests
         Assert.Empty(Parse(emitted).Diagnostics);
     }
 
+    [Theory]
+    [InlineData("EXECUTE db INTO #t (@q);")]
+    [InlineData("EXEC db INTO #t ('SELECT 1');")]
+    [InlineData("EXECUTE db INTO _ (@q)")]
+    [InlineData("EXECUTE db INTO #t (CONCAT('SELECT ', @n)); SELECT 1;")]
+    public void ParenthesesWithoutABlockAreDynamicSql(string sql)
+    {
+        var ast = Parse(sql);
+        Assert.Empty(ast.Diagnostics);
+        var exec = Assert.IsType<ExecStatement>(ast.Statements[0]);
+        Assert.All(exec.IntoTables, slot => Assert.Empty(slot.Variables));
+        Assert.Empty(Parse(exec.ToSql()).Diagnostics);
+    }
+
+    [Theory]
+    [InlineData("EXECUTE db INTO #t (@n) BEGIN SELECT 1; END;")]
+    [InlineData("EXECUTE db INTO #t (@n) WITH (@id) BEGIN SELECT ?; END;")]
+    [InlineData("EXECUTE db INTO #t (@n) OPTION (RETRY = 1) BEGIN SELECT 1; END;")]
+    [InlineData("EXECUTE db INTO #t (@n), _ BEGIN SELECT 1; SELECT 2; END;")]
+    [InlineData("EXECUTE db INTO #t (@n) ('SELECT 1');")]
+    [InlineData("EXECUTE db.dbo.GetRows INTO #t (@n);")]
+    public void ParenthesesWithABlockOrProcedureAreCaptureVariables(string sql)
+    {
+        var ast = Parse(sql);
+        Assert.Empty(ast.Diagnostics);
+        var slots = Assert.Single(ast.Statements) switch
+        {
+            ExecutePushdownStatement block => block.IntoTables,
+            ExecStatement exec => exec.IntoTables,
+            ExecuteStatement procedure => procedure.IntoTables,
+            _ => []
+        };
+        Assert.Equal(["@n"], slots[0].Variables);
+    }
+
     [Fact]
     public async Task CaptureVariablesMustBeDeclared()
     {
