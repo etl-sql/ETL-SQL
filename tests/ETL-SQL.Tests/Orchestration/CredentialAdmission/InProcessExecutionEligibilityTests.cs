@@ -126,6 +126,61 @@ public sealed class InProcessExecutionEligibilityTests : IDisposable
         }
     }
 
+    private sealed class HealthyCapacity : ETL_SQL.Orchestrator.Scheduling.INodeCapacityMonitor
+    {
+        public ETL_SQL.Orchestrator.Scheduling.NodeCapacitySnapshot Capture() => new(1, 1, 1000, 1, 1, 1, false, DateTime.UtcNow);
+    }
+
+    /// <summary>#250: the scheduler, the real executor and the stored history agree on what a percentage divides by.</summary>
+    [Fact]
+    public async Task RepeatedIdenticalJobRunsStayWithinTheirOwnHistory()
+    {
+        await using var provider = Service(declared: true);
+        var store = provider.GetRequiredService<IJobHistoryStore>();
+        await store.InitializeAsync();
+        var scheduler = new ETL_SQL.Orchestrator.Scheduling.SchedulerService(
+            provider, store, Microsoft.Extensions.Logging.Abstractions.NullLogger<ETL_SQL.Orchestrator.Scheduling.SchedulerService>.Instance,
+            provider.GetRequiredService<JobThrottle>(), provider.GetRequiredService<IConfiguration>(),
+            provider.GetRequiredService<ETL_SQL.Core.Execution.ISessionStateManager>(), new HealthyCapacity());
+
+        // 1 of 4 validated rows fails its rule, among far more rows that are only processed.
+        static string Script(string rows) => $"""
+            CREATE TABLE #other (Id INT);
+            INSERT INTO #other (Id) VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9), (10), (11), (12);
+            SELECT Id INTO #copy FROM #other;
+            CREATE TABLE #src (Id INT);
+            INSERT INTO #src (Id) VALUES {rows};
+            SELECT Id EXPECT NOT NULL ON FAILURE WARN INTO #clean FROM #src;
+            ASSERT JOB Repeat (WARN_PERCENT WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;
+            """;
+
+        async Task<JobHistoryEntry> RunAsync(string rows, int expectedRuns)
+        {
+            var definition = new JobDefinition("Repeat", Script(rows), 1, "DAY", null, null, DateTime.UtcNow.AddDays(1), true, MaxRetries: 0);
+            await store.SaveJobAsync(definition);
+            Assert.True(await scheduler.TriggerJobAsync(Assert.Single(await store.GetAllJobsAsync()).Id));
+            var runs = await LoadAwareWait.UntilAsync(
+                $"run {expectedRuns} to finish",
+                async _ => (await store.GetHistoryForNameAsync(null, "Repeat", 50)).ToList(),
+                all => all.Count == expectedRuns && all.All(r => r.EndTime != null),
+                TimeSpan.FromSeconds(60));
+            return runs.MaxBy(r => r.Id)!;
+        }
+
+        for (var run = 1; run <= 5; run++)
+        {
+            var entry = await RunAsync("(NULL), (2), (3), (4)", run);
+            Assert.True(entry.Status == "SUCCESS", $"run {run}: {entry.ErrorMessage}");
+            Assert.Equal((4L, 1L), (entry.RowsValidated, entry.RowsWarned));
+            Assert.True(entry.RowsProcessed >= 20, $"processed {entry.RowsProcessed}");
+        }
+
+        // The assertion still catches a real change.
+        var worse = await RunAsync("(NULL), (NULL), (3), (4)", 6);
+        Assert.Equal("FAILURE", worse.Status);
+        Assert.Contains("WARN_PERCENT", worse.ErrorMessage);
+    }
+
     [Fact]
     public async Task AJobWhoseHostSetsNoBatchSizeRunsWithTheConfiguredDefault()
     {
