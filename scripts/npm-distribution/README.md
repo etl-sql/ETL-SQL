@@ -23,7 +23,7 @@ The install test serves the tarballs over loopback and installs them into a temp
 
 ## Publish
 
-[`publish-npm.yml`](../../.github/workflows/publish-npm.yml) builds the packages from a published release's tag and runs the install test on Windows x64, Linux x64, Intel macOS and Apple Silicon. It also runs when a push to `main` or a release branch changes the packaging. That run builds a release candidate version, such as `0.24.0-rc.7`, and never sends anything to npm.
+[`publish-npm.yml`](../../.github/workflows/publish-npm.yml) builds the packages from the commit a published release was signed from and runs the install test on Windows x64, Linux x64, Intel macOS and Apple Silicon. It also runs when a push to `main` or a release branch changes the packaging. That run builds a release candidate version, such as `0.24.0-rc.7`, and never sends anything to npm.
 
 **Set up once.** npm sets up a trusted publisher in a package's settings, so each package must exist first:
 

@@ -47,10 +47,13 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+      attestations: read
     steps:
-      - name: Require a published release
+      # A tag can move, so build the commit that Release signed its files from, by SHA.
+      - name: Require a published release and resolve its signed commit
+        id: release
         if: github.event_name == 'workflow_dispatch'
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ inputs.tag }}
@@ -63,10 +66,17 @@ jobs:
           if [ "$state" != "false false" ]; then
             echo "::error::$TAG_NAME is not a published release (draft, prerelease: $state)."; exit 1
           fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG_NAME" --jq .sha)
+          evidence=certified-windows-selection.json
+          gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$evidence" --dir "$RUNNER_TEMP/release"
+          gh attestation verify "$RUNNER_TEMP/release/$evidence" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$TAG_NAME" --source-digest "$sha" --deny-self-hosted-runners
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          ref: ${{ steps.release.outputs.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         timeout-minutes: 5

@@ -129,6 +129,8 @@ assert.deepEqual(npmSource.match(/npm (?:stage )?publish[^\n]*/g), ['npm stage p
 assert.match(npmJobs.stage, /^    if: github\.event_name == 'workflow_dispatch' && inputs\.stage && github\.ref == 'refs\/heads\/main'$/m);
 assert.match(npmJobs.stage, /^    needs: smoke$/m);
 assert.match(npmJobs.smoke, /^    needs: pack$/m);
+assert.match(npmJobs.pack, /--source-ref "refs\/tags\/\$TAG_NAME" --source-digest "\$sha"/, 'npm builds only the commit Release signed');
+assert.match(npmJobs.pack, /^          ref: \$\{\{ steps\.release\.outputs\.sha \|\| github\.sha \}\}$/m);
 assert.match(npmSource, /\*-rc\.\* \]\]; then tag=rehearsal; fi/, 'a release candidate never takes the latest tag');
 for (const os of ['windows-latest', 'ubuntu-latest', 'macos-15-intel', 'macos-15']) assert.ok(npmJobs.smoke.includes(`os: ${os} }`), `npm install test covers ${os}`);
 assert.deepEqual(Object.keys(npmJobs).filter(job => /id-token: write/.test(npmJobs[job])), ['stage']);
