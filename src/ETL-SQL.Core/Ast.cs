@@ -52,8 +52,8 @@ public abstract record Statement : AstNode
         _ => []
     };
 
-    private static IEnumerable<TableReference> Retained(TableReference? single, IReadOnlyList<TableReference?> slots)
-        => slots.Count > 0 ? slots.OfType<TableReference>() : single == null ? [] : [single];
+    private static IEnumerable<TableReference> Retained(TableReference? single, IReadOnlyList<NativeCaptureSlot> slots)
+        => slots.Count > 0 ? slots.Select(slot => slot.Table).OfType<TableReference>() : single == null ? [] : [single];
 }
 
 public enum ObjectCreationMode { Create, Alter, CreateOrAlter, CreateOrReplace }
@@ -544,10 +544,20 @@ public sealed record NativeExecutionOptions(
     Expression? TimeoutSeconds = null,
     Expression? RetryCount = null);
 
+/// <summary>One native rowset. A null table omits table storage while still allowing variable assignment.</summary>
+public sealed record NativeCaptureSlot(TableReference? Table, IReadOnlyList<string> Variables)
+{
+    public string ToSql()
+    {
+        var destination = Table?.ToSql() ?? "_";
+        return Variables.Count == 0 ? destination : $"{destination} ({string.Join(", ", Variables)})";
+    }
+}
+
 public sealed record ExecStatement : Statement
 {
-    /// <summary>Explicit native capture list. A null entry discards its rowset. Empty uses IntoTable.</summary>
-    public IReadOnlyList<TableReference?> IntoTables { get; init; } = [];
+    /// <summary>Explicit native capture list. Empty uses IntoTable.</summary>
+    public IReadOnlyList<NativeCaptureSlot> IntoTables { get; init; } = [];
     public Expression SqlExpression { get; }
     public Expression? ConnectionName { get; set; }
     public TableReference? IntoTable { get; set; }
@@ -597,8 +607,8 @@ public sealed record ExecuteToolStatement(string ToolAlias, TableReference? Sour
 
 public sealed record ExecutePushdownStatement : Statement
 {
-    /// <summary>Explicit native capture list. A null entry discards its rowset. Empty uses IntoTable.</summary>
-    public IReadOnlyList<TableReference?> IntoTables { get; init; } = [];
+    /// <summary>Explicit native capture list. Empty uses IntoTable.</summary>
+    public IReadOnlyList<NativeCaptureSlot> IntoTables { get; init; } = [];
     public Expression ConnectionName { get; }
     public string SqlText { get; }
     public TableReference? IntoTable { get; }
@@ -1774,8 +1784,8 @@ public sealed record ExecuteParameter(Expression Expression, string? Name = null
 
 public sealed record ExecuteStatement : Statement
 {
-    /// <summary>Explicit native capture list. A null entry discards its rowset. Empty uses IntoTable.</summary>
-    public IReadOnlyList<TableReference?> IntoTables { get; init; } = [];
+    /// <summary>Explicit native capture list. Empty uses IntoTable.</summary>
+    public IReadOnlyList<NativeCaptureSlot> IntoTables { get; init; } = [];
     public string ProcedureName { get; }
     public List<ExecuteParameter> Parameters { get; }
     /// <summary>Where a remote procedure's last rowset goes: <c>EXECUTE conn.proc @a = 1 INTO #t</c>.</summary>

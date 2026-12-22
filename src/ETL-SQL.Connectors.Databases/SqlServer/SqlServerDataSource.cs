@@ -388,7 +388,12 @@ namespace ETL_SQL.Connectors.SqlServer
                 {
                     foreach (var param in parameters)
                     {
-                        cmd.Parameters.AddWithValue($"@p{paramCount++}", param ?? DBNull.Value);
+                        var name = $"@p{paramCount++}";
+                        // Inferred datetime rounds a captured datetime2 watermark to 1/300 second.
+                        if (param is DateTime timestamp)
+                            cmd.Parameters.Add(new SqlParameter(name, System.Data.SqlDbType.DateTime2) { Scale = 7, Value = timestamp });
+                        else
+                            cmd.Parameters.AddWithValue(name, param ?? DBNull.Value);
                     }
                 }
 

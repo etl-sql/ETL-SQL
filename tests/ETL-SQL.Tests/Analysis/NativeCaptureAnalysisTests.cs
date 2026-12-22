@@ -27,6 +27,30 @@ public class NativeCaptureAnalysisTests
         Assert.Equal(["#a", "#b"], Assert.Single(reparsed.Statements).NativeDestinations().Select(t => t.TableName));
     }
 
+    [Theory]
+    [InlineData("EXECUTE db INTO #a, _ (@wm, @n) BEGIN SELECT 1; SELECT 2, 3; END;")]
+    [InlineData("EXEC ('SELECT 1, 2') AT db INTO #summary (@wm, @n);")]
+    [InlineData("EXECUTE db.dbo.GetRows @id = 1 INTO _ (@wm, @n);")]
+    public void VariableListsRoundTrip(string sql)
+    {
+        var ast = Parse(sql);
+        Assert.Empty(ast.Diagnostics);
+        var emitted = Assert.Single(ast.Statements).ToSql();
+        Assert.Contains("(@wm, @n)", emitted);
+        Assert.Empty(Parse(emitted).Diagnostics);
+    }
+
+    [Fact]
+    public async Task CaptureVariablesMustBeDeclared()
+    {
+        var linter = new Linter();
+        linter.AddRule(new ETL_SQL.Analysis.Linting.Rules.UndeclaredVariableRule());
+        var diagnostics = await linter.AnalyzeAsync(Parse(
+            "DECLARE @a INT; EXECUTE db INTO _ (@a, @b) BEGIN SELECT 1, 2; END;"), new DefaultLintContext());
+        Assert.Contains(diagnostics, d => d.Message.Contains("@b"));
+        Assert.DoesNotContain(diagnostics, d => d.Message.Contains("@a"));
+    }
+
     [Fact]
     public void DelimitedUnderscoreRemainsASingleTable()
     {

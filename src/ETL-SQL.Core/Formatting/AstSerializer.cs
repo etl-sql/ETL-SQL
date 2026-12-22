@@ -653,9 +653,9 @@ public static class AstSerializer
         return parts.Count > 0 ? " OPTION (" + string.Join(", ", parts) + ")" : "";
     }
 
-    private static string FormatNativeInto(TableReference? single, IReadOnlyList<TableReference?> slots)
+    private static string FormatNativeInto(TableReference? single, IReadOnlyList<NativeCaptureSlot> slots)
     {
-        if (slots.Count > 0) return " INTO " + string.Join(", ", slots.Select(t => t?.ToSql() ?? "_"));
+        if (slots.Count > 0) return " INTO " + string.Join(", ", slots.Select(t => t.ToSql()));
         if (single?.FullyQualifiedName == "_") return " INTO [_]";
         return single == null ? "" : $" INTO {single.ToSql()}";
     }

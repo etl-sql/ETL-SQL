@@ -652,6 +652,8 @@ public class EbnfRef : EbnfNode
         // optional semantic reference; dedicated parser tests cover valid inheritance chains.
         if (Name == "base_window_name") return "";
         if (Name == "variable_name") return "@x ";
+        // A variable may appear only once in a capture list, so each one gets its own name.
+        if (Name == "capture_variable_name") return $"@v{rnd.Next()} ";
         if (Name == "dataset_name") return "&x ";
         if (Name == "temp_table_name") return "#x ";
         // Capture lists need distinct tables, so later entries use another name.

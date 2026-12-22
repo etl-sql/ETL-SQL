@@ -768,9 +768,10 @@ public class ExtensionParser : ParserComponent
         return new WaitForStatement(condition, WaitType.Until) { Line = startToken.Line, Column = startToken.Column };
     }
 
-    private TableReference? ParseNativeCaptureTarget(out IReadOnlyList<TableReference?> slots, bool local = false, bool allowAlias = false)
+    private TableReference? ParseNativeCaptureTarget(out IReadOnlyList<NativeCaptureSlot> slots, bool local = false, bool allowAlias = false)
     {
-        var targets = new List<TableReference?>();
+        var targets = new List<NativeCaptureSlot>();
+        var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         do
         {
@@ -783,9 +784,21 @@ public class ExtensionParser : ParserComponent
                 token.EndOffset - token.Offset <= 1 && target.FullyQualifiedName == "_";
             if (local && _parser.Current.Type == TokenType.COMMA)
                 throw new SyntaxException("Local EXEC supports only one INTO target.", token.Line, token.Column);
-            if (!local && _parser.Current.Type == TokenType.LPAREN)
-                throw new SyntaxException("Variable capture is reserved and not yet supported.", token.Line, token.Column);
-            if (targets.Count == 0 && _parser.Current.Type != TokenType.COMMA && !discard)
+            var bindings = new List<string>();
+            if (!local && Match(TokenType.LPAREN))
+            {
+                do
+                {
+                    var variable = Consume(TokenType.VARIABLE, "Expected a variable in the capture list");
+                    if (variable.Value.StartsWith("@@", StringComparison.Ordinal) || !variable.Value.StartsWith('@'))
+                        throw new SyntaxException("Expected a writable @variable.", variable.Line, variable.Column);
+                    if (!variables.Add(variable.Value))
+                        throw new SyntaxException($"Duplicate capture variable {variable.Value}.", variable.Line, variable.Column);
+                    bindings.Add(variable.Value);
+                } while (Match(TokenType.COMMA));
+                Consume(TokenType.RPAREN, "Expected ')' after capture variables");
+            }
+            if (bindings.Count == 0 && targets.Count == 0 && _parser.Current.Type != TokenType.COMMA && !discard)
             {
                 slots = [];
                 return target;
@@ -799,10 +812,10 @@ public class ExtensionParser : ParserComponent
                 if (!names.Add(target.TableName))
                     throw new SyntaxException($"Duplicate INTO target {target.TableName}.", token.Line, token.Column);
             }
-            targets.Add(discard ? null : target);
+            targets.Add(new NativeCaptureSlot(discard ? null : target, bindings.AsReadOnly()));
         } while (Match(TokenType.COMMA));
 
-        if (targets.Count > 1 && names.Count == 0)
+        if (targets.Count > 1 && names.Count == 0 && variables.Count == 0)
             throw new SyntaxException("An INTO list must retain at least one result.", _parser.Current.Line, _parser.Current.Column);
         slots = targets.AsReadOnly();
         return null;
@@ -903,7 +916,7 @@ public class ExtensionParser : ParserComponent
                 Expression? execConnName = null;
                 if (Match(TokenType.AT)) execConnName = ParseExpression();
 
-                IReadOnlyList<TableReference?> execSlots = [];
+                IReadOnlyList<NativeCaptureSlot> execSlots = [];
                 TableReference? execIntoTable = null;
                 if (Match(TokenType.INTO)) execIntoTable = ParseNativeCaptureTarget(out execSlots, local: execConnName == null);
 
@@ -931,7 +944,7 @@ public class ExtensionParser : ParserComponent
             identifierExpr = ParseExpression();
         }
 
-        IReadOnlyList<TableReference?> remoteSlots = [];
+        IReadOnlyList<NativeCaptureSlot> remoteSlots = [];
         TableReference? remoteIntoTable = null;
         if (Match(TokenType.INTO)) remoteIntoTable = ParseNativeCaptureTarget(out remoteSlots);
 

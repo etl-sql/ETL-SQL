@@ -54,10 +54,18 @@ public sealed class RemoteProcedureContractTests(DatabaseFixture fixture)
             // Positional, with the optional parameter named.
             await Run(ev, $"""
                 DECLARE @m INT = 0;
-                EXEC db.dbo.{proc} 'Closed', @m OUTPUT, @Label = 'x' INTO #header, #details;
+                DECLARE @first INT;
+                DECLARE @statusText STRING;
+                DECLARE @labelText STRING;
+                DECLARE @initial INT;
+                EXEC db.dbo.{proc} 'Closed', @m OUTPUT, @Label = 'x' INTO #header (@first), #details (@statusText, @labelText, @initial);
                 IF @@RESULTSETS != 2 THROW 'Expected two procedure rowsets';
                 """);
             Assert.Equal(2, ev.LastResultSets.Count);
+            Assert.Equal(1, Convert.ToInt32(ev.GetVariable("@first")));
+            Assert.Equal("Closed", ev.GetVariable("@statusText"));
+            Assert.Equal("x", ev.GetVariable("@labelText"));
+            Assert.Equal(0, Convert.ToInt32(ev.GetVariable("@initial")));
             Assert.True(ev.Connections.ContainsKey("#header"));
             Assert.True(ev.Connections.ContainsKey("#details"));
             Assert.Equal(41, Convert.ToInt32(await Variable(ev, "@m")));

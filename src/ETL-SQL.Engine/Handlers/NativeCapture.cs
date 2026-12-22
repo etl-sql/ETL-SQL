@@ -15,34 +15,43 @@ namespace ETL_SQL.Engine.Handlers;
 
 internal static class NativeCapture
 {
-    internal static void Validate(IReadOnlyList<TableReference?> slots, IDataSource source, IExecutionContext context)
+    internal static void Validate(IReadOnlyList<NativeCaptureSlot> slots, IDataSource source, IExecutionContext context)
     {
         if (slots.Count == 0) return;
         if (slots.Count > 1 && source.ConnectorType is "BIGQUERY" or "EXCEL")
             throw new ExecutionException($"{source.ConnectorType} supports only one INTO target.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var target in slots)
+        var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var slot in slots)
         {
-            if (target == null) continue;
+            foreach (var variable in slot.Variables)
+            {
+                if (SystemVariableProvider.IsSystemVariable(variable) || !context.VarContext.ContainsVariable(variable))
+                    throw new ExecutionException($"Capture requires a declared, writable variable: {variable}.");
+                if (!variables.Add(variable))
+                    throw new ExecutionException($"Duplicate capture variable {variable}.");
+            }
+            if (slot.Table is not { } target) continue;
             var name = target.TableName;
             if (!name.StartsWith('#') || target.FullyQualifiedName != name || !names.Add(name) ||
                 (context.Connections.TryGetValue(name, out var existing) && !DestinationReplacement.IsTempTable(existing)))
                 throw new ExecutionException("Each INTO destination must be a distinct engine-owned #temp table or _.");
         }
-        if (names.Count == 0 && slots.Count > 1)
+        if (names.Count == 0 && variables.Count == 0 && slots.Count > 1)
             throw new ExecutionException("An INTO list must retain at least one result.");
         if (context.IsWhatIf)
             context.Log("WHAT IF: capture INTO " + Format(slots), ConsoleColor.Yellow);
     }
 
-    private static string Format(IReadOnlyList<TableReference?> slots) =>
-        string.Join(", ", slots.Select(t => t?.TableName ?? "_"));
+    private static string Format(IReadOnlyList<NativeCaptureSlot> slots) =>
+        string.Join(", ", slots.Select(t => t.ToSql()));
 
-    internal static async Task LoadAsync(IReadOnlyList<TableReference?> slots, IReadOnlyList<DataTable> results,
+    internal static async Task LoadAsync(IReadOnlyList<NativeCaptureSlot> slots, IReadOnlyList<DataTable> results,
         IExecutionContext context, Statement statement)
     {
-        if (slots.Count == 0 || context.IsWhatIf || (slots.Count == 1 && slots[0] == null)) return;
+        if (slots.Count == 0 || context.IsWhatIf || (slots.Count == 1 && slots[0] is { Table: null, Variables.Count: 0 })) return;
         var rows = ResultCapture.Map(results, slots.Count, Format(slots), m => context.Log(m, ConsoleColor.Yellow));
+        var assignments = ResultCapture.PrepareAssignments(slots, rows, context);
         var sources = statement.GetSourceTables().ToList();
         if (context.TranCount > 0 && context is not Evaluator)
             throw new ExecutionException("This context cannot transactionally capture a target list.");
@@ -51,7 +60,7 @@ internal static class NativeCapture
         {
             for (int i = 0; i < slots.Count; i++)
             {
-                if (slots[i] is not { } table) continue;
+                if (slots[i].Table is not { } table) continue;
                 var name = table.TableName;
                 context.Connections.TryGetValue(name, out var original);
                 var copy = original == null ? CreateTable(context, rows[i]) : DestinationReplacement.CreateEmptyCopy(original);
@@ -74,6 +83,8 @@ internal static class NativeCapture
                     context.Connections[item.Name] = item.Copy;
                 }
             }
+            foreach (var (variable, value) in assignments)
+                context.VarContext.SetVariable(variable, value);
         }
         finally
         {

@@ -99,6 +99,8 @@ public class ExecuteStatementHandler : IStatementHandler
             {
                 if (param.Expression is not VariableExpression target)
                     throw new ExecutionException($"An OUTPUT argument to {stmt.ProcedureName} must be a variable.");
+                if (stmt.IntoTables.Any(slot => slot.Variables.Contains(target.Name, StringComparer.OrdinalIgnoreCase)))
+                    throw new ExecutionException($"Variable {target.Name} cannot receive both OUTPUT and INTO values.");
                 outputVariables[arguments.Count] = target.Name;
             }
             arguments.Add(new ProcedureArgument(param.Name, value, param.IsOutput));

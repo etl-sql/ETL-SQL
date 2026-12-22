@@ -454,7 +454,10 @@ execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" native_capture_ta
                     [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] "BEGIN"
                     ( json_document | { execute_inner_command [ ";" ] } ) "END" ;
 native_capture_target = native_capture_table | "_"
-                      | { "_" "," } temp_table_name { "," ( "_" | additional_temp_table_name ) } ;
+                      | { "_" "," } native_retained_slot { "," ( "_" | additional_temp_table_name ) [ native_capture_variables ] } ;
+native_retained_slot = temp_table_name [ native_capture_variables ] | "_" native_capture_variables ;
+native_capture_variables = "(" capture_variable_name { "," capture_variable_name } ")" ;
+capture_variable_name = variable_name ;
 native_capture_table = identifier { "." identifier } | temp_table_name | dataset_name ;
 native_with_parameters = named_parameter_list | expression_list ;
 native_execution_options = "OPTION" "(" ( native_timeout_option [ "," native_retry_option ] | native_retry_option [ "," native_timeout_option ] ) ")" ;
