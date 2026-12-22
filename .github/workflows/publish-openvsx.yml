@@ -70,7 +70,8 @@ jobs:
               echo "::error::$TAG_NAME has no $target VSIX."; exit 1
             fi
             gh attestation verify "$vsix" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG_NAME"
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG_NAME" \
+              --deny-self-hosted-runners
             identity=$(unzip -p "$vsix" extension/package.json | jq -r '"\(.publisher).\(.name)@\(.version)"')
             if [ "$identity" != "Octocolee.etl-sql-vscode@$version" ]; then
               echo "::error::$vsix contains $identity."; exit 1

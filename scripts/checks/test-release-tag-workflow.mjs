@@ -142,7 +142,7 @@ assert.match(openVsx, /^on:\n  workflow_dispatch:\n/m);
 assert.ok(!/^  (?:push|schedule|workflow_call|workflow_run|pull_request\w*):/m.test(openVsx), 'only a person starts an Open VSX publish');
 assert.match(openVsx, /^      publish:\n(?:        [^\n]*\n)*?        default: false\n/m);
 assert.ok(!/OVSX_PAT|--pat\b|secrets\./.test(openVsx), 'Open VSX publishing uses OIDC, never a stored token');
-assert.match(openVsxJobs.verify, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME"/);
+assert.match(openVsxJobs.verify, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME" \\\n\s+--deny-self-hosted-runners$/m);
 assert.match(openVsxJobs.publish, /^    needs: verify\n    if: inputs\.publish && github\.ref == 'refs\/heads\/main'$/m);
 assert.match(openVsxJobs.publish, /^    environment: open-vsx$/m);
 assert.ok(!/\bnpx\b/.test(openVsx), 'the job that can publish runs only the locked publisher');
