@@ -69,13 +69,27 @@ try {
         : run(path.join(bin, name), args, input, expected);
     const cli = await launch('etl-sql', ['--version']);
     assert.ok(cli.includes(version), cli.slice(-500));
+    // The tools share one folder of libraries, so load the native ones too.
+    fs.writeFileSync(path.join(cwd, 'smoke.etlsql'), `CREATE TABLE #t (Id INT, Name VARCHAR(20));
+INSERT INTO #t VALUES (1, 'a');
+INSERT INTO #t VALUES (2, 'b');
+CREATE CONNECTION db AS SQLITE(DATABASE='smoke.db');
+CREATE TABLE db.t (Id INT, Name VARCHAR(20));
+INSERT INTO db.t SELECT Id, Name FROM #t;
+CREATE CONNECTION pq AS PARQUET(PATH='smoke.parquet');
+SELECT Id, Name INTO pq FROM #t;
+SELECT 'sqlite-rows' AS k, COUNT(*) AS n FROM db.t;
+SELECT 'parquet-rows' AS k, COUNT(*) AS n FROM pq;
+`);
+    const script = await launch('etl-sql', ['run', 'smoke.etlsql']);
+    for (const source of ['sqlite', 'parquet']) assert.match(script, new RegExp(source + '-rows\\s*\\|\\s*2\\b'));
     const tui = await launch('etl-sql-tui', ['--repl'], '{"action":"exit"}\n');
     assert.match(tui, /"status"\s*:\s*"ready"/);
     const modules = path.join(bin, process.platform === 'win32' ? 'node_modules' : '../lib/node_modules');
     const installed = path.join(modules, 'etl-sql/node_modules', platform);
     fs.renameSync(installed, installed + '-hidden');
     assert.ok((await launch('etl-sql', ['--version'], '', 1)).includes('--include=optional'));
-    console.log('Passed global install, platform selection, CLI version, TUI REPL and missing dependency for ' + target);
+    console.log('Passed global install, platform selection, CLI version, a SQLite and Parquet script, TUI REPL and missing dependency for ' + target);
 } finally {
     server.close();
     fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });

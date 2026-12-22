@@ -125,10 +125,11 @@ assert.match(marketplace, /if listed "\$version" "\$target"; then\n\s+echo .*alr
 const npmSource = read('.github/workflows/publish-npm.yml'), npmJobs = jobsOf(npmSource);
 assert.ok(!/publish-npm\.yml/.test(release), 'npm trusts the workflow that was started, so Release cannot call this one');
 assert.ok(!/workflow_call:|NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./.test(npmSource), 'npm publishing uses OIDC, never a stored token');
-assert.deepEqual(npmSource.match(/npm (?:stage )?publish[^\n]*/g), ['npm stage publish "./$package" --access public']);
+assert.deepEqual(npmSource.match(/npm (?:stage )?publish[^\n]*/g), ['npm stage publish "./$package" --access public --tag "$tag"']);
 assert.match(npmJobs.stage, /^    if: github\.event_name == 'workflow_dispatch' && inputs\.stage && github\.ref == 'refs\/heads\/main'$/m);
 assert.match(npmJobs.stage, /^    needs: smoke$/m);
 assert.match(npmJobs.smoke, /^    needs: pack$/m);
+assert.match(npmSource, /\*-rc\.\* \]\]; then tag=rehearsal; fi/, 'a release candidate never takes the latest tag');
 for (const os of ['windows-latest', 'ubuntu-latest', 'macos-15-intel', 'macos-15']) assert.ok(npmJobs.smoke.includes(`os: ${os} }`), `npm install test covers ${os}`);
 assert.deepEqual(Object.keys(npmJobs).filter(job => /id-token: write/.test(npmJobs[job])), ['stage']);
 
