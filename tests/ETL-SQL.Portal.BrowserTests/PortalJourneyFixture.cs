@@ -28,8 +28,9 @@ public sealed class PortalJourneyFixture : PortalBrowserFixture
 
     public override async Task DisposeAsync()
     {
-        try { await base.DisposeAsync(); }
-        finally { await orchestrator.DisposeAsync(); }
+        // Runs still in progress can hold files in the Portal's directory, so end them first.
+        try { await orchestrator.DisposeAsync(); }
+        finally { await base.DisposeAsync(); }
     }
 
     private sealed class JourneyOrchestratorFactory() : OrchestratorWebFactory(requireFederatedIdentity: true)

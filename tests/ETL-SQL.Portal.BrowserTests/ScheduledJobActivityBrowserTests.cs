@@ -52,8 +52,11 @@ public sealed partial class ScheduledJobActivityBrowserTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        await browser.DisposeAsync();
+        // A triggered job runs in a worker process that inherits the Portal's security-event path.
+        // The Orchestrator waits for its runs when it stops, so stop it first; otherwise a worker can
+        // still hold that file while the Portal's directory is deleted.
         await orchestrator.DisposeAsync();
+        await browser.DisposeAsync();
     }
 
     [Fact]
