@@ -56,6 +56,12 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
                 "The dataset may have been created by an older version of the engine.",
                 null, stmt.Line, stmt.Column);
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would refresh dataset '{stmt.DatasetName}'.", ConsoleColor.Yellow);
+            return;
+        }
+
         _logger.Debug("REFRESH DATASET '{Name}': re-materialising from source query...", stmt.DatasetName);
 
         // ── 1. Parse and re-execute the stored source SQL ─────────────────

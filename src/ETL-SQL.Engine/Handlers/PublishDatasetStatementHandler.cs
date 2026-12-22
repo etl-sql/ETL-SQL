@@ -103,6 +103,12 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
                 null, stmt.Line, stmt.Column);
         }
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would publish dataset '{stmt.DatasetName}' to '{publishTarget.FolderPath}'.", ConsoleColor.Yellow);
+            return;
+        }
+
         int? allocatedId = null;
         try
         {

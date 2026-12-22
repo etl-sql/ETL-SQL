@@ -175,6 +175,12 @@ public class AlterReportObjectStatementHandler(ILogger logger) : IStatementHandl
                 .Authorize(context, resolvedPath, FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
 
+            if (context.IsWhatIf)
+            {
+                context.Log($"WHAT IF: Would write template file '{resolvedPath}'.", ConsoleColor.Yellow);
+                return;
+            }
+
             context.IncrementOperationCount(OperationType.FileSystem, resolvedPath);
             var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
             string json = JsonSerializer.Serialize(template.Options, jsonOptions);

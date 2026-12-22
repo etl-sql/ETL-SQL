@@ -41,6 +41,11 @@ The delete reports the proposed action. The query still runs and returns `2`.
   yet is not created, so a later statement in the same preview that reads it sees no new rows.
 - [`ASSERT JOB`](../statements/session-control/assert-job.md) is still evaluated, and
   `ON FAILURE THROW` still fails the run. `ON FAILURE NOTIFY` sends nothing.
+- `KILL JOB`, `REPLAY QUARANTINE`, `CREATE`/`ALTER SUBSCRIPTION`, `EXPORT LINEAGE`, and
+  `CREATE`/`REFRESH`/`EXPORT`/`PUBLISH DATASET` check permissions and inputs, report the action, and
+  change nothing outside the session.
+- Report themes and templates still change in the session so later report statements can use them.
+  Their files are not written or deleted.
 - Statements executed before enabling preview retain their effects. Use a supported transaction
   with rollback when the workflow requires transactional validation.
 

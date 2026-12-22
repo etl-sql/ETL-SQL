@@ -47,12 +47,13 @@ public sealed class SubscriptionOwnershipTests : IDisposable
     /// <summary>May create jobs, but has no right to any job that exists.</summary>
     private static ExecutionIdentity Reader(string user) => Identity(user, "tenant-one", ["OrchestratorManager"], OrchestratorObjectAuthorizer.ScopeRead);
 
-    private async Task RunAsync(ExecutionIdentity? identity, string sql, IJobHistoryStore? store = null)
+    private async Task RunAsync(ExecutionIdentity? identity, string sql, IJobHistoryStore? store = null, bool whatIf = false)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         evaluator.SecurityService.ApprovedSafeZones.Add(_dir);
         evaluator.SessionRoot = _dir;
         evaluator.ExecutionIdentity = identity;
+        evaluator.IsWhatIf = whatIf;
         var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
         Assert.Empty(script.Diagnostics);
         foreach (var statement in script.Statements)
@@ -82,6 +83,22 @@ public sealed class SubscriptionOwnershipTests : IDisposable
         await RunAsync(Manager(Owner), Create("Sales"));
         var job = Assert.Single(await _store.GetAllJobsAsync());
         Assert.Equal((Owner, "tenant-one"), (job.CreatedBy, job.TenantId));
+    }
+
+    [Fact]
+    public async Task APreview_SavesNoJobAndWritesNoScript()
+    {
+        await RunAsync(Manager(Owner), Create("Sales"), whatIf: true);
+        Assert.Empty(await _store.GetAllJobsAsync());
+        Assert.Empty(Scripts());
+
+        await SeedAsync("tenant-one", Owner);
+        var before = Assert.Single(await _store.GetAllJobsAsync());
+        await RunAsync(Manager(Owner), Alter, whatIf: true);
+        Assert.Equal(before, Assert.Single(await _store.GetAllJobsAsync()));
+
+        // A preview still refuses what the real run would refuse.
+        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(Reader("user:bob"), Alter, whatIf: true));
     }
 
     [Fact]

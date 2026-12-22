@@ -62,9 +62,6 @@ public class ExportDatasetStatementHandler(ILogger logger) : IStatementHandler
                 $"EXPORT DATASET '{stmt.DatasetName}': the dataset has not been materialised yet. Ask the owner to refresh it.",
                 null, stmt.Line, stmt.Column);
 
-        using var datasetKey = await DatasetKeyResolution.ResolveAsync(context, existing.AtRestKeyVersion);
-        var atRest = new EncryptionOptions(BuildAtRestOptions(datasetKey.Password));
-        var transport = new EncryptionOptions(BuildTransportOptions(stmt, keyFile));
         var targetPath = context.ResolvePath(stmt.TargetPath);
         if (!targetPath.EndsWith(".etlds", StringComparison.OrdinalIgnoreCase))
         {
@@ -82,6 +79,15 @@ public class ExportDatasetStatementHandler(ILogger logger) : IStatementHandler
             .Authorize(context, targetPath, FileSystemAccessKind.Write, validateFileType: false)
             .CanonicalPath;
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would export dataset '{stmt.DatasetName}' to '{targetPath}'.", ConsoleColor.Yellow);
+            return;
+        }
+
+        using var datasetKey = await DatasetKeyResolution.ResolveAsync(context, existing.AtRestKeyVersion);
+        var atRest = new EncryptionOptions(BuildAtRestOptions(datasetKey.Password));
+        var transport = new EncryptionOptions(BuildTransportOptions(stmt, keyFile));
         var tempPlain = DatasetTransport.CreatePlaintextStagingPath("__ds_export");
         using var fileTransaction = DatasetFileTransaction.Create(targetPath, "EXPORT DATASET");
         try

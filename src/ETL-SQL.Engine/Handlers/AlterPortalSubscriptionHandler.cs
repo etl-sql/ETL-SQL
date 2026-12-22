@@ -58,6 +58,12 @@ public class AlterPortalSubscriptionHandler(IJobHistoryStore store, ILogger logg
             IReadOnlyList<SubscriptionParameter> p => p          // replace
         };
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would alter subscription {stmt.SubscriptionId}.", ConsoleColor.Yellow);
+            return;
+        }
+
         // Rewrite the script if parameters changed or format changed
         if (stmt.Parameters is not null || stmt.NewFormat.HasValue)
             await RewriteScriptAsync(scriptPath, finalParams, stmt.NewFormat, context.CancellationToken);

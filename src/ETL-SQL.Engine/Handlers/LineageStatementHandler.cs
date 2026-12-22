@@ -41,6 +41,12 @@ public class LineageStatementHandler : IStatementHandler
             var fullPath = new FileSystemPolicyAuthorizer(context.SecurityService)
                 .Authorize(context, context.ResolvePath(stmt.ExportPath), FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
+            if (context.IsWhatIf)
+            {
+                context.Log($"WHAT IF: Would export lineage to '{fullPath}'.", ConsoleColor.Yellow);
+                return;
+            }
+
             var scriptName = LineageJobName.Resolve(context.JobName, context.LineageTracker.GlobalMetadata, context.CurrentScriptPath);
             var jobNamespace = context.LineageNamespace ?? "etl-sql";
 
@@ -114,6 +120,12 @@ public class LineageStatementHandler : IStatementHandler
             var fullPath = new FileSystemPolicyAuthorizer(context.SecurityService)
                 .Authorize(context, context.ResolvePath(stmt.ExportPath), FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
+            if (context.IsWhatIf)
+            {
+                context.Log($"WHAT IF: Would export lineage to '{fullPath}'.", ConsoleColor.Yellow);
+                return;
+            }
+
             var sb = new StringBuilder();
             sb.AppendLine($"# Data Lineage Report: {Cell(heading)}");
             if (stmt.ColumnName != null) sb.AppendLine($"## Column: {stmt.ColumnName}");

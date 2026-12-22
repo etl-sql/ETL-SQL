@@ -115,7 +115,11 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
                 TagGovernanceRuntimePolicy.CollectDatasetTags(stmt, context),
                 stmt.Line,
                 stmt.Column);
+        }
 
+        // The preview above left no rows to store, so a stored dataset would lose its own.
+        if (registry != null && !context.IsWhatIf)
+        {
             try
             {
                 await PersistToPortal(stmt, registry, existing, folderPath, rowCount, context);
@@ -139,8 +143,11 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         await context.EnsureCatalogMetadataImportedAsync(stmt.SourceQuery.GetSourceTables());
         new LineageManager(context.LineageTracker).RecordCreateDatasetLineage(stmt);
 
-        context.Log(
-            $"Dataset '{stmt.TempTableName}' {(IsUpsertMode(stmt.Mode) ? "updated" : "created")}.");
+        if (context.IsWhatIf)
+            context.Log($"WHAT IF: Would {(IsUpsertMode(stmt.Mode) ? "update" : "create")} dataset '{stmt.TempTableName}'.", ConsoleColor.Yellow);
+        else
+            context.Log(
+                $"Dataset '{stmt.TempTableName}' {(IsUpsertMode(stmt.Mode) ? "updated" : "created")}.");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────

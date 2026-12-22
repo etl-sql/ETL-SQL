@@ -68,6 +68,12 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
                 $"Quarantine target '{target}' is not replayable: no section label was recorded.",
                 null, stmt.Line, stmt.Column);
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would replay the released rows of quarantine target '{target}' through section '{manifest.SectionLabel}'.", ConsoleColor.Yellow);
+            return;
+        }
+
         var leaseOwner = BuildLeaseOwner(evaluator);
         var leaseAcquired = await provider.TryAcquireQuarantineReplayLeaseAsync(
             CatalogStatementSupport.ActingTenant(context),

@@ -46,6 +46,12 @@ public class KillJobStatementHandler : IStatementHandler
             }
         }
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would kill run {historyId}{(killedJobName is null ? "" : $" of job '{killedJobName}'")}.", ConsoleColor.Yellow);
+            return;
+        }
+
         _logger.Info("Attempting to kill job with HistoryId: {HistoryId}", historyId);
 
         var jobManager = context.ServiceProvider.GetService<IJobManager>();

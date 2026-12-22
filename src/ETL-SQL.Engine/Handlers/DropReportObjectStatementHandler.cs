@@ -73,6 +73,11 @@ public class DropReportObjectStatementHandler(ILogger logger) : IStatementHandle
                             resolvedPath = new FileSystemPolicyAuthorizer(context.SecurityService)
                                 .Authorize(context, resolvedPath, FileSystemAccessKind.Delete, validateFileType: false)
                                 .CanonicalPath;
+                            if (context.IsWhatIf)
+                            {
+                                context.Log($"WHAT IF: Would delete template file '{resolvedPath}'.", ConsoleColor.Yellow);
+                                break;
+                            }
                             context.IncrementOperationCount(OperationType.FileSystem, resolvedPath);
                             MutationGuard.LocalFile("DROP TEMPLATE", () => File.Delete(resolvedPath));
                             _logger.Debug("Deleted template file: {Path}", resolvedPath);
@@ -101,6 +106,11 @@ public class DropReportObjectStatementHandler(ILogger logger) : IStatementHandle
                             filePath = new FileSystemPolicyAuthorizer(context.SecurityService)
                                 .Authorize(context, filePath, FileSystemAccessKind.Delete, validateFileType: false)
                                 .CanonicalPath;
+                            if (context.IsWhatIf)
+                            {
+                                context.Log($"WHAT IF: Would delete theme file '{filePath}'.", ConsoleColor.Yellow);
+                                break;
+                            }
                             context.IncrementOperationCount(OperationType.FileSystem, filePath);
                             MutationGuard.LocalFile("DROP THEME", () => File.Delete(filePath));
                             _logger.Debug("Deleted theme file: {Path}", filePath);

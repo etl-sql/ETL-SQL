@@ -36,6 +36,12 @@ public class CreatePortalSubscriptionHandler(IJobHistoryStore store, ILogger log
             jobName, existing.Id, existing.TenantId, OrchestratorObjectPermission.Manage, existing.CreatedBy);
 
         var (interval, unit) = ParseScheduleOrRefresh(stmt.Schedule, stmt.OnRefresh);
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would {(existing is null ? "create" : "replace")} subscription '{name}'.", ConsoleColor.Yellow);
+            return;
+        }
+
         var scriptPath = GenerateSubscriptionScript(stmt, context, jobName);
         var job = new JobDefinition(
             Name: jobName,

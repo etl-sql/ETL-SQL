@@ -385,6 +385,28 @@ namespace ETL_SQL.Tests.Engine
             Assert.Equal(DataQualityColumns.ReplayedStatus, quarantineRow[DataQualityColumns.Status]);
         }
 
+        [Fact]
+        public async Task ReplayQuarantine_InAPreview_TakesNoLeaseAndLeavesTheRowsReleased()
+        {
+            var provider = new CapturingMetricsProvider();
+            var eval = NewEvaluator();
+            eval.JobName = "nightly_import";
+            eval.JobMetrics = provider;
+            await Seed(eval, "(NULL, 'divert')");
+            await Run(eval, @"
+                import_rows:
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                INTO #clean FROM #src
+                ON FAILURE QUARANTINE TO #q;");
+            await Run(eval, "UPDATE #q SET Id = 10, __dq_status = 'released' WHERE __dq_status = 'quarantined';");
+
+            await Run(eval, "SET WHAT_IF ON; REPLAY QUARANTINE #q; SET WHAT_IF OFF;");
+            Assert.Equal(0, provider.LeasesAcquired);
+
+            await Run(eval, "REPLAY QUARANTINE #q;");
+            Assert.Equal(1L, Assert.Single(eval.LastResult!.Rows)["ReleasedRows"]);
+        }
+
         // Record 46 X-2: a run that records its effects refuses to resume from a checkpoint, but a quarantine
         // replay is not a resume. The script asks for it and its statements run, so it works in a hosted run.
         [Fact]

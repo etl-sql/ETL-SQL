@@ -49,7 +49,7 @@ public class CreateThemeStatementHandler(ILogger logger) : IStatementHandler
     private void SaveThemeToDisk(CreateThemeStatement stmt, IExecutionContext context)
     {
         var themeDir = Path.Combine(context.ReportContext.TemplatePath, "Themes");
-        MutationGuard.LocalFile("CREATE THEME", () => Directory.CreateDirectory(themeDir));
+        if (!context.IsWhatIf) MutationGuard.LocalFile("CREATE THEME", () => Directory.CreateDirectory(themeDir));
 
         var fileName = stmt.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             ? stmt.Name : stmt.Name + ".json";
@@ -61,6 +61,12 @@ public class CreateThemeStatementHandler(ILogger logger) : IStatementHandler
         filePath = new FileSystemPolicyAuthorizer(context.SecurityService)
             .Authorize(context, filePath, FileSystemAccessKind.Write, validateFileType: false)
             .CanonicalPath;
+
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would write theme file '{filePath}'.", ConsoleColor.Yellow);
+            return;
+        }
 
         context.IncrementOperationCount(OperationType.FileSystem, filePath);
 

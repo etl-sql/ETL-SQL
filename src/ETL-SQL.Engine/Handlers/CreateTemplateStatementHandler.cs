@@ -55,7 +55,7 @@ public class CreateTemplateStatementHandler(ILogger logger) : IStatementHandler
         var templateDir = context.ReportContext.TemplatePath;
 
         // Ensure directory exists
-        if (!Directory.Exists(templateDir))
+        if (!Directory.Exists(templateDir) && !context.IsWhatIf)
         {
             MutationGuard.LocalFile("CREATE TEMPLATE", () => Directory.CreateDirectory(templateDir));
             _logger.Debug("Created template directory: {Path}", templateDir);
@@ -82,6 +82,12 @@ public class CreateTemplateStatementHandler(ILogger logger) : IStatementHandler
         resolvedPath = new FileSystemPolicyAuthorizer(context.SecurityService)
             .Authorize(context, resolvedPath, FileSystemAccessKind.Write, validateFileType: false)
             .CanonicalPath;
+
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would write template file '{resolvedPath}'.", ConsoleColor.Yellow);
+            return;
+        }
 
         context.IncrementOperationCount(OperationType.FileSystem, resolvedPath);
 
