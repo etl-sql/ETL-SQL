@@ -77,6 +77,13 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         var entry = Assert.Single(ev.LineageTracker.GetFullLineage());
         var output = string.Join("\n", messages.Append(await File.ReadAllTextAsync(path, CancellationToken.None))
             .Append(entry.TargetTableDisplay).Append(entry.SourceTableDisplay(0)));
+
+        // No syntax sets this target today, but the handler supports it.
+        await new ETL_SQL.Engine.Handlers.LineageStatementHandler(logger).Execute(
+            new LineageStatement(new TableReference("hook"), null, null) { IntoTable = "#lineage" }, ev);
+        var captured = Assert.Single(ev.LastResult!.Rows)["source_physical_paths"]?.ToString();
+        Assert.Equal("API", captured);
+        output += captured;
         Assert.Contains("hook", output);
         foreach (var hidden in new[] { "sEcReTpAtH", "qUeRyKeY", "user:pw", "hooks.example" })
             Assert.DoesNotContain(hidden, output);

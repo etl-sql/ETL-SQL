@@ -239,8 +239,8 @@ public class LineageStatementHandler : IStatementHandler
     /// Physical identifiers for an entry's sources ("FLATFILE C:\tmp\patients.csv",
     /// "localhost:EDW.dbo.Patient"). The tracker resolves these when the entry is recorded, while
     /// the connection is still open, so they survive into exported and re-imported lineage.
-    /// Falls back to the live connection map for entries recorded before a resolver was installed.
-    /// Raw connection strings, passwords, and ENC: values are never exposed.
+    /// An unresolved source shows only its connector type: the live connection's path can be a service
+    /// address that holds a key, and the alias may have been reused since the entry was recorded.
     /// </summary>
     private static string? ResolvePhysicalPaths(
         LineageEntry entry,
@@ -267,11 +267,7 @@ public class LineageStatementHandler : IStatementHandler
             if (connections != null && connections.TryGetValue(alias, out var ds))
             {
                 anyResolved = true;
-                var type = ds.ConnectorType?.ToUpperInvariant() ?? "SOURCE";
-                var path = ds.Path;
-                labels.Add(string.IsNullOrEmpty(path) || path.Equals(type, StringComparison.OrdinalIgnoreCase)
-                    ? type
-                    : $"{type}: {path}");
+                labels.Add(ds.ConnectorType?.ToUpperInvariant() ?? "SOURCE");
             }
             else
             {
