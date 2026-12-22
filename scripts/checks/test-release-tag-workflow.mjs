@@ -121,4 +121,15 @@ assert.match(marketplace, /if \(\( deadline > publish_deadline \)\); then deadli
 assert.match(marketplace, /timeout 5m npx/, 'An upload cannot consume an unbounded part of the step budget');
 assert.match(marketplace, /if listed "\$version" "\$target"; then\n\s+echo .*already live; skipping/, 'Marketplace publish skips targets already live');
 
+// npm: only a maintainer releases. The workflow stages, from main, on request, after every install test.
+const npmSource = read('.github/workflows/publish-npm.yml'), npmJobs = jobsOf(npmSource);
+assert.ok(!/publish-npm\.yml/.test(release), 'npm trusts the workflow that was started, so Release cannot call this one');
+assert.ok(!/workflow_call:|NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./.test(npmSource), 'npm publishing uses OIDC, never a stored token');
+assert.deepEqual(npmSource.match(/npm (?:stage )?publish[^\n]*/g), ['npm stage publish "./$package" --access public']);
+assert.match(npmJobs.stage, /^    if: github\.event_name == 'workflow_dispatch' && inputs\.stage && github\.ref == 'refs\/heads\/main'$/m);
+assert.match(npmJobs.stage, /^    needs: smoke$/m);
+assert.match(npmJobs.smoke, /^    needs: pack$/m);
+for (const os of ['windows-latest', 'ubuntu-latest', 'macos-15-intel', 'macos-15']) assert.ok(npmJobs.smoke.includes(`os: ${os} }`), `npm install test covers ${os}`);
+assert.deepEqual(Object.keys(npmJobs).filter(job => /id-token: write/.test(npmJobs[job])), ['stage']);
+
 console.log('Tag Release: dispatch-only on a release-branch HEAD, every Release gate before the tag, tag reused never moved, Release started on the tag; Marketplace publish pinned and rerunnable.');

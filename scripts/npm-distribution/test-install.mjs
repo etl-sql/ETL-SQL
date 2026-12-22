@@ -16,7 +16,8 @@ const tarballs = new Map();
 const fetched = new Set();
 for (const name of fs.readdirSync(directory).filter(file => file.endsWith('.tgz'))) {
     const file = path.join(directory, name);
-    const manifest = JSON.parse(execFileSync('tar', ['-xOf', file, 'package/package.json'], { encoding: 'utf8' }));
+    // A relative name: GNU tar on Windows reads the drive letter of an absolute path as a host.
+    const manifest = JSON.parse(execFileSync('tar', ['-xOf', name, 'package/package.json'], { cwd: directory, encoding: 'utf8' }));
     const hash = createHash('sha512');
     for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
     packages.set(manifest.name, { manifest, name, integrity: 'sha512-' + hash.digest('base64') });
@@ -31,7 +32,9 @@ const server = http.createServer((request, response) => {
         fs.createReadStream(file).pipe(response);
         return;
     }
-    const entry = packages.get(decodeURIComponent(request.url.slice(1)));
+    let requested;
+    try { requested = decodeURIComponent(request.url.slice(1)); } catch { return response.writeHead(400).end(); }
+    const entry = packages.get(requested);
     if (!entry) return response.writeHead(404).end();
     const { manifest, name, integrity } = entry;
     response.setHeader('Content-Type', 'application/json');
@@ -62,7 +65,7 @@ try {
     assert.deepEqual(fetched, new Set(['/' + packages.get(platform).name, '/' + packages.get('etl-sql').name]));
     const bin = process.platform === 'win32' ? cwd : path.join(cwd, 'bin');
     const launch = (name, args, input, expected) => process.platform === 'win32'
-        ? run('cmd.exe', ['/d', '/c', name + '.cmd', ...args], input, expected)
+        ? run('cmd.exe', ['/d', '/c', '.\\' + name + '.cmd', ...args], input, expected)
         : run(path.join(bin, name), args, input, expected);
     const cli = await launch('etl-sql', ['--version']);
     assert.ok(cli.includes(version), cli.slice(-500));

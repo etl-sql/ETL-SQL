@@ -1,0 +1,163 @@
+name: Publish to npm
+
+# Packs the CLI and TUI of a published GitHub Release as npm packages, installs them on every
+# supported platform, and on request stages them on npm. It never builds the tools: Pack-Release.ps1
+# takes them from the release ZIPs after checking their checksums and their provenance.
+#
+# Staging doesn't release anything. A maintainer approves each staged version on npmjs.com with 2FA.
+#
+# npm checks the name of the workflow that was started, not of a called one, so this file is the
+# trusted publisher and Release must not call it (https://docs.npmjs.com/trusted-publishers).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag to package (e.g. v0.24.0)'
+        required: true
+        type: string
+      stage:
+        description: 'Stage the packages on npm for approval (only from main). Off: pack and test only.'
+        required: true
+        default: false
+        type: boolean
+  # A change to the packaging is tested against the latest published release. This never stages.
+  push:
+    branches: [main, 'release/**']
+    paths:
+      - '.github/workflows/publish-npm.yml'
+      - 'scripts/npm-distribution/**'
+
+permissions: {}
+
+concurrency:
+  group: publish-npm-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: Pack npm packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.node-version
+            /scripts/npm-distribution/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        timeout-minutes: 3
+        with:
+          node-version-file: .node-version
+      - name: Download the release ZIPs and pack them
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag=${TAG_NAME:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$tag' is not a release tag."; exit 1
+          fi
+          state=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+          if [ "$state" != "false false" ]; then
+            echo "::error::$tag is not a published release (draft, prerelease: $state)."; exit 1
+          fi
+          version=${tag#v}
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir assets \
+            --pattern "ETL-SQL-v$version-*.zip" --pattern sha256sums.txt
+          pwsh -NoProfile -File scripts/npm-distribution/Pack-Release.ps1 -Version "$version" -Assets assets -Output packages
+          ls -l packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-packages
+          path: packages/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+
+  smoke:
+    name: Install test (${{ matrix.target }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: win-x64, os: windows-latest }
+          - { target: linux-x64, os: ubuntu-latest }
+          - { target: osx-x64, os: macos-15-intel }
+          - { target: osx-arm64, os: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.node-version
+            /scripts/npm-distribution/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        timeout-minutes: 3
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-packages
+          path: packages
+      - name: Install globally and run the CLI and TUI
+        timeout-minutes: 12
+        run: node scripts/npm-distribution/test-install.mjs packages
+
+  stage:
+    name: Stage on npm
+    needs: smoke
+    if: github.event_name == 'workflow_dispatch' && inputs.stage && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          sparse-checkout: .node-version
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        timeout-minutes: 3
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-packages
+          path: packages
+      # The launcher goes last: it depends on the four platform packages.
+      - name: Stage the platform packages, then the launcher
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          platforms=(packages/etl-sql-cli-*.tgz)
+          launcher=(packages/etl-sql-[0-9]*.tgz)
+          if [ ${#platforms[@]} -ne 4 ] || [ ${#launcher[@]} -ne 1 ]; then
+            echo "::error::Expected four platform packages and one launcher."; exit 1
+          fi
+          for package in "${platforms[@]}" "${launcher[@]}"; do
+            spec=$(tar -xOf "$package" package/package.json | jq -r '"\(.name)@\(.version)"')
+            if [ -n "$(npm view "$spec" version 2>/dev/null || true)" ]; then
+              echo "$spec is already published; skipping."; continue
+            fi
+            timeout 5m npm stage publish "./$package" --access public
+            echo "- \`$spec\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "Approve the platform packages on npmjs.com first, then \`etl-sql\`." >> "$GITHUB_STEP_SUMMARY"
