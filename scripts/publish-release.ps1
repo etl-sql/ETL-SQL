@@ -5,7 +5,6 @@ param(
     [ValidateSet('win-x64', 'linux-x64', 'osx-x64', 'osx-arm64')]
     [string[]]$Platforms = @("win-x64", "linux-x64", "osx-x64", "osx-arm64"),
     [switch]$SkipVsix,
-    [switch]$SharedVsix,
     [string]$CertificationEvidenceRoot,
     [psobject]$OutputTransaction,
     [string]$WindowsPayloadDirectory,
@@ -13,7 +12,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($SkipVsix -and $SharedVsix) { throw 'Choose either SkipVsix or SharedVsix.' }
 if ([string]::IsNullOrWhiteSpace($WindowsPayloadDirectory) -ne [string]::IsNullOrWhiteSpace($WindowsPayloadHash)) {
     throw 'Windows payload directory and manifest hash must be supplied together.'
 }
@@ -284,8 +282,8 @@ try {
 
         if (-not $SkipVsix) {
             Write-Host "  Packaging VSIX bundle..." -ForegroundColor Gray
-            $vsixOptions = if ($SharedVsix) { @{ SharedRuntime = $true } } else { @{ BinSourceDir = $BinFolder } }
-            $VsixPath = & (Join-Path $PSScriptRoot "publish-vsix.ps1") -Platform $Platform @vsixOptions -OutputDir (Join-Path $ReleaseRoot 'vsix')
+            # The four extension tools share one runtime, so they are built here instead of taken from the ZIP (#298).
+            $VsixPath = & (Join-Path $PSScriptRoot "publish-vsix.ps1") -Platform $Platform -SharedRuntime -OutputDir (Join-Path $ReleaseRoot 'vsix')
             Assert-NativeCommandSucceeded -Description 'VSIX packaging'
             # Fail loudly instead of silently shipping a release with no extension. publish-vsix.ps1
             # exits non-zero on failure; that leaves $VsixPath empty/invalid here.
@@ -297,12 +295,11 @@ try {
             # Publish the VSIX as a standalone GitHub release asset (discoverable for VS Code users)
             # rather than burying it inside the platform ZIP.
             $assetName = [System.IO.Path]::GetFileName($VsixPath)
-            if ($SharedVsix) {
-                if (!$assetName.EndsWith('-shared.vsix') -or $vsixFile.Length -ge 256000000) {
-                    throw 'Invalid shared VSIX name or size.'
-                }
-                $assetName = $assetName.Replace('-shared.vsix', '.vsix')
+            # Open VSX refuses packages over 256 MB.
+            if (-not $assetName.EndsWith('-shared.vsix') -or $vsixFile.Length -ge 256000000) {
+                throw 'Invalid shared VSIX name or size.'
             }
+            $assetName = $assetName.Replace('-shared.vsix', '.vsix')
             $VsixDest = Join-Path $ReleaseRoot $assetName
             Move-Item -LiteralPath $VsixPath -Destination $VsixDest -Force
             Write-Host "  VSIX asset: $VsixDest" -ForegroundColor Green

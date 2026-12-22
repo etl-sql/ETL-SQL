@@ -11,10 +11,6 @@ on:
         description: 'Set by the release-branch push (candidate-supervisor.yml); leave off for a manual run'
         type: boolean
         default: false
-      shared_vsix:
-        description: 'Qualify the shared VSIX layout (#298); run from a branch outside release/**, never as release input'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -80,8 +76,7 @@ jobs:
   native-package:
     needs: package-impact
     if: needs.package-impact.outputs.should_run == 'true'
-    # The release accepts only jobs with the plain name, so a shared-layout run can't supply its packages.
-    name: Native package (${{ matrix.rid }}${{ inputs.shared_vsix && ', shared VSIX' || '' }})
+    name: Native package (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -185,17 +180,11 @@ jobs:
         timeout-minutes: 80
         env:
           GH_TOKEN: ${{ github.token }}
-          SHARED_VSIX: ${{ inputs.shared_vsix || false }}
         run: |
           $ErrorActionPreference = 'Stop'
           $log = "artifacts/native-packages/$env:PACKAGE_RID/publish.log"
           $script = if ($env:PACKAGE_RID -eq 'win-x64') { 'scripts/Build-WindowsNativePackages.ps1' } else { 'scripts/publish-release.ps1' }
           $arguments = if ($env:PACKAGE_RID -eq 'win-x64') { @() } else { @('-Platforms', $env:PACKAGE_RID) }
-          # Release packages keep the per-host layout; a manual run can qualify the shared one (#298).
-          if ($env:SHARED_VSIX -eq 'true') {
-            $arguments += '-SharedVsix'
-            Write-Host "Qualifying shared VSIX runtime for $env:PACKAGE_RID"
-          }
           & ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath $script `
             -ScriptArguments $arguments `
             -EvidenceDirectory "artifacts/native-packages/$env:PACKAGE_RID/publish-process" -TimeoutSeconds 4500 *>&1 |

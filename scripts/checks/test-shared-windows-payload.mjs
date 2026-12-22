@@ -175,4 +175,4 @@ const packaging = spawnSync('pwsh', ['-NoProfile', '-File', fileURLToPath(new UR
     { encoding: 'utf8', timeout: 30000, windowsHide: true });
 assert.ifError(packaging.error);
 assert.equal(packaging.status, 0, packaging.stdout + packaging.stderr);
-assert.match(packaging.stdout, /eight publishes feed MSI, ZIP and VSIX unchanged/);
+assert.match(packaging.stdout, /eight publishes feed MSI and ZIP unchanged/);

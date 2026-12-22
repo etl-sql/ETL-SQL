@@ -484,8 +484,9 @@ This routing does not establish a new hosted elapsed time until measured after r
 Hosted Windows packaging shares the **Publish Windows payload** job in the full MSI workflow.
 It publishes the eight Windows hosts once and retains the file inventory, source SHA, version,
 build options and hashes. MSI packaging consumes that artifact directly. Windows native packaging
-waits for the completed producer, then packages the same binaries into ZIP and VSIX; it does not
-wait for installed Portal tests. Start full MSI certification on the same candidate ref when
+waits for the completed producer, then packages the same binaries into the ZIP. The VSIX builds its
+own four tools from the same commit because they share one .NET runtime. Packaging does not wait
+for installed Portal tests. Start full MSI certification on the same candidate ref when
 dispatching native certification manually. A missing or failed producer stops the consumer with
 an inspection message; it never falls back to publishing the applications again.
 

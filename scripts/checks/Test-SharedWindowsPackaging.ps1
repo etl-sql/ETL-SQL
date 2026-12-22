@@ -125,18 +125,10 @@ try {
     foreach ($sample in $samples) { Write-Fixture "samples/$sample" 'synthetic packaging bytes' }
     Write-Fixture 'scripts/publish-vsix.ps1' @'
 param($Platform, $BinSourceDir, $OutputDir, [switch]$SharedRuntime)
-if ($SharedRuntime) {
-    if ($BinSourceDir) { throw 'Shared VSIX must build from source.' }
-    $null = [IO.Directory]::CreateDirectory($OutputDir)
-    $output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64-shared.vsix'
-    [IO.File]::WriteAllText($output, 'shared')
-    $global:LASTEXITCODE = 0
-    return $output
-}
-$global:VsixInputHash = (Get-FileHash -LiteralPath (Join-Path $BinSourceDir 'ETL-SQL.exe')).Hash
+if (-not $SharedRuntime -or $BinSourceDir) { throw 'Release VSIX must build its shared tools from source.' }
 $null = [IO.Directory]::CreateDirectory($OutputDir)
-$output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64.vsix'
-[IO.File]::WriteAllText($output, 'synthetic VSIX transport')
+$output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64-shared.vsix'
+[IO.File]::WriteAllText($output, 'shared')
 $global:LASTEXITCODE = 0
 return $output
 '@
@@ -151,8 +143,7 @@ return $output
     $candle = $global:SharedWindowsFixtureWixCalls | Where-Object tool -eq 'candle'
     if ($candle.arguments -notcontains "-dPublishDir=$(Join-Path $payload 'bin')") { throw 'WiX did not consume the shared payload.' }
     & (Join-Path $fixture 'scripts/publish-release.ps1') -Platforms win-x64 -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
-    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:VsixInputHash -cne $original) { throw 'Native packaging republished or changed VSIX inputs.' }
-    & (Join-Path $fixture 'scripts/publish-release.ps1') -Platforms win-x64 -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash -SharedVsix
+    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Native packaging republished the Windows payload.' }
     $asset = Join-Path $fixture 'release/etl-sql-vscode-0.22.0-win32-x64.vsix'
     if ([IO.File]::ReadAllText($asset) -cne 'shared') { throw 'Shared VSIX was not promoted under the release asset name.' }
     $archive = Join-Path $fixture 'release/ETL-SQL-v0.22.0-win-x64.zip'
@@ -166,7 +157,7 @@ return $output
     $acceptedHash = (Get-FileHash -LiteralPath $archive).Hash
     Write-Fixture 'scripts/Invoke-CertificationProcess.ps1' @'
 param($ScriptPath, [string[]]$ScriptArguments, $EvidenceDirectory, $TimeoutSeconds)
-if ($TimeoutSeconds -ne 780) { throw 'Unexpected packaging budget.' }
+if ($TimeoutSeconds -ne 1800) { throw 'Unexpected packaging budget.' }
 if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     $ScriptArguments[2] -cne '-WindowsPayloadDirectory' -or $ScriptArguments[4] -cne '-WindowsPayloadHash') { throw 'Unexpected consumer arguments.' }
 & $ScriptPath -Platforms $ScriptArguments[1] -WindowsPayloadDirectory $ScriptArguments[3] -WindowsPayloadHash $ScriptArguments[5]
@@ -236,7 +227,7 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     $failedPayload = Join-Path $fixture 'artifacts/failed/bundle'
     try { & (Join-Path $fixture 'scripts/Publish-WindowsPayload.ps1') -OutputDirectory $failedPayload } catch { $rejected = $true }
     if (-not $rejected -or (Test-Path -LiteralPath (Join-Path $failedPayload 'windows-payload.json'))) { throw 'Failed producer created accepted input.' }
-    Write-Host 'Public Windows packaging: eight publishes feed MSI, ZIP and VSIX unchanged; consumers never republish, reject changed input and preserve accepted output.'
+    Write-Host 'Public Windows packaging: eight publishes feed MSI and ZIP unchanged; consumers never republish, reject changed input and preserve accepted output.'
 } finally {
     $env:ETL_SQL_VERSION = $priorVersion
     $env:CANDIDATE_SHA = $priorCandidate

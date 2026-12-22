@@ -338,15 +338,9 @@ exit ([int]$env:FIXTURE_EXIT)
   assert.match(nativeStep('Record candidate and native host'), /\. \.\/scripts\/ReleasePublish\.Helpers\.ps1/);
   assert.match(nativeStep('Record candidate and native host'), /publishReadyToRun = Get-ReleasePublishReadyToRun/);
   const publishStep = nativeStep('Build native ZIP and VSIX');
-  // Pull requests and pushes have no inputs, so only a manual run can select the shared layout.
-  assert.match(nativeSource, /^      shared_vsix:\r?\n(?:        .+\r?\n)*?        default: false\r?$/m);
-  assert.match(publishStep, /^          SHARED_VSIX: \$\{\{ inputs\.shared_vsix \|\| false \}\}\r?$/m);
   assert.doesNotMatch(nativeSource, /GITHUB_HEAD_REF/);
-  // The release collector requires the plain job name; a shared-layout run must not have it.
-  const jobNameParts = nativeJob.match(/^    name: Native package \(\$\{\{ matrix\.rid \}\}\$\{\{ (.+?) \}\}\)\r?$/m);
-  assert.ok(jobNameParts, 'Native package job name must distinguish the shared layout.');
-  for (const [shared, suffix] of [[true, ', shared VSIX'], [false, ''], [undefined, '']])
-    assert.equal(runInNewContext(jobNameParts[1], { inputs: { shared_vsix: shared } }), suffix);
+  // The release collector requires the plain job name.
+  assert.match(nativeJob, /^    name: Native package \(\$\{\{ matrix\.rid \}\}\)\r?$/m);
   const assertJobBudget = (job, name, inactiveSteps = []) => {
     const budget = Number(job.match(/^    timeout-minutes: (\d+)/m)?.[1]);
     const inactiveMinutes = inactiveSteps.reduce((total, step) => total + Number(step.match(/^        timeout-minutes: (\d+)/m)[1]), 0);
@@ -377,11 +371,11 @@ exit ([int]$env:FIXTURE_EXIT)
 `);
   for (const rid of ['win-x64', 'linux-x64', 'osx-x64', 'osx-arm64']) {
     mkdirSync(path.join(directory, `artifacts/native-packages/${rid}`), { recursive: true });
-    for (const [exit, shared] of [[0, false], [0, true], [7, true], [124, false]]) {
+    for (const exit of [0, 7, 124]) {
       const receipt = path.join(directory, 'native-publish-receipt.json');
       const result = spawnSync('pwsh', ['-NoProfile', '-File', path.join(directory, 'native-publish.ps1')], {
         cwd: directory, encoding: 'utf8', windowsHide: true, timeout: 10000,
-        env: { ...process.env, SHARED_VSIX: String(shared),
+        env: { ...process.env,
           PACKAGE_RID: rid, WORKFLOW_RECEIPT: receipt, FIXTURE_EXIT: String(exit) },
       });
       assert.equal(result.error, undefined);
@@ -389,7 +383,6 @@ exit ([int]$env:FIXTURE_EXIT)
       const actual = JSON.parse(readFileSync(receipt, 'utf8'));
       assert.equal(actual.ScriptPath, rid === 'win-x64' ? 'scripts/Build-WindowsNativePackages.ps1' : 'scripts/publish-release.ps1');
       const expectedArgs = rid === 'win-x64' ? [] : ['-Platforms', rid];
-      if (shared) expectedArgs.push('-SharedVsix');
       assert.deepEqual(actual.ScriptArguments ?? [], expectedArgs);
       assert.equal(actual.TimeoutSeconds, 4500);
       assert.equal(actual.EvidenceDirectory, `artifacts/native-packages/${rid}/publish-process`);

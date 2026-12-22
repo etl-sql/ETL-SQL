@@ -174,7 +174,7 @@ try {
     'runtime-secret', 'runtime-sidecar', 'runtime-keyring', 'missing-binary', 'empty-binary', 'directory-binary',
     'asset-failure', 'restore-first-failure', 'restore-last-failure', 'pack-missing', 'pack-vulnerable', 'publish-first-failure', 'publish-last-failure', 'sbom-failure', 'sbom-missing',
     'sbom-invalid', 'sbom-wrong-version', 'second-platform-failure', 'checksum-failure', 'certification-failure',
-    'vsix-failure', 'vsix-nonzero', 'vsix-missing', 'vsix-empty', 'promotion-failure', 'rollback-failure', 'live-lock', 'linked-artifacts', 'linked-release',
+    'vsix-failure', 'vsix-nonzero', 'vsix-missing', 'vsix-empty', 'vsix-wrong-layout', 'promotion-failure', 'rollback-failure', 'live-lock', 'linked-artifacts', 'linked-release',
     'caller-owned-failure', 'closed-transaction', 'forged-transaction',
     'success', 'success-pr', 'success-local', 'success-uppercase', 'success Unicode é [literal]', 'success-repeat', 'success-fresh', 'vsix-success', 'success-caller-owned']) {
     const root = path.join(fixture, name);
@@ -194,11 +194,12 @@ try {
     write(root, 'scripts/ReleaseOutput.Helpers.ps1', helper);
     write(root, 'scripts/ReleasePublish.Helpers.ps1', readFileSync(new URL('../ReleasePublish.Helpers.ps1', import.meta.url), 'utf8'));
     write(root, 'scripts/runtime-pack-policy.json', readFileSync(new URL('../runtime-pack-policy.json', import.meta.url), 'utf8'));
-    write(root, 'scripts/publish-vsix.ps1', String.raw`param($Platform,$BinSourceDir,$OutputDir)
+    write(root, 'scripts/publish-vsix.ps1', String.raw`param($Platform,[switch]$SharedRuntime,$OutputDir)
+if(-not $SharedRuntime){throw 'Release VSIX must use the shared runtime'}
 if($Case -eq 'vsix-failure'){throw 'Synthetic VSIX failure'}
 if($Case -eq 'vsix-missing'){$global:LASTEXITCODE=0;return}
 $null=[IO.Directory]::CreateDirectory($OutputDir)
-$file=Join-Path $OutputDir 'fixture.vsix'
+$file=Join-Path $OutputDir $(if($Case -eq 'vsix-wrong-layout'){'fixture.vsix'}else{'fixture-shared.vsix'})
 [IO.File]::WriteAllText($file,$(if($Case -eq 'vsix-empty'){''}else{'synthetic VSIX'}))
 $global:LASTEXITCODE=if($Case -eq 'vsix-nonzero'){17}else{0}
 $file
