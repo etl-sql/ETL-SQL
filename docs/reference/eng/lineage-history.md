@@ -8,6 +8,8 @@ SELECT * FROM prod_orch.eng.lineage_history WHERE target_table = 'Orders';
 
 Columns: `id`, `run_at`, `job_name`, `target_table`, `target_column`, `source_tables`, `operation`, `tags`, `source_file`, `line`.
 
+The physical names in [`eng.lineage`](lineage.md) (`target_physical` and `source_physical`) aren't kept in this table or in the Portal catalog.
+
 ## References
 
 - [Lineage](../statements/session-control/lineage.md)

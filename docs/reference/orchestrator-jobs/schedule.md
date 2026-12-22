@@ -76,7 +76,7 @@ ALTER JOB CleanupJob SET TARGET = 'scripts/cleanup-v2.etlsql';
 ALTER JOB CleanupJob SET (MAX_RETRIES = 5, DISPLAY_NAME = 'Cleanup — production');
 
 SELECT * FROM eng.jobs;
-SELECT * FROM eng.job_history WHERE JobName = 'CleanupJob';
+SELECT * FROM eng.job_history WHERE job_name = 'CleanupJob';
 
 DROP JOB IF EXISTS CleanupJob;
 KILL JOB 1023;

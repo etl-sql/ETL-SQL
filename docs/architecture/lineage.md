@@ -82,15 +82,15 @@ Auto-export to an OpenLineage endpoint (e.g., Marquez) can be configured by sett
 SELECT * FROM eng.lineage;
 
 -- Recorded operations that produced #CustomerSummary
-SELECT * FROM eng.lineage WHERE TargetTable = '#CustomerSummary';
+SELECT * FROM eng.lineage WHERE target_table = '#CustomerSummary';
 
 -- Column-level trace: how was the Revenue column derived?
 SELECT * FROM eng.lineage
-WHERE TargetTable = '#CustomerSummary' AND TargetColumn = 'Revenue';
+WHERE target_table = '#CustomerSummary' AND target_column = 'Revenue';
 
 -- Report and dataset targets
-SELECT * FROM eng.lineage WHERE TargetTable = 'report:SalesDashboard';
-SELECT * FROM eng.lineage WHERE TargetTable = 'dataset:&CustomerDS';
+SELECT * FROM eng.lineage WHERE target_table = 'report:SalesDashboard';
+SELECT * FROM eng.lineage WHERE target_table = 'dataset:&CustomerDS';
 ```
 
 `eng.lineage` is a normal virtual table, so it supports filtering, joins, ordering, and `INTO`:
@@ -99,12 +99,11 @@ SELECT * FROM eng.lineage WHERE TargetTable = 'dataset:&CustomerDS';
 -- Capture lineage into a temp table for further analysis
 SELECT * INTO #LineageResult
 FROM eng.lineage
-WHERE TargetTable = '#CustomerSummary';
-SELECT * FROM #LineageResult WHERE Operation = 'SELECT';
+WHERE target_table = '#CustomerSummary';
+SELECT * FROM #LineageResult WHERE operation = 'SELECT';
 ```
 
-The columns returned match the `LineageEntry` model:
-`Timestamp`, `Operation`, `TargetTable`, `TargetColumn`, `SourceTables`, `SourceColumns`, `Description`, `Metadata`, `DerivedFromDescriptions`, `SourceFile`, `Line`, `Column`, `TransformationKind`, `TransformationExpression`, `FunctionsApplied`.
+See [`eng.lineage`](../reference/statements/session-control/lineage.md#columns) for its columns.
 
 ### 3.2 Exporting from a script
 
@@ -132,31 +131,31 @@ active signed organization policy, within the policy's configured scope.
 
 ```sql
 -- Catalog entries whose recorded target is FactSales
-SELECT * FROM eng.lineage_history WHERE TargetTable = 'FactSales';
+SELECT * FROM eng.lineage_history WHERE target_table = 'FactSales';
 
 -- Runs tagged @owner = 'finance'
-SELECT * FROM eng.lineage_history WHERE JSON_VALUE(Tags, '$.owner') = 'finance';
+SELECT * FROM eng.lineage_history WHERE JSON_VALUE(tags, '$.owner') = 'finance';
 
 -- All lineage recorded by job DailyLoad
-SELECT * FROM eng.lineage_history WHERE JobName = 'DailyLoad';
+SELECT * FROM eng.lineage_history WHERE job_name = 'DailyLoad';
 
 -- Limit results
-SELECT * FROM eng.lineage_history WHERE TargetTable = 'FactSales' LIMIT 50;
+SELECT * FROM eng.lineage_history WHERE target_table = 'FactSales' LIMIT 50;
 
 -- Capture into a temp table
 SELECT * INTO #OwnerHistory
 FROM eng.lineage_history
-WHERE JSON_VALUE(Tags, '$.owner') IS NOT NULL;
+WHERE JSON_VALUE(tags, '$.owner') IS NOT NULL;
 ```
 
-Catalog query results return these columns: `Id`, `RunAt`, `JobName`, `TargetTable`, `TargetColumn`, `SourceTables`, `Operation`, `Tags`, `SourceFile`, `Line`.
+Catalog query results return these columns: `id`, `run_at`, `job_name`, `target_table`, `target_column`, `source_tables`, `operation`, `tags`, `source_file`, `line`. The catalog doesn't keep `target_physical` or `source_physical`.
 
 ### 4.2 Remote catalog queries
 
 When the Orchestrator is deployed as a service, qualify the `eng` schema with its connection:
 
 ```sql
-SELECT * FROM OrchestratorConn.eng.lineage_history WHERE TargetTable = 'FactSales';
+SELECT * FROM OrchestratorConn.eng.lineage_history WHERE target_table = 'FactSales';
 ```
 
 `OrchestratorConn` must be a registered Orchestrator administration connection.

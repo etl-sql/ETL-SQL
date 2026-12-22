@@ -38,11 +38,14 @@ The `eng.lineage` virtual table exposes recorded provenance events:
 
 | Column | Description |
 | :--- | :--- |
+| `step` | Position in the chain, starting at 1. A step reads from the steps before it. |
 | `timestamp` | When the lineage event was recorded |
 | `operation` | SELECT, UPDATE COLUMN, MERGE UPDATE, MERGE INSERT, BULK INSERT, etc. |
 | `target_table` | Destination table or temp table |
+| `target_physical` | Where the destination really is, such as `localhost:EDW.dbo.Patient` (see below) |
 | `target_column` | Destination column (null for table-level entries) |
 | `source_tables` | Comma-separated list of source tables |
+| `source_physical` | Where the sources really are, such as `FLATFILE C:\feeds\patients.csv` (see below) |
 | `source_columns` | Comma-separated list of source columns |
 | `description` | Value of the `@d` tag if set |
 | `metadata` | JSON of all tags on the column |
@@ -52,6 +55,11 @@ The `eng.lineage` virtual table exposes recorded provenance events:
 | `transformation_kind` | Classification of the expression (PassThrough, Cast, Aggregation, etc.) |
 | `transformation_expression` | Raw SQL of the expression (omitted for PassThrough) |
 | `functions_applied` | Comma-separated list of function names in the expression |
+
+`target_physical` and `source_physical` replace a connection's name with a location that still means something outside the
+script. They never contain credentials. They are filled in for SQL Server, PostgreSQL, MySQL and file connections, and are
+usually null for other connections, such as SQLite. They are always null for `#temp` tables, datasets and visuals.
+`SET NO_SAVE_CONNECTION = ON` leaves out the server name.
 
 ## Transformation Kinds
 
