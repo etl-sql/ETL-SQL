@@ -1444,6 +1444,7 @@ interface JobHistoryEntry {
     checkpointLabel?: string | null;
     jobId: string | null;
     tenantId?: string | null;
+    rowsValidated?: number | null;
     hasResumeSession: boolean;
     canCancel: boolean;
 }
