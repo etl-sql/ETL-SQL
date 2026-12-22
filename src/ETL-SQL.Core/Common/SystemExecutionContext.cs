@@ -214,6 +214,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
 
     public bool AllowUnknownFileTypes { get; set; }
     public bool AllowLargeFileOperationCount { get; set; }
+    public int? DirectoryDepthLimit { get; set; }
     public bool AllowDeepRecursion { get; set; }
     public bool AllowLargeStringResults { get; set; }
     public HashSet<string> AllowedFileTypeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);

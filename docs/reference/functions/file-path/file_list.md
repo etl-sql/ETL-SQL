@@ -29,7 +29,7 @@ Returns no rows when `path` is `NULL` or the directory cannot be listed.
 
 - `path` must pass the engine path-resolution guardrails.
 - Symbolic links and directory junctions are skipped during enumeration and recursion so traversal never leaves the authorized root.
-- Each enumerated file counts toward the script's file-operation limit (`SET ALLOW_FILE_OPERATIONS`), and recursive traversal honors the recursion depth limit (`SET ALLOW_RECURSIVE_LAYERS`, default 5 levels).
+- Each enumerated file counts toward the script's file-operation limit (`SET ALLOW_FILE_OPERATIONS`), and recursive traversal defaults to five levels. Raising the limit with [SET ALLOW_RECURSIVE_LAYERS](../../set-commands/set-allow-recursive-layers.md) requires approved safe zones for the script and directory.
 - Use `WHERE EXTENSION = '.csv'` to filter by file type.
 - Static schema validation treats `FILE_LIST` as an opaque scope: qualified columns on joined physical tables are still validated, while unqualified columns in mixed queries with `FILE_LIST` are indeterminate and do not warn.
 

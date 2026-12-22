@@ -440,13 +440,7 @@ namespace ETL_SQL.Engine.Functions
                 if (IsReparseOrLink(subDir)) continue;
 
                 int nextDepth = depth + 1;
-                context.SecurityService.CheckRunawayProtection(
-                    OperationType.FileSystem,
-                    0,
-                    nextDepth,
-                    allowLargeCount: context.AllowLargeFileOperationCount,
-                    allowDeepRecursion: context.AllowDeepRecursion,
-                    path: subDir.FullName);
+                context.SecurityService.CheckDirectoryDepth(context, nextDepth, subDir.FullName);
                 if (context.ExecutionPolicy?.IsEnrolled ?? EnterprisePolicyRuntime.Current.IsEnrolled)
                 {
                     OperationPolicyBoundary.EnforceCeiling(

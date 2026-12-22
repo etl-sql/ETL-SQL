@@ -266,6 +266,7 @@ public interface IDataContext
     // Security override flags (granted via session SET options)
     bool AllowUnknownFileTypes { get; set; }
     bool AllowLargeFileOperationCount { get; set; }
+    int? DirectoryDepthLimit { get; set; }
     bool AllowDeepRecursion { get; set; }
     bool AllowLargeStringResults { get; set; }
     HashSet<string> AllowedFileTypeOverrides { get; }

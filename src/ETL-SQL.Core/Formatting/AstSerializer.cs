@@ -2458,6 +2458,9 @@ public static class AstSerializer
 
     private static string FormatSecurityOverride(SetSecurityOverrideStatement s)
     {
+        if (s.Override == SecurityOverride.DeepRecursion && s.Value != null)
+            return $"SET ALLOW_RECURSIVE_LAYERS = {s.Value.ToSql()};";
+
         var name = s.Override switch
         {
             SecurityOverride.FileTypeAccess => "ALLOW_FILE_TYPE_ACCESS",

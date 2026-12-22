@@ -171,6 +171,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     public bool AllowUnknownFileTypes { get => _options.AllowUnknownFileTypes; set => _options.AllowUnknownFileTypes = value; }
     public bool AllowLargeFileOperationCount { get => _options.AllowLargeFileOperationCount; set => _options.AllowLargeFileOperationCount = value; }
+    public int? DirectoryDepthLimit { get; set; }
     public bool AllowDeepRecursion { get => _options.AllowDeepRecursion; set => _options.AllowDeepRecursion = value; }
     public bool AllowLargeStringResults { get => _options.AllowLargeStringResults; set => _options.AllowLargeStringResults = value; }
     public HashSet<string> AllowedFileTypeOverrides => _options.AllowedFileTypeOverrides;
