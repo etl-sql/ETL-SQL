@@ -825,7 +825,7 @@ namespace ETL_SQL.Tests.Engine
 
             await Run(eval, "SELECT Id, Name, Region FROM #clean;");
             var cleanRow = Assert.Single(eval.LastResult!.Rows);
-            Assert.Equal(1m, cleanRow["Id"]);
+            Assert.Equal(1, cleanRow["Id"]);
             Assert.Equal("missing", cleanRow["Name"]);
             Assert.Equal("NA", cleanRow["Region"]);
         }
