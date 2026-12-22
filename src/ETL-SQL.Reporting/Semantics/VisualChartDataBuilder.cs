@@ -25,7 +25,6 @@ public sealed class VisualChartDataBuilder
                 .ToList();
             var kind = InferKind(rawValues, semanticByField.GetValueOrDefault(name));
             var values = rawValues.Select(value => ConvertValue(value, kind)).ToImmutableArray();
-            // COMPAT_BREAK: 0.19
             // Date and time columns are rendered by the chart formatter rather than reused from the
             // engine's row strings: only the formatter knows the report's time zone and locale, and an
             // instant printed in the server's zone is exactly the browser-dependent output the
@@ -95,7 +94,6 @@ public sealed class VisualChartDataBuilder
                 TimeSpan span => TimeOnly.FromTimeSpan(span),
                 _ => TimeOnly.Parse(text, CultureInfo.InvariantCulture)
             }),
-            // COMPAT_BREAK: 0.19
             // AssumeUniversal: a string with no offset must not pick up the server's local offset, or the
             // same report renders different instants on two hosts.
             ChartValueKind.OffsetDateTime => ChartValue.From(value is DateTimeOffset offset

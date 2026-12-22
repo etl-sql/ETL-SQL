@@ -353,7 +353,7 @@ The 25 largest tracked files of 1 MB or more.
 
 | Item | Count | Proposed | Decision |
 | :--- | :--- | :--- | :--- |
-| `COMPAT_BREAK: 0.19` | 10 | Review: older than v0.20, likely no remaining users | Remove after 2026-12-06 (HY11) |
+| `COMPAT_BREAK: 0.19` | 10 | Review: older than v0.20, likely no remaining users | Retired 2026-12-22 (#220). Kept all regression tests. |
 | `COMPAT_BREAK: 0.20` | 42 | Keep for now | Keep: inside the window |
 | `COMPAT_BREAK: 0.21` | 15 | Keep for now | Keep: inside the window |
 | `COMPAT_BREAK: 0.22` | 46 | Keep for now | Keep: inside the window |

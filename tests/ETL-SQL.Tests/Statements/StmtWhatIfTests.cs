@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using ETL_SQL.Core.Common.Exceptions;
 using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Core;
@@ -251,6 +254,73 @@ namespace ETL_SQL.Tests.Statements
             Assert.Single(normalRes.Rows);
             Assert.Equal(7m, Convert.ToDecimal(normalRes.Rows[0]["ID"]));
             Assert.Equal("remote", normalRes.Rows[0]["Label"]);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task PreviewUsesDeclaredFilesWithoutPublishingConnections(bool existing)
+        {
+            var dir = Directory.CreateTempSubdirectory("preview-");
+            try
+            {
+                await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+                var source = Path.Combine(dir.FullName, "full.csv");
+                var target = Path.Combine(dir.FullName, "new.csv");
+                await File.WriteAllTextAsync(source, "a,b\n1,2\n", CancellationToken.None);
+                if (existing) await File.WriteAllTextAsync(target, "original", CancellationToken.None);
+                await ev.Evaluate(Parse($"""
+                    SET WHAT_IF ON;
+                    CREATE CONNECTION s AS FLATFILE(PATH='{source.Replace("'", "''")}');
+                    CREATE CONNECTION d AS FLATFILE(PATH='{target.Replace("'", "''")}');
+                    SELECT a, b INTO d FROM s;
+                    """));
+                Assert.False(ev.Connections.ContainsKey("s"));
+                Assert.False(ev.Connections.ContainsKey("d"));
+                Assert.Equal(existing, File.Exists(target));
+                if (existing) Assert.Equal("original", await File.ReadAllTextAsync(target, CancellationToken.None));
+
+                await ev.Evaluate(Parse("SET WHAT_IF OFF;"));
+                var error = await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse("SELECT 1 AS a INTO d;")));
+                Assert.Contains("Unknown source", error.Message);
+                await ev.Evaluate(Parse("SET WHAT_IF ON;"));
+                await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse("SELECT 1 AS a INTO d;")));
+            }
+            finally
+            {
+                dir.Delete(recursive: true);
+            }
+        }
+
+
+        [Fact]
+        public async Task PreviewChecksMissingSourcesAndReleasesNames()
+        {
+            await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            var missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.csv").Replace("'", "''");
+            await ev.Evaluate(Parse($"SET WHAT_IF ON; CREATE CONNECTION s AS FLATFILE(PATH='{missing}');"));
+            var error = await Assert.ThrowsAnyAsync<ExecutionException>(() => ev.Evaluate(Parse("SELECT * INTO #result FROM s;")));
+            Assert.Contains("not found", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(ev.Connections.ContainsKey("#result"));
+            await ev.Evaluate(Parse("DROP CONNECTION s;"));
+            await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse("SELECT 1 AS a INTO s;")));
+        }
+
+        [Fact]
+        public async Task PreviewEnforcesCapacityAndSqliteDestinationRules()
+        {
+            await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            ev.MaxConnectionsPerScript = ev.Connections.Count + 1;
+            await ev.Evaluate(Parse("SET WHAT_IF ON; CREATE CONNECTION dst AS SQLITE(DATABASE=':memory:');"));
+            var limit = await Assert.ThrowsAsync<ExecutionException>(() =>
+                ev.Evaluate(Parse("CREATE CONNECTION extra AS SQLITE(DATABASE=':memory:');")));
+            Assert.Contains("Live connections limit", limit.Message);
+            var error = await Assert.ThrowsAnyAsync<ExecutionException>(() =>
+                ev.Evaluate(Parse("SELECT 1 AS a INTO dst.items;")));
+            Assert.Contains("PersistentDestination", error.Message);
+            await ev.ResetSessionAsync();
+            await ev.Evaluate(Parse("SET WHAT_IF ON;"));
+            await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse("SELECT 1 AS a INTO dst.items;")));
         }
 
         private static Script Parse(string sql)

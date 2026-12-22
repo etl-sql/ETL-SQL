@@ -21,6 +21,8 @@ public class DropConnectionStatementHandler(ILogger logger) : IStatementHandler
 
         if (context.IsWhatIf)
         {
+            if (context is Evaluator ev && ev.PreviewConnections.Remove(stmt.ConnectionName, out var preview))
+                await preview.DisposeAsync();
             _logger.WriteLine($"WHAT IF: Would drop connection {stmt.ConnectionName}", ConsoleColor.Yellow);
             return;
         }

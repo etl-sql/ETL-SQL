@@ -287,7 +287,6 @@ public class SystemParser : ParserComponent
             key = _parser.Current.Value.ToUpperInvariant();
             var keyToken = _parser.Current;
             Advance();
-            // COMPAT_BREAK: 0.19
             // Closed key set. An unrecognised key used to parse and then evaporate in the handler, so a
             // typo produced a report that looked configured and was not.
             if (!ReportMetadataKeys.IsKnown(key))

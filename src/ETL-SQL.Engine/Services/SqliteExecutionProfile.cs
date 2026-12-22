@@ -47,7 +47,9 @@ public static class SqliteExecutionProfile
 
     /// <summary>True when <paramref name="connectionName"/> names a SQLite connection of this session.</summary>
     public static bool Applies(string? connectionName, IExecutionContext context) =>
-        connectionName != null && context.Connections.TryGetValue(connectionName, out var source) && Applies(source);
+        connectionName != null && (context.Connections.TryGetValue(connectionName, out var source)
+            || context is Evaluator { IsWhatIf: true } ev && ev.PreviewConnections.TryGetValue(connectionName, out source))
+            && Applies(source);
 
     /// <summary>
     /// True for a destination that lives only in this session (a temporary table or dataset). Any other
@@ -158,7 +160,7 @@ public static class SqliteExecutionProfile
         var sourceReadsSqlite = Scan(transform.SourceTable ?? target, transform.Options, context).ReadsSqlite;
         if (!targetIsSqlite && !sourceReadsSqlite) return;
 
-        var destination = await context.ResolveDataSourceAsync(target);
+        var destination = await DestinationReplacement.ResolveTargetAsync(context, target);
         if (destination == null || IsSessionLocal(destination)) return;
 
         var connectionName = target.ConnectionName ?? target.TableName;
@@ -266,7 +268,8 @@ public static class SqliteExecutionProfile
 
     private sealed class Walk(IExecutionContext context)
     {
-        private readonly bool _anySqlite = context.Connections.Values.Any(Applies);
+        private readonly bool _anySqlite = context.Connections.Values.Any(Applies)
+            || context is Evaluator { IsWhatIf: true } ev && ev.PreviewConnections.Values.Any(Applies);
         private readonly HashSet<object> _seen = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<string> _routines = new(StringComparer.OrdinalIgnoreCase);
 

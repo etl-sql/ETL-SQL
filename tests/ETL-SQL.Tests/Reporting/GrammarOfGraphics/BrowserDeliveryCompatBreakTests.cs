@@ -14,7 +14,6 @@ namespace ETL_SQL.Tests.Reporting.GrammarOfGraphics;
 /// <c>BREAKING_CHANGES.md</c>: the browser payload no longer carries the semantic contracts, and a
 /// CUSTOM chart cross-filters on its resolved X binding rather than on column zero.
 /// </summary>
-[Trait("CompatBreak", "0.19")]
 public sealed class BrowserDeliveryCompatBreakTests
 {
     [Fact]

@@ -13,7 +13,6 @@ namespace ETL_SQL.Tests.Reporting
     /// <c>BREAKING_CHANGES.md</c>. Each asserts the new behaviour and states what the old one
     /// was, so a future change that quietly restores the old behaviour fails here.
     /// </summary>
-    [Trait("CompatBreak", "0.19")]
     public class DetailSurfaceCompatBreakTests
     {
         private static CreateVisualStatement Visual(

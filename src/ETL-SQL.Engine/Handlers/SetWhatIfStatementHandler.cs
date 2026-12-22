@@ -14,11 +14,12 @@ public class SetWhatIfStatementHandler(ILogger logger) : IStatementHandler
 
 
     /// <summary>Executes the SET WHAT_IF statement, updating the evaluator's state.</summary>
-    public Task Execute(Statement statement, IExecutionContext context)
+    public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (SetWhatIfStatement)statement;
         context.IsWhatIf = stmt.Enabled;
         _logger.WriteLine($"Dry-run mode (WHAT_IF) is now {(stmt.Enabled ? "ON" : "OFF")}.", ConsoleColor.Cyan);
-        return Task.CompletedTask;
+        if (!stmt.Enabled && context is Evaluator evaluator)
+            await evaluator.ClearPreviewConnectionsAsync();
     }
 }

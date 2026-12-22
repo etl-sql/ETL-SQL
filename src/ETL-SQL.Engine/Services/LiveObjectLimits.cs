@@ -8,7 +8,8 @@ internal static class LiveObjectLimits
 {
     public static void EnsureConnectionCapacity(IExecutionContext context)
         => Ensure("connections", context.MaxConnectionsPerScript,
-            context.Connections.Keys.Count(name => !name.StartsWith("#", StringComparison.Ordinal)));
+            context.Connections.Keys.Count(name => !name.StartsWith("#", StringComparison.Ordinal))
+            + (context is Evaluator { IsWhatIf: true } ev ? ev.PreviewConnections.Count : 0));
 
     public static void EnsureTempTableCapacity(IExecutionContext context)
         => Ensure("#temp tables", context.MaxTempTablesPerScript,

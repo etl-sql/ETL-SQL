@@ -91,7 +91,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             EnsureFileSourcesReadable(statement, context);
 
             var createdHere = !context.Connections.ContainsKey(intoName);
-            var destination = await context.ResolveDataSourceAsync(intoTable);
+            var destination = await DestinationReplacement.ResolveTargetAsync(context, intoTable);
 
             // #234 C-5: a preview runs the destination checks, then stops before the destination is emptied or
             // written, and removes a temp table it created only to resolve the destination.
@@ -140,7 +140,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         foreach (var name in statement.GetSourceTables())
         {
             var connectionName = name.Split('.')[0];
-            if (context.Connections.TryGetValue(connectionName, out var source) && source is IFileBackedDataSource file)
+            if (!context.Connections.TryGetValue(connectionName, out var source) && context is Evaluator { IsWhatIf: true } ev)
+                ev.PreviewConnections.TryGetValue(connectionName, out source);
+            if (source is IFileBackedDataSource file)
                 file.EnsureReadable();
         }
     }

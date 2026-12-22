@@ -434,6 +434,19 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// <summary>Whether to run in dry-run mode (no side effects).</summary>
     public bool IsWhatIf { get; set; }
 
+    // Only guarded preview checks may resolve these. Live reads, writes and session saves use Connections.
+    internal Dictionary<string, IDataSource> PreviewConnections { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    internal async Task ClearPreviewConnectionsAsync()
+    {
+        foreach (var source in PreviewConnections.Values)
+        {
+            try { await source.DisposeAsync(); }
+            catch (Exception) { _logger.Debug("Could not dispose a preview connection."); }
+        }
+        PreviewConnections.Clear();
+    }
+
     /// <summary>Whether to display a graphical execution tree during the script run.</summary>
     public bool DisplayExecuteTree { get; set; } = true;
 
@@ -2118,6 +2131,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         _spillStore?.Dispose();
         while (_adoptedForkSpillStores.TryTake(out var adoptedStore)) DisposeSpillStore(adoptedStore);
+        await ClearPreviewConnectionsAsync();
         foreach (var conn in _connections.Values) await conn.DisposeAsync();
         await DockerManager.DisposeAsync();
         _connections.Clear();
@@ -2513,6 +2527,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         // 2. Reset Variables, Procedures, and Functions
         _variableScopeManager.Reset();
+        await ClearPreviewConnectionsAsync();
 
         // 3. Dispose and Clear Temp Tables (LocalSources) and Global Connections
         foreach (var conn in _connections.Values)
