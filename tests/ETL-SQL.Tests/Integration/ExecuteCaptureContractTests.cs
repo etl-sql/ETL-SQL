@@ -75,6 +75,7 @@ public sealed class ExecuteCaptureContractTests(DatabaseFixture fixture)
     public async Task Postgres_LastRowsetWins()
     {
         var ev = await ExecuteParameterContractTests.Connect($"CREATE CONNECTION db AS POSTGRES('{fixture.PostgresConnectionString}');");
+        await VariableCaptureContract.Verify(ev, "", "TIMESTAMP '2025-01-02 03:04:05.123456'", 1234560, "CAST(?1 AS TIMESTAMP(6))");
         await AssertContract(ev, "", "WHERE 1 = 0",
             "CREATE TEMP TABLE capture_probe(x int);\nINSERT INTO capture_probe VALUES (1);\n", "missing_capture_table");
     }
@@ -83,6 +84,7 @@ public sealed class ExecuteCaptureContractTests(DatabaseFixture fixture)
     public async Task SqlServer_LastRowsetWins()
     {
         var ev = await ExecuteParameterContractTests.Connect($"CREATE CONNECTION db AS MSSQL('{fixture.SqlConnectionString}');");
+        await VariableCaptureContract.Verify(ev, "", "CAST('2025-01-02T03:04:05.1234567' AS datetime2(7))", 1234567, "CAST(?1 AS datetime2(7))");
         await AssertContract(ev, "", "WHERE 1 = 0",
             "CREATE TABLE #capture_probe(x int);\nINSERT INTO #capture_probe VALUES (1);\n", "missing_capture_table");
     }
@@ -104,6 +106,7 @@ public sealed class ExecuteCaptureContractTests(DatabaseFixture fixture)
     public async Task Oracle_LastStatementWins()
     {
         var ev = await ExecuteParameterContractTests.Connect($"CREATE CONNECTION db AS ORACLE('{fixture.OracleConnectionString}');");
+        await VariableCaptureContract.Verify(ev, " FROM dual", "TIMESTAMP '2025-01-02 03:04:05.123456'", 1234560, "CAST(?1 AS TIMESTAMP(6))");
         await AssertContract(ev, " FROM dual", "WHERE 1 = 0", "", "missing_capture_table");
     }
 
@@ -131,6 +134,7 @@ public sealed class MySqlExecuteCaptureContractTests(MySqlFixture fixture)
     public async Task MySql_LastRowsetWins()
     {
         var ev = await ExecuteParameterContractTests.Connect($"CREATE CONNECTION db AS MYSQL('{fixture.MySqlConnectionString}');");
+        await VariableCaptureContract.Verify(ev, "", "CAST('2025-01-02 03:04:05.123456' AS DATETIME(6))", 1234560, "CAST(?1 AS DATETIME(6))");
         await ExecuteCaptureContractTests.AssertContract(ev, "", "FROM DUAL WHERE 1 = 0",
             "CREATE TEMPORARY TABLE capture_probe(x int);\nINSERT INTO capture_probe VALUES (1);\n", "missing_capture_table");
     }

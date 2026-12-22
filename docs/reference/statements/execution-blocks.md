@@ -148,7 +148,37 @@ and remote procedures such as `EXECUTE src.dbo.GetOrderAndLines @Id = 42 INTO #h
 - A single `INTO _` discards the result. A longer list must keep at least one rowset.
 - When extra rowsets arrive, the final slot takes the last rowset. Earlier slots keep their positions. A warning identifies the skipped rowsets.
 - Too few rowsets or a failed write leaves all capture tables unchanged. Capture does not roll back side effects of the database call.
-- Local `EXEC (@sql)`, BigQuery and Excel do not accept lists. Variable capture is reserved for future use.
+- Local `EXEC (@sql)`, BigQuery and Excel do not accept multiple result slots.
+
+### Capturing one row into variables
+
+After a destination, list declared variables in parentheses to assign columns by position.
+Use `_ (@wm, @cnt)` to keep only the values or `#summary (@wm, @cnt)` to keep the table as well.
+The variable list belongs to the same rowset as its destination.
+
+```sql
+DECLARE @wm DATETIME;
+DECLARE @cnt BIGINT;
+
+EXECUTE src INTO #orders, _ (@wm, @cnt)
+BEGIN
+    SELECT order_id, modified_at FROM orders;
+    SELECT MAX(modified_at) AS latest, COUNT(*) AS total FROM orders;
+END;
+
+SELECT @wm AS watermark, @cnt AS order_count;
+```
+
+The database returns orders and one summary row. The engine stages the orders in `#orders`
+and assigns the summary values to the two variables. For a consistent view of a changing
+source, use the database's snapshot or transaction facilities.
+
+- The same syntax works after `EXEC (...) AT conn` and a remote procedure call.
+- Each slot with variables requires exactly one row and one column per variable. SQL NULL assigns NULL.
+- Use a writable declared variable once per call. Bare lists such as `INTO (@wm, @cnt)` are invalid.
+- A conversion error, timestamp precision loss or failed table write leaves capture destinations unchanged.
+  For example, a timestamp ending in `.123456` cannot be assigned to `DATETIME(3)` without loss.
+- An explicit discard with variable assignments counts as a retained output even if no table is stored.
 
 ### Capturing results with INTO
 

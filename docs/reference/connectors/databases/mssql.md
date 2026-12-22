@@ -77,6 +77,10 @@ COMMIT;
 
 ## SQL Server SQL dialect notes
 
+- Native query parameters carrying engine `DATETIME` values bind as `datetime2(7)` to preserve
+  fractional seconds when reusing a captured watermark. A lower-precision database column or
+  explicit SQL cast can still round the value.
+
 | Feature | Notes |
 | :--- | :--- |
 | Row capping | Uses `TOP (n)` (with optional `PERCENT` / `WITH TIES`) or `ORDER BY ... OFFSET n ROWS FETCH NEXT m ROWS ONLY` |

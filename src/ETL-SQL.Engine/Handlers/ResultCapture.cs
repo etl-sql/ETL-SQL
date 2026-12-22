@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -51,6 +53,74 @@ internal static class ResultCapture
         }
         withColumns.RemoveRange(slots - 1, withColumns.Count - slots);
         return withColumns;
+    }
+
+    // Convert every value before NativeCapture publishes any table or variable.
+    internal static List<(string Name, object? Value)> PrepareAssignments(IReadOnlyList<NativeCaptureSlot> slots,
+        IReadOnlyList<DataTable> rows, IExecutionContext context)
+    {
+        var values = new List<(string, object?)>();
+        for (int i = 0; i < slots.Count; i++)
+        {
+            var variables = slots[i].Variables;
+            if (variables.Count == 0) continue;
+            var table = rows[i];
+            if (!table.IsRowset || table.Rows.Count != 1)
+                throw new ExecutionException($"INTO slot {i + 1} requires exactly one row for variable capture.");
+            if (table.Schema.ColumnNames.Count != variables.Count)
+                throw new ExecutionException($"INTO slot {i + 1} returned {table.Schema.ColumnNames.Count} columns for {variables.Count} variables.");
+
+            for (int j = 0; j < variables.Count; j++)
+            {
+                var name = variables[j];
+                context.VarContext.TryGetVariableMetadata(name, out var metadata);
+                var raw = table.Rows[0][j];
+                var value = ConvertCapture(raw, metadata?.DataType, name, context);
+                values.Add((name, metadata?.IsProtected == true ? ProtectedValue.Protect(value) : value));
+            }
+        }
+        return values;
+    }
+
+    private static object? ConvertCapture(object? raw, string? type, string name, IExecutionContext context)
+    {
+        if (raw is null or DBNull) return null;
+        if (string.IsNullOrEmpty(type)) return raw;
+        object? value;
+        object? original = raw;
+        try
+        {
+            value = context.EvaluationContext.CastToType(raw, type);
+            if (raw is string text && value is DateTime or DateTimeOffset or DateOnly)
+            {
+                // SQLite can supply timestamps as text. Check the source before a parser
+                // rounds fractional digits beyond the seven supported by DateTime.
+                var dot = text.IndexOf('.');
+                if (dot >= 0 && text.AsSpan(0, dot).Contains(':') &&
+                    text.Skip(dot + 1).TakeWhile(char.IsAsciiDigit).Skip(7).Any(c => c != '0'))
+                    throw new ExecutionException("Timestamp precision loss.");
+                original = context.EvaluationContext.CastToType(text, value is DateTimeOffset ? "DATETIMEOFFSET" : "DATETIME");
+            }
+        }
+        catch (ExecutionException)
+        {
+            // The generic converter embeds the input in its message.
+            throw new ExecutionException($"Cannot capture a value into {name} as {type} without loss.");
+        }
+
+        if (original is DateTime or DateTimeOffset)
+        {
+            var ticks = original is DateTimeOffset source ? source.Ticks : ((DateTime)original).Ticks;
+            var lost = value switch
+            {
+                DateTime dt => dt.Ticks != ticks || original is DateTimeOffset,
+                DateTimeOffset dto => dto.Ticks != ticks || original is DateTimeOffset previous && previous.Offset != dto.Offset,
+                DateOnly date => date.ToDateTime(TimeOnly.MinValue).Ticks != ticks || original is DateTimeOffset,
+                _ => false
+            };
+            if (lost) throw new ExecutionException($"Timestamp precision loss capturing into {name} as {type}.");
+        }
+        return value;
     }
 
     /// <summary>

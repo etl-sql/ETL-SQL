@@ -24,6 +24,17 @@ public class UndeclaredVariableRule : ILintRule
 
     private void AnalyzeStatement(Statement statement, HashSet<string> declaredVariables, List<LintResult> results)
     {
+        IReadOnlyList<NativeCaptureSlot> captures = statement switch
+        {
+            ExecStatement execStatement => execStatement.IntoTables,
+            ExecutePushdownStatement blockStatement => blockStatement.IntoTables,
+            ExecuteStatement procedure => procedure.IntoTables,
+            _ => []
+        };
+        foreach (var slot in captures)
+            foreach (var variable in slot.Variables)
+                CheckVariable(variable, statement, declaredVariables, results);
+
         if (statement is DeclareStatement declare)
         {
             if (declare.InitialValue != null) AnalyzeExpression(declare.InitialValue, declaredVariables, results);

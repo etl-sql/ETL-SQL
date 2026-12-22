@@ -57,6 +57,60 @@ public sealed class SqliteExecuteCaptureTests
         Assert.Contains(script.Diagnostics, d => d.Code == "SYNTAX" && d.Message.Contains("#temp"));
     }
 
+    [Theory]
+    [InlineData("(@v)")]
+    [InlineData("#a, (@v)")]
+    [InlineData("warehouse.rows (@v)")]
+    [InlineData("db.#a (@v)")]
+    [InlineData("_ (@@ROWCOUNT)")]
+    [InlineData("_ (@v), #b (@V)")]
+    [InlineData("#a ()")]
+    public void InvalidVariableDestinationsAreRejected(string target)
+    {
+        var script = Parse($"EXECUTE db INTO {target} BEGIN SELECT 1 AS v; END;");
+        Assert.Contains(script.Diagnostics, d => d.Code == "SYNTAX");
+    }
+
+    [Fact]
+    public async Task MissingCaptureVariablePreventsDispatch() => await WithSqlite(async (ev, _) =>
+    {
+        var error = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() =>
+            ev.Evaluate(Parse("EXECUTE db INTO _ (@missing) BEGIN SELECT * FROM nonexistent_table; END;")));
+        Assert.Contains("@missing", error.Message);
+    });
+
+    [Fact]
+    public async Task CaptureDoesNotPublishAfterALateFailure() => await WithSqlite(async (ev, _) =>
+    {
+        await ev.Evaluate(Parse("DECLARE @n INT = 4; CREATE TABLE #required (v INT NOT NULL);"));
+        await Assert.ThrowsAnyAsync<Exception>(() => ev.Evaluate(Parse(
+            "EXECUTE db INTO _ (@n), #required BEGIN SELECT 7 AS v; SELECT NULL AS v; END;")));
+        Assert.Equal(4L, Num(ev.GetVariable("@n")));
+
+        await ev.Evaluate(Parse("EXECUTE db INTO _, _ (@n) BEGIN SELECT 1 AS v; SELECT 7 AS v; END;"));
+        Assert.Equal(7L, Num(ev.GetVariable("@n")));
+        await ev.Evaluate(Parse("SET WHAT_IF ON; EXECUTE db INTO #preview (@n) BEGIN SELECT 8 AS v; END;"));
+        Assert.Equal(7L, Num(ev.GetVariable("@n")));
+        Assert.False(ev.Connections.ContainsKey("#preview"));
+    });
+
+    [Fact]
+    public async Task CaptureRejectsSubTickPrecisionAndRedactsConversionErrors() => await WithSqlite(async (ev, _) =>
+    {
+        await ev.Evaluate(Parse("DECLARE @wm DATETIME; DECLARE @n INT = 1;"));
+        await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() => ev.Evaluate(Parse(
+            "EXECUTE db INTO _ (@wm) BEGIN SELECT '2025-01-02 03:04:05.12345678' AS v; END;")));
+        Assert.Null(ev.GetVariable("@wm"));
+        var error = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() => ev.Evaluate(Parse(
+            "EXECUTE db INTO _ (@n) BEGIN SELECT 'invalid_number_test' AS v; END;")));
+        Assert.DoesNotContain("invalid_number_test", error.Message);
+        Assert.Equal(1L, Num(ev.GetVariable("@n")));
+    });
+
+    [Fact]
+    public Task VariableCapture() => WithSqlite((ev, _) =>
+        Integration.VariableCaptureContract.Verify(ev, "", "'2025-01-02 03:04:05.1234567'", 1234567));
+
     [Fact]
     public async Task RollbackRestoresOriginalAndRemovesNewCapture() => await WithSqlite(async (ev, _) =>
     {

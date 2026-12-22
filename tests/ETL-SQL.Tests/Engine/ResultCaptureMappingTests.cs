@@ -23,7 +23,7 @@ public sealed class ResultCaptureMappingTests
         source.SetupGet(s => s.ConnectorType).Returns(connector);
         var context = new Moq.Mock<IExecutionContext>(Moq.MockBehavior.Strict);
         var error = Assert.Throws<ExecutionException>(() => NativeCapture.Validate(
-            [new TableReference("#a"), new TableReference("#b")], source.Object, context.Object));
+            [new(new TableReference("#a"), []), new(new TableReference("#b"), [])], source.Object, context.Object));
         Assert.Contains("only one INTO target", error.Message);
     }
 
