@@ -332,6 +332,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: None. Compare the file's columns after the first run.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: SFTP no longer offers SHA-1 and CBC algorithms
+- **What changed**: SFTP connections offered every algorithm the SSH library has, including `diffie-hellman-group1-sha1`, `ssh-rsa`, `3des-cbc` and `hmac-sha1`. By default they no longer offer SHA-1 or CBC algorithms, and an RSA key file no longer signs with SHA-1.
+- **Who is affected**: Connections to old SFTP servers that support nothing newer.
+- **Migration**: Update the server. If you can't, set `LEGACY_ALGORITHMS = ON` on the connection; it logs a warning.
+- **Diagnostic**: `The server and ETL-SQL share no algorithms.` If only the RSA key signature is outdated, authentication fails instead.
+- **Earliest removal**: N/A
+
 ### v0.23.1 — Runtime: enforced native tools require an approved artifact
 - **What changed**: With `Governance:Tools:RequireArtifactApproval` enabled, native tools require a verified executable in protected storage. Restricted Linux workers support direct ELF executables and fixed dash scripts with an additional script digest. Restricted Windows workers support direct x64 PE executables under the dedicated virtual service account. Persistent sessions reject a change to a bound approval.
 - **Who is affected**: Operators enabling native artifact approval for `EXECUTE TOOL`.

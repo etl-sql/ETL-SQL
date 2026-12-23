@@ -155,6 +155,8 @@ alternatives.
 - **An unknown `SSL_MODE` fails** for PostgreSQL and MySQL. The error lists the valid modes.
 - **SMTP and FTP logins need TLS.** Add `USE_SSL = TRUE` for SMTP or `USE_SSL = 'EXPLICIT'` for FTP. For a
   server without TLS, `ALLOW_PLAINTEXT_AUTH = ON` allows the login and logs a warning.
+- **SFTP no longer offers SHA-1 and CBC algorithms.** Test connections to old servers before you upgrade. If one
+  can't be updated, set `LEGACY_ALGORITHMS = ON` on its connection.
 - **RSA keys have a minimum size.** New SSH and PGP keys default to 4096 bits and can't be under 3072.
   `ENCRYPT FILE ... KEYFILE` refuses keys under 2048. Replacing an existing key needs `OVERWRITE = ON`.
 - **PGP output uses AES-256 and SHA-512.** Check that partners can read it. If not, set `PGP_CIPHER` and

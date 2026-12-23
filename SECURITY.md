@@ -366,6 +366,8 @@ Generated private keys are created owner-only on Linux and macOS, are never repl
   Anonymous FTP and SMTP relays without a login are unchanged.
 - SFTP requires a pinned host key unless `ALLOW_UNPINNED_HOST_KEY` is set. MD5 SFTP pins and SHA-1
   FTPS pins still match but log a warning.
+- SFTP offers no SHA-1 or CBC algorithms unless `LEGACY_ALGORITHMS = ON`, which logs a warning.
+  `REQUIRE_PQ_KEX = ON` refuses a server without post-quantum key exchange.
 - An unknown Postgres or MySQL `SSL_MODE` fails the connection. Modes that don't check the server's
   certificate are reported by the linter.
 
