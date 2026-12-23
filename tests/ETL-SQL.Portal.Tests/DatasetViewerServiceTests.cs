@@ -50,6 +50,23 @@ public sealed class DatasetViewerServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DecryptedCopy_IsInAPrivateFolderThatIsRemovedWithIt()
+    {
+        var options = new Dictionary<string, string> { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = "cG9ydGFsLWtleS1BLTAwMA==" };
+        var parquet = await WriteParquetAsync("ds_private.parquet", options);
+
+        var copy = await DatasetViewerService.DecryptToPrivateCopyAsync(options, parquet);
+
+        var folder = Path.GetDirectoryName(copy)!;
+        Assert.True(new FileInfo(copy).Length > 0);
+        if (!OperatingSystem.IsWindows()) // on Windows the temporary folder itself belongs to the account
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder));
+
+        ETL_SQL.Common.TempFileHelper.SafeDelete(copy);
+        Assert.False(Directory.Exists(folder));
+    }
+
+    [Fact]
     public async Task View_PortalKeyEncrypted_WrongKey_Throws()
     {
         var parquet = await WriteParquetAsync("ds_wrongkey.parquet",

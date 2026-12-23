@@ -308,24 +308,11 @@ public class DatasetViewerService(
         {
             try
             {
-                var previewScratch = Path.Combine(
-                    Path.GetTempPath(),
-                    "ETL-SQL-Runs",
-                    _tenantScope.TenantId,
-                    $"dataset-preview-{Guid.NewGuid():N}");
-                Directory.CreateDirectory(previewScratch);
-                tempFile = Path.Combine(previewScratch, "cache.parquet");
-                var enc = new EncryptionOptions(atRestDecryptOptions);
-                await enc.DecryptFileAsync(dataset.ParquetFilePath, tempFile, CancellationToken.None);
+                tempFile = await DecryptToPrivateCopyAsync(atRestDecryptOptions, dataset.ParquetFilePath);
                 effectivePath = tempFile;
             }
             catch (Exception ex) when (ex is not InvalidOperationException)
             {
-                if (tempFile != null)
-                {
-                    try { Directory.Delete(Path.GetDirectoryName(tempFile)!, recursive: true); }
-                    catch { /* best effort */ }
-                }
                 keyLease?.Dispose();
                 throw new InvalidOperationException($"Failed to decrypt dataset '{dataset.Name}': {ex.Message}", ex);
             }
@@ -342,15 +329,27 @@ public class DatasetViewerService(
         }
         finally
         {
-            if (tempFile != null)
-            {
-                try { Directory.Delete(Path.GetDirectoryName(tempFile)!, recursive: true); }
-                catch { /* best effort */ }
-            }
+            ETL_SQL.Common.TempFileHelper.SafeDelete(tempFile);
             keyLease?.Dispose();
         }
 
         return rows;
+    }
+
+    /// <summary>Decrypts a cache into a new folder that only this account can open. The caller removes it with SafeDelete.</summary>
+    internal static async Task<string> DecryptToPrivateCopyAsync(Dictionary<string, string> decryptOptions, string encryptedPath)
+    {
+        var copy = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
+        try
+        {
+            await new EncryptionOptions(decryptOptions).DecryptFileAsync(encryptedPath, copy, CancellationToken.None);
+            return copy;
+        }
+        catch
+        {
+            ETL_SQL.Common.TempFileHelper.SafeDelete(copy);
+            throw;
+        }
     }
 
     private static string DatasetCacheKey(Dataset dataset, string tenantId)
