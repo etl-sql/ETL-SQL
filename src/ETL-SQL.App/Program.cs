@@ -89,15 +89,13 @@ namespace ETL_SQL
                     return await parseResult.InvokeAsync(new InvocationConfiguration(), default);
                 }
 
-                var isDoctorJson = args.Any(a => string.Equals(a, "doctor", StringComparison.OrdinalIgnoreCase))
-                    && args.Any(a => string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase));
-
-                // Diagnostic breadcrumb for IDEs
-                if (!isDoctorJson)
+                // Startup steps for an IDE or someone tracing a slow start; noise to everyone else.
+                var isVerbose = args.Any(a => a is "--verbose" or "-v");
+                if (isVerbose)
                     await Console.Error.WriteLineAsync("[PROC_START] ETL-SQL Engine process identified.");
 
                 ServiceProvider = await Task.Run(() => DependencyInjectionSetup.BuildServiceProvider());
-                if (!isDoctorJson)
+                if (isVerbose)
                     await Console.Error.WriteLineAsync("[DI_READY] Dependency injection logic completed.");
 
                 // Internal measurement surface for scripts/Measure-LeanWorkerProfile.ps1. It runs
@@ -135,20 +133,28 @@ namespace ETL_SQL
                 }
 
                 // Start scheduler only for interactive/daemon modes, not for one-shot script execution
-                bool isOneShot = args.Length > 0 && (args[0] == "run" || args[0] == "--run" || args[0] == "runner" || args[0] == "doctor" || args[0] == "purge" || args[0] == "admin" || args[0] == "init" || args[0] == "skill" || args[0] == "enterprise");
+                bool isOneShot = args.Length > 0 && (args[0] == "run" || args[0] == "--run" || args[0] == "runner" || args[0] == "doctor" || args[0] == "purge" || args[0] == "admin" || args[0] == "init" || args[0] == "skill" || args[0] == "enterprise" || args[0] is "--version" or "--help" or "-h" or "-?");
                 if (!isOneShot)
                 {
+                    // Starting it loads the security settings, which say so on standard output.
+                    var console = ServiceProvider.GetRequiredService<ILogger>() as LoggerService;
+                    if (console is not null) console.ProblemsToStandardError = !isVerbose;
                     try
                     {
                         var scheduler = ServiceProvider.GetRequiredService<SchedulerService>();
                         scheduler.Start();
-                        await Console.Error.WriteLineAsync("[SCHEDULER_START] Background scheduler is active.");
+                        if (isVerbose)
+                            await Console.Error.WriteLineAsync("[SCHEDULER_START] Background scheduler is active.");
                         AppDomain.CurrentDomain.ProcessExit += (s, e) => scheduler.Stop();
                     }
                     catch (Exception schedEx)
                     {
                         var safeMessage = ETL_SQL.Core.Common.SecretRedactor.Redact(schedEx.Message);
                         await Console.Error.WriteLineAsync($"[SCHEDULER_WARN] Background scheduler failed to start. Scheduled jobs will not run in this session. Error: {safeMessage}");
+                    }
+                    finally
+                    {
+                        if (console is not null) console.ProblemsToStandardError = false;
                     }
                 }
 

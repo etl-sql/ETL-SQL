@@ -93,7 +93,7 @@ public static class WorkerSettingCatalog
         new("Security:RequireTransactionForMutations",
             "MutationGuardrailPolicy reads only the enrolled policy snapshot (PA); projecting it enforces nothing."),
         new("Connectors:AllowedTypes", "Enforced from the policy snapshot (PA); empty means unrestricted there."),
-        new("Security:AuthorizedHosts", "Read only by the doctor command."),
+        new("Security:AuthorizedHosts", "Never enforced, and no longer read; Security:AllowedHosts is the outbound host list."),
         new("Security:EnterpriseApprovedRoots", "Enforced from the policy snapshot; not projected from operator config."),
         new("Orchestration:DurableDispatch", "Host-side durable dispatch cutover configuration; never projected to job workers."),
 

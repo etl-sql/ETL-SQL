@@ -33,6 +33,12 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
     public bool IsJsonMode { get; set; }
 
     /// <summary>
+    /// Keeps standard output free for a command's own result: warnings and errors go to standard error, and
+    /// anything less is left to the log file.
+    /// </summary>
+    public bool ProblemsToStandardError { get; set; }
+
+    /// <summary>
     /// Set by web hosts: the raw query string of the request being served. Its values are masked in the
     /// log sinks and on the console. <see cref="OnMessage"/> feeds the caller's own output and keeps them.
     /// </summary>
@@ -170,7 +176,12 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
         if (_sessionId.Value != null) consoleMessage = $"[{_sessionId.Value}] {consoleMessage}";
         if (safeException != null) consoleMessage += $"{Environment.NewLine}Exception: {safeException.Message}";
 
-        if (((!IsSilent || level == LogLevel.Error) && !SuppressConsole) || (level == LogLevel.Error && !IsJsonMode))
+        if (ProblemsToStandardError)
+        {
+            if (level is LogLevel.Warning or LogLevel.Error)
+                Console.Error.WriteLine(RequestQueryMask.MaskText(consoleMessage, query));
+        }
+        else if (((!IsSilent || level == LogLevel.Error) && !SuppressConsole) || (level == LogLevel.Error && !IsJsonMode))
         {
             if (color != ConsoleColor.White) Console.ForegroundColor = color;
             Console.WriteLine(RequestQueryMask.MaskText(consoleMessage, query));

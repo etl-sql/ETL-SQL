@@ -275,6 +275,10 @@ namespace ETL_SQL.App
             // 2. RUN command (requires script)
             if (ctx.Command == "run")
             {
+                // Until the JSON stream takes over below, only problems are worth saying, and not in that stream.
+                if (ctx.IsJsonMode && logger is LoggerService startupLogger)
+                    startupLogger.ProblemsToStandardError = true;
+
                 if (ctx.ScriptFile == null || (ctx.VerifiedScriptBytes is null && !ctx.ScriptFile.Exists))
                 {
                     logger.WriteLine($"File not found: {ctx.ScriptFile?.FullName}", ConsoleColor.Red);
@@ -630,7 +634,11 @@ namespace ETL_SQL.App
 
                     if (ctx.IsJsonMode)
                     {
-                        if (logger is LoggerService ls) ls.SuppressConsole = true;
+                        if (logger is LoggerService ls)
+                        {
+                            ls.SuppressConsole = true;
+                            ls.ProblemsToStandardError = false;
+                        }
                         evaluator.IsJsonMode = true; // Propagate to logger via evaluator if needed
                         logger.IsJsonMode = true;
                         ResultFormatter.IsJsonMode = true;
@@ -1282,8 +1290,10 @@ namespace ETL_SQL.App
 
             // 7. Security configuration
             var config = Program.ServiceProvider.GetRequiredService<IConfiguration>();
-            var authHosts = config.GetSection("Security:AuthorizedHosts").Get<string[]>() ?? Array.Empty<string>();
-            checks.Add(("Authorized Hosts", $"{authHosts.Length} defined", authHosts.Length > 0 ? "OK" : "WARN"));
+            checks.Add(DescribeAllowedHosts(
+                Program.ServiceProvider.GetRequiredService<ETL_SQL.Services.SecurityService>().AllowedHosts,
+                servesOthers: !string.IsNullOrWhiteSpace(config["Orchestrator:ApiKey"])
+                    || ETL_SQL.Core.Governance.EnterprisePolicyRuntime.Current.IsEnrolled));
 
             // 8. Registered connectors
             try
@@ -1302,8 +1312,13 @@ namespace ETL_SQL.App
             string dbDetail = "Not configured";
             try
             {
-                var dbPath = config["Orchestrator:HistoryDbPath"];
-                if (!string.IsNullOrEmpty(dbPath))
+                var dbPath = config["Orchestrator:DatabasePath"];
+                if (string.IsNullOrEmpty(dbPath)) dbPath = config["Orchestrator:HistoryDbPath"];
+                if (ETL_SQL.Common.DatabaseProviderParser.Parse(config["Orchestrator:Database:Provider"]) != ETL_SQL.Common.DatabaseProvider.Sqlite)
+                {
+                    dbDetail = $"Uses {config["Orchestrator:Database:Provider"]}, not a local file";
+                }
+                else if (!string.IsNullOrEmpty(dbPath))
                 {
                     dbDetail = dbPath;
                     dbStatus = File.Exists(dbPath) ? "OK" : "WARN";
@@ -1311,8 +1326,8 @@ namespace ETL_SQL.App
                 }
                 else
                 {
-                    dbStatus = "WARN";
-                    dbDetail = "Orchestrator:HistoryDbPath not set";
+                    dbStatus = "N/A";
+                    dbDetail = "No path set; needed only for scheduled jobs, which use a default file";
                 }
             }
             catch (Exception ex) { dbDetail = ex.Message; dbStatus = "WARN"; }
@@ -1584,16 +1599,15 @@ CREATE PAGE Main AS DASHBOARD (
                 checks.Add(("Asset Drift Check", driftDetail, driftStatus));
 
                 // 20. Node.js (optional dependency for extension builds)
-                string nodeStatus = "WARN";
+                string nodeStatus = "N/A";
                 string nodeDetail = "Node.js not found — VS Code extension build unavailable";
-                try
+                var nodeExe = OperatingSystem.IsWindows() ? "node.exe" : "node";
+                var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
+                if (pathDirs.Any(dir => File.Exists(Path.Join(dir, nodeExe))))
                 {
-                    var nodeExe = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows) ? "node.exe" : "node";
-                    var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
-                    var nodeFound = pathDirs.Any(dir => { try { return File.Exists(Path.Combine(dir, nodeExe)); } catch { return false; } });
-                    if (nodeFound) { nodeStatus = "OK"; nodeDetail = "Node.js found in PATH"; }
+                    nodeStatus = "OK";
+                    nodeDetail = "Node.js found in PATH";
                 }
-                catch { }
                 checks.Add(("Node.js (optional)", nodeDetail, nodeStatus));
 
                 // 21. Portal database
@@ -1607,9 +1621,10 @@ CREATE PAGE Main AS DASHBOARD (
                         portalDbDetail = File.Exists(portalDb)
                             ? $"{portalDb} (initialized)"
                             : $"{portalDb} (not yet created — will be created on first portal run)";
-                        if (!File.Exists(portalDb)) portalDbStatus = "WARN";
+                        // The path every install starts with says nothing about whether a portal runs here.
+                        if (!File.Exists(portalDb)) portalDbStatus = portalDb == "./portal.db" ? "N/A" : "WARN";
                     }
-                    else { portalDbStatus = "WARN"; }
+                    else { portalDbStatus = "N/A"; }
                 }
                 catch (Exception ex) { portalDbStatus = "WARN"; portalDbDetail = ex.Message; }
                 checks.Add(("Portal Database", portalDbDetail, portalDbStatus));
@@ -1686,6 +1701,7 @@ CREATE PAGE Main AS DASHBOARD (
                         "OK" => "[green]OK[/]",
                         "WARN" => "[yellow]WARN[/]",
                         "FAIL" => "[red]FAIL[/]",
+                        "N/A" => "[grey]N/A[/]",
                         _ => status,
                     };
                     table.AddRow(name, Markup.Escape(detail), statusMarkup);
@@ -1705,6 +1721,20 @@ CREATE PAGE Main AS DASHBOARD (
             }
 
             return DoctorExitCode(isStrict, hasFailures, hasWarnings);
+        }
+
+        /// <summary>
+        /// Reports the outbound hosts that are enforced. Allowing every host is the default and suits one person's
+        /// machine; it is worth a warning where other people's work runs.
+        /// </summary>
+        internal static (string Name, string Detail, string Status) DescribeAllowedHosts(IReadOnlyCollection<string> hosts, bool servesOthers)
+        {
+            const string name = "Authorized Hosts";
+            if (!hosts.Contains("*"))
+                return (name, hosts.Count == 0 ? "None: every outbound host is blocked" : $"{hosts.Count} allowed", "OK");
+            return servesOthers
+                ? (name, "Every outbound host is allowed; list the ones this service needs in Security:AllowedHosts", "WARN")
+                : (name, "Every outbound host is allowed (the default); Security:AllowedHosts restricts it", "N/A");
         }
 
         public static int DoctorExitCode(bool isStrict, bool hasFailures, bool hasWarnings) =>
@@ -1812,7 +1842,7 @@ CREATE PAGE Main AS DASHBOARD (
             string notConfiguredDetail)
         {
             if (string.IsNullOrWhiteSpace(url))
-                return (name, notConfiguredDetail, "OK");
+                return (name, notConfiguredDetail, "N/A");
 
             try
             {
@@ -1836,7 +1866,7 @@ CREATE PAGE Main AS DASHBOARD (
             string notConfiguredDetail)
         {
             if (string.IsNullOrWhiteSpace(host))
-                return (name, notConfiguredDetail, "OK");
+                return (name, notConfiguredDetail, "N/A");
 
             try
             {
