@@ -325,6 +325,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `path ends with a path separator, so it names a directory.`
 - **Earliest removal**: N/A
 
+### v0.24.0 — Runtime: replacing a PARQUET or XML file takes the query's columns
+- **What changed**: `SELECT … INTO`, `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS … INTO` and `EXEC`/`EXECUTE … INTO` over an existing PARQUET or XML file keep the old file until the new one is complete, and write the result's own columns. They used to empty the file first, and PARQUET fitted the rows to the old file's columns. A PARQUET column with the same name keeps its old type when the first batch has no value for it, and widens a related numeric or date type.
+- **Who is affected**: Scripts that replace an existing PARQUET file with a query whose columns differ from the file's.
+- **Migration**: List the columns the file must have in the `SELECT`, in that order. To keep the old columns, use `TRUNCATE TABLE` followed by `INSERT INTO`.
+- **Diagnostic**: None. Compare the file's columns after the first run.
+- **Earliest removal**: N/A
+
 ### v0.23.1 — Runtime: enforced native tools require an approved artifact
 - **What changed**: With `Governance:Tools:RequireArtifactApproval` enabled, native tools require a verified executable in protected storage. Restricted Linux workers support direct ELF executables and fixed dash scripts with an additional script digest. Restricted Windows workers support direct x64 PE executables under the dedicated virtual service account. Persistent sessions reject a change to a bound approval.
 - **Who is affected**: Operators enabling native artifact approval for `EXECUTE TOOL`.

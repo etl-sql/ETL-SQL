@@ -18,13 +18,13 @@ namespace ETL_SQL.Tests.Connectors;
 /// "TRUNCATE is not supported", because the destination was emptied before it was written. Both connectors
 /// write a non-append result to a staging file and publish it only after the last row, so they replace by
 /// staging like FLATFILE and JSON: the statement replaces the file, and a failure or cancellation leaves the
-/// previous file as it was.
+/// previous file as it was. GitHub #260: PARQUET and XML, which used to be emptied first, behave the same way.
 /// </summary>
-public sealed class ExcelAvroDestinationReplacementTests : IDisposable
+public sealed class StagedFileDestinationReplacementTests : IDisposable
 {
     private readonly string _root;
 
-    public ExcelAvroDestinationReplacementTests()
+    public StagedFileDestinationReplacementTests()
     {
         _root = Path.GetFullPath($"xar_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_root);
@@ -37,11 +37,11 @@ public sealed class ExcelAvroDestinationReplacementTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    public static TheoryData<string> Formats => new() { "EXCEL", "AVRO" };
+    public static TheoryData<string> Formats => new() { "EXCEL", "AVRO", "PARQUET", "XML" };
 
     private string P(string name) => Path.Combine(_root, name).Replace('\\', '/');
 
-    private static string Extension(string format) => format == "EXCEL" ? "xlsx" : "avro";
+    private static string Extension(string format) => format == "EXCEL" ? "xlsx" : format.ToLowerInvariant();
 
     private string Connections(string format) => $"""
         CREATE CONNECTION s AS FLATFILE(PATH='{P("src.csv")}');
@@ -66,6 +66,7 @@ public sealed class ExcelAvroDestinationReplacementTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Formats))]
+    [Trait("CompatBreak", "0.24")]
     public async Task SelectInto_ReplacesTheFile_WithTheQuerysRowsAndColumns(string format)
     {
         await Seed(format);
@@ -113,6 +114,66 @@ public sealed class ExcelAvroDestinationReplacementTests : IDisposable
 
         Assert.Null(error);
         Assert.Equal(0, await Count(ev));
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task AQueryCanReadTheFileItReplaces(string format)
+    {
+        await Seed(format);
+
+        var (ev, error) = await Run(Connections(format) + "SELECT a, b INTO d FROM d WHERE a = '8';", batchSize: 1);
+
+        Assert.Null(error);
+        Assert.Equal(new[] { "8:keep" }, await Rows(ev, "SELECT a, b FROM d;", "a", "b"));
+    }
+
+    [Theory]
+    [InlineData("(1, NULL), (2, 2.5)", null)] // the first batch holds no value to take a type from
+    [InlineData("(1, 1), (2, 2.5)", "1")]   // a whole number first, then a fraction
+    public async Task AReplacedParquetColumn_KeepsItsNumericType_WhenTheFirstBatchCannotSettleIt(string values, string? first)
+    {
+        var setup = $"""
+            CREATE CONNECTION d AS PARQUET(PATH='{P("dest.parquet")}');
+            CREATE TABLE #old (id INT, v DECIMAL(10,2));
+            INSERT INTO #old VALUES (1, 1.5);
+            INSERT INTO d SELECT id, v FROM #old;
+            """;
+        var source = new TypedSource(values);
+
+        var (ev, error) = await Run(setup + "SELECT id, v INTO d FROM typed;", batchSize: 1, e => e.Connections["typed"] = source);
+
+        Assert.Null(error);
+        var stored = (await ev.ExecuteQuery(Parse("SELECT v FROM d ORDER BY id;").Statements[0]).ToListAsync())
+            .SelectMany(t => t.Rows).Select(r => r["v"]).ToArray();
+        Assert.Equal(first is null ? null : (object)decimal.Parse(first, System.Globalization.CultureInfo.InvariantCulture), stored[0]);
+        Assert.Equal(2.5m, stored[1]); // a decimal, not the text "2.5"
+    }
+
+    [Fact]
+    public async Task AnUnreadableParquetFile_CanStillBeOverwritten()
+    {
+        File.WriteAllText(P("dest.parquet"), "not a parquet file");
+
+        var (ev, error) = await Run(Connections("PARQUET") + "SELECT a, b INTO d FROM s;");
+
+        Assert.Null(error);
+        Assert.Equal(3, await Count(ev));
+    }
+
+    [Fact]
+    public async Task AParquetWriteWithNoBatches_PublishesAnEmptyFile_AndAnAppendLeavesTheRows()
+    {
+        await Seed("PARQUET");
+        var (ev, error) = await Run(Connections("PARQUET"));
+        Assert.Null(error);
+
+        await ev.Connections["d"].WriteBatches(AsyncEnumerable.Empty<ETL_SQL.Data.DataTable>(), append: true);
+        Assert.Equal(2, await Count(ev));
+
+        await ev.Connections["d"].WriteBatches(AsyncEnumerable.Empty<ETL_SQL.Data.DataTable>());
+        Assert.Equal(0, await Count(ev));
+        Assert.Equal(new[] { "a", "b" }, await ev.Connections["d"].GetColumnsAsync());
     }
 
     // ---- a failed or cancelled replacement leaves the previous file -------------------------------
@@ -217,6 +278,38 @@ public sealed class ExcelAvroDestinationReplacementTests : IDisposable
         {
             return (evaluator, ex);
         }
+    }
+
+    /// <summary>Yields each "(id, v)" pair as its own batch; v is a CLR int, decimal or null.</summary>
+    private sealed class TypedSource(string values) : ETL_SQL.Data.IDataSource
+    {
+        public string Path => "";
+        public Dictionary<string, string>? Options => null;
+        public string ConnectorType => "TYPED_TEST";
+
+        public async IAsyncEnumerable<ETL_SQL.Data.DataTable> ReadBatches(int batchSize = 10000)
+        {
+            foreach (var pair in values.Trim('(', ')').Split("), ("))
+            {
+                var parts = pair.Split(", ");
+                var batch = new ETL_SQL.Data.DataTable();
+                batch.SetColumns(["id", "v"]);
+                var row = batch.NewRow();
+                row["id"] = int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
+                row["v"] = parts[1] == "NULL" ? null
+                    : parts[1].Contains('.') ? decimal.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)
+                    : int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                await batch.AddRowAsync(row);
+                yield return batch;
+            }
+        }
+
+        public Task WriteBatches(IAsyncEnumerable<ETL_SQL.Data.DataTable> batches, bool append = false) => throw new NotSupportedException();
+        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(["id", "v"]);
+        public object? Snapshot() => null;
+        public void Restore(object? snapshot) { }
+        public ETL_SQL.Data.IDataSource WithTable(string tableName) => this;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>Yields two one-row batches, then fails or signals <see cref="Waiting"/> and waits until cancelled.</summary>

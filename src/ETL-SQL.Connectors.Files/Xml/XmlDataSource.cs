@@ -480,7 +480,8 @@ namespace ETL_SQL.Connectors.Xml
             FileSourceAcquisition.EnsureOpenable(_filePath);
         }
 
-        bool IFileBackedDataSource.ReplacesByStaging => false;
+        // COMPAT_BREAK: 0.24 — a replaced file used to be emptied before the new rows were read.
+        bool IFileBackedDataSource.ReplacesByStaging => true; // #260: a non-append write is staged and published after the last row
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
             FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);

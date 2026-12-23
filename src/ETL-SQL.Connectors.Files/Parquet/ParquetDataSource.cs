@@ -188,6 +188,9 @@ namespace ETL_SQL.Connectors.Parquet
             if (!await enumerator.MoveNextAsync())
             {
                 _logger.Debug("[ParquetDataSource.WriteBatches] Received empty batch stream for '{FilePath}'. No file will be created.", _filePath);
+                // Nothing names the new columns, so a replaced file keeps its own and loses its rows.
+                if (!append && System.IO.File.Exists(_filePath))
+                    await TruncateToEmptyFileAsync(effectiveCancellationToken);
                 return;
             }
             _logger.Debug("[ParquetDataSource.WriteBatches] Starting write to '{FilePath}'...", _filePath);
@@ -221,7 +224,9 @@ namespace ETL_SQL.Connectors.Parquet
                 }
                 else
                 {
-                    schema = new ParquetSchema(colNames.Select(col => (Field)CreateField(col, InferColumnType(firstBatch.Rows, col))).ToList());
+                    var previous = append ? [] : await ReadReplacedColumnTypesAsync(effectiveCancellationToken);
+                    schema = new ParquetSchema(colNames.Select(col => (Field)CreateField(col,
+                        SettleColumnType(InferValueType(firstBatch.Rows, col), previous.GetValueOrDefault(col)))).ToList());
                 }
 
                 var options = new ParquetOptions();
@@ -550,7 +555,11 @@ namespace ETL_SQL.Connectors.Parquet
         /// values to INT64. Mixed integer and decimal values widen to decimal; integer or decimal with
         /// double widen to double; anything else mixed is written as text.
         /// </summary>
-        internal static Type InferColumnType(IEnumerable<Row> rows, string column)
+        internal static Type InferColumnType(IEnumerable<Row> rows, string column) =>
+            InferValueType(rows, column) ?? typeof(string);
+
+        /// <summary>The type that holds every value in <paramref name="rows"/>, or null when the column has none.</summary>
+        private static Type? InferValueType(IEnumerable<Row> rows, string column)
         {
             Type? inferred = null;
             foreach (var row in rows)
@@ -571,21 +580,65 @@ namespace ETL_SQL.Connectors.Parquet
                     _ => typeof(string)
                 };
                 if (inferred is null || inferred == kind) { inferred = kind; continue; }
-                if (IntegerRank(inferred) > 0 && IntegerRank(kind) > 0)
-                    inferred = IntegerRank(inferred) >= IntegerRank(kind) ? inferred : kind;
-                else if (IsNumeric(inferred) && IsNumeric(kind))
-                    inferred = inferred == typeof(double) || kind == typeof(double) ? typeof(double) : typeof(decimal);
-                else if (IsDateOrDateTime(inferred) && IsDateOrDateTime(kind))
-                    inferred = typeof(DateTime);
-                else
-                    return typeof(string);
+                if (CommonType(inferred, kind) is not { } common) return typeof(string);
+                inferred = common;
             }
-            return inferred ?? typeof(string);
+            return inferred;
+        }
+
+        /// <summary>
+        /// The type of a column in a file being replaced (#260). Later batches are not known yet, so the replaced
+        /// file's type is used when the first batch has no value, and widens a related one: a column that held
+        /// decimals still does when the load now starts with a whole number.
+        /// </summary>
+        private static Type SettleColumnType(Type? inferred, Type? previous) =>
+            inferred is null ? previous ?? typeof(string)
+            : previous is null ? inferred
+            : CommonType(inferred, previous) ?? inferred;
+
+        /// <summary>The narrowest type that holds both, or null when only text would.</summary>
+        private static Type? CommonType(Type a, Type b)
+        {
+            if (a == b) return a;
+            if (IntegerRank(a) > 0 && IntegerRank(b) > 0) return IntegerRank(a) >= IntegerRank(b) ? a : b;
+            if (IsNumeric(a) && IsNumeric(b)) return a == typeof(double) || b == typeof(double) ? typeof(double) : typeof(decimal);
+            return IsDateOrDateTime(a) && IsDateOrDateTime(b) ? typeof(DateTime) : null;
 
             static bool IsNumeric(Type t) => IntegerRank(t) > 0 || t == typeof(decimal) || t == typeof(double);
             static int IntegerRank(Type t) =>
                 t == typeof(byte) ? 1 : t == typeof(short) ? 2 : t == typeof(int) ? 3 : t == typeof(long) ? 4 : 0;
             static bool IsDateOrDateTime(Type t) => t == typeof(DateOnly) || t == typeof(DateTime);
+        }
+
+        /// <summary>The column types of the file about to be replaced; none when there is no file or it cannot be read.</summary>
+        private async Task<Dictionary<string, Type>> ReadReplacedColumnTypesAsync(CancellationToken cancellationToken)
+        {
+            var types = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
+            if (!System.IO.File.Exists(_filePath)) return types;
+            string? plainCopy = null;
+            try
+            {
+                if (_encryption.Enabled)
+                {
+                    plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    await _encryption.DecryptFileAsync(_filePath, plainCopy, cancellationToken);
+                }
+                await using var existing = System.IO.File.OpenRead(plainCopy ?? _filePath);
+                await using var reader = await ParquetReader.CreateAsync(existing, cancellationToken: cancellationToken);
+                foreach (var field in reader.Schema.Fields.OfType<DataField>().Where(f => !f.IsArray && AppendableTypes.Contains(f.ClrType)))
+                    types.TryAdd(field.Name, field.ClrType);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The file is being replaced, so one that cannot be read must not stop the write.
+                _logger.Warning("[ParquetDataSource.WriteBatches] Column types of the file being replaced could not be read; using the new rows only. '{FilePath}': {Message}", _filePath, ex.Message);
+                types.Clear();
+            }
+            finally
+            {
+                TempFileHelper.SafeDelete(plainCopy, _logger);
+            }
+            return types;
         }
 
         private static DataField CreateField(string name, Type type) =>
@@ -906,7 +959,8 @@ namespace ETL_SQL.Connectors.Parquet
             FileSourceAcquisition.EnsureOpenable(_filePath);
         }
 
-        bool IFileBackedDataSource.ReplacesByStaging => false;
+        // COMPAT_BREAK: 0.24 — a replaced file used to be emptied first and keep its old columns.
+        bool IFileBackedDataSource.ReplacesByStaging => true; // #260: a non-append write is staged and published after the last row
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
             FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);

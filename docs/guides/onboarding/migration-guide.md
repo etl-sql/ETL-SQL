@@ -146,6 +146,8 @@ alternatives.
 - **Deleting local folders needs `RECURSIVE = ON`.** `DELETE DIRECTORY` refuses a non-empty directory, and
   `DELETE DIRECTORY_CONTENTS` refuses one with subdirectories. Add `WITH (RECURSIVE = ON)` where the script
   means to delete everything.
+- **Replacing a PARQUET or XML file takes the query's columns.** `SELECT … INTO` no longer keeps the old file's
+  columns. List the columns you need, or use `TRUNCATE TABLE` followed by `INSERT INTO` to keep the old ones.
 - **Reading a missing file is an error.** Guard an optional source with `IF FILE_EXISTS('<path>') BEGIN … END`.
   Create a file with `INSERT` or `SELECT … INTO` before you update it. An empty file keeps its columns, and
   naming a column it doesn't have can fail.

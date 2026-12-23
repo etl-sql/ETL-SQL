@@ -1,6 +1,7 @@
 # Replacing a destination: all or nothing
 
-**Issue:** #260 (Option B of #234). **Status:** proposed, 22 December 2026. Nothing here is implemented.
+**Issue:** #260 (Option B of #234). **Status:** step 1 is implemented for `PARQUET` and `XML` (v0.24.0). The rest is
+proposed, 22 December 2026.
 The findings come from reading the v0.24.0 code. No failure was reproduced for this document.
 
 ## Contract
@@ -18,8 +19,7 @@ then reports that the outcome is unknown, and is never retried automatically.
 
 | Destination | Today | Why |
 | :--- | :--- | :--- |
-| `FLATFILE`, `JSON`, `EXCEL`, `AVRO` | Kept until the result is complete | Written to a stage, then moved into place |
-| `PARQUET`, `XML` | Emptied first | The connectors already stage each write, but report `ReplacesByStaging = false` |
+| All file formats | Kept until the result is complete | Written to a stage, then moved into place |
 | PostgreSQL, SQL Server, Snowflake, BigQuery, Oracle, MySQL | Emptied with `TRUNCATE`, then written | No transaction unless the script opened one |
 | ODBC | Emptied with `DELETE`, then written | Same |
 | MongoDB, Neo4j | Emptied, then written | Same |
@@ -67,13 +67,11 @@ triggers, identity columns and views must be checked on a live server before a p
 
 ### Files
 
-- `PARQUET` and `XML` report that they stage. Two details need care:
-  - A `PARQUET` write with no batches currently publishes nothing, so the old rows would stay. It must publish an
-    empty file.
-  - Today the new rows are fitted to the old file's columns. A staged replacement takes the query's columns, as
-    `FLATFILE` and `JSON` do. This is a breaking change and needs a release note.
-- Replacement always stages in the target's folder. `EXCEL` and `AVRO` can stage in the system temporary folder,
-  where the final move is a copy if that folder is on another drive.
+- **Done in v0.24.0:** `PARQUET` and `XML` are no longer emptied first. A replaced file takes the query's columns.
+  A `PARQUET` write with no batches publishes an empty file, and a column keeps or widens its old type when the
+  first batch does not settle it.
+- **Still open:** replacement should always stage in the target's folder. Without `TRANSACTIONAL=ON` every format
+  stages in the system temporary folder, where the final move is a copy if that folder is on another drive.
 
 ### Whole-table rewrites
 
@@ -84,7 +82,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 
 | Step | Content | Size |
 | :--- | :--- | :--- |
-| 1 | `PARQUET` and `XML`; staging in the target's folder; the single entry point and its test | Small |
+| 1 | `PARQUET` and `XML` (done); staging in the target's folder; the single entry point and its test | Small |
 | 2 | Save and replace for PostgreSQL and SQL Server, with savepoints | Medium |
 | 3 | ODBC and Neo4j | Medium |
 | 4 | Refusal, and the setting below | Small, breaking |
@@ -96,7 +94,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 1. **Accept the contract and the "save first" cost?** Recommended: yes.
 2. **Refuse destinations that have no safe method?** Recommended: yes, in v0.25.0, with
    `SET ALLOW_PARTIAL_REPLACE = ON` as a logged way back. Without it, existing scripts for those databases stop working.
-3. **Ship step 1 in v0.24.0?** Recommended: yes. It is small, and it removes the data loss for two file formats.
+3. **Ship `PARQUET` and `XML` in v0.24.0?** Approved by the Product Owner, 22 December 2026.
 
 ## Acceptance tests
 
