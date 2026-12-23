@@ -19,7 +19,7 @@ The option `TRANSACTIONAL = ON | OFF` is still accepted and no longer changes an
 - **Collision safety** — each writer receives a unique engine-owned sibling stage named from the exact target.
 - **Path boundary** — the target is resolved and authorized before I/O; the sibling stage is resolved through the same execution context and must remain in the target directory.
 - **Commit point** — all serialization, compression, and encryption completes before one same-directory replacement rename publishes the file.
-- **Encrypted files** — the plain content is built in the system temporary folder. Only the encrypted file is staged beside the target.
+- **Encrypted files** — the plain content is built in a temporary folder that only the account can open. Only the encrypted file is staged beside the target.
 - **Permissions** — the account needs permission to create files in the target's folder, not only to change the target.
 - **Failure and cancellation** — the stage is removed and an existing target is left unchanged.
 - **Concurrent writers** — stages do not collide; each complete rename is atomic and the last successful publisher wins.

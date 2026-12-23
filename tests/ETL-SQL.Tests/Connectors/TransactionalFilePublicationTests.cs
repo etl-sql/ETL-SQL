@@ -41,6 +41,22 @@ public sealed class TransactionalFilePublicationTests : IDisposable
     }
 
     [Fact]
+    public void PlainContentOfAnEncryptedFile_IsBuiltWhereOnlyThisAccountCanReadIt()
+    {
+        var target = Path.Combine(_directory, "out.csv");
+        var folder = Path.GetDirectoryName(FileConnectorPathHelper.GetWorkFilePath(null, target, encrypted: true))!;
+
+        Assert.NotEqual(_directory, folder);
+        Assert.NotEqual(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), folder);
+        if (!OperatingSystem.IsWindows()) // on Windows the temporary folder itself belongs to the account
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder));
+
+        // A temporary-folder cleaner may remove it while the process runs.
+        Directory.Delete(folder, recursive: true);
+        Assert.True(Directory.Exists(Path.GetDirectoryName(FileConnectorPathHelper.GetWorkFilePath(null, target, encrypted: true))));
+    }
+
+    [Fact]
     public void PublishReplacesTheTargetWithoutDeletingItFirst()
     {
         var target = Path.Combine(_directory, "out.json");

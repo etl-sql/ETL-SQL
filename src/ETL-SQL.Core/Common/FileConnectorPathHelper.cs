@@ -157,12 +157,45 @@ namespace ETL_SQL.Core.Common
 
         /// <summary>
         /// Returns the path for a file's plain content while it is built. When the target is encrypted that content must
-        /// not lie readable beside it, so the path is in the system temporary folder, and only the encrypted file is staged.
+        /// not lie readable beside it, so the path is in a temporary folder that only this account can open, and only the
+        /// encrypted file is staged.
         /// </summary>
         public static string GetWorkFilePath(ETL_SQL.Core.IExecutionContext? context, string targetFilePath, bool encrypted) =>
             encrypted
-                ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "etlsql-work-" + Guid.NewGuid().ToString("N"))
+                ? System.IO.Path.Combine(GetPrivateWorkDirectory(), Guid.NewGuid().ToString("N"))
                 : GetStagingFilePath(context, targetFilePath);
+
+        private static readonly object WorkDirectoryLock = new();
+        private static string? _workDirectory;
+
+        /// <summary>
+        /// One folder for this process. On Linux and macOS it is created with mode 0700: the permissions of a file would
+        /// not do, because decryption and compression create their output anew.
+        /// </summary>
+        private static string GetPrivateWorkDirectory()
+        {
+            lock (WorkDirectoryLock)
+            {
+                if (_workDirectory == null || !System.IO.Directory.Exists(_workDirectory))
+                {
+                    if (_workDirectory == null) AppDomain.CurrentDomain.ProcessExit += (_, _) => RemoveWorkDirectory();
+                    _workDirectory = System.IO.Directory.CreateTempSubdirectory("etlsql-work-").FullName;
+                }
+                return _workDirectory;
+            }
+        }
+
+        private static void RemoveWorkDirectory()
+        {
+            try
+            {
+                if (_workDirectory != null) System.IO.Directory.Delete(_workDirectory, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("The temporary work folder could not be removed: " + ex.Message);
+            }
+        }
 
         /// <summary>Publishes a completely written staging file with one rename in the target's folder.</summary>
         public static void PublishStagedFile(string stagingFilePath, string targetFilePath)
