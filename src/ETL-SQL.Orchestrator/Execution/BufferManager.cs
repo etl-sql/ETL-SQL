@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Execution;
 using Microsoft.Extensions.Configuration;
@@ -34,11 +35,16 @@ namespace ETL_SQL.Orchestrator.Execution
         private long _cachedSystemAvailableBytes;
         private readonly object _memLock = new();
         private readonly ConcurrentQueue<MemoryRequest> _memoryQueue = new();
-        private readonly ConcurrentDictionary<ISpillable, byte> _spillables = new();
+        /// <summary>
+        /// Engines and tables that can be asked to spill. Held weakly: this object lives as long as the
+        /// host, and a table that nobody disposed must not keep its finished run in memory.
+        /// </summary>
+        private readonly ConditionalWeakTable<ISpillable, object> _spillables = new();
 
         private int _activeCursors;
         private int _queuedCursors;
 
+        internal int SpillableCount => _spillables.Count();
         internal int ActiveCursors => Volatile.Read(ref _activeCursors);
         internal int QueuedCursors => Volatile.Read(ref _queuedCursors);
         internal int AvailableCursorSlots => _cursorSemaphore.CurrentCount;
@@ -314,13 +320,13 @@ namespace ETL_SQL.Orchestrator.Execution
             return admitted;
         }
 
-        public void RegisterSpillable(ISpillable spillable) => _spillables.TryAdd(spillable, 0);
+        public void RegisterSpillable(ISpillable spillable) => _spillables.TryAdd(spillable, _spillables);
 
-        public void UnregisterSpillable(ISpillable spillable) => _spillables.TryRemove(spillable, out _);
+        public void UnregisterSpillable(ISpillable spillable) => _spillables.Remove(spillable);
 
         public async Task<long> TriggerSpillsUnderPressureAsync(long requiredBytes)
         {
-            var candidates = _spillables.Keys.ToList()
+            var candidates = _spillables.Select(entry => entry.Key)
                 .OrderByDescending(s => s.MemoryUsageBytes)
                 .ToList();
 

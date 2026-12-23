@@ -2125,6 +2125,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _onMessageHandler = null;
         }
 
+        _bufferManager?.UnregisterSpillable(this);
+
         if (_sessionId != null) _sessionStateManager.UnregisterActiveSession(_sessionId);
         await StopAdaptiveSamplerAsync();
         _variableScopeManager.PurgeSecretVariables();

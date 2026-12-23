@@ -267,6 +267,23 @@ public class PortalIntegrationTests : IClassFixture<PortalWebFactory>
         Assert.Equal("preview.rptsql", manifest!["source"]?.GetValue<string>());
     }
 
+    /// <summary>A preview's connections close with it, whether it succeeds or fails.</summary>
+    [Theory]
+    [InlineData("SELECT Region, Total INTO #orders FROM demo.Orders;", HttpStatusCode.OK)]
+    [InlineData("THROW 'stop';", HttpStatusCode.BadRequest)]
+    public async Task DesignerPreview_ReleasesItsEngine(string statement, HttpStatusCode expected)
+    {
+        var token = await GetAdminTokenAsync();
+        var sessions = _factory.Services.GetRequiredService<ETL_SQL.Engine.Services.SessionStateManager>();
+        var before = sessions.ActiveSessionCount;
+        var script = "CREATE CONNECTION demo AS MOCKDB();\n" + statement;
+
+        var res = await AuthPost(token, "/api/designer/preview", new { script, runEveryPage = true });
+
+        Assert.Equal(expected, res.StatusCode);
+        Assert.Equal(before, sessions.ActiveSessionCount);
+    }
+
     [Fact]
     [Trait("Category", "Smoke.Portal")]
     public async Task DesignerPreviewPdf_UsesTheAnswersToTheReportsPrompts()

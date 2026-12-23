@@ -482,27 +482,26 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     $"In-memory table requires {_residentEstimatedBytes:N0} bytes, exceeding the process memory grant.");
             }
 
-            if (_executionContext != null)
-            {
-                try
-                {
-                    _executionContext.ServiceProvider.GetService<IBufferManager>()?.UnregisterSpillable(this);
-                }
-                catch (ObjectDisposedException) { /* ignore during shutdown */ }
-            }
+            SpillList(_executionContext)?.UnregisterSpillable(this);
             _memoryLease?.Dispose();
             _executionContext = value;
             _memoryLease = candidateLease;
-            if (_executionContext != null)
-            {
-                try
-                {
-                    _executionContext.ServiceProvider.GetService<IBufferManager>()?.RegisterSpillable(this);
-                }
-                catch (ObjectDisposedException) { /* ignore during shutdown */ }
-            }
+            SpillList(value)?.RegisterSpillable(this);
         }
 
+    }
+
+    /// <summary>The host's list of tables that can spill; null once the host has shut down.</summary>
+    private static IBufferManager? SpillList(IExecutionContext? context)
+    {
+        try
+        {
+            return context?.ServiceProvider?.GetService<IBufferManager>();
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
     }
 
     public long MemoryUsageBytes
@@ -1822,6 +1821,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
     public async ValueTask DisposeAsync()
     {
+        SpillList(_executionContext)?.UnregisterSpillable(this);
         _batches.Clear();
         _index.Clear();
         ResetMemoryReservation();

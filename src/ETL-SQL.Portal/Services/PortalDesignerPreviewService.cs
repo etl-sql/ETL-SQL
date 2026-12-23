@@ -71,7 +71,7 @@ public sealed class PortalDesignerPreviewService(
         };
         ApplyParameters(sessionContext, parameters);
 
-        var session = new ExecutionSession(services, sessionContext, logger);
+        await using var session = new ExecutionSession(services, sessionContext, logger);
         var result = await session.ExecuteAsync(script, timeout.Token, "portal-designer-preview", executionIdentity: identity);
 
         if (!result.Success)

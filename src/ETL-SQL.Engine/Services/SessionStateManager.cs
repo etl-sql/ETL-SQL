@@ -67,6 +67,8 @@ public class SessionStateManager : ISessionStateManager
 
     public void RegisterActiveSession(string sessionId) => _activeSessions.TryAdd(sessionId, 0);
     public void UnregisterActiveSession(string sessionId) => _activeSessions.TryRemove(sessionId, out _);
+    /// <summary>Sessions whose engine has not been disposed yet.</summary>
+    public int ActiveSessionCount => _activeSessions.Count;
     public bool IsSessionInUse(string sessionId) => _activeSessions.ContainsKey(sessionId);
 
     private SemaphoreSlim GetSessionLock(string sessionId) => _sessionLocks.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));

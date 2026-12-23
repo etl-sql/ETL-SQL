@@ -37,8 +37,6 @@ Kept:
   an active writer.
 - `Common/ProtectedInstallFile.cs:52` (two catches) — staging-file cleanup; the write's own outcome
   must surface, and the leftover file carries the destination ACL.
-- `Data/DataSources.cs:391`, `:402` — unregistering a spillable during shutdown after the service
-  provider is disposed.
 - `Data/DataSources.cs:1343`, `:1351` — cleanup in an error path; rethrows the original exception.
 - `Execution/DefaultSystemResources.cs:142`, `:193` — OS memory probes; the GC-based estimate is the
   documented fallback.
@@ -506,7 +504,7 @@ Locations below identify the reviewed handlers. The baseline stores their struct
 
 - `MongodbDataSource.cs` 654 keeps a string when optional BSON array parsing fails.
 - `SftpConnector.cs` 509 preserves the upload error if temporary file cleanup fails. Line 546 leaves a restricted or busy staging file alone. Line 549 permits write-only publication when staging enumeration is unavailable.
-- `DataSources.cs` 478 and 489 tolerate disposal of the buffer manager during unregister and register on shutdown. Lines 1440 and 1448 preserve the initial spill error while draining pending work and disposing the extent writer.
+- `DataSources.cs` lines 1440 and 1448 preserve the initial spill error while draining pending work and disposing the extent writer.
 - `CreateDatasetStatementHandler.cs` 240 preserves the write error. Startup reconciliation handles any unfinished dataset.
 - `FileOperationStatementHandler.cs` 701 falls back to a staged copy when the connector lacks server-side copy.
 - `ColdWorkerLauncher.cs` 320 reports launch failure even when termination of an unassigned process races its exit. Line 404 keeps the observed process result if the retirement callback fails. A retained registration remains subject to recovery.
