@@ -29,6 +29,7 @@ export function buildOfflineReference(root, version, read = file => readFileSync
     const load = file => read(file).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
     const help = load(HELP), cli = load(CLI);
     const quickstart = load(QUICKSTART).replace(/^# .*\n/, '').replace(/\n## Next Steps[\s\S]*$/, '\n').replace(/\n---\s*$/, '');
+    if (!/^```sql\n/m.test(quickstart)) throw new Error(`${QUICKSTART} has no example, which the offline quick reference needs.`);
     // Administration subcommands alone are most of the list; --help shows them offline. A link on every
     // row would hide the table from someone reading the raw file.
     const commands = section(cli, 'Commands', CLI).split('\n').filter(line => !/^\| \[`etl-sql admin /.test(line)).join('\n')

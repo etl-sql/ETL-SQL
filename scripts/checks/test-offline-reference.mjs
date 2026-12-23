@@ -39,5 +39,9 @@ for (const link of links) {
 // A source page that lost the part used here stops the release instead of shipping a gap.
 assert.throws(() => buildOfflineReference(root, '9.8.7', file => file.endsWith('cli/README.md') ? '# CLI Reference\n' : readFileSync(path.join(root, file), 'utf8')), /Exit Codes|Commands/);
 
+const quickstartOnly = body => () => buildOfflineReference(root, '9.8.7', file => file.endsWith('QUICKSTART.md') ? body : readFileSync(path.join(root, file), 'utf8'));
+assert.throws(quickstartOnly('# Quickstart\n'), /QUICKSTART\.md has no example/);
+assert.throws(quickstartOnly('# Quickstart\n\n## First script\n\nText only.\n'), /QUICKSTART\.md has no example/);
+
 assert.match(readFileSync(path.join(root, 'scripts/publish-release.ps1'), 'utf8'), /build-offline-reference\.mjs/);
 console.log('Offline quick reference: built from the documentation, self-contained, links pinned to the release.');
