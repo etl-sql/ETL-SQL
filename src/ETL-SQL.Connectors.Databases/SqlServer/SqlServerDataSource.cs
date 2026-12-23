@@ -232,8 +232,7 @@ namespace ETL_SQL.Connectors.SqlServer
                 }
                 try
                 {
-                    await TruncateAsync(cancellationToken);
-                    await AppendRowsAsync(batches, cancellationToken);
+                    await EmptyAndFillAsync(batches, cancellationToken);
                 }
                 catch
                 {
@@ -247,8 +246,7 @@ namespace ETL_SQL.Connectors.SqlServer
             try
             {
                 await own.BeginTransactionAsync();
-                await own.TruncateAsync(cancellationToken);
-                await own.AppendRowsAsync(batches, cancellationToken);
+                await own.EmptyAndFillAsync(batches, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
@@ -257,6 +255,12 @@ namespace ETL_SQL.Connectors.SqlServer
                 throw;
             }
             await own.CommitReplacementAsync();
+        }
+
+        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        {
+            await TruncateAsync(cancellationToken);
+            await AppendRowsAsync(batches, cancellationToken);
         }
 
         /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
