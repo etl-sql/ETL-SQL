@@ -51,9 +51,15 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         if (!OperatingSystem.IsWindows()) // on Windows the temporary folder itself belongs to the account
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder));
 
-        // A temporary-folder cleaner may remove it while the process runs.
-        Directory.Delete(folder, recursive: true);
-        Assert.True(Directory.Exists(Path.GetDirectoryName(FileConnectorPathHelper.GetWorkFilePath(null, target, encrypted: true))));
+        // Never the same folder twice, so that a name is not trusted after a temporary-folder cleaner removed it.
+        var second = FileConnectorPathHelper.GetWorkFilePath(null, target, encrypted: true);
+        Assert.NotEqual(folder, Path.GetDirectoryName(second));
+
+        File.WriteAllText(second, "plain");
+        ETL_SQL.Common.TempFileHelper.SafeDelete(second);
+        ETL_SQL.Common.TempFileHelper.SafeDelete(Path.Combine(folder, "content")); // never written
+        Assert.False(Directory.Exists(Path.GetDirectoryName(second)));
+        Assert.False(Directory.Exists(folder));
     }
 
     [Fact]

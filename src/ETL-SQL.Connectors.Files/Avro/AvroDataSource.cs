@@ -75,7 +75,7 @@ namespace ETL_SQL.Connectors.Avro
             if (_encryption.Enabled)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                tempFile = System.IO.Path.GetTempFileName();
+                tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try
                 {
                     await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken);
@@ -340,7 +340,7 @@ namespace ETL_SQL.Connectors.Avro
             if (_encryption.Enabled)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                tempFile = System.IO.Path.GetTempFileName();
+                tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try { await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken); effectivePath = tempFile; }
                 catch (OperationCanceledException) { TempFileHelper.SafeDelete(tempFile, _logger); throw; }
                 catch (Exception ex) { TempFileHelper.SafeDelete(tempFile, _logger); _logger.Debug("[AvroDataSource.GetColumnsAsync] Failed to decrypt '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }

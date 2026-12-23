@@ -75,7 +75,7 @@ namespace ETL_SQL.Connectors.Parquet
             if (_encryption.Enabled)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                tempFile = System.IO.Path.GetTempFileName();
+                tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try
                 {
                     await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken);
@@ -931,7 +931,7 @@ namespace ETL_SQL.Connectors.Parquet
             if (_encryption.Enabled)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                tempFile = System.IO.Path.GetTempFileName();
+                tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try
                 {
                     await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken);

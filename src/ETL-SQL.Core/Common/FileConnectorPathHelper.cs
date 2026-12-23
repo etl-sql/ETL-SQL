@@ -162,39 +162,30 @@ namespace ETL_SQL.Core.Common
         /// </summary>
         public static string GetWorkFilePath(ETL_SQL.Core.IExecutionContext? context, string targetFilePath, bool encrypted) =>
             encrypted
-                ? System.IO.Path.Combine(GetPrivateWorkDirectory(), Guid.NewGuid().ToString("N"))
+                ? CreatePrivateWorkPath()
                 : GetStagingFilePath(context, targetFilePath);
 
-        private static readonly object WorkDirectoryLock = new();
-        private static string? _workDirectory;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> PrivateWorkFolders = new();
 
         /// <summary>
-        /// One folder for this process. On Linux and macOS it is created with mode 0700: the permissions of a file would
-        /// not do, because decryption and compression create their output anew.
+        /// Returns a path for plain content in a new folder that only this account can open (mode 0700 on Linux and macOS).
+        /// The permissions of a file would not do, because decryption and compression create their output anew. The folder
+        /// is never used again: after a temporary-folder cleaner, another account could own one of the same name.
+        /// <see cref="ETL_SQL.Common.TempFileHelper.SafeDelete"/> removes the file and its folder.
         /// </summary>
-        private static string GetPrivateWorkDirectory()
+        public static string CreatePrivateWorkPath()
         {
-            lock (WorkDirectoryLock)
-            {
-                if (_workDirectory == null || !System.IO.Directory.Exists(_workDirectory))
-                {
-                    if (_workDirectory == null) AppDomain.CurrentDomain.ProcessExit += (_, _) => RemoveWorkDirectory();
-                    _workDirectory = System.IO.Directory.CreateTempSubdirectory("etlsql-work-").FullName;
-                }
-                return _workDirectory;
-            }
+            var folder = System.IO.Directory.CreateTempSubdirectory("etlsql-work-").FullName;
+            PrivateWorkFolders[folder] = 0;
+            return System.IO.Path.Combine(folder, "content");
         }
 
-        private static void RemoveWorkDirectory()
+        /// <summary>Removes the folder of a path from <see cref="CreatePrivateWorkPath"/>, and nothing for any other path.</summary>
+        internal static void RemovePrivateWorkFolder(string path)
         {
-            try
-            {
-                if (_workDirectory != null) System.IO.Directory.Delete(_workDirectory, recursive: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                System.Diagnostics.Trace.TraceWarning("The temporary work folder could not be removed: " + ex.Message);
-            }
+            var folder = System.IO.Path.GetDirectoryName(path);
+            if (folder != null && PrivateWorkFolders.TryRemove(folder, out _) && System.IO.Directory.Exists(folder))
+                System.IO.Directory.Delete(folder, recursive: true);
         }
 
         /// <summary>Publishes a completely written staging file with one rename in the target's folder.</summary>

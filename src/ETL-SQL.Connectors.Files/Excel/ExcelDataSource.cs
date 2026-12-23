@@ -670,10 +670,7 @@ namespace ETL_SQL.Connectors.Excel
             {
                 TempFileHelper.SafeDelete(publicationFile, _logger);
                 TempFileHelper.SafeDelete(zippedTemp, _logger);
-                if (System.IO.File.Exists(tempFile))
-                {
-                    TempFileHelper.SafeDelete(tempFile, _logger);
-                }
+                TempFileHelper.SafeDelete(tempFile, _logger);
             }
         }
 
