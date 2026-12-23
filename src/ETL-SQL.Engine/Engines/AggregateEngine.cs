@@ -551,8 +551,15 @@ public class AggregateEngine
     private static string AggregateName(FunctionCallExpression function)
     {
         var name = function.FunctionName.ToUpperInvariant();
-        if (function.Arguments.Count == 0 && name is "SUM" or "AVG" or "MIN" or "MAX")
+        if (name is "CORR" or "COVAR_SAMP" or "COVAR_POP")
+        {
+            if (function.Arguments.Count < 2)
+                throw new ExecutionException($"{name} requires two input expressions.");
+        }
+        else if (function.Arguments.Count == 0 && name != "COUNT" && IsAggregateFunctionName(name))
+        {
             throw new ExecutionException($"{name} requires an input expression.");
+        }
         return name;
     }
 

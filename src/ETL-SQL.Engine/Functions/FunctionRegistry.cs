@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Functions;
 
 namespace ETL_SQL.Engine.Functions
@@ -82,7 +83,16 @@ namespace ETL_SQL.Engine.Functions
         {
             if (_functions.TryGetValue(name, out var func))
             {
-                return await func(args, context);
+                try
+                {
+                    return await func(args, context);
+                }
+                catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "index")
+                {
+                    // Implementations read args[n] directly, so a call that leaves one out ends here.
+                    throw new ExecutionException(
+                        $"{name.ToUpperInvariant()} is missing an argument: the call has {args.Count}.", ex);
+                }
             }
             return null;
         }
