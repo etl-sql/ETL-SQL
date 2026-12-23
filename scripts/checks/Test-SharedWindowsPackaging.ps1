@@ -83,6 +83,8 @@ function node {
     if ($args[0] -like '*generate-sbom.js') {
         $output = $args[[Array]::IndexOf($args, '--output-dir') + 1]
         [IO.File]::WriteAllText((Join-Path $output 'sbom.json'), '{"metadata":{"component":{"version":"0.22.0"}}}')
+    } elseif ($args[0] -like '*build-offline-reference.mjs') {
+        [IO.File]::WriteAllText($args[2], "# ETL-SQL v$($args[1]) Quick Reference")
     } elseif ($args[0] -notlike '*sync-assets.js') { throw 'Unexpected Node fixture call.' }
     $global:LASTEXITCODE = 0
 }
@@ -153,6 +155,7 @@ return $output
         $stream = $entry.Open()
         try { $archiveHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) } finally { $stream.Dispose() }
         if ($archiveHash -cne $original -or $null -eq $zip.GetEntry('bin/.public-license')) { throw 'ZIP did not preserve payload bytes/attribution.' }
+        if ($null -eq $zip.GetEntry('docs/QUICK-REFERENCE.md')) { throw 'ZIP has no offline quick reference.' }
     } finally { $zip.Dispose() }
     $acceptedHash = (Get-FileHash -LiteralPath $archive).Hash
     Write-Fixture 'scripts/Invoke-CertificationProcess.ps1' @'

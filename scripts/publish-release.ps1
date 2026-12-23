@@ -226,8 +226,8 @@ try {
 
         # 4. Docs pointer + compliance files.
         # Full guides/reference live on GitHub and evolve between releases, so we ship a
-        # version-pinned pointer here instead of bundling drift-prone doc copies. License,
-        # notice, third-party notices, and the changelog travel with the binaries.
+        # version-pinned pointer and a short offline reference generated from the same pages.
+        # License, notice, third-party notices, and the changelog travel with the binaries.
         $DocsUrl = "https://github.com/etl-sql/ETL-SQL/tree/v$Version/docs"
         @(
             "ETL-SQL v$Version - Documentation",
@@ -239,8 +239,13 @@ try {
             "  Repository:      https://github.com/etl-sql/ETL-SQL",
             "  Issues:          https://github.com/etl-sql/ETL-SQL/issues",
             "",
+            "Without a network connection, start with QUICK-REFERENCE.md in this folder.",
+            "The full language reference is built in: run a script containing HELP;",
+            "",
             "This release bundles LICENSE, NOTICE, third-party notices, and the changelog (below)."
         ) | Set-Content -LiteralPath (Join-Path $DocFolder "DOCS.txt") -Encoding utf8
+        & node (Join-Path $PSScriptRoot 'build-offline-reference.mjs') $Version (Join-Path $DocFolder 'QUICK-REFERENCE.md')
+        Assert-NativeCommandSucceeded 'offline quick reference'
         Copy-Item -LiteralPath (Join-Path $RepoRoot "CHANGELOG.md") -Destination (Join-Path $DocFolder "CHANGELOG.txt") # Rename to txt for portability
         Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE.md") -Destination (Join-Path $DocFolder "LICENSE.md")
         Copy-Item -LiteralPath (Join-Path $RepoRoot "NOTICE.md") -Destination (Join-Path $DocFolder "NOTICE.md")
