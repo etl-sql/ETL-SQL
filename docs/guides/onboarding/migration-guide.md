@@ -168,6 +168,9 @@ alternatives.
 - **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran,
   it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
   the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself.
+- **`UPDATE`, `DELETE` and `MERGE` on Neo4j and MongoDB can be refused** with `REWRITE_LOSES_DATA`. Earlier versions
+  silently removed relationships, labels and fields, and turned nested values into text. Check graphs and collections
+  that such scripts changed.
 - **File writes are staged in the target's folder.** The account needs permission to create files there. Tools that
   watch the folder should ignore `*.etl-stage-*`.
 - **SFTP no longer offers SHA-1 and CBC algorithms.** Test connections to old servers before you upgrade. If one

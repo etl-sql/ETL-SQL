@@ -99,7 +99,9 @@ the read. Where they cannot, they are refused, and the message names the native 
 - **Locks differ.** PostgreSQL, SQL Server and Oracle lock the table. MySQL reads `FOR UPDATE` with `REPEATABLE READ`,
   which also keeps new rows out. Neo4j, and MySQL through ODBC, can lock only existing rows, so the number of deleted
   rows must equal the number checked. MongoDB has no lock: the comparison runs just before the rename.
-- **Open:** Snowflake and BigQuery, and what a rewrite of Neo4j nodes or MongoDB documents loses.
+- **Refused when it would lose data** (#341, `REWRITE_LOSES_DATA`): on Neo4j and MongoDB a row does not hold everything a
+  node or document has, so the connector reads them all in full first. Changing only the matching rows will replace this.
+- **Open:** Snowflake and BigQuery.
 
 ## Delivery
 

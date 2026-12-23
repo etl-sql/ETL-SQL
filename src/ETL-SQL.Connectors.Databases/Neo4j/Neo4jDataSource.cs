@@ -505,6 +505,7 @@ namespace ETL_SQL.Connectors.Neo4j
             }
 
             await RunToEndAsync(tx, $"{match} SET {variable}.__etlsql_lock = true REMOVE {variable}.__etlsql_lock");
+            await EnsureRewriteKeepsEverythingAsync(tx, match, variable, cancellationToken);
             long rows = 0;
             async IAsyncEnumerable<DataTable> Counted()
             {
@@ -518,6 +519,50 @@ namespace ETL_SQL.Connectors.Neo4j
             var removed = (await RunToEndAsync(tx, $"{match} {delete} {variable}")).Counters;
             if ((variable == "n" ? removed.NodesDeleted : removed.RelationshipsDeleted) != rows) throw new DestinationChangedException(_tableName!);
         }
+
+        /// <summary>#341: nodes and relationships are deleted and created again from their rows, so everything on them must survive that unchanged.</summary>
+        private async Task EnsureRewriteKeepsEverythingAsync(IAsyncQueryRunner tx, string match, string variable, CancellationToken cancellationToken)
+        {
+            var columns = (await GetColumnsInternalAsync(_tableName!, cancellationToken, tx)).ToHashSet(StringComparer.Ordinal);
+            var found = await tx.RunAsync(variable == "n"
+                ? $"{match} RETURN n AS item, size([(n)--() | 1]) AS links"
+                : $"{match} RETURN r AS item, 0 AS links");
+            while (await found.FetchAsync())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (found.Current["links"].As<long>() > 0) throw Loses("the nodes have relationships, which would be deleted");
+                var item = found.Current["item"].As<IEntity>();
+                if (item is INode { Labels.Count: > 1 } node) throw Loses($"a node has more than one label ({string.Join(", ", node.Labels)}), and only one would be kept");
+                foreach (var (name, value) in item.Properties)
+                {
+                    if (!columns.Contains(name))
+                        throw Loses($"the property '{name}' is not in the sample that ETL-SQL reads its columns from. SCHEMA_SAMPLE_SIZE = 0 reads them all");
+                    if (!SurvivesRewrite(value, name))
+                        throw Loses($"the property '{name}' holds a value of type {value.GetType().Name} that would be written back differently");
+                }
+                if (item.Properties.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != item.Properties.Count)
+                    throw Loses("two properties have names that differ only in upper and lower case");
+            }
+
+            RewriteLosesDataException Loses(string loss) => new(_tableName!, loss, "Use Cypher in EXECUTE to change only the matching nodes or relationships.");
+        }
+
+        private static bool SurvivesRewrite(object? value, string name)
+        {
+            try
+            {
+                return SameValue(value, NormalizePropertyValue(value, name));
+            }
+            catch (ExecutionException)
+            {
+                return false; // it cannot be written at all
+            }
+        }
+
+        private static bool SameValue(object? one, object? other) =>
+            one is IList list && other is IList others
+                ? list.Count == others.Count && list.Cast<object?>().Zip(others.Cast<object?>()).All(pair => SameValue(pair.First, pair.Second))
+                : one is null ? other is null : one.GetType() == other?.GetType() && one.Equals(other);
 
         private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
@@ -541,7 +586,8 @@ namespace ETL_SQL.Connectors.Neo4j
                     var mergeKey = keyColumns.Count > 0
                         ? "{ " + string.Join(", ", keyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.{QuoteCypherIdentifier(c)}")) + " }"
                         : "";
-                    var writeCypher = keyColumns.Count > 0
+                    // A rewrite creates every row again, so that rows with the same key are not merged into one.
+                    var writeCypher = keyColumns.Count > 0 && check == null
                         ? $"UNWIND $rows AS row MERGE (n:{labelIdentifier} {mergeKey}) SET n += row"
                         : $"UNWIND $rows AS row CREATE (n:{labelIdentifier}) SET n += row";
 
@@ -592,8 +638,9 @@ namespace ETL_SQL.Connectors.Neo4j
                     var fromKeyColumn = GetOption("FROM_KEY_COLUMN") ?? "id";
                     var toKeyColumn = GetOption("TO_KEY_COLUMN") ?? "id";
                     var canResolveByKey = !string.IsNullOrEmpty(fromLabel) && !string.IsNullOrEmpty(toLabel);
-                    var skipMissingEndpoints = GetBooleanOption("SKIP_MISSING_ENDPOINTS", defaultValue: false);
-                    var edgeMergeCypher = edgeKeyColumns.Count > 0
+                    // A rewrite must not leave out a relationship that was there.
+                    var skipMissingEndpoints = check == null && GetBooleanOption("SKIP_MISSING_ENDPOINTS", defaultValue: false);
+                    var edgeMergeCypher = edgeKeyColumns.Count > 0 && check == null
                         ? "MERGE (from)-[r:" + typeIdentifier + " { " + string.Join(", ", edgeKeyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.properties.{QuoteCypherIdentifier(c)}")) + " }]->(to)"
                         : $"CREATE (from)-[r:{typeIdentifier}]->(to)";
 
@@ -1001,7 +1048,7 @@ namespace ETL_SQL.Connectors.Neo4j
             {
                 return JsonSerializer.Serialize(value);
             }
-            catch (Exception ex) when (ex is NotSupportedException or JsonException)
+            catch (Exception ex) when (ex is NotSupportedException or JsonException or ArgumentException) // ArgumentException: NaN, as in a 2D point
             {
                 throw new ExecutionException($"Neo4j property '{columnName}' contains a value type that cannot be serialized for graph storage.");
             }

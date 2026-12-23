@@ -166,14 +166,85 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
         });
     }
 
-    private MongodbDataSource Source(string? table, Evaluator? ev = null, int? port = null) =>
-        new(ev ?? (IExecutionContext)SystemExecutionContext.Instance, $"mongodb://127.0.0.1:{port ?? server.Port}", "test_db", table,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db" });
+    /// <summary>GitHub #341: every document is written back from its row, whose columns come from the first document.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ARewriteThatWouldLoseData_IsRefused()
+    {
+        var d = server.Database.GetCollection<BsonDocument>("d");
+        foreach (var (field, value, parse) in new (string, BsonValue, string)[]
+        {
+            ("rare", "only in a later document", "OFF"),
+            ("b", new BsonDocument("n", 1), "OFF"), // would become text
+            ("b", new BsonArray { 1 }, "OFF"),
+            ("b", new BsonDocument("big", 5L), "ON"), // read as JSON text, which does not keep the integer's size
+            ("b", "{\"text\": \"that looks like a document\"}", "ON")
+        })
+        {
+            foreach (var statement in new[]
+            {
+                "UPDATE db.d SET b = 'new' WHERE a = '8';",
+                "DELETE FROM db.d WHERE a = '8';",
+                "MERGE INTO db.d AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';"
+            })
+            {
+                await Seed();
+                await d.InsertOneAsync(new BsonDocument { ["a"] = "9", [field] = value });
+                var before = string.Join("\n", await d.Find(new BsonDocument()).ToListAsync());
+                var error = $"{await Run(statement, new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "8"), parse)}";
+                Assert.True(error.Contains("REWRITE_LOSES_DATA") && error.Contains($"'{field}'"), $"{value.BsonType}, {statement}: {error}");
+                Assert.Equal(before, string.Join("\n", await d.Find(new BsonDocument()).ToListAsync()));
+            }
+        }
+        Assert.Equal(["d"], (await (await server.Database.ListCollectionNamesAsync()).ToListAsync()).Where(n => n != "system.views"));
+    }
 
-    private Task<Exception?> Run(string sql, ScriptedSource? source = null)
+    [Fact]
+    public async Task ARewrite_KeepsEveryValueType_TheIndexesAndTheValidationRules()
+    {
+        await server.Database.DropCollectionAsync("d");
+        await server.Database.CreateCollectionAsync("d", new CreateCollectionOptions<BsonDocument> { Validator = new BsonDocument("a", new BsonDocument("$exists", true)) });
+        var d = server.Database.GetCollection<BsonDocument>("d");
+        await d.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument("a", 1), new CreateIndexOptions { Unique = true, Name = "one_a" }));
+        BsonDocument Document(string a) => new()
+        {
+            ["a"] = a,
+            ["b"] = "keep",
+            ["i"] = 5,
+            ["l"] = 5L,
+            ["f"] = 1.5,
+            ["m"] = new BsonDecimal128(1.10m),
+            ["t"] = true,
+            ["none"] = BsonNull.Value,
+            ["when"] = new BsonDateTime(1_766_500_000_123),
+            ["ref"] = ObjectId.GenerateNewId(),
+            ["bytes"] = new BsonBinaryData([1, 2]),
+            ["nested"] = new BsonDocument { ["n"] = 1, ["day"] = new BsonDateTime(1_766_500_000_123) },
+            ["list"] = new BsonArray { 1, "x" },
+            ["rx"] = new BsonRegularExpression("x", "i"),
+            ["ts"] = new BsonTimestamp(1, 2),
+            ["js"] = new BsonJavaScript("x")
+        };
+        await d.InsertManyAsync([Document("7"), Document("8")]);
+        var before = await d.Find(new BsonDocument("a", "7")).SingleAsync();
+
+        Assert.Null(await Run("UPDATE db.d SET b = 'new' WHERE a = '8';", null, "ON"));
+
+        Assert.Equal(before.ToBson(), (await d.Find(new BsonDocument("a", "7")).SingleAsync()).ToBson());
+        Assert.Equal("new", (await d.Find(new BsonDocument("a", "8")).SingleAsync())["b"]);
+        var indexes = await (await d.Indexes.ListAsync()).ToListAsync();
+        Assert.True(indexes.Single(i => i["name"] == "one_a")["unique"].ToBoolean());
+        await Assert.ThrowsAnyAsync<MongoException>(() => d.InsertOneAsync(new BsonDocument("b", "no a"))); // the validation rule
+    }
+
+    private MongodbDataSource Source(string? table, Evaluator? ev = null, int? port = null, string parseJsonStrings = "OFF") =>
+        new(ev ?? (IExecutionContext)SystemExecutionContext.Instance, $"mongodb://127.0.0.1:{port ?? server.Port}", "test_db", table,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db", ["PARSE_JSON_STRINGS"] = parseJsonStrings });
+
+    private Task<Exception?> Run(string sql, ScriptedSource? source = null, string parseJsonStrings = "OFF")
     {
         var ev = ReplaceTestRun.Evaluator(source);
-        ev.Connections["db"] = Source(null, ev);
+        ev.Connections["db"] = Source(null, ev, parseJsonStrings: parseJsonStrings);
         return ReplaceTestRun.RunAsync(ev, sql);
     }
 

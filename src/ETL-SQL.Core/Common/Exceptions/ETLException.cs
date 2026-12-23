@@ -115,3 +115,7 @@ public class RowSkipException : ETLException
 public sealed class DestinationChangedException(string table) : ExecutionException(
     $"[DESTINATION_CHANGED] {table} was changed by another session while this statement was running, so writing its result would undo that change. "
     + "No changes were made. Run the statement again.");
+
+/// <summary>#341: writing a whole table back would remove or change something that the statement does not name. Nothing was changed.</summary>
+public sealed class RewriteLosesDataException(string table, string loss, string instead) : ExecutionException(
+    $"[REWRITE_LOSES_DATA] UPDATE, DELETE and MERGE write all of {table} back, and that would lose data: {loss}. No changes were made. {instead}");

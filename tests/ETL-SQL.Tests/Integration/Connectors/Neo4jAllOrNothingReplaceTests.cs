@@ -170,6 +170,69 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
         Assert.Equal(Kept + ",9:other", await Rows());
     }
 
+    /// <summary>GitHub #341: a rewrite deletes the nodes and creates them again from their rows.</summary>
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R]->(y)", "relationships")]
+    [InlineData("MATCH (x:D {a: '7'}) SET x:Extra", "more than one label")]
+    [InlineData("MATCH (x:D {a: '7'}) SET x.day = date('2026-12-23')", "'day'")]
+    [InlineData("MATCH (x:D {a: '7'}) SET x.place = point({x: 1, y: 2})", "'place'")]
+    public async Task ARewriteThatWouldLoseData_IsRefused(string setup, string reason)
+    {
+        const string everything = "MATCH (n:D) RETURN n.a + n.b + toString(labels(n)) + toString(size([(n)--() | 1])) + toString(size(keys(n))) AS v ORDER BY v";
+        foreach (var statement in new[]
+        {
+            "UPDATE db.NODE_D SET b = 'new' WHERE a = '8';",
+            "DELETE FROM db.NODE_D WHERE a = '8';",
+            "MERGE INTO db.NODE_D AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';"
+        })
+        {
+            await Seed();
+            await Query(setup);
+            var before = await Query(everything.Replace("toString(labels(n))", "reduce(t = '', l IN labels(n) | t + l)"));
+            var error = await Run(statement, new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "8"));
+            Assert.Contains("REWRITE_LOSES_DATA", $"{error}");
+            Assert.Contains(reason, $"{error}");
+            Assert.Equal(before, await Query(everything.Replace("toString(labels(n))", "reduce(t = '', l IN labels(n) | t + l)")));
+        }
+    }
+
+    [Fact]
+    public async Task ARewrite_SeesPropertiesOutsideTheSample_AndKeepsWhatItCanWriteBack()
+    {
+        await Seed();
+        await Query("MATCH (n:D {a: '7'}) SET n.n = 5, n.f = 1.5, n.t = true, n.list = ['x', 'y']");
+        Assert.Null(await Run("UPDATE db.NODE_D SET b = 'new' WHERE a = '8';"));
+        Assert.Equal("7:keep,8:new", await Rows());
+        Assert.Equal("1", await Query("MATCH (n:D {a: '7'}) WHERE n.n = 5 AND n.f = 1.5 AND n.t = true AND n.list = ['x', 'y'] RETURN count(n)"));
+
+        await using var db = Source("NODE_D", ("SCHEMA_SAMPLE_SIZE", "1"));
+        await Query("MATCH (n:D) SET n.rare7 = CASE n.a WHEN '7' THEN 'x' END, n.rare8 = CASE n.a WHEN '8' THEN 'x' END");
+        var error = await Assert.ThrowsAsync<RewriteLosesDataException>(() => db.ReplaceAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), (_, _) => Task.CompletedTask, CancellationToken.None));
+        Assert.Contains("SCHEMA_SAMPLE_SIZE", error.Message);
+        Assert.Equal("7:keep,8:new", await Rows());
+    }
+
+    /// <summary>Upsert keys and skipped endpoints are for loading. In a rewrite they would drop what was there.</summary>
+    [Fact]
+    public async Task ARewriteOfRelationships_KeepsEveryOne_WhateverTheLoadOptions()
+    {
+        await Seed();
+        await Query("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R {k: 1, v: 'one'}]->(y), (x)-[:R {k: 1, v: 'two'}]->(y)");
+        async Task<Exception?> Update(params (string, string)[] options)
+        {
+            var ev = ReplaceTestRun.Evaluator(null);
+            ev.Connections["db"] = Source(null, null, ev, options);
+            return await ReplaceTestRun.RunAsync(ev, "UPDATE db.EDGE_R SET v = 'new' WHERE v = 'two';");
+        }
+
+        Assert.Null(await Update(("KEY_COLUMNS", "k"), ("SKIP_MISSING_ENDPOINTS", "TRUE")));
+        Assert.Equal("new,one", await Query("MATCH (:D {a: '7'})-[r:R]->(:D {a: '8'}) RETURN r.v AS v ORDER BY v"));
+        Assert.NotNull(await Update(("FROM_LABEL", "D"), ("TO_LABEL", "D"), ("SKIP_MISSING_ENDPOINTS", "TRUE")));
+        Assert.Equal("new,one", await Query("MATCH ()-[r:R]->() RETURN r.v AS v ORDER BY v"));
+    }
+
     private Neo4jDataSource Source(string? table, params (string Key, string Value)[] extra) => Source(table, null, null, extra);
 
     private Neo4jDataSource Source(string? table, int? port, Evaluator? ev = null, params (string Key, string Value)[] extra)

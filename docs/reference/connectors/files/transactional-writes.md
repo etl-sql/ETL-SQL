@@ -97,6 +97,8 @@ rows with the ones the statement read.
   the comparison and the rename is still lost. The same is true of a MySQL table without transactions.
 - **In a transaction that can't see later changes**, these statements are refused: `REPEATABLE READ` or `SERIALIZABLE` in
   PostgreSQL, and `SNAPSHOT` in SQL Server.
+- **If writing the rows back would lose data** in Neo4j or MongoDB, such as relationships or nested documents, the
+  statement fails with `REWRITE_LOSES_DATA` and changes nothing. The connector pages list the cases.
 - **Not covered:** Snowflake, BigQuery and files.
 
 ### ODBC and Neo4j
@@ -119,6 +121,7 @@ ETL-SQL writes the new documents to a second collection, named `etlsql_stage_…
 one server operation. Other sessions read the previous documents until then.
 
 - **The new collection has no indexes, validation rules or other options** from the old one. Create them again after the load.
+  `MERGE`, `UPDATE` and `DELETE` do keep them.
 - **A view** is refused and stays as it was.
 - **If ETL-SQL is stopped hard or loses the server during the load**, the `etlsql_stage_…` collection can remain. Drop it by hand.
 - MongoDB takes no part in ETL-SQL transactions, so `ROLLBACK` does not undo a replacement.

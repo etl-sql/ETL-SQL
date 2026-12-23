@@ -367,6 +367,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `DESTINATION_CHANGED`
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: Neo4j and MongoDB refuse a rewrite that would lose data
+- **What changed**: `UPDATE`, `DELETE` and `MERGE` write the whole label, relationship type or collection back. They now fail before any change if that would lose or alter other data. They used to remove Neo4j relationships and extra labels, remove MongoDB fields that the first document lacks, and turn nested MongoDB documents and arrays into text, all without a message.
+- **Who is affected**: Scripts that run these statements on Neo4j nodes with relationships, or on MongoDB collections with nested values or with documents of different shapes.
+- **Migration**: On Neo4j, use Cypher in `EXECUTE`. On MongoDB, set `PARSE_JSON_STRINGS = ON` for nested values, or use MongoDB's own commands in another tool. Data that an earlier version removed is not restored: check such collections and graphs.
+- **Diagnostic**: `REWRITE_LOSES_DATA`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — File connectors: every write is staged in the target's folder
 - **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET` and `AVRO` build the new file as `<target>.etl-stage-…` beside the target and rename it into place. Without `TRANSACTIONAL=ON` they used the system temporary folder. The option is still accepted and no longer changes anything. The plain content of an encrypted file is built in the system temporary folder.
 - **Who is affected**: Accounts that may change the target file but not create files in its folder, and tools that pick up every file in that folder whatever its name.
