@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.SqlServer
     /// Data source implementation for Microsoft SQL Server.
     /// Supports high-performance bulk operations via <see cref="SqlBulkCopy"/> and transaction management.
     /// </summary>
-    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, IStoredProcedureSource
+    public class SqlServerDataSource : IDatabaseSource, ITransactionalReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -204,8 +204,107 @@ namespace ETL_SQL.Connectors.SqlServer
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for SQL Server data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (append) await AppendRowsAsync(batches, effectiveCancellationToken);
+            else await ReplaceRowsAsync(batches, effectiveCancellationToken);
+        }
 
+        /// <summary>SQL Server ends the whole transaction itself for some errors; the driver then detaches it from its connection.</summary>
+        private bool TransactionEnded => _activeTransaction is { Connection: null };
+
+        private const string ReplaceSavepoint = "etlsql_replace";
+
+        /// <summary>
+        /// #260: empties the table and writes the new rows as one unit. Without an open transaction it uses its own
+        /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
+        /// caught failure followed by COMMIT keeps them.
+        /// </summary>
+        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        {
+            if (_activeTransaction is { } open)
+            {
+                try
+                {
+                    await open.SaveAsync(ReplaceSavepoint, cancellationToken);
+                }
+                catch (Exception ex) when (ShouldWrapProviderException(ex))
+                {
+                    throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, cancellationToken);
+                }
+                try
+                {
+                    await TruncateAsync(cancellationToken);
+                    await AppendRowsAsync(batches, cancellationToken);
+                }
+                catch
+                {
+                    await UndoReplacementAsync(() => open.RollbackAsync(ReplaceSavepoint, CancellationToken.None));
+                    throw;
+                }
+                return;
+            }
+
+            await using var own = (SqlServerDataSource)WithTable(_tableName!);
+            try
+            {
+                await own.BeginTransactionAsync();
+                await own.TruncateAsync(cancellationToken);
+                await own.AppendRowsAsync(batches, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                await UndoReplacementAsync(own.RollbackAsync);
+                throw;
+            }
+            await own.CommitReplacementAsync();
+        }
+
+        /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
+        private async Task UndoReplacementAsync(Func<Task> undo)
+        {
+            try
+            {
+                await undo();
+            }
+            catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
+            {
+                _logger.Warning("SQL Server could not undo a failed table replacement; the server discards it when the connection closes: {Message}", ex.Message);
+            }
+        }
+
+        private async Task CommitReplacementAsync()
+        {
+            try
+            {
+                await _activeTransaction!.CommitAsync();
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
+            {
+                if (IsServerRefusal(ex)) throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                // No transient kind: a retry could replace the table a second time.
+                throw new ExecutionException(
+                    "SQL Server connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
+                    + "The table holds either the previous rows or the whole new result. Check it before you run the statement again.");
+            }
+            finally
+            {
+                try
+                {
+                    await _activeTransaction!.DisposeAsync();
+                }
+                finally
+                {
+                    _activeTransaction = null;
+                    await ReleaseTransactionalConnectionAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>The server answered and said no, so nothing was committed. Severity 20 and up closes the connection; a client timeout has a negative number.</summary>
+        private static bool IsServerRefusal(Exception ex) => ex is SqlException { Class: < 20, Number: > 0 };
+
+        private async Task AppendRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken)
+        {
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
@@ -667,7 +766,7 @@ namespace ETL_SQL.Connectors.SqlServer
             if (_activeTransaction == null) return;
             try
             {
-                await _activeTransaction.RollbackAsync();
+                if (!TransactionEnded) await _activeTransaction.RollbackAsync();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -791,7 +890,13 @@ namespace ETL_SQL.Connectors.SqlServer
 
         private async Task<(SqlConnection, bool isShared)> GetConnectionAsync(CancellationToken cancellationToken = default)
         {
-            if (_transactionalConnection != null) return (_transactionalConnection, true);
+            if (_transactionalConnection != null)
+            {
+                // COMPAT_BREAK: 0.24 — the driver ran the command outside any transaction, so it stayed saved after a failed COMMIT.
+                if (TransactionEnded)
+                    throw new ExecutionException("SQL Server ended the transaction because of an earlier error, and nothing in it was saved. Use ROLLBACK before you continue.");
+                return (_transactionalConnection, true);
+            }
             if (string.IsNullOrWhiteSpace(_connectionString))
                 throw new ExecutionException("Connection string is missing for SQL Server data source.");
             var conn = new SqlConnection(_connectionString);
@@ -889,8 +994,9 @@ namespace ETL_SQL.Connectors.SqlServer
                 {
                     await RollbackAsync();
                 }
-                catch (ExecutionException)
+                catch (ExecutionException ex)
                 {
+                    _logger.Debug("SQL Server rollback during disposal: {Message}", ex.Message);
                     // Rollback can report a zombie transaction after cancellation, timeout, or a
                     // killed session. RollbackAsync has already cleared/evicted and disposed the
                     // connection in its finally path, so disposal remains idempotent.

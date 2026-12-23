@@ -19,6 +19,7 @@ namespace ETL_SQL.Engine.Services;
 /// or cancellation at any point leaves the previous file in place. Engine-owned temporary tables (#259) are populated
 /// in an unregistered empty copy and swapped in only when the write completes, leaving the previous rows untouched on
 /// failure or cancellation. Connector-managed replacements receive one stream to preflight before clearing.
+/// Transactional replacements (#260) receive one stream too, after the engine has saved the whole result.
 /// Other destinations are emptied and then appended to batch by batch.
 /// </remarks>
 internal static class DestinationReplacement
@@ -37,7 +38,36 @@ internal static class DestinationReplacement
     }
 
     public static bool RequiresSingleWrite(IDataSource destination) =>
-        destination is IConnectorManagedReplacement || IsStaged(destination);
+        destination is IConnectorManagedReplacement or ITransactionalReplacement || IsStaged(destination);
+
+    /// <summary>
+    /// Writes the whole new result in one <c>append: false</c> call, for a destination that
+    /// <see cref="RequiresSingleWrite"/>. For a transactional replacement the result is saved first, in a work table
+    /// that spills to the encrypted store: a source that fails or is cancelled never reaches the destination, a query
+    /// can read the table it replaces, and the table is locked only for the write.
+    /// </summary>
+    public static async Task WriteWholeAsync(
+        IExecutionContext context,
+        IDataSource destination,
+        IAsyncEnumerable<DataTable> batches,
+        CancellationToken cancellationToken)
+    {
+        if (destination is not ITransactionalReplacement)
+        {
+            await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
+            return;
+        }
+
+        await using var saved = new InMemoryDataSource
+        {
+            ExecutionContext = context,
+            MaxInMemoryBatches = context.MaxInMemoryBatches
+        };
+        await MutationGuard.WriteWorkTable(saved, batches, append: true, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        await MutationGuard.WriteBatches(
+            destination, saved.ReadBatches(context.EffectiveBatchSize), append: false, cancellationToken);
+    }
 
     /// <summary>Whether <paramref name="destination"/> keeps its old contents until a replacement completes.</summary>
     public static bool IsStaged(IDataSource destination) =>
@@ -106,14 +136,15 @@ internal static class DestinationReplacement
     /// Replaces <paramref name="destination"/> with <paramref name="batches"/>. Each batch must be a new table: the
     /// staged path may still hold one when the producer resumes.
     /// </summary>
-    public static async Task ReplaceAsync(
+    private static async Task ReplaceAsync(
+        IExecutionContext context,
         IDataSource destination,
         IAsyncEnumerable<DataTable> batches,
         CancellationToken cancellationToken)
     {
         if (RequiresSingleWrite(destination))
         {
-            await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
+            await WriteWholeAsync(context, destination, batches, cancellationToken);
             return;
         }
 
@@ -136,7 +167,7 @@ internal static class DestinationReplacement
     {
         if (!IsTempTable(destination))
         {
-            await ReplaceAsync(destination, batches, cancellationToken);
+            await ReplaceAsync(context, destination, batches, cancellationToken);
             return;
         }
 

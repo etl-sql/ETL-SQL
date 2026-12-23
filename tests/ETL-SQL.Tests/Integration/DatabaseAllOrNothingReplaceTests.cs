@@ -1,0 +1,501 @@
+using System.Data.Common;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Text;
+using ETL_SQL.App;
+using ETL_SQL.Common;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Parser;
+using ETL_SQL.Data;
+using ETL_SQL.Engine;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Testcontainers.MsSql;
+using Testcontainers.PostgreSql;
+using Xunit;
+
+namespace ETL_SQL.Tests.Integration;
+
+public sealed class PostgresAllOrNothingReplaceTests(PostgresAllOrNothingReplaceTests.Server server)
+    : DatabaseAllOrNothingReplaceTests(server), IClassFixture<PostgresAllOrNothingReplaceTests.Server>
+{
+    public sealed class Server : IReplaceTestServer, IAsyncLifetime
+    {
+        private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine").Build();
+        public Task InitializeAsync() => _container.StartAsync();
+        public async Task DisposeAsync() { NpgsqlConnection.ClearAllPools(); await _container.DisposeAsync(); }
+        public string Type => "POSTGRES";
+        public string LockTimeout => "SET lock_timeout = '500ms'";
+        public int Port => new NpgsqlConnectionStringBuilder(_container.GetConnectionString()).Port;
+        public string ConnectionString(int? port = null) =>
+            new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Host = "127.0.0.1", Port = port ?? Port, Pooling = false }.ConnectionString;
+        public DbConnection Open() => new NpgsqlConnection(ConnectionString());
+        // The whole query message, because the driver's own startup batch also contains the word.
+        public bool IsCommit(byte[] data, int count) => Encoding.Latin1.GetString(data, 0, count).Contains("Q\0\0\0\u000bCOMMIT\0", StringComparison.Ordinal);
+    }
+}
+
+public sealed class SqlServerAllOrNothingReplaceTests(SqlServerAllOrNothingReplaceTests.Server server)
+    : DatabaseAllOrNothingReplaceTests(server), IClassFixture<SqlServerAllOrNothingReplaceTests.Server>
+{
+    public sealed class Server : IReplaceTestServer, IAsyncLifetime
+    {
+        private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+        public Task InitializeAsync() => _container.StartAsync();
+        public async Task DisposeAsync() { SqlConnection.ClearAllPools(); await _container.DisposeAsync(); }
+        public string Type => "MSSQL";
+        public string LockTimeout => "SET LOCK_TIMEOUT 500";
+        public int Port => _container.GetMappedPublicPort(1433);
+        // Unencrypted after login, so the proxy can recognize the commit. No reconnect behind the test's back.
+        public string ConnectionString(int? port = null) => new SqlConnectionStringBuilder(_container.GetConnectionString())
+        {
+            DataSource = $"127.0.0.1,{port ?? Port}",
+            Encrypt = SqlConnectionEncryptOption.Optional,
+            Pooling = false,
+            ConnectRetryCount = 0
+        }.ConnectionString;
+        public DbConnection Open() => new SqlConnection(ConnectionString());
+
+        // TDS: packet type 14 is a transaction manager request; after the 8-byte packet header and the
+        // length-prefixed ALL_HEADERS block comes the request type, where 7 is commit.
+        public bool IsCommit(byte[] data, int count)
+        {
+            if (count < 14 || data[0] != 14) return false;
+            var at = 8 + BitConverter.ToInt32(data, 8);
+            return at + 2 <= count && BitConverter.ToUInt16(data, at) == 7;
+        }
+    }
+}
+
+public interface IReplaceTestServer
+{
+    string Type { get; }
+    string LockTimeout { get; }
+    int Port { get; }
+    string ConnectionString(int? port = null);
+    DbConnection Open();
+    bool IsCommit(byte[] data, int count);
+}
+
+/// <summary>
+/// GitHub #260: a statement that replaces a PostgreSQL or SQL Server table publishes the whole new result, or
+/// leaves the previous rows. The table used to be emptied before the query ran, and committed at once.
+/// </summary>
+[Trait("Category", "Integration")]
+public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server) : IDisposable
+{
+    private const string Kept = "7:keep,8:keep";
+    private readonly string _root = Directory.CreateTempSubdirectory("etlsql-gh260-").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private string P(string name) => Path.Combine(_root, name).Replace('\\', '/');
+
+    // ---- the source fails ----------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0)] // before the first row
+    [InlineData(3)] // after several batches
+    public async Task ASourceThatFails_LeavesThePreviousRows(int rowsFirst)
+    {
+        await Seed();
+        var (_, error) = await Run("SELECT a, b INTO db.d FROM scripted;", new ScriptedSource(rowsFirst, fail: true));
+        Assert.Contains(ScriptedSource.Failure, $"{error}");
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Theory]
+    [InlineData("GENERATE 5 ROWS INTO db.d AS (a = 'CHOICE(same)', b = 'CHOICE(x)');")]
+    [InlineData("TRANSFORM db.d FROM scripted USING CLEAN (COLS = 'b', RULES = 'TRIM');")]
+    [InlineData("COMPARE DATASETS scripted WITH #a KEY (a) INTO db.d;")]
+    public async Task EveryRoute_LeavesThePreviousRows_WhenItFails(string statement)
+    {
+        await Seed();
+        var (_, error) = await Run("CREATE TABLE #a (a VARCHAR(10), b VARCHAR(10));\nINSERT INTO #a VALUES ('1', 'x');\n" + statement,
+            new ScriptedSource(3, fail: true));
+        Assert.NotNull(error);
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task ACancelledRun_LeavesThePreviousRows()
+    {
+        await Seed();
+        var source = new ScriptedSource(3, fail: false);
+        await using var ev = await Evaluator(source);
+        using var cts = new CancellationTokenSource();
+
+        var run = Record.ExceptionAsync(() => ev.Evaluate(Parse("SELECT a, b INTO db.d FROM scripted;"), cts.Token));
+        await source.Waiting.Task.WaitAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(Kept, await Rows()); // a second session still reads them while the source runs
+        await cts.CancelAsync();
+
+        Assert.IsAssignableFrom<OperationCanceledException>(await run);
+        Assert.Equal(Kept, await Rows());
+    }
+
+    // ---- the write fails -----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task AWriteThatFailsPartWay_LeavesThePreviousRows()
+    {
+        await Seed();
+        var (_, error) = await Run("SELECT a, b INTO db.d FROM scripted;", new ScriptedSource(3, fail: false, lastValue: new string('x', 50)));
+        Assert.NotNull(error);
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task ACancelledWrite_LeavesThePreviousRows()
+    {
+        await Seed();
+        await using var ev = await Evaluator();
+        using var cts = new CancellationTokenSource();
+        async IAsyncEnumerable<DataTable> CancelAfterOne()
+        {
+            yield return ScriptedSource.Batch("1", "new");
+            await cts.CancelAsync();
+            yield return ScriptedSource.Batch("2", "new");
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ev.Connections["db"].WithTable("d").WriteBatches(CancelAfterOne(), append: false, cts.Token));
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task ASecondSession_NeverSeesTheTableEmptyDuringTheWrite()
+    {
+        await Seed();
+        await using var ev = await Evaluator();
+        Exception? blocked = null;
+        async IAsyncEnumerable<DataTable> ReadBetweenBatches()
+        {
+            yield return ScriptedSource.Batch("1", "new");
+            blocked = await Record.ExceptionAsync(() => Rows(server.LockTimeout));
+            yield return ScriptedSource.Batch("2", "new");
+        }
+
+        await ev.Connections["db"].WithTable("d").WriteBatches(ReadBetweenBatches(), append: false);
+
+        Assert.IsAssignableFrom<DbException>(blocked); // it waits for the commit; here it gives up on the lock
+        Assert.Equal("1:new,2:new", await Rows());
+    }
+
+    // ---- success -------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task AQueryCanReadTheTableItReplaces()
+    {
+        await Seed();
+        var (_, error) = await Run("SELECT a, b INTO db.d FROM db.d WHERE a = '8';");
+        Assert.Null(error);
+        Assert.Equal("8:keep", await Rows());
+
+        (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'tx' AS b INTO db.d FROM db.d;\nCOMMIT;");
+        Assert.Null(error);
+        Assert.Equal("8:tx", await Rows());
+    }
+
+    [Fact]
+    public async Task AnEmptyResult_EmptiesTheTable()
+    {
+        await Seed();
+        var (_, error) = await Run("SELECT a, b INTO db.d FROM db.d WHERE a = 'none';");
+        Assert.Null(error);
+        Assert.Equal("", await Rows());
+    }
+
+    [Fact]
+    public async Task ALargeResult_IsWrittenWhole_WithItsTypes()
+    {
+        await Execute("DROP TABLE IF EXISTS typed", "CREATE TABLE typed (id INT, n DECIMAL(20,6), d DATE, t VARCHAR(50), missing INT)");
+        await using var ev = await Evaluator();
+        ev.BatchSize = 100;
+        ev.MaxInMemoryBatches = 2; // the saved result must go to the spill store
+        await ev.Evaluate(Parse("""
+            GENERATE 5000 ROWS INTO #g AS (id = 'SEQUENCE(1,1)');
+            SELECT id, CAST(id AS DECIMAL(20,6)) / 8 AS n, CAST('2026-12-22' AS DATE) AS d, CONCAT('tab', CHAR(9), 'é', id) AS t, NULL AS missing
+            INTO db.typed FROM #g;
+            """));
+
+        Assert.Equal("5000", await Scalar("SELECT COUNT(*) FROM typed WHERE missing IS NULL AND d = '2026-12-22' AND n = CAST(id AS DECIMAL(20,6)) / 8"));
+        Assert.Equal("tab\té4321", await Scalar("SELECT t FROM typed WHERE id = 4321"));
+    }
+
+    // ---- inside the script's own transaction ---------------------------------------------------------
+
+    [Fact]
+    public async Task ACaughtFailureThenCommit_KeepsThePreviousRowsAndTheTransactionsOtherWork()
+    {
+        foreach (var source in new[]
+        {
+            new ScriptedSource(3, fail: true),
+            new ScriptedSource(3, fail: false, lastValue: "x", lastKey: "1") // the server itself refuses the duplicate key
+        })
+        {
+            await Seed();
+            var (ev, error) = await Run("""
+                DECLARE @caught VARCHAR(10) = 'no';
+                BEGIN TRANSACTION;
+                INSERT INTO db.d VALUES ('6', 'tx');
+                BEGIN TRY
+                  SELECT a, b INTO db.d FROM scripted;
+                END TRY
+                BEGIN CATCH
+                  SET @caught = 'yes';
+                END CATCH;
+                INSERT INTO db.d VALUES ('9', 'tx');
+                COMMIT;
+                """, source);
+            Assert.Null(error);
+            Assert.Equal("yes", ev.GetVariable("@caught"));
+            Assert.Equal("6:tx,7:keep,8:keep,9:tx", await Rows());
+        }
+    }
+
+    /// <summary>
+    /// SQL Server ends the whole transaction for some errors, such as a bulk value longer than its column. The driver
+    /// then ran later statements outside any transaction, so they were saved although COMMIT failed.
+    /// </summary>
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task AfterAFailureThatMayEndTheTransaction_NothingIsHalfSaved_AndRollbackWorks()
+    {
+        const string script = """
+            BEGIN TRANSACTION;
+            INSERT INTO db.d VALUES ('6', 'tx');
+            BEGIN TRY
+              SELECT a, b INTO db.d FROM scripted;
+            END TRY
+            BEGIN CATCH
+              PRINT 'caught';
+            END CATCH;
+            INSERT INTO db.d VALUES ('9', 'tx');
+            """;
+        await Seed();
+        var (_, error) = await Run(script + "\nCOMMIT;", new ScriptedSource(3, fail: false, lastValue: new string('x', 50)));
+        if (server.Type == "MSSQL")
+        {
+            Assert.Contains("ended the transaction", Assert.IsAssignableFrom<Exception>(error).Message);
+            Assert.Equal(Kept, await Rows());
+        }
+        else
+        {
+            Assert.Null(error);
+            Assert.Equal("6:tx,7:keep,8:keep,9:tx", await Rows());
+        }
+
+        await Seed();
+        (_, error) = await Run(script.Replace("PRINT 'caught';", "ROLLBACK;"), new ScriptedSource(3, fail: false, lastValue: new string('x', 50)));
+        Assert.Null(error);
+        Assert.Equal("7:keep,8:keep,9:tx", await Rows()); // the last INSERT runs after the rollback, on its own
+    }
+
+    [Fact]
+    public async Task ARolledBackReplacement_LeavesThePreviousRows()
+    {
+        await Seed();
+        var (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nROLLBACK;");
+        Assert.Null(error);
+        Assert.Equal(Kept, await Rows());
+    }
+
+    // ---- the connection is lost during the commit ------------------------------------------------------
+
+    [Theory]
+    [InlineData(true, "1:new")]
+    [InlineData(false, Kept)]
+    public async Task AConnectionLostDuringCommit_ReportsAnUnknownOutcome_AndIsNotRetried(bool serverGetsIt, string expected)
+    {
+        await Seed();
+        await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
+        await using var ev = await Evaluator(port: proxy.Port);
+
+        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+            ev.Connections["db"].WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false));
+
+        Assert.Contains("unknown", error.Message);
+        Assert.Equal(TransientFailureKind.None, error.TransientKind);
+        Assert.Equal(1, proxy.Commits);
+        Assert.Equal(expected, await Rows());
+    }
+
+    [Fact]
+    public async Task BulkInsert_StillSkipsBadRows()
+    {
+        await Seed();
+        await File.WriteAllTextAsync(P("bulk.csv"), $"a,b\n1,ok\n2,{new string('x', 50)}\n3,ok\n");
+        var (_, error) = await Run($"BULK INSERT db.d FROM '{P("bulk.csv")}' WITH (FORMAT = 'CSV', FIRSTROW = 2, MAXERRORS = 5);");
+        Assert.Null(error);
+        Assert.Equal("1:ok,3:ok,7:keep,8:keep", await Rows());
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------------
+
+    private async Task Execute(params string[] statements)
+    {
+        await using var connection = server.Open();
+        await connection.OpenAsync();
+        foreach (var sql in statements)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    private Task Seed() => Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20))",
+        "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+
+    private async Task<string> Scalar(string sql)
+    {
+        await using var connection = server.Open();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return $"{await command.ExecuteScalarAsync()}";
+    }
+
+    private async Task<string> Rows(string? setup = null)
+    {
+        await using var connection = server.Open();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"{setup}{(setup is null ? "" : "; ")}SELECT a, b FROM d ORDER BY a";
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync()) rows.Add($"{reader.GetString(0)}:{reader.GetString(1)}");
+        return string.Join(",", rows);
+    }
+
+    private async Task<Evaluator> Evaluator(ScriptedSource? source = null, int? port = null)
+    {
+        var provider = DependencyInjectionSetup.BuildServiceProvider();
+        provider.GetRequiredService<ILogger>().SuppressConsole = true;
+        var ev = provider.GetRequiredService<Evaluator>();
+        ev.BatchSize = 1;
+        await ev.Evaluate(Parse($"CREATE CONNECTION db AS {server.Type}('{server.ConnectionString(port)}');"));
+        if (source != null) ev.Connections["scripted"] = source;
+        return ev;
+    }
+
+    private async Task<(Evaluator Evaluator, Exception? Error)> Run(string sql, ScriptedSource? source = null)
+    {
+        var ev = await Evaluator(source);
+        // A replacement that waits for its own lock must fail the test, not hang it.
+        var error = await Record.ExceptionAsync(() => ev.Evaluate(Parse(sql)).WaitAsync(TimeSpan.FromMinutes(1)));
+        return (ev, error);
+    }
+
+    private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+
+    /// <summary>Rows ('1','x'), ('2','x')… one per batch, then a failure, a last value, or a wait until cancelled.</summary>
+    private sealed class ScriptedSource(int rows, bool fail, string? lastValue = null, string lastKey = "99") : IDataSource
+    {
+        public const string Failure = "the scripted source failed";
+        public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Path => "";
+        public Dictionary<string, string>? Options => null;
+        public string ConnectorType => "SCRIPTED";
+
+        public static DataTable Batch(string a, string b)
+        {
+            var table = new DataTable();
+            table.SetColumns(["a", "b"]);
+            table.Rows.Add(new Row(table.Schema, [a, b]));
+            return table;
+        }
+
+        public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) => ReadBatches(batchSize, CancellationToken.None);
+
+        public async IAsyncEnumerable<DataTable> ReadBatches(int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            for (var i = 1; i <= rows; i++) yield return Batch($"{i}", "x");
+            if (fail) throw new InvalidOperationException(Failure);
+            if (lastValue != null)
+            {
+                yield return Batch(lastKey, lastValue);
+                yield break;
+            }
+            Waiting.TrySetResult();
+            await new TaskCompletionSource().Task.WaitAsync(cancellationToken);
+        }
+
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) => throw new NotSupportedException();
+        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(["a", "b"]);
+        public object? Snapshot() => null;
+        public void Restore(object? snapshot) { }
+        public IDataSource WithTable(string tableName) => this;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>Forwards a database connection and cuts it at the commit, before or after the server receives it.</summary>
+    private sealed class CommitCuttingProxy : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _accepting;
+        private int _commits;
+
+        public CommitCuttingProxy(IReplaceTestServer server, bool forwardCommit)
+        {
+            _listener.Start();
+            _accepting = AcceptAsync(server, forwardCommit);
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+        public int Commits => Volatile.Read(ref _commits);
+
+        private async Task AcceptAsync(IReplaceTestServer server, bool forwardCommit)
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
+                catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException) { return; }
+                _ = ServeAsync(client, server, forwardCommit);
+            }
+        }
+
+        private async Task ServeAsync(TcpClient client, IReplaceTestServer server, bool forwardCommit)
+        {
+            using var toClient = client;
+            using var toServer = new TcpClient();
+            await toServer.ConnectAsync(IPAddress.Loopback, server.Port, _stop.Token);
+            var committing = false;
+
+            async Task Pump(NetworkStream from, NetworkStream to, bool fromClient)
+            {
+                var buffer = new byte[64 * 1024];
+                int read;
+                while ((read = await from.ReadAsync(buffer, _stop.Token)) > 0)
+                {
+                    if (fromClient && server.IsCommit(buffer, read))
+                    {
+                        Interlocked.Increment(ref _commits);
+                        Volatile.Write(ref committing, true);
+                        if (forwardCommit) await to.WriteAsync(buffer.AsMemory(0, read), _stop.Token);
+                        else return;
+                        continue;
+                    }
+                    if (!fromClient && Volatile.Read(ref committing)) return; // the server's answer never arrives
+                    await to.WriteAsync(buffer.AsMemory(0, read), _stop.Token);
+                }
+            }
+
+            try { await await Task.WhenAny(Pump(client.GetStream(), toServer.GetStream(), true), Pump(toServer.GetStream(), client.GetStream(), false)); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException or SocketException) { return; }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Stop();
+            await _accepting;
+            _stop.Dispose();
+        }
+    }
+}

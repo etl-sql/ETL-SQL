@@ -40,8 +40,9 @@ into place: that move is a copy when the folder is on another drive, so a crash 
 partial file.
 Engine-owned `#temp` tables are also protected: the new result is built in an unregistered empty copy and
 swapped in only when the statement completes, so a failure or cancellation leaves the previous rows intact
-and `SELECT … INTO #t FROM #t` reads the previous rows. A database table is emptied first and then written,
-so it is **not** replaced atomically.
+and `SELECT … INTO #t FROM #t` reads the previous rows.
+A PostgreSQL or SQL Server table keeps its previous rows until the new ones are committed. Any other
+database table is emptied first and then written, so it is **not** replaced atomically.
 
 What a destination holds after the statement fails:
 
@@ -49,24 +50,43 @@ What a destination holds after the statement fails:
 | :--- | :--- | :--- | :--- |
 | File (`FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET`, `AVRO`) | Unchanged | Unchanged | Unchanged |
 | `#temp` table | Unchanged | Unchanged | Unchanged |
-| Database table | Unchanged | Empty, or part of the new result | Empty, or part of the new result |
-| Database table on a transactional connector, statement inside `BEGIN TRANSACTION` with `ROLLBACK` in `CATCH` | Unchanged | Unchanged (rolled back) | Unchanged (rolled back when the run ends) |
+| PostgreSQL or SQL Server table | Unchanged | Unchanged | Unchanged |
+| Other database table | Unchanged | Empty, or part of the new result | Empty, or part of the new result |
+| Other database table on a transactional connector, statement inside `BEGIN TRANSACTION` with `ROLLBACK` in `CATCH` | Unchanged | Unchanged (rolled back) | Unchanged (rolled back when the run ends) |
 | SQLite table | Unchanged: these statements are refused before any effect | Unchanged | Unchanged |
 
 A replaced file takes the result's columns, not the old file's. A `PARQUET` column that keeps its name also
 keeps its old type when the first rows do not show one, and widens a related type: a decimal column stays
-decimal when the new result starts with a whole number.
+decimal when the new result starts with a whole number. The new values are never rounded to fit an old
+`DOUBLE` column: if the first rows don't fit exactly, the column takes their type, and if a later row doesn't,
+the statement fails and the old file stays. `CAST` the column to `DOUBLE` to accept rounding.
 
 A missing or unreadable source *file* is checked before the destination is touched, so the first
 column holds for statements that read files. An `EXCEL` destination replaces only its own worksheet:
-unless `OVERWRITE_WORKBOOK = ON`, the workbook's other worksheets are kept. The database rows were
-observed on PostgreSQL and SQL Server.
-Other database connectors also empty the table before writing it; the transactional connectors are
-PostgreSQL, SQL Server, MySQL, ODBC and Snowflake. MySQL refuses `SELECT … INTO` in an active transaction. Outside a transaction it uses
+unless `OVERWRITE_WORKBOOK = ON`, the workbook's other worksheets are kept.
+
+### PostgreSQL and SQL Server tables
+
+ETL-SQL saves the whole result first, in memory and in the encrypted temporary store when it is large. Then it
+empties the table, writes the rows and commits in one transaction.
+
+- **Reading the table you replace works:** `SELECT … INTO db.t FROM db.t` reads the previous rows.
+- **Other sessions** see the previous rows until the write starts, then wait for the commit.
+- **Temporary disk space** must hold one copy of a large result.
+- **Inside `BEGIN TRANSACTION`**, a failure you catch brings the previous rows back and keeps the transaction's
+  other work. SQL Server ends the whole transaction for some errors, such as a value too long for its column. The
+  statements after it then fail until you use `ROLLBACK`, and nothing in that transaction is saved.
+- **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either
+  the previous rows or the whole new result. Check it before you run the statement again.
+
+### Other databases
+
+They empty the table before writing it. The transactional connectors are
+MySQL, ODBC and Snowflake. MySQL refuses `SELECT … INTO` in an active transaction. Outside a transaction it uses
 `TRUNCATE`, which MySQL commits at once. The transactional guarantee does
 not cover MySQL replacement. You can roll back `INSERT INTO` on a transactional table.
 
-To keep a database table's previous contents until the new result is complete, build the
+To keep such a table's previous contents until the new result is complete, build the
 result in a `#temp` table first, then replace the destination from it. A failure while reading the
 source then leaves the destination alone:
 

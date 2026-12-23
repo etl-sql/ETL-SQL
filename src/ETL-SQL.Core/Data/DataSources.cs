@@ -103,6 +103,13 @@ public interface ITransactionalDataSource : IDataSource
 public interface IConnectorManagedReplacement : IDataSource { }
 
 /// <summary>
+/// #260: WriteBatches(append: false) empties the table, writes every batch and commits as one unit, or leaves the
+/// previous rows. Inside an open transaction it does the same behind a savepoint. The table stays locked while the
+/// batches are read, so the engine saves the whole result before it makes the call.
+/// </summary>
+public interface ITransactionalReplacement : ITransactionalDataSource { }
+
+/// <summary>
 /// Base interface for all data sources (Files, SQL Databases, In-Memory).
 /// </summary>
 public interface IDataSource : IAsyncDisposable

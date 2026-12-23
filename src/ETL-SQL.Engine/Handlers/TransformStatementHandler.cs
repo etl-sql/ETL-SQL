@@ -3165,7 +3165,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
 
             IDataSource? originalTempTarget = null;
-            var truncateTarget = !isTempTarget && target is not IConnectorManagedReplacement && target is IDatabaseSource { SupportsSqlPushdown: true };
+            var truncateTarget = !isTempTarget && !ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target) && target is IDatabaseSource { SupportsSqlPushdown: true };
             if (truncateTarget)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -3276,7 +3276,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 {
                     var stream = System.Threading.Channels.Channel.CreateBounded<DataTable>(1);
                     _stream = stream;
-                    _streamWrite = MutationGuard.WriteBatches(_target!, stream.Reader.ReadAllAsync(_context.CancellationToken), append: false, _context.CancellationToken);
+                    _streamWrite = ETL_SQL.Engine.Services.DestinationReplacement.WriteWholeAsync(_context, _target!, stream.Reader.ReadAllAsync(_context.CancellationToken), _context.CancellationToken);
                     // A write that stops early closes the channel, so the producer fails instead of waiting forever.
                     _ = _streamWrite.ContinueWith(
                         t => stream.Writer.TryComplete(t.Exception?.GetBaseException() ?? new OperationCanceledException()),

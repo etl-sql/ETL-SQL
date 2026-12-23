@@ -255,8 +255,10 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     // COMPAT_BREAK: 0.24 — a row-store temp table used to take a protected value and keep it masked (#321).
                     await MutationGuard.WriteOwnedBatches(rowStore, CountBatches(boundBatches), append: true, context.CancellationToken);
                 }
+                else if (singleWrite)
+                    await DestinationReplacement.WriteWholeAsync(context, writeTarget, context.Buffer(CountBatches(boundBatches)), context.CancellationToken);
                 else
-                    await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: !singleWrite);
+                    await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: true);
 
                 if (tempReplace)
                 {

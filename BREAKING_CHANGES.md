@@ -332,6 +332,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: None. Compare the file's columns after the first run.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: SQL Server statements fail after the server ends the transaction
+- **What changed**: SQL Server ends the whole transaction for some errors, such as a bulk value too long for its column. When a script caught the error and went on, later statements ran outside any transaction and were saved, although `COMMIT` failed. They now fail until `ROLLBACK`, and `ROLLBACK` works.
+- **Who is affected**: Scripts that catch an error inside `BEGIN TRANSACTION` on SQL Server and continue without `ROLLBACK`.
+- **Migration**: Use `ROLLBACK` in the `CATCH` block.
+- **Diagnostic**: `SQL Server ended the transaction because of an earlier error, and nothing in it was saved.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: SFTP no longer offers SHA-1 and CBC algorithms
 - **What changed**: SFTP connections offered every algorithm the SSH library has, including `diffie-hellman-group1-sha1`, `ssh-rsa`, `3des-cbc` and `hmac-sha1`. By default they no longer offer SHA-1 or CBC algorithms, and an RSA key file no longer signs with SHA-1.
 - **Who is affected**: Connections to old SFTP servers that support nothing newer.

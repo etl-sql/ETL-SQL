@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Postgres
     /// Data source implementation for PostgreSQL.
     /// Supports high-performance batch operations via COPY and transaction management.
     /// </summary>
-    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource
+    public partial class PostgresDataSource : IDatabaseSource, ITransactionalReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -187,8 +187,102 @@ namespace ETL_SQL.Connectors.Postgres
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Postgres data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (append) await AppendRowsAsync(batches, effectiveCancellationToken);
+            else await ReplaceRowsAsync(batches, effectiveCancellationToken);
+        }
 
+        private const string ReplaceSavepoint = "etlsql_replace";
+
+        /// <summary>
+        /// #260: empties the table and writes the new rows as one unit. Without an open transaction it uses its own
+        /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
+        /// caught failure followed by COMMIT keeps them.
+        /// </summary>
+        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        {
+            if (_activeTransaction is { } open)
+            {
+                try
+                {
+                    await open.SaveAsync(ReplaceSavepoint, cancellationToken);
+                }
+                catch (Exception ex) when (ShouldWrapProviderException(ex))
+                {
+                    throw ConnectorExceptionWrapper.Wrap("PostgreSQL", ex);
+                }
+                try
+                {
+                    await TruncateAsync(cancellationToken);
+                    await AppendRowsAsync(batches, cancellationToken);
+                }
+                catch
+                {
+                    await UndoReplacementAsync(() => open.RollbackAsync(ReplaceSavepoint, CancellationToken.None));
+                    throw;
+                }
+                await open.ReleaseAsync(ReplaceSavepoint, cancellationToken);
+                return;
+            }
+
+            await using var own = (PostgresDataSource)WithTable(_tableName!);
+            try
+            {
+                await own.BeginTransactionAsync();
+                await own.TruncateAsync(cancellationToken);
+                await own.AppendRowsAsync(batches, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                await UndoReplacementAsync(own.RollbackAsync);
+                throw;
+            }
+            await own.CommitReplacementAsync();
+        }
+
+        /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
+        private async Task UndoReplacementAsync(Func<Task> undo)
+        {
+            try
+            {
+                await undo();
+            }
+            catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
+            {
+                _logger.Warning("PostgreSQL could not undo a failed table replacement; the server discards it when the connection closes: {Message}", ex.Message);
+            }
+        }
+
+        private async Task CommitReplacementAsync()
+        {
+            try
+            {
+                await _activeTransaction!.CommitAsync();
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
+            {
+                if (IsServerRefusal(ex)) throw ConnectorExceptionWrapper.Wrap("PostgreSQL", ex);
+                // No transient kind: a retry could replace the table a second time.
+                throw new ExecutionException(
+                    "PostgreSQL connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
+                    + "The table holds either the previous rows or the whole new result. Check it before you run the statement again.");
+            }
+            finally
+            {
+                await _activeTransaction!.DisposeAsync();
+                if (_transactionalConnection != null) await _transactionalConnection.DisposeAsync();
+                _activeTransaction = null;
+                _transactionalConnection = null;
+            }
+        }
+
+        /// <summary>The server answered and said no, so nothing was committed. Classes 08 and 57 are lost connections and shutdowns.</summary>
+        private static bool IsServerRefusal(Exception ex) =>
+            ex is PostgresException { SqlState: { } state }
+            && !state.StartsWith("08", StringComparison.Ordinal) && !state.StartsWith("57", StringComparison.Ordinal);
+
+        private async Task AppendRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken)
+        {
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             NpgsqlCopyTextWriter? writer = null;
             try
@@ -203,7 +297,7 @@ namespace ETL_SQL.Connectors.Postgres
                         // inside the identifier.
                         var cols = string.Join(", ", batch.ColumnNames.Select(c => $"\"{c.Replace("\"", "\"\"")}\""));
                         writer = (NpgsqlCopyTextWriter)await conn.BeginTextImportAsync(
-                            $"COPY {QuoteIdentifier(_tableName)} ({cols}) FROM STDIN",
+                            $"COPY {QuoteIdentifier(_tableName!)} ({cols}) FROM STDIN",
                             effectiveCancellationToken);
                     }
 

@@ -1,8 +1,8 @@
 # Replacing a destination: all or nothing
 
-**Issue:** #260 (Option B of #234). **Status:** step 1 is implemented for `PARQUET` and `XML` (v0.24.0). The rest is
-proposed, 22 December 2026.
-The findings come from reading the v0.24.0 code. No failure was reproduced for this document.
+**Issue:** #260 (Option B of #234). **Status:** `PARQUET` and `XML` (step 1) and PostgreSQL and SQL Server (step 2) are
+implemented in v0.24.0. The rest is proposed, 22 December 2026.
+The section "What happens today" describes the code before these changes.
 
 ## Contract
 
@@ -58,7 +58,11 @@ only for the write. The cost is temporary disk space for one copy of the result,
 
 - **Inside the script's own transaction**, a savepoint surrounds the replacement. A failure returns to it, so a
   later `COMMIT` keeps the previous rows.
-- **A result produced and written on the same server** runs as one server statement and is not saved first.
+- **SQL Server ends the whole transaction** for some errors, such as a bulk value too long for its column. The
+  savepoint is then gone. The connector refuses every later statement until `ROLLBACK`, because the driver would
+  run it outside any transaction and save it.
+- **Not built: a result produced and written on the same server** could run as one server statement without being
+  saved first.
 - **MySQL** cannot use `TRUNCATE` here, because it commits at once. The swap is a `RENAME TABLE`. Inside a script's
   transaction the replacement is refused, as #262 already does.
 
@@ -83,7 +87,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 | Step | Content | Size |
 | :--- | :--- | :--- |
 | 1 | `PARQUET` and `XML` (done); staging in the target's folder; the single entry point and its test | Small |
-| 2 | Save and replace for PostgreSQL and SQL Server, with savepoints | Medium |
+| 2 | Save and replace for PostgreSQL and SQL Server, with savepoints (done) | Medium |
 | 3 | ODBC and Neo4j | Medium |
 | 4 | Refusal, and the setting below | Small, breaking |
 | 5 | Provider swaps, one at a time, each tested on a live server | Large |
@@ -91,7 +95,8 @@ the read. Where they cannot, they are refused, and the message names the native 
 
 ## Decisions needed
 
-1. **Accept the contract and the "save first" cost?** Recommended: yes.
+1. **Accept the contract and the "save first" cost?** Approved for PostgreSQL and SQL Server by the Product Owner,
+   22 December 2026.
 2. **Refuse destinations that have no safe method?** Recommended: yes, in v0.25.0, with
    `SET ALLOW_PARTIAL_REPLACE = ON` as a logged way back. Without it, existing scripts for those databases stop working.
 3. **Ship `PARQUET` and `XML` in v0.24.0?** Approved by the Product Owner, 22 December 2026.
