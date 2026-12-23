@@ -678,7 +678,7 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
         await stopped.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         // Reopen from scratch for every post-crash assertion.
         await observer.Database.CloseConnectionAsync();
-        await WaitUntilCatalogOpensAsync();
+        await WaitUntilCatalogOpensAsync($"{operation} at {point}");
 
         await AssertGenerationAsync(operation == "refresh" && stored ? 2 : 1);
         Assert.Equal(operation == "rotate" && stored ? "v2" : "v1", (await RowAsync()).AtRestKeyVersion);
@@ -901,23 +901,31 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
     /// <summary>
     /// Windows can hold a killed process's mapping of the SQLite WAL index briefly after the process
     /// exits, and opening the catalog then fails with SQLITE_IOERR. Only that error is retried, and a
-    /// catalog that stays unreadable fails the test with it.
+    /// catalog that stays unreadable fails the test with it. Every retry prints the extended SQLite error and
+    /// the catalog files, so a hosted run shows which failure was waited out (#319).
     /// </summary>
-    private async Task WaitUntilCatalogOpensAsync()
+    private Task WaitUntilCatalogOpensAsync(string stoppedAt)
     {
         var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (true)
-        {
-            try
+        return ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+            $"the catalog to open after {stoppedAt}",
+            async _ =>
             {
-                await RowAsync();
-                return;
-            }
-            catch (SqliteException ex) when (ex.SqliteErrorCode == 10 && waited.Elapsed < TimeSpan.FromSeconds(15))
-            {
-                await Task.Delay(100);
-            }
-        }
+                try
+                {
+                    await RowAsync();
+                    return "open";
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 10)
+                {
+                    var files = new DirectoryInfo(_root).GetFiles("portal.db*").Select(file => $"{file.Name}={file.Length}");
+                    var state = $"extended={ex.SqliteExtendedErrorCode} after={waited.ElapsedMilliseconds}ms {string.Join(' ', files)}";
+                    Console.WriteLine($"CATALOG-REOPEN {stoppedAt}: {state}");
+                    return state;
+                }
+            },
+            state => state == "open",
+            TimeSpan.FromSeconds(15));
     }
 
     protected async Task<Dataset> RowAsync()

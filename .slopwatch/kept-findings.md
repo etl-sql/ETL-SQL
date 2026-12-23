@@ -437,9 +437,6 @@ Kept, by kind (136):
 - `DestinationReplacementContainmentTests` cancel (#234): polls for 2 KB of TRANSFORM output, then
   cancels mid-write. It waits on a condition, not a fixed time; a filesystem watcher would miss size
   changes of a file still open for writing.
-- `DatasetWriteIntegrityTests.WaitUntilCatalogOpensAsync`: poll interval inside a 15 s bounded wait.
-  Windows can keep a killed process's SQLite mapping briefly after exit. Only SQLITE_IOERR is retried,
-  and it fails the test when the wait runs out.
 
 ## SW003 — test empty catches (SB04, reviewed 2026-12-01)
 
