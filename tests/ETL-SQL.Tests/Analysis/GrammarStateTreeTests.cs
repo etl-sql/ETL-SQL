@@ -225,6 +225,14 @@ namespace ETL_SQL.Tests.Analysis
             Assert.True(result, error);
         }
 
+        [Theory]
+        [InlineData("ENCRYPT FILE 'a.csv' PGP_KEY 'partner.asc'; SEND FILE 'a.pgp' TO 'b.pgp' AT sftp")]
+        [InlineData("RECEIVE FILE FROM 'a.csv' TO 'b.csv' AT sftp; MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE")]
+        public void ASemicolonStartsANewStatement(string sql)
+        {
+            Assert.True(DefaultGrammar.Build().ValidateSequence(Tokenize(sql).ToList(), out var error, requireComplete: false), error);
+        }
+
         [Fact]
         public void TokenWalker_Suggestions_ReturnsCorrectCandidates()
         {

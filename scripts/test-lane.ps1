@@ -326,7 +326,9 @@ function Invoke-ShardedTests {
         }
         $processInfo.UseShellExecute = $false
         $process = [System.Diagnostics.Process]::Start($processInfo)
-        $timeoutMs = if ($CollectCoverage) { 1200000 } else { 900000 }
+        # Only a hang should reach this. Shards are balanced by test count, not time: one full of
+        # connector tests takes about 23 minutes on Windows with the spill settings.
+        $timeoutMs = 2700000
         $completed = $process.WaitForExit($timeoutMs)
         if (-not $completed) {
             try { $process.Kill($true) } catch { }

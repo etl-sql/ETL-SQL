@@ -90,7 +90,8 @@ public class GrammarStateTree
     {
         errorMessage = null;
         var sourceTokens = tokens.ToList();
-        var tokenList = sourceTokens.Where(t => t.Type != TokenType.EOF && t.Type != TokenType.SEMICOLON).ToList();
+        var tokenList = sourceTokens.Where(t => t.Type != TokenType.EOF)
+            .SkipWhile(t => t.Type == TokenType.SEMICOLON).ToList(); // Later semicolons start a new statement.
         if (!tokenList.Any())
         {
             return true;
