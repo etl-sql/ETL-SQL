@@ -52,6 +52,7 @@
 | [Measured lean worker profile decision](measured-lean-worker-profile.md) | Accepted decision not to publish a dedicated worker artifact after measurement and trimming experiments. |
 | [Architecture Decision & Migration Ledger: Standard Visual Catalog Migration](standard-visual-migration-ledger.md) | Implemented; Phase 8 complete. Per-visual record of the standard catalog's migration onto PlotPlan. |
 | [REVEAL: send a protected value on purpose](reveal-protected-values.md) | Declined 2026-12-22. Why protected values have no explicit way out to a database or file, and what the block does not prevent. |
+| [Keeping credentials out of files saved in VS Code](vscode-credentials-in-saved-files.md) | Implemented 2026-12-22. Encrypts before the write when the password is known; what each kind of save puts on disk, and what remains. |
 | [Post-Quantum Cryptography Readiness Audit](post-quantum-readiness-audit.md) | Accepted 2026-12-03. Cryptographic inventory, classical defects, CNSA 2.0 gap and the ML-KEM/ML-DSA migration design behind CR01–CR15. |
 | [SECURITY.md Claim Ledger](security-md-claim-ledger.md) | 2026-12-03. Each factual claim in SECURITY.md, its source and its verdict (TODO CR07). |
 | [Verified Viewer Context for Gateway PostgreSQL Resources](verified-viewer-context.md) | Separates asserted application context from delegated authentication and defines the signed envelope and PostgreSQL installation contract. |

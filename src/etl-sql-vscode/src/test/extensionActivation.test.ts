@@ -39,6 +39,8 @@ function ensureActivationMocks(): {
     ws.registerNotebookSerializer = vi.fn(() => ({ dispose: vi.fn() }));
     ws.onDidOpenTextDocument = vi.fn(() => ({ dispose: vi.fn() }));
     ws.onDidSaveTextDocument = vi.fn(() => ({ dispose: vi.fn() }));
+    ws.onWillSaveTextDocument = vi.fn(() => ({ dispose: vi.fn() }));
+    ws.onDidCloseTextDocument = vi.fn(() => ({ dispose: vi.fn() }));
 
     (vscode as unknown as Record<string, unknown>).notebooks = {
         createNotebookController: vi.fn(() => ({

@@ -29,9 +29,8 @@ import { bundledBin, prepareSharedBin, releaseSharedBin, shadowCopyExecutable as
 import { sanitizeVariableForClient, sanitizeVariablesForClient } from './clientSanitizer';
 import { ETL_DOCUMENT_SELECTOR, ETL_FILE_WATCH_GLOB } from './lspSelectors';
 import { generateScriptFromSpec } from './generateScriptFromSpec';
-import { consumePolicySave } from './saveGuard';
-import { replaceDocumentWithoutUndoHistory } from './documentWriter';
-import { analyzeSavePolicy, getSealPasswordRequirement, requiresRunPasswordPrompt } from './savePolicy';
+import { ScriptSealer } from './scriptSealer';
+import { requiresRunPasswordPrompt } from './savePolicy';
 import { registerWalkthroughCommands } from './walkthrough';
 import { HostedSessionManager } from './hosted/hostedSessionManager';
 import { HostedExecutionController } from './hosted/hostedExecutionController';
@@ -525,51 +524,31 @@ export async function activate(context: vscode.ExtensionContext) {
     }));
 
     // Security: Secure Connections command (Quick Fix target)
+    const sealer = new ScriptSealer(async (text, password) => {
+        const response = await client.sendRequest('etlsql/encryptScript', { text, password }) as { encryptedText?: string };
+        if (!response?.encryptedText) {
+            throw new Error('The language server returned no text.');
+        }
+        return response.encryptedText;
+    });
+    const isScript = (document: vscode.TextDocument) => document.languageId === 'etlsql' || document.languageId === 'rptsql';
+
     context.subscriptions.push(vscode.commands.registerCommand('etlsql.secureConnection', async (uri: string) => {
-        const editor = vscode.window.visibleTextEditors.find(e => e.document.uri.toString() === uri) 
-                    || vscode.window.activeTextEditor;
-        
-        if (!editor || editor.document.uri.toString() !== uri) {
-            vscode.window.showErrorMessage("ETL-SQL: Target script is no longer active.");
+        const document = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri);
+        if (!document) {
+            vscode.window.showErrorMessage("ETL-SQL: Target script is no longer open.");
             return;
         }
+        await sealer.afterSave(document);
+    }));
 
-        const text = editor.document.getText();
-        const { needsPassword, literalUsePassword } = getSealPasswordRequirement(text);
-        const password = needsPassword
-            ? literalUsePassword ?? await vscode.window.showInputBox({
-                password: true,
-                prompt: "Enter Master Password to encrypt connections in this script",
-                placeHolder: "Password"
-            })
-            : "";
-
-        if (needsPassword && !password) {
+    context.subscriptions.push(vscode.commands.registerCommand('etlsql.insertEncryptedValue', async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor || !isScript(editor.document)) {
+            vscode.window.showErrorMessage('ETL-SQL: Open a script first.');
             return;
         }
-
-        try {
-            const response = await client.sendRequest('etlsql/encryptScript', {
-                text: text,
-                password: password
-            }) as { encryptedText: string };
-
-            if (response && response.encryptedText && response.encryptedText !== text) {
-                const outcome = await replaceDocumentWithoutUndoHistory(editor, response.encryptedText);
-                if (outcome === 'failed') {
-                    vscode.window.showErrorMessage("ETL-SQL: Could not rewrite the script with the secured connections.");
-                } else if (outcome === 'reverted' || outcome === 'saved') {
-                    vscode.window.showInformationMessage("Script secrets secured and saved.");
-                } else if (outcome === 'unsaved') {
-                    vscode.window.showWarningMessage(
-                        "ETL-SQL: Connections were secured but the file could not be saved — save it before closing, or the plaintext on disk will remain."
-                    );
-                }
-            }
-        } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            vscode.window.showErrorMessage(`Failed to secure connections: ${message}`);
-        }
+        await sealer.insertEncryptedValue(editor);
     }));
 
     // Reporting Commands (Phase 3 & 4)
@@ -616,25 +595,18 @@ export async function activate(context: vscode.ExtensionContext) {
         await reportIssue(context);
     }));
 
-    context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(async (document) => {
-        if (document.languageId !== 'etlsql' && document.languageId !== 'rptsql') {
-            return;
-        }
-        // This save is the one the policy just performed — do not offer to apply it again.
-        if (consumePolicySave(document.uri.toString())) {
-            return;
-        }
-        const decision = analyzeSavePolicy(document.getText());
-        if (decision.action === 'warn-plaintext') {
-            vscode.window.showWarningMessage(
-                "ALLOW_PLAINTEXT_SECRETS is ON. Plaintext secrets may remain in this file and should not be committed."
-            );
-            return;
-        }
-        if (decision.action === 'auto-seal') {
-            await vscode.commands.executeCommand('etlsql.secureConnection', document.uri.toString());
-        }
-    }));
+    context.subscriptions.push(
+        vscode.workspace.onWillSaveTextDocument(event => {
+            if (isScript(event.document)) {
+                event.waitUntil(sealer.beforeSave(event.document, event.reason));
+            }
+        }),
+        vscode.workspace.onDidSaveTextDocument(async document => {
+            if (isScript(document)) {
+                await sealer.afterSave(document);
+            }
+        }),
+        vscode.workspace.onDidCloseTextDocument(document => sealer.forget(document)));
 
     if (context.extensionMode === vscode.ExtensionMode.Test) {
         return {

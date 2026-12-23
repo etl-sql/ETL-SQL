@@ -240,7 +240,8 @@ CREATE PAGE SalesDashboard AS DASHBOARD (
 ### 🔒 Built-in Security & Safety Guards
 - **File Access Policy** — engine path checks apply to file operations. Allowed paths depend on the configured sandbox and approved locations.
 - **Credentials Guard** — automatically warns if plaintext passwords or connection strings are detected on save.
-- **Save Policy Encryption** — automatically encrypts flagged plaintext credentials into `ENC:...` strings on save. Sealing runs right after VS Code writes the file, so the plaintext is on disk briefly, and stays there if you cancel the password prompt or the language server is unavailable. Auto Save and Save As follow the same path.
+- **Save Policy Encryption** — automatically encrypts flagged plaintext credentials into `ENC:...` strings on save. Once the master password is known (from the script, or because you entered it for that file), credentials are encrypted before VS Code writes the file, including with Auto Save. On the first save without it, the file is written first and encrypted after you enter the password. If you cancel or encryption fails, a message says the file still holds the credential.
+- **Insert Encrypted Value** — run **`F1` → `ETL-SQL: Insert Encrypted Value`** to enter a credential in a password box and insert only its `ENC:...` form. VS Code keeps a plaintext backup of unsaved text until you save, so this is the way to keep a credential off disk entirely.
 
 **Specification-driven development with AI assistance.** *Let AI write the checks. You write the query.*
 Use a reviewed structured contract to generate a script starter with checks and metadata. The

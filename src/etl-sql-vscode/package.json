@@ -365,6 +365,10 @@
         "icon": "$(primitive-square)"
       },
       {
+        "command": "etlsql.insertEncryptedValue",
+        "title": "ETL-SQL: Insert Encrypted Value"
+      },
+      {
         "command": "etlsql.launchInBrowser",
         "title": "ETL-SQL: Open Report in Browser",
         "icon": "$(link-external)"
