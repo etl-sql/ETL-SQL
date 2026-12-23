@@ -30,8 +30,8 @@ public sealed class SftpAlgorithmNegotiationTests : IDisposable
 
     private static async Task<IContainer> Server(string sshdOptions, string authorizedKey = "")
     {
-        var setup = "adduser -D u && echo 'u:pw' | chpasswd && mkdir -p /home/u/.ssh && echo '" + authorizedKey + "' > /home/u/.ssh/authorized_keys"
-            + " && chown -R u /home/u/.ssh && chmod 700 /home/u/.ssh && chmod 600 /home/u/.ssh/authorized_keys && ssh-keygen -A"
+        var setup = "adduser -D -h /srv/u u && echo 'u:pw' | chpasswd && mkdir -p /srv/u/.ssh && echo '" + authorizedKey + "' > /srv/u/.ssh/authorized_keys"
+            + " && chown -R u /srv/u/.ssh && chmod 700 /srv/u/.ssh && chmod 600 /srv/u/.ssh/authorized_keys && ssh-keygen -A"
             + " && exec /usr/sbin/sshd.pam -D -e -p 22 -o PasswordAuthentication=yes " + sshdOptions;
         var container = new ContainerBuilder(Image)
             .WithEntrypoint("/bin/sh", "-c").WithCommand(setup)
@@ -112,7 +112,7 @@ public sealed class SftpAlgorithmNegotiationTests : IDisposable
         await using var server = await Server(LegacyOnly);
         string Script(string options) => $"""
             CREATE CONNECTION old AS SFTP(HOST='{server.Hostname}', PORT={server.GetMappedPublicPort(22)}, USER='u', PASSWORD='pw', ALLOW_UNPINNED_HOST_KEY=ON{options});
-            SEND FILE '{Path.Combine(_dir, "f.txt").Replace('\\', '/')}' TO '/home/u/f.txt' AT old;
+            SEND FILE '{Path.Combine(_dir, "f.txt").Replace('\\', '/')}' TO '/srv/u/f.txt' AT old;
             """;
         await File.WriteAllTextAsync(Path.Combine(_dir, "f.txt"), "hello");
 
