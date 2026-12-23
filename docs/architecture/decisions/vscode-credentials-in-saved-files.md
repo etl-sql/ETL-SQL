@@ -23,6 +23,7 @@ reports the save.
 | Path | Before: at save | Before: afterwards | Now: at save | Now: afterwards |
 | :--- | :--- | :--- | :--- | :--- |
 | Manual save, password in the script | plaintext | encrypted | encrypted | encrypted |
+| Any save while the language server is still starting | plaintext | encrypted | sometimes plaintext | encrypted once it has started |
 | First save, password not known | plaintext | encrypted after the prompt | plaintext | encrypted after the prompt |
 | Later save, within five seconds | plaintext | **plaintext** | encrypted | encrypted |
 | Auto Save, password in the script | plaintext | encrypted | encrypted | encrypted |
@@ -38,6 +39,10 @@ unsaved document that already has a path.
 ## What remains
 
 - **The first save without a password writes the plaintext** until the password is entered.
+- **A save that cannot be encrypted within 1.2 seconds writes the plaintext** and encrypts it right after.
+  This happens while the language server starts. Each new credential also takes time: 20 at once took
+  about 0.9 seconds, so more than that, or a slower computer, can exceed the limit.
+- **A credential the server could not encrypt** stays in the file, and a warning says so.
 - **VS Code's backup** of unsaved text holds whatever was typed. Only the insert command avoids it.
 - **Undo** can bring the plaintext back into the editor, as it could before. The next save encrypts it.
 - **Deleted or overwritten plaintext** can leave traces on the disk. Disk encryption covers that.

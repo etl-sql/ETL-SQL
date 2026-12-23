@@ -396,6 +396,16 @@ export function getSealPasswordRequirement(text: string): SealPasswordRequiremen
     return { needsPassword, literalUsePassword };
 }
 
+/**
+ * Whether text that has been through sealing still holds a credential in plaintext, apart from what
+ * the script allows. The markers that `NO_SAVE_SENSITIVE` and `NO_SAVE_CONNECTION` leave do not count.
+ */
+export function holdsUnsealedCredential(text: string): boolean {
+    const state = inspectScriptSaveState(
+        text.replace(/(['"])(?:<connection>|<placeholder>|[^'"=]*:<secret>@[^'"=]*)\1/g, '$1<secret>$1'));
+    return state.hasPlainTextCreds || (state.hasLiteralUsePassword && !state.allowPlaintextSecrets);
+}
+
 export function analyzeSavePolicy(text: string): SavePolicyDecision {
     const state = inspectScriptSaveState(text);
     if (!state.hasSaveWork) {

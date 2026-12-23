@@ -30,6 +30,7 @@ vi.mock('../documentWriter', async importOriginal => ({
 }));
 
 import { ScriptSealer, BEFORE_SAVE_BUDGET_MS } from '../scriptSealer';
+import { holdsUnsealedCredential } from '../savePolicy';
 
 const MANUAL = 1, AUTO = 2;
 const seal = async (text: string, password: string) =>
@@ -88,11 +89,12 @@ describe('ScriptSealer', () => {
         await vi.advanceTimersByTimeAsync(BEFORE_SAVE_BUDGET_MS);
         expect(await never).toEqual([]);
 
-        const fails = new ScriptSealer(async () => { throw new Error('server stopped'); });
+        const fails = new ScriptSealer(async () => { throw new Error('near synthetic-secret-01'); });
         expect(await fails.beforeSave(as(doc(`USE PASSWORD = 'pw';`)), MANUAL)).toEqual([]);
         await fails.afterSave(as(doc(`USE PASSWORD = 'pw';`)));
-        expect(state.errors[0]).toContain('server stopped');
         expect(state.errors[0]).toContain('unencrypted');
+        // An error's text can quote the script.
+        expect(state.errors[0]).not.toContain('synthetic-secret-01');
     });
 
     it('says the credential is in the file after a cancel, and Auto Save does not ask again', async () => {
@@ -121,6 +123,51 @@ describe('ScriptSealer', () => {
         });
         await sealer.afterSave(as(d));
         expect(state.replaced).toEqual([`DECLARE @a SECRET = 'ENC:pw';\nSELECT 'typed';`]);
+    });
+
+    it('drops the edits when the script changed while it was being sealed, and seals the newer text after the save', async () => {
+        const d = doc(`USE PASSWORD = 'pw';\n${secret()}`);
+        let first = true;
+        const sealer = new ScriptSealer(async (text, password) => {
+            if (first) { first = false; d.text += ' -- typed'; }
+            return seal(text, password);
+        });
+
+        expect(await sealer.beforeSave(as(d), MANUAL)).toEqual([]);
+        await sealer.afterSave(as(d));
+        expect(d.text).toBe(`USE PASSWORD PROMPT;\nDECLARE @a SECRET = 'ENC:pw'; -- typed`);
+    });
+
+    it.each([
+        ['nothing', async (text: string) => text],
+        ['only some of it', async (text: string) => text.replace(`'plain'`, `'ENC:x'`)]
+    ])('warns, without the value, when the server encrypted %s', async (_, partial) => {
+        const sealer = new ScriptSealer(partial);
+        const d = doc(`${secret()}\n${secret('2')}`);
+        state.password = 'pw';
+        for (let i = 0; i < 3; i++) {
+            await sealer.beforeSave(as(d), AUTO);
+            await sealer.afterSave(as(d));
+        }
+        expect(state.warnings).toHaveLength(1);
+        expect(state.warnings[0]).toContain('unencrypted');
+        expect(state.warnings[0]).not.toContain('plain');
+
+        await sealer.beforeSave(as(d), MANUAL);
+        await sealer.afterSave(as(d));
+        expect(state.warnings).toHaveLength(2);
+    });
+
+    it.each([
+        [`DECLARE @a SECRET = 'x';`, true],
+        [`USE PASSWORD = 'x';`, true],
+        [`SET ALLOW_PLAINTEXT_SECRETS ON;\nUSE PASSWORD = 'x';`, false],
+        [`SET NO_SAVE_SENSITIVE ON;\nCREATE CONNECTION c AS POSTGRES('postgres://etl:<secret>@db:5432/app');`, false],
+        [`SET NO_SAVE_CONNECTION ON;\nCREATE CONNECTION c AS MSSQL('<connection>', PASSWORD='<placeholder>');`, false],
+        [`CREATE CONNECTION c AS MSSQL('<connection>', PASSWORD='x');`, true],
+        [`SET CONNECTION_ENCRYPTION ON;\nCREATE CONNECTION c AS MSSQL('ENC:AQID');`, false]
+    ])('knows whether %s still holds a credential', (text, expected) => {
+        expect(holdsUnsealedCredential(text)).toBe(expected);
     });
 
     it('opens one password prompt when saves overlap', async () => {

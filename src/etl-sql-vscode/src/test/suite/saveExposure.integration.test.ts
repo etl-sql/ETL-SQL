@@ -16,6 +16,14 @@ suite('PV06 plaintext at the moment of saving', function () {
     suiteSetup(async () => {
         await vscode.extensions.getExtension('Octocolee.etl-sql-vscode')?.activate();
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etlsql-pv06-'));
+
+        // A request waits for the language server to start, which can take longer than VS Code gives a
+        // save. The file is then encrypted right after it; the tests below measure a started server.
+        const { file, document } = await open('starting.etlsql');
+        await append(document, "USE PASSWORD = 'synthetic-pv06-pass';\nDECLARE @a SECRET = 'synthetic-pv06-00';\n");
+        const r = await observe(file, undefined, () => Promise.resolve(document.save()), d => d.includes('ENC:'));
+        report('while the language server starts', 'synthetic-pv06-00', r);
+        assert.ok(!r.final.includes('synthetic-pv06-00'), 'plaintext stayed in the file');
     });
 
     suiteTeardown(async () => {
@@ -105,6 +113,38 @@ suite('PV06 plaintext at the moment of saving', function () {
         } finally {
             await files.update('autoSave', undefined, vscode.ConfigurationTarget.Global);
             await files.update('autoSaveDelay', undefined, vscode.ConfigurationTarget.Global);
+        }
+    });
+
+    test('many credentials at once', async () => {
+        const { file, document } = await open('many.etlsql');
+        const lines = Array.from({ length: 20 }, (_, i) => `DECLARE @v${i} SECRET = 'synthetic-pv06-20-${i}';`);
+        await append(document, `USE PASSWORD = 'synthetic-pv06-pass';\n${lines.join('\n')}\n`);
+        const started = Date.now();
+        const r = await observe(file, undefined, () => Promise.resolve(document.save()), d => (d.match(/ENC:/g) ?? []).length === 20);
+        report(`20 credentials, sealed after ${Date.now() - started} ms`, 'synthetic-pv06-20', r);
+        assert.ok(!r.final.includes('synthetic-pv06-20'), 'plaintext stayed in the file');
+    });
+
+    test('scripts whose credentials are removed on save do not warn', async () => {
+        const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../../tests/fixtures/connection-credential-save-cases.json'), 'utf8'))
+            .cases as { text: string; requiresPassword: boolean }[];
+        const text = cases.filter(c => c.requiresPassword).map(c => c.text).join('\n');
+        const window = vscode.window as { showWarningMessage: unknown };
+        const original = window.showWarningMessage;
+        const warnings: string[] = [];
+        window.showWarningMessage = async (message: string) => { warnings.push(message); };
+        try {
+            for (const setting of ['NO_SAVE_SENSITIVE', 'NO_SAVE_CONNECTION']) {
+                const { file, document } = await open(`${setting}.etlsql`);
+                await append(document, `SET ${setting} ON;\n${text}\n`);
+                const r = await observe(file, undefined, () => Promise.resolve(document.save()), d => /<secret>|<connection>/.test(d));
+                await sleep(1000);
+                assert.ok(!r.final.includes('synthetic-pv04-01'), setting);
+                assert.deepStrictEqual([r.prompts, warnings], [0, []], setting);
+            }
+        } finally {
+            window.showWarningMessage = original;
         }
     });
 

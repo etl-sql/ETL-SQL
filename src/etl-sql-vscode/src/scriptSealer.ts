@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { replaceWithSealedText, sealedLineEdits } from './documentWriter';
-import { analyzeSavePolicy, getSealPasswordRequirement } from './savePolicy';
+import { analyzeSavePolicy, getSealPasswordRequirement, holdsUnsealedCredential } from './savePolicy';
 
 /** Encrypts a script's credentials with a password; the language server does the work. */
 export type SealScript = (text: string, password: string) => Promise<string>;
@@ -18,6 +18,7 @@ const MAX_ATTEMPTS = 3;
 export class ScriptSealer {
     private readonly passwords = new Map<string, string>();
     private readonly declined = new Set<string>();
+    private readonly warned = new Set<string>();
     private readonly sealing = new Set<string>();
 
     constructor(private readonly seal: SealScript) { }
@@ -27,6 +28,7 @@ export class ScriptSealer {
         const key = keyOf(document);
         if (reason === vscode.TextDocumentSaveReason.Manual) {
             this.declined.delete(key);
+            this.warned.delete(key);
         }
         const text = document.getText();
         if (analyzeSavePolicy(text).action !== 'auto-seal') {
@@ -43,7 +45,8 @@ export class ScriptSealer {
                 this.seal(text, password),
                 new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), BEFORE_SAVE_BUDGET_MS); })
             ]);
-            return sealed === undefined ? [] : sealedLineEdits(document, sealed);
+            // Edits made from text that has since changed would undo the typing; afterSave seals the newer text.
+            return sealed === undefined || document.getText() !== text ? [] : sealedLineEdits(document, sealed);
         } catch {
             // The save goes ahead; afterSave tries again and reports a failure.
             return [];
@@ -62,10 +65,10 @@ export class ScriptSealer {
         this.sealing.add(key);
         try {
             await this.sealSaved(document, key);
-        } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
+        } catch {
+            // Without the error's text: it could quote the script.
             void vscode.window.showErrorMessage(
-                `ETL-SQL: Could not encrypt the credentials in this script, so the saved file still holds them unencrypted. ${message}`);
+                'ETL-SQL: Could not encrypt the credentials in this script, so the saved file still holds them unencrypted. Save it again, and do not commit it until that works.');
         } finally {
             this.sealing.delete(key);
         }
@@ -114,6 +117,7 @@ export class ScriptSealer {
         const key = keyOf(document);
         this.passwords.delete(key);
         this.declined.delete(key);
+        this.warned.delete(key);
     }
 
     private async sealSaved(document: vscode.TextDocument, key: string): Promise<void> {
@@ -137,11 +141,19 @@ export class ScriptSealer {
             if (document.getText() !== text) {
                 continue; // Typed meanwhile: seal the newer text rather than lose it.
             }
-            if (sealed === text) {
+            if (sealed !== text && !await replaceWithSealedText(document, sealed)) {
+                throw new Error('The editor refused the change.');
+            }
+            if (holdsUnsealedCredential(sealed)) {
+                if (!this.warned.has(key)) {
+                    this.warned.add(key);
+                    void vscode.window.showWarningMessage(
+                        'ETL-SQL: The saved file still holds an unencrypted credential that could not be encrypted. Do not commit it.');
+                }
                 return;
             }
-            if (!await replaceWithSealedText(document, sealed)) {
-                throw new Error('The editor refused the change.');
+            if (sealed === text) {
+                return;
             }
             vscode.window.setStatusBarMessage('ETL-SQL: Script credentials encrypted.', 5000);
             return;
