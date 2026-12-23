@@ -6,14 +6,17 @@ using Xunit;
 
 namespace ETL_SQL.Tests.Integration.Connectors;
 
-internal sealed class SqlServerOdbcFactAttribute : FactAttribute
+internal sealed class SqlServerOdbcFactAttribute() : OdbcDriverFactAttribute(Driver)
 {
     internal static string Driver =>
         Environment.GetEnvironmentVariable("ETLSQL_ODBC_SQLSERVER_DRIVER") ?? "ODBC Driver 18 for SQL Server";
+}
 
-    public SqlServerOdbcFactAttribute()
+/// <summary>Skips the test when the named ODBC driver is not installed.</summary>
+internal class OdbcDriverFactAttribute : FactAttribute
+{
+    public OdbcDriverFactAttribute(string driver)
     {
-        var driver = Driver;
         if (OperatingSystem.IsWindows())
         {
             using var drivers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\ODBC\ODBCINST.INI\ODBC Drivers");
@@ -48,7 +51,7 @@ internal sealed class SqlServerOdbcFactAttribute : FactAttribute
             }
         }
 
-        Skip = $"Missing {driver}. Install it or set ETLSQL_ODBC_SQLSERVER_DRIVER to an installed SQL Server driver.";
+        Skip = $"Missing ODBC driver '{driver}'. For SQL Server, ETLSQL_ODBC_SQLSERVER_DRIVER can name another installed one.";
     }
 }
 

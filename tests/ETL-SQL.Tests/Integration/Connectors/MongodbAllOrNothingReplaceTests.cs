@@ -59,6 +59,31 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
         await AssertDocuments(Kept);
     }
 
+    /// <summary>The server does not report a rejected document to a client that asked for no acknowledgement.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // KEY_COLUMNS writes with another command
+    public async Task WithoutAcknowledgedWrites_ARejectedDocumentStillStopsTheReplacement(bool keyed)
+    {
+        await Seed();
+        var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db" };
+        if (keyed) options["KEY_COLUMNS"] = "a";
+        await using var db = new MongodbDataSource(SystemExecutionContext.Instance, $"mongodb://127.0.0.1:{server.Port}/?w=0", "test_db", "d", options);
+        DataTable Same(string a)
+        {
+            var table = new DataTable();
+            table.SetColumns(["_id", "a", "b"]);
+            table.Rows.Add(new Row(table.Schema, ["same", a, "new"]));
+            return table;
+        }
+
+        await Assert.ThrowsAsync<ExecutionException>(() => db.WriteBatches(new[] { Same("1"), Same("2") }.ToAsyncEnumerable(), append: false));
+        await AssertDocuments(Kept);
+
+        await db.WriteBatches(new[] { Same("1") }.ToAsyncEnumerable(), append: false);
+        await AssertDocuments("1:new");
+    }
+
     [Fact]
     public async Task ACancelledWrite_LeavesThePreviousDocuments_AndReadersKeepSeeingThem()
     {

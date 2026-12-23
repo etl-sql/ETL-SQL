@@ -163,7 +163,10 @@ alternatives.
   column or shorten the value. Scripts that replace an Oracle table need the `DELETE` privilege.
 - **ODBC, Neo4j and MongoDB destinations are replaced all or nothing.** After a replacement fails inside an ODBC or
   Neo4j transaction, use `ROLLBACK`; `COMMIT` now fails. Neo4j writes are no longer repeated automatically after a
-  temporary error such as a deadlock.
+  temporary error such as a deadlock. An ODBC table that is not known to support rollback is refused; use
+  `TRUNCATE TABLE` and then `INSERT INTO`.
+- **File writes are staged in the target's folder.** The account needs permission to create files there. Tools that
+  watch the folder should ignore `*.etl-stage-*`.
 - **SFTP no longer offers SHA-1 and CBC algorithms.** Test connections to old servers before you upgrade. If one
   can't be updated, set `LEGACY_ALGORITHMS = ON` on its connection.
 - **RSA keys have a minimum size.** New SSH and PGP keys default to 4096 bits and can't be under 3072.

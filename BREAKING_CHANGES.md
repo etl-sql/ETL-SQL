@@ -354,10 +354,17 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Connector: ODBC, Neo4j and MongoDB replace a destination all or nothing
-- **What changed**: Replacing an ODBC table or Neo4j nodes and relationships is one transaction. If it fails inside `BEGIN TRANSACTION`, later statements and `COMMIT` fail until `ROLLBACK`. Neo4j writes are no longer repeated automatically after a temporary error. MongoDB writes a second collection and renames it over the old one; a view is refused.
-- **Who is affected**: Scripts that catch such a failure and then commit, Neo4j loads that relied on automatic repeats (for example after a deadlock), and scripts that replaced a MongoDB view.
-- **Migration**: Use `ROLLBACK` in `CATCH`. Run a failed Neo4j statement again; after an "outcome is unknown" error, check the graph first. Drop a MongoDB view before you load a collection with its name.
-- **Diagnostic**: `ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved.`
+- **What changed**: Replacing an ODBC table or Neo4j nodes and relationships is one transaction. ODBC refuses a table that is not known to support rollback; it accepts SQL Server, Oracle, ordinary PostgreSQL tables, and MySQL or MariaDB tables that use InnoDB. If it fails inside `BEGIN TRANSACTION`, later statements and `COMMIT` fail until `ROLLBACK`. Neo4j writes are no longer repeated automatically after a temporary error. MongoDB writes a second collection and renames it over the old one; a view is refused.
+- **Who is affected**: Scripts that replace, or `MERGE` into, a table of another database through ODBC, such as Databricks or Access; scripts that catch such a failure and then commit, Neo4j loads that relied on automatic repeats (for example after a deadlock), and scripts that replaced a MongoDB view.
+- **Migration**: For a refused ODBC table, use `TRUNCATE TABLE` and then `INSERT INTO`, or the database's own statements in `EXECUTE`. Use `ROLLBACK` in `CATCH`. Run a failed Neo4j statement again; after an "outcome is unknown" error, check the graph first. Drop a MongoDB view before you load a collection with its name.
+- **Diagnostic**: `ODBC_REPLACE_UNSAFE`, or `ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — File connectors: every write is staged in the target's folder
+- **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET` and `AVRO` build the new file as `<target>.etl-stage-…` beside the target and rename it into place. Without `TRANSACTIONAL=ON` they used the system temporary folder. The option is still accepted and no longer changes anything. The plain content of an encrypted file is built in the system temporary folder.
+- **Who is affected**: Accounts that may change the target file but not create files in its folder, and tools that pick up every file in that folder whatever its name.
+- **Migration**: Allow the account to create files in the folder. Let such tools select files by extension, for example `*.csv`, or ignore `*.etl-stage-*`.
+- **Diagnostic**: An access-denied error that names `<target>.etl-stage-…`
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Connector: SFTP no longer offers SHA-1 and CBC algorithms

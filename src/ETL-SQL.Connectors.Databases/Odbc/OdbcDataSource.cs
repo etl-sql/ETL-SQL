@@ -162,7 +162,17 @@ namespace ETL_SQL.Connectors.Odbc
 
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             OdbcTransaction? localTx = null;
-            if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
+            try
+            {
+                if (!append) await EnsureReplacementCanBeUndoneAsync(conn, effectiveCancellationToken);
+                if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
+            }
+            catch (Exception ex)
+            {
+                if (!isShared) conn.Dispose();
+                if (!ShouldWrapProviderException(ex)) throw;
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
+            }
 
             OdbcCommand? insertCmd = null;
             var committing = false;
@@ -522,6 +532,60 @@ namespace ETL_SQL.Connectors.Odbc
                 conn.Dispose();
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, EffectiveCancellationToken(cancellationToken));
             }
+        }
+
+        /// <summary>
+        /// #260: a driver can open a transaction although the table takes no part in it, such as a MySQL table that uses
+        /// MyISAM. The DELETE would then stay when an insert fails. So the replacement is refused, before any change,
+        /// unless this database and this table are known to undo it.
+        /// </summary>
+        private async Task EnsureReplacementCanBeUndoneAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        {
+            using var information = conn.GetSchema("DataSourceInformation");
+            var product = information.Rows.Count > 0 ? $"{information.Rows[0]["DataSourceProductName"]}" : "";
+            var reason = GetTransactionSupport(product) switch
+            {
+                TransactionSupport.EveryTable => null,
+                TransactionSupport.DependsOnMySqlEngine => await IsInnoDbTableAsync(conn, cancellationToken)
+                    ? null : "it is not an InnoDB table",
+                TransactionSupport.DependsOnPostgresKind => await IsOrdinaryPostgresTableAsync(conn, cancellationToken)
+                    ? null : "it is not an ordinary table, or has partitions that may not be",
+                _ => $"ETL-SQL does not know whether every table of '{product}' takes part in transactions"
+            };
+            if (reason != null)
+                throw new ExecutionException(
+                    $"ODBC [ODBC_REPLACE_UNSAFE]: the table cannot be replaced all or nothing, because {reason}. No changes were made. "
+                    + "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+        }
+
+        internal enum TransactionSupport { Unknown, EveryTable, DependsOnMySqlEngine, DependsOnPostgresKind }
+
+        internal static TransactionSupport GetTransactionSupport(string product) => product.Trim().ToUpperInvariant() switch
+        {
+            "MICROSOFT SQL SERVER" or "ORACLE" => TransactionSupport.EveryTable,
+            "MYSQL" or "MARIADB" => TransactionSupport.DependsOnMySqlEngine,
+            "POSTGRESQL" => TransactionSupport.DependsOnPostgresKind,
+            _ => TransactionSupport.Unknown
+        };
+
+        /// <summary>SHOW CREATE TABLE names the table that DELETE would use, also when a temporary table hides a permanent one.</summary>
+        private async Task<bool> IsInnoDbTableAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        {
+            using var command = CreateCommand($"SHOW CREATE TABLE {OdbcSyntax.QuoteIdentifier(_tableName!)}", conn);
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            // The table options follow the last line of the definition. A comment cannot contain a real line break.
+            return await reader.ReadAsync(cancellationToken)
+                && System.Text.RegularExpressions.Regex.IsMatch(reader.GetString(1), @"\n\) ENGINE=InnoDB\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        }
+
+        private async Task<bool> IsOrdinaryPostgresTableAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        {
+            // An ordinary table or a partitioned one, with no foreign table (or further level) below it.
+            using var command = CreateCommand(
+                "SELECT COUNT(*) FROM pg_class c WHERE c.relname = ? AND pg_table_is_visible(c.oid) AND c.relkind IN ('r', 'p') AND NOT EXISTS "
+                + "(SELECT 1 FROM pg_inherits i JOIN pg_class k ON k.oid = i.inhrelid WHERE i.inhparent = c.oid AND k.relkind <> 'r')", conn);
+            command.Parameters.Add(new OdbcParameter("name", OdbcSyntax.QuoteIdentifier(_tableName!)[1..^1].Replace("\"\"", "\"")));
+            return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 1;
         }
 
         private static ExecutionException MustRollBackError() => new(

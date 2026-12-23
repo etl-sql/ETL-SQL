@@ -504,6 +504,8 @@ namespace ETL_SQL.Connectors.Mongodb
         /// </summary>
         private async Task ReplaceAsync(IMongoDatabase db, IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
         {
+            // With w=0 the server never reports a rejected document, and an incomplete collection would replace the old one.
+            if (db.Settings?.WriteConcern is { IsAcknowledged: false }) db = db.WithWriteConcern(WriteConcern.Acknowledged);
             var stage = $"etlsql_stage_{Guid.NewGuid():N}";
             try
             {
