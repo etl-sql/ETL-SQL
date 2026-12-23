@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Oracle
     /// Data source implementation for Oracle Database.
     /// Supports batch reading, bulk insertion, and raw SQL execution.
     /// </summary>
-    public class OracleDataSource : IDatabaseSource, IStoredProcedureSource
+    public partial class OracleDataSource : IDatabaseSource, ITransactionalReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -155,51 +155,18 @@ namespace ETL_SQL.Connectors.Oracle
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Oracle data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (!append)
+            {
+                await ReplaceRowsAsync(batches, effectiveCancellationToken);
+                return;
+            }
 
             try
             {
                 using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
-                using var bulkCopy = new OracleBulkCopy(conn);
-                bulkCopy.DestinationTableName = _tableName;
-
-                var isFirstBatch = true;
-                System.Data.DataTable? dt = null;
-
-                await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                {
-                    if (batch.Rows.Count == 0) continue;
-
-                    if (isFirstBatch)
-                    {
-                        dt = new System.Data.DataTable();
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            dt.Columns.Add(col);
-                            bulkCopy.ColumnMappings.Add(col, col);
-                        }
-                        isFirstBatch = false;
-                    }
-
-                    dt!.Clear();
-                    foreach (var row in batch.Rows)
-                    {
-                        var dataRow = dt.NewRow();
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            dataRow[col] = row.Columns.TryGetValue(col, out var val) && val != null
-                                ? (val is DateOnly dateOnly
-                                    ? dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                                    : val)
-                                : DBNull.Value;
-                        }
-                        dt.Rows.Add(dataRow);
-                    }
-
-                    effectiveCancellationToken.ThrowIfCancellationRequested();
-                    bulkCopy.WriteToServer(dt);
-                }
+                // Without a transaction each batch commits as it is written.
+                await InsertRowsAsync(conn, QuoteIdentifier(_tableName), batches, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

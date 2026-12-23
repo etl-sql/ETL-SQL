@@ -346,6 +346,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `MySQL ended the transaction because of an earlier error, and nothing in it was saved.` The other changes give no message.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: Oracle writes refuse text that is too long, and replacing a table uses DELETE
+- **What changed**: `INSERT INTO` and other cross-source writes to Oracle cut text that was longer than its column, without an error. They now fail. `SELECT … INTO` and the other replacing statements used `TRUNCATE TABLE`; they now use `DELETE` and the inserts in one transaction, so a failure keeps the previous rows, and the table's delete triggers run.
+- **Who is affected**: Scripts that load text longer than its Oracle column, replaced tables with delete triggers, and logins without the `DELETE` privilege.
+- **Migration**: Widen the column, or shorten the value with `LEFT(…)`. Grant `DELETE` on tables that scripts replace. For very large tables, make sure the undo tablespace can hold the deleted rows.
+- **Diagnostic**: `ORA-12899: value too large for column`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: SFTP no longer offers SHA-1 and CBC algorithms
 - **What changed**: SFTP connections offered every algorithm the SSH library has, including `diffie-hellman-group1-sha1`, `ssh-rsa`, `3des-cbc` and `hmac-sha1`. By default they no longer offer SHA-1 or CBC algorithms, and an RSA key file no longer signs with SHA-1.
 - **Who is affected**: Connections to old SFTP servers that support nothing newer.

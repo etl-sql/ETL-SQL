@@ -13,8 +13,10 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using Npgsql;
+using Oracle.ManagedDataAccess.Client;
 using Testcontainers.MsSql;
 using Testcontainers.MySql;
+using Testcontainers.Oracle;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -123,11 +125,13 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
 
     [Theory]
     [Trait("CompatBreak", "0.24")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AfterADeadlock_LaterStatementsFailUntilRollback(bool replacing)
+    [InlineData("statement")]
+    [InlineData("replacement")]
+    [InlineData("procedure")]
+    public async Task AfterADeadlock_LaterStatementsFailUntilRollback(string victim)
     {
         await Seed();
+        await Execute("DROP PROCEDURE IF EXISTS change8", "CREATE PROCEDURE change8() UPDATE d SET b = 'tx' WHERE a = '8'");
         await using var other = server.Open();
         await other.OpenAsync();
         await using var ev = await Evaluator();
@@ -145,9 +149,12 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
             first.CommandText = "START TRANSACTION; INSERT INTO d VALUES ('91','o'),('92','o'),('93','o'),('94','o'),('95','o'); UPDATE d SET b = 'other' WHERE a = '8'";
             await first.ExecuteNonQueryAsync();
         }
-        var blocked = Record.ExceptionAsync(() => replacing
-            ? db.WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false)
-            : Sql("UPDATE d SET b = 'tx' WHERE a = '8'"));
+        var blocked = Record.ExceptionAsync(() => victim switch
+        {
+            "replacement" => db.WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false),
+            "procedure" => ((IStoredProcedureSource)db).ExecuteProcedureAsync("change8", [], CancellationToken.None),
+            _ => Sql("UPDATE d SET b = 'tx' WHERE a = '8'")
+        });
         await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
             "MySQL to report the blocked transaction",
             async _ => await Scalar("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'"),
@@ -168,12 +175,141 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
         await Sql("INSERT INTO d VALUES ('9', 'after')");
         Assert.Equal(Kept + ",9:after", await Rows());
     }
+
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData(false)]
+    [InlineData(true)] // the server setting that makes a lock timeout end the whole transaction
+    public async Task AfterALockTimeout_TheTransactionContinuesOnlyIfTheServerKeptIt(bool rollbackOnTimeout)
+    {
+        await using var container = new MySqlBuilder("mysql:8.0").WithUsername("root")
+            .WithCommand($"--innodb-rollback-on-timeout={(rollbackOnTimeout ? 1 : 0)}", "--innodb-lock-wait-timeout=1").Build();
+        await container.StartAsync();
+        await using var other = new MySqlConnection(container.GetConnectionString());
+        await other.OpenAsync();
+        async Task<string> Other(string sql)
+        {
+            await using var command = new MySqlCommand(sql, other);
+            return $"{await command.ExecuteScalarAsync()}";
+        }
+        await Other("CREATE TABLE d (a INT PRIMARY KEY, b VARCHAR(20)); INSERT INTO d VALUES (8, 'keep')");
+        await Other("START TRANSACTION; UPDATE d SET b = 'held' WHERE a = 8");
+
+        await using var ev = await Evaluator();
+        await using var db = new ETL_SQL.Connectors.MySql.MySqlDataSource(ev, container.GetConnectionString());
+        async Task Sql(string sql)
+        {
+            await foreach (var _ in db.ExecuteRawSql(sql)) { }
+        }
+        await db.BeginTransactionAsync();
+        await Sql("INSERT INTO d VALUES (6, 'tx')");
+        await Assert.ThrowsAnyAsync<Exception>(() => Sql("UPDATE d SET b = 'tx' WHERE a = 8"));
+        await Other("ROLLBACK");
+
+        if (rollbackOnTimeout)
+        {
+            Assert.Contains("ended the transaction", $"{await Assert.ThrowsAnyAsync<Exception>(() => Sql("INSERT INTO d VALUES (9, 'tx')"))}");
+            await db.RollbackAsync();
+            Assert.Equal("8", await Other("SELECT GROUP_CONCAT(a ORDER BY a) FROM d"));
+        }
+        else
+        {
+            await Sql("INSERT INTO d VALUES (9, 'tx')");
+            await db.CommitAsync();
+            Assert.Equal("6,8,9", await Other("SELECT GROUP_CONCAT(a ORDER BY a) FROM d"));
+        }
+    }
+
+    [Fact]
+    public async Task AViewOrATemporaryTable_IsRefusedUnchanged()
+    {
+        await Seed();
+        await Execute("DROP VIEW IF EXISTS v", "CREATE VIEW v AS SELECT a, b FROM d");
+        await using var ev = await Evaluator();
+        var db = (ITransactionalDataSource)ev.Connections["db"];
+        var rows = () => new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable();
+        Assert.Contains("MYSQL_REPLACE_VIEW", $"{await Record.ExceptionAsync(() => db.WithTable("v").WriteBatches(rows(), append: false))}");
+        Assert.Equal(Kept, await Rows());
+
+        await db.BeginTransactionAsync();
+        await foreach (var _ in ((IDatabaseSource)db).ExecuteRawSql("CREATE TEMPORARY TABLE tmp (a VARCHAR(20), b VARCHAR(20)) ENGINE = MyISAM")) { }
+        Assert.Contains("MYSQL_REPLACE_TRANSACTION", $"{await Record.ExceptionAsync(() => db.WithTable("tmp").WriteBatches(rows(), append: false))}");
+        await db.RollbackAsync();
+    }
+}
+
+public sealed class OracleAllOrNothingReplaceTests(OracleAllOrNothingReplaceTests.Server server)
+    : DatabaseAllOrNothingReplaceTests(server), IClassFixture<OracleAllOrNothingReplaceTests.Server>
+{
+    public sealed class Server : IReplaceTestServer, IAsyncLifetime
+    {
+        private readonly OracleContainer _container = new OracleBuilder("gvenzl/oracle-free:latest").WithPassword("Oracle123").Build();
+        public Task InitializeAsync() => _container.StartAsync();
+        public async Task DisposeAsync() { OracleConnection.ClearAllPools(); await _container.DisposeAsync(); }
+        public string Type => "ORACLE";
+        public string? LockTimeout => null; // a reader never waits
+        public int Port => _container.GetMappedPublicPort(1521);
+        public string ConnectionString(int? port = null) => new OracleConnectionStringBuilder(_container.GetConnectionString())
+        {
+            DataSource = $"127.0.0.1:{port ?? Port}/FREEPDB1",
+            Pooling = false
+        }.ConnectionString;
+        public DbConnection Open() => new OracleConnection(ConnectionString());
+
+        // TNS data packet (type 6). It ends with the function call 3, 14 (commit), a sequence number and 0.
+        public bool IsCommit(byte[] data, int count) => count is > 13 and < 40 && data[4] == 6 && data[count - 4] == 3 && data[count - 3] == 14;
+    }
+
+    [Fact]
+    public async Task AReplacement_WritesEveryColumnType()
+    {
+        await Execute("DROP TABLE IF EXISTS kinds", """
+            CREATE TABLE kinds (n NUMBER(20,6), f BINARY_DOUBLE, c CHAR(3), t TIMESTAMP(6), z TIMESTAMP(3) WITH TIME ZONE,
+              l CLOB, r RAW(8), txt VARCHAR2(40), day DATE, empty VARCHAR2(5))
+            """);
+        var batch = new DataTable();
+        batch.SetColumns(["n", "f", "c", "t", "z", "l", "r", "txt", "day", "empty"]);
+        batch.Rows.Add(new Row(batch.Schema, ["12345678901234.123456", 0.5, "abc", new DateTime(2026, 12, 23, 1, 2, 3, 456),
+            new DateTimeOffset(2026, 12, 23, 1, 2, 3, TimeSpan.FromHours(-6)), new string('é', 40_000), new byte[] { 0, 9, 255 }, 1.5m, "2026-12-22", ""]));
+        batch.Rows.Add(new Row(batch.Schema, new object?[10]));
+        await using var ev = await Evaluator();
+
+        await ev.Connections["db"].WithTable("kinds").WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: false);
+
+        Assert.Equal("2", await Scalar("SELECT COUNT(*) FROM kinds"));
+        Assert.Equal("1", await Scalar("""
+            SELECT COUNT(*) FROM kinds WHERE n = 12345678901234.123456 AND f = 0.5 AND c = 'abc'
+              AND t = TIMESTAMP '2026-12-23 01:02:03.456' AND z = TIMESTAMP '2026-12-23 01:02:03 -06:00' AND EXTRACT(TIMEZONE_HOUR FROM z) = -6
+              AND DBMS_LOB.GETLENGTH(l) = 40000 AND r = HEXTORAW('0009FF') AND txt = '1.5' AND day = DATE '2026-12-22' AND empty IS NULL
+            """));
+    }
+
+    [Fact]
+    public async Task AnAppendedValueThatIsTooLong_FailsInsteadOfBeingCut()
+    {
+        await Seed();
+        await using var ev = await Evaluator();
+        await Assert.ThrowsAsync<ExecutionException>(() => ev.Connections["db"].WithTable("d")
+            .WriteBatches(new[] { ScriptedSource.Batch("1", new string('x', 50)) }.ToAsyncEnumerable(), append: true));
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task AValueThatDoesNotFitItsColumn_IsNotInTheError()
+    {
+        await Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a NUMBER PRIMARY KEY, b VARCHAR2(20))", "INSERT INTO d VALUES (7, 'keep')");
+        await using var ev = await Evaluator();
+        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+            ev.Connections["db"].WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("secret-value", "x") }.ToAsyncEnumerable(), append: false));
+        Assert.DoesNotContain("secret-value", $"{error}");
+        Assert.Equal("1", await Scalar("SELECT COUNT(*) FROM d WHERE a = 7"));
+    }
 }
 
 public interface IReplaceTestServer
 {
     string Type { get; }
-    string LockTimeout { get; }
+    string? LockTimeout { get; }
     int Port { get; }
     string ConnectionString(int? port = null);
     DbConnection Open();
@@ -181,7 +317,7 @@ public interface IReplaceTestServer
 }
 
 /// <summary>
-/// GitHub #260: a statement that replaces a PostgreSQL, SQL Server or MySQL table publishes the whole new result, or
+/// GitHub #260: a statement that replaces a PostgreSQL, SQL Server, MySQL or Oracle table publishes the whole new result, or
 /// leaves the previous rows. The table used to be emptied before the query ran, and committed at once.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -282,7 +418,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
 
         await ev.Connections["db"].WithTable("d").WriteBatches(ReadBetweenBatches(), append: false);
 
-        if (server.Type == "MYSQL") Assert.Equal(Kept, seen); // it reads the previous rows without waiting
+        if (server.Type is "MYSQL" or "ORACLE") Assert.Equal(Kept, seen); // it reads the previous rows without waiting
         else Assert.IsAssignableFrom<DbException>(blocked); // it waits for the commit; here it gives up on the lock
         Assert.Equal("1:new,2:new", await Rows());
     }
@@ -324,7 +460,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
             INTO db.typed FROM #g;
             """));
 
-        Assert.Equal("5000", await Scalar("SELECT COUNT(*) FROM typed WHERE missing IS NULL AND d = '2026-12-22' AND n = CAST(id AS DECIMAL(20,6)) / 8"));
+        Assert.Equal("5000", await Scalar($"SELECT COUNT(*) FROM typed WHERE missing IS NULL AND d = {(server.Type == "ORACLE" ? "DATE " : "")}'2026-12-22' AND n = CAST(id AS DECIMAL(20,6)) / 8"));
         Assert.Equal("tab\té4321", await Scalar("SELECT t FROM typed WHERE id = 4321"));
     }
 
@@ -394,7 +530,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         await Seed();
         (_, error) = await Run(script.Replace("PRINT 'caught';", "ROLLBACK;"), new ScriptedSource(3, fail: false, lastValue: new string('x', 50)));
         Assert.Null(error);
-        Assert.Equal("7:keep,8:keep,9:tx", await Rows()); // the last INSERT runs after the rollback, on its own
+        Assert.Equal((server.Type == "ORACLE" ? "6:tx," : "") + "7:keep,8:keep,9:tx", await Rows()); // the last INSERT runs after the rollback, on its own
     }
 
     [Fact]
@@ -403,7 +539,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         await Seed();
         var (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nROLLBACK;");
         Assert.Null(error);
-        Assert.Equal(Kept, await Rows());
+        Assert.Equal(server.Type == "ORACLE" ? "7:new,8:new" : Kept, await Rows()); // Oracle takes no part in ETL-SQL transactions
     }
 
     // ---- the connection is lost during the commit ------------------------------------------------------

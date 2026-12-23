@@ -276,7 +276,7 @@ END CATCH;
 `ORA_ROWSCN` returns the conservative upper-bound System Change Number for each row (block-level
 unless the table was created with `ROWDEPENDENCIES`, which is safe because `MERGE` is idempotent).
 Because `OracleDataSource` does not enlist in ETL-SQL `BEGIN TRANSACTION`, bulk-load `#delta` into
-an Oracle staging table via `OracleBulkCopy`, then run native Oracle `MERGE` and the watermark update
+an Oracle staging table, then run native Oracle `MERGE` and the watermark update
 together in `EXECUTE o_dest BEGIN ... END`.
 
 ```sql
@@ -314,7 +314,7 @@ BEGIN TRY
 
     DECLARE @NewScn BIGINT = (SELECT MAX(ROW_SCN) FROM #delta);
 
-    -- 4. Truncate and bulk-load staging via OracleBulkCopy, then native Oracle MERGE + watermark update
+    -- 4. Truncate and load staging, then native Oracle MERGE + watermark update
     TRUNCATE TABLE o_dest.STAGE_ORDERS;
     INSERT INTO o_dest.STAGE_ORDERS (ORDER_ID, CUSTOMER_ID, AMOUNT, UPDATED_AT)
     SELECT ORDER_ID, CUSTOMER_ID, AMOUNT, UPDATED_AT FROM #delta;

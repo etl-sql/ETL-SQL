@@ -1,6 +1,6 @@
 # Replacing a destination: all or nothing
 
-**Issue:** #260 (Option B of #234). **Status:** `PARQUET` and `XML` (step 1) and PostgreSQL, SQL Server and MySQL (step 2) are
+**Issue:** #260 (Option B of #234). **Status:** `PARQUET` and `XML` (step 1) and PostgreSQL, SQL Server, MySQL and Oracle (step 2) are
 implemented in v0.24.0. The rest is proposed, 22 December 2026.
 The section "What happens today" describes the code before these changes.
 
@@ -43,8 +43,8 @@ route goes through it, and a test fails when a handler replaces a destination an
 | Method | Used for | How |
 | :--- | :--- | :--- |
 | Stage and rename | All file formats | One write to a stage in the target's folder, then one rename |
-| Save, then replace in a transaction | PostgreSQL, SQL Server, MySQL, ODBC drivers with transactions, Neo4j | See below |
-| Provider's own swap | Oracle, Snowflake, BigQuery, MongoDB | Write a second table, then swap or overwrite in one server operation |
+| Save, then replace in a transaction | PostgreSQL, SQL Server, MySQL, Oracle, ODBC drivers with transactions, Neo4j | See below |
+| Provider's own swap | Snowflake, BigQuery, MongoDB | Write a second table, then swap or overwrite in one server operation |
 | Refuse | Anything else | Error before the first change |
 
 ### Databases: save the result first
@@ -63,6 +63,8 @@ only for the write. The cost is temporary disk space for one copy of the result,
   run it outside any transaction and save it.
 - **Not built: a result produced and written on the same server** could run as one server statement without being
   saved first.
+- **Oracle** also commits `TRUNCATE` at once, and so does its bulk loader. It uses `LOCK TABLE`, `DELETE` and
+  array-bound inserts. The lock keeps out rows that another session would add between the two.
 - **MySQL** cannot use `TRUNCATE` here, because it commits at once, so it uses `DELETE`. This replaces the first
   plan, a `RENAME TABLE` swap, which would have to recreate foreign keys, triggers and permissions. The cost is undo
   space on the server for the deleted rows. DDL commits the script's transaction without telling the driver, so the
@@ -89,7 +91,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 | Step | Content | Size |
 | :--- | :--- | :--- |
 | 1 | `PARQUET` and `XML` (done); staging in the target's folder; the single entry point and its test | Small |
-| 2 | Save and replace for PostgreSQL, SQL Server and MySQL, with savepoints (done) | Medium |
+| 2 | Save and replace for PostgreSQL, SQL Server and MySQL with savepoints, and for Oracle (done) | Medium |
 | 3 | ODBC and Neo4j | Medium |
 | 4 | Refusal, and the setting below | Small, breaking |
 | 5 | Provider swaps, one at a time, each tested on a live server | Large |

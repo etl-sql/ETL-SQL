@@ -50,7 +50,7 @@ What a destination holds after the statement fails:
 | :--- | :--- | :--- | :--- |
 | File (`FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET`, `AVRO`) | Unchanged | Unchanged | Unchanged |
 | `#temp` table | Unchanged | Unchanged | Unchanged |
-| PostgreSQL, SQL Server or MySQL (InnoDB) table | Unchanged | Unchanged | Unchanged |
+| PostgreSQL, SQL Server, MySQL (InnoDB) or Oracle table | Unchanged | Unchanged | Unchanged |
 | Other database table | Unchanged | Empty, or part of the new result | Empty, or part of the new result |
 | Other database table on a transactional connector, statement inside `BEGIN TRANSACTION` with `ROLLBACK` in `CATCH` | Unchanged | Unchanged (rolled back) | Unchanged (rolled back when the run ends) |
 | SQLite table | Unchanged: these statements are refused before any effect | Unchanged | Unchanged |
@@ -65,19 +65,21 @@ A missing or unreadable source *file* is checked before the destination is touch
 column holds for statements that read files. An `EXCEL` destination replaces only its own worksheet:
 unless `OVERWRITE_WORKBOOK = ON`, the workbook's other worksheets are kept.
 
-### PostgreSQL, SQL Server and MySQL tables
+### PostgreSQL, SQL Server, MySQL and Oracle tables
 
 ETL-SQL saves the whole result first, in memory and in the encrypted temporary store when it is large. Then it
 empties the table, writes the rows and commits in one transaction.
 
 - **Reading the table you replace works:** `SELECT … INTO db.t FROM db.t` reads the previous rows.
-- **Other sessions** see the previous rows until the write starts, then wait for the commit. On MySQL they keep
-  reading the previous rows without waiting.
+- **Other sessions** see the previous rows until the write starts, then wait for the commit. On MySQL and
+  Oracle they keep reading the previous rows without waiting.
 - **Temporary disk space** must hold one copy of a large result.
 - **Inside `BEGIN TRANSACTION`**, a failure you catch brings the previous rows back and keeps the transaction's
   other work. SQL Server ends the whole transaction for some errors, such as a value too long for its column. The
   statements after it then fail until you use `ROLLBACK`, and nothing in that transaction is saved. MySQL does the
   same after a deadlock.
+- **Oracle** takes no part in ETL-SQL transactions. The replacement commits by itself, even inside
+  `BEGIN TRANSACTION`, and `ROLLBACK` does not undo it.
 - **On MySQL** the table is emptied with `DELETE`, which runs delete triggers and does not restart
   `AUTO_INCREMENT`. A table whose storage engine has no transactions, such as MyISAM, is not protected.
 - **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either

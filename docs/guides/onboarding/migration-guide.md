@@ -159,6 +159,8 @@ alternatives.
   statements fail until `ROLLBACK`. They used to be saved outside the transaction.
 - **Replacing a MySQL table no longer restarts `AUTO_INCREMENT`,** and it runs delete triggers. Run
   `TRUNCATE TABLE` first if you need the counter to restart. After a deadlock, use `ROLLBACK` in `CATCH`.
+- **Oracle writes refuse text that is too long for its column.** They used to cut it without an error. Widen the
+  column or shorten the value. Scripts that replace an Oracle table need the `DELETE` privilege.
 - **SFTP no longer offers SHA-1 and CBC algorithms.** Test connections to old servers before you upgrade. If one
   can't be updated, set `LEGACY_ALGORITHMS = ON` on its connection.
 - **RSA keys have a minimum size.** New SSH and PGP keys default to 4096 bits and can't be under 3072.

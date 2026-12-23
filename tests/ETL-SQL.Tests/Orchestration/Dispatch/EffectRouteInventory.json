@@ -243,6 +243,12 @@
         "sql": 2
       }
     },
+    "ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.Replace.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 3
+      }
+    },
     "ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {

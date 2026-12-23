@@ -1,7 +1,7 @@
 # ORACLE
 
 Connects to Oracle Database using either an **Easy Connect** host/service combination or a
-pre-configured **TNS** alias. Supports full SQL pushdown, bulk loading via `OracleBulkCopy`, and
+pre-configured **TNS** alias. Supports full SQL pushdown, array-bound batch loading, and
 connection pooling.
 
 ## Options
@@ -60,8 +60,9 @@ The linter's `DialectKeyword` rule warns on `TOP`, `LIMIT`, and `ISNULL` in Orac
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` writes through ODP.NET `OracleBulkCopy` (`WriteToServer`). Same-connection `INSERT INTO ... SELECT` pushes down as native Oracle SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` before loading. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
-- **`MERGE` behavior** — Engine-emulated. `MERGE` against an `ORACLE` target evaluates in bounded engine memory and rewrites the target via `TRUNCATE TABLE` + `OracleBulkCopy`. For large tables, bulk-load `#delta` into an Oracle staging table and run native Oracle `MERGE INTO target USING stage ON (...) WHEN MATCHED ... WHEN NOT MATCHED ...` inside `EXECUTE o_prod BEGIN ... END`.
+- **Bulk / write path** — Cross-source `INSERT INTO` writes each batch with one array-bound `INSERT`. A value that is too long for its column is an error. Same-connection `INSERT INTO ... SELECT` pushes down as native Oracle SQL. ETL-SQL has no `COPY INTO` statement: to reload a table, use `SELECT ... INTO`, or run `TRUNCATE TABLE` and then `INSERT INTO`.
+- **Replacement** — Statements such as `SELECT ... INTO` save the result first, then lock the table, run `DELETE` and insert the rows in one transaction, so a failure or cancellation keeps the previous rows. The login needs the `DELETE` privilege, and the undo tablespace must hold the deleted rows. Delete triggers run. See [Transactional writes](../files/transactional-writes.md).
+- **`MERGE` behavior** — Engine-emulated. `MERGE` against an `ORACLE` target evaluates in bounded engine memory and rewrites the target through the replacement path. For large tables, bulk-load `#delta` into an Oracle staging table and run native Oracle `MERGE INTO target USING stage ON (...) WHEN MATCHED ... WHEN NOT MATCHED ...` inside `EXECUTE o_prod BEGIN ... END`.
 - **Transactions** — **Not enlisted** (`OracleDataSource` does not implement `ITransactionalDataSource`). Each `WriteBatches` call and `ExecuteRawSql` statement opens its own connection and auto-commits; `BEGIN TRANSACTION` / `ROLLBACK` in ETL-SQL does not roll back Oracle writes, including `EXECUTE` blocks and `EXEC ... AT`, and a script that sends native SQL to Oracle inside a transaction is warned. For multi-statement atomicity, place the statements (with `COMMIT` / exception handling) in an explicit PL/SQL block inside `EXECUTE o_prod BEGIN ... END`.
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` return without connecting to Oracle. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.
 - **Idempotent-load pattern** — Truncate and bulk-load a staging table (`TRUNCATE TABLE o_prod.STAGE_ORDERS;` then `INSERT INTO o_prod.STAGE_ORDERS SELECT * FROM #delta;`), then run native Oracle `MERGE` in `EXECUTE o_prod BEGIN ... END`. Re-running after failure safely overwrites staging and reapplies the merge.

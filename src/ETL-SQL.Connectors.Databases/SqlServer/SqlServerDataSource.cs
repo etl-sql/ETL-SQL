@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.SqlServer
     /// Data source implementation for Microsoft SQL Server.
     /// Supports high-performance bulk operations via <see cref="SqlBulkCopy"/> and transaction management.
     /// </summary>
-    public class SqlServerDataSource : IDatabaseSource, ITransactionalReplacement, IStoredProcedureSource
+    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;

@@ -82,7 +82,7 @@ Reads run through `MapOracleValue(reader.GetValue(i))` over ODP.NET.
 | `VARCHAR2`, `NVARCHAR2`, `CHAR`, `CLOB` | `string` | — |
 | `RAW`, `BLOB` | `byte[]` | — |
 
-On write, `DateOnly` values serialize as `yyyy-MM-dd` in `OracleBulkCopy`.
+On write, `DateOnly` values are written to `DATE` and `TIMESTAMP` columns as dates, and to text columns as `yyyy-MM-dd`.
 
 ---
 
