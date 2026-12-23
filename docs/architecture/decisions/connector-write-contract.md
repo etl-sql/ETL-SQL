@@ -1,6 +1,7 @@
 # How connectors write: one contract
 
-**Status:** proposed, 23 December 2026. Nothing here is built until the Product Owner approves it.
+**Status:** the design was approved by the Product Owner on 23 December 2026. The section "Telling the script author" was
+added afterwards at their request, and awaits approval.
 
 ## Why
 
@@ -53,14 +54,22 @@ The last engine row can't be handed over. Every action still goes through `Mutat
 ### 1. Declare
 
 ```csharp
-public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change, bool KeepsQueryColumns);
+public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change, bool KeepsQueryColumns, IReadOnlyList<WriteNotice> Notices);
 
 public enum ReplaceMethod { Undeclared, NotSupported, Staged, Transaction, EmptyThenFill }
 public enum ChangeMethod  { Undeclared, NotSupported, ByRow, CheckedRewrite, Rewrite }
 ```
 
-`IDataSource` gets a `Writes` property. Its default is `Undeclared`, which the engine refuses. A test fails for any
-registered connector that leaves it there.
+The declaration is on the connector itself, not on an open connection, so the editor can read it without connecting:
+
+```csharp
+public interface IConnector
+{
+    WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options);   // the options of CREATE CONNECTION
+}
+```
+
+The default is `Undeclared`, which the engine refuses. A test fails for any registered connector that leaves it there.
 
 - `EmptyThenFill` names today's unsafe method, so that it is visible. Whether to refuse it is still the open decision in
   #260, and becomes one rule in one place.
@@ -115,6 +124,53 @@ public sealed record RowChange(RowChangeKind Kind, object? Key, Row? Read, IRead
 
 A refusal means "not correct yet". Lifting one later doesn't break a script.
 
+## Telling the script author
+
+A connector should say "I can't do that", or "I can, but this happens", as early as it can know.
+
+### What exists today
+
+- Connectors list words that their database doesn't accept. PostgreSQL lists `TOP`, for example, and the linter warns about
+  it. Connectors also list their connection options, and the linter checks those.
+- The linter runs in every editor, in the Portal, and before a run in the CLI and the Orchestrator. **An error from it
+  stops the run before it starts.**
+- **Nothing covers writing.** The linter gives the same warning for every `UPDATE`, `DELETE` and `MERGE`, whatever the
+  connector. No connector can say anything about types or data loss.
+- Each connector also lists the functions and keywords that it supports. No product code uses those lists.
+- A write returns nothing. The engine can't tell whether all rows arrived.
+
+### Three moments, one format
+
+```csharp
+public sealed record WriteNotice(WriteAction Action, NoticeLevel Level, string Code, string Text, string? Instead);
+public enum NoticeLevel { Refused, Notice }
+```
+
+| Moment | The connector knows | How it answers | If it can't do it |
+| :--- | :--- | :--- | :--- |
+| **Writing the script** | Its own abilities and the connection's options | `DescribeWrites`, read by one linter rule | A linter error, so the run doesn't start |
+| **Before the statement changes anything** | The real table, its column types and the columns to be written | `CheckAsync(WritePlan)` returns notices | The statement fails, nothing changed |
+| **While writing** | Each value, and what the system confirmed | It throws, or returns `WriteResult` | Everything is undone, and the statement fails |
+
+- **One rule serves every connector.** It has no connector names, and a new connector needs no new rule.
+- **The first moment is a help, not the guarantee.** The linter can't always know the connection, for example when a script
+  builds it from a variable. It reports an error only when the statement can never work there. The later two always apply.
+- **`WriteResult` says how many rows the system confirmed**, and how many were skipped because an option asks for it. If
+  that doesn't match the rows the engine sent, the statement fails. This catches a quiet failure that nobody foresaw.
+- **`WHAT_IF`** runs the second check and shows its notices.
+- **A notice is shown once per statement**, in the run's output and the job history. It never contains a value.
+- **The same code** is used at all three moments and on the connector's page, so a message can be looked up.
+
+Examples:
+
+| Script | Connector's answer | When |
+| :--- | :--- | :--- |
+| `MERGE` into Kafka | Refused: messages can't be changed after they are sent | Writing the script |
+| `UPDATE` on MongoDB, `PARSE_JSON_STRINGS = OFF` | Notice: refused if any document has nested values | Writing the script |
+| Replace a MySQL table that uses MyISAM | Refused: the table has no transactions | Before the change |
+| A `DATE` column into a CSV file | Nothing to say: text is the normal format | |
+| Text of 80 characters into `VARCHAR2(50)` | Refused: too long (#338) | While writing |
+
 ## One test suite
 
 `ConnectorContractTests` holds the tests. A connector supplies only a small fixture: connect, fill a table, read it
@@ -125,6 +181,8 @@ without ETL-SQL, and change it from another session. The suite reads the declara
 - Another session adds, changes or removes a row while the statement runs.
 - Everything that the statement doesn't name is unchanged.
 - Every ETL-SQL type at its limits is stored faithfully or refused.
+- The number of rows confirmed is the number that arrived.
+- What the connector declares is true: a declared refusal is refused, and nothing else is.
 
 Two more tests guard the design: every registered connector has a declaration and a fixture, or is listed with a reason;
 and engine code has no connector name outside a short list with reasons, such as SQL dialects and lineage names.
@@ -159,15 +217,18 @@ Each part can be released by itself.
 | Part | Content | Scripts affected | Target |
 | :--- | :--- | :--- | :--- |
 | 1 | The declaration on every writable connector; one engine service that reads it; the markers removed | None | v0.24.0 |
+| 1a | The linter rule that reads the declaration, as warnings only. It replaces the general warning | Better warnings | v0.24.0 |
 | 2 | The shared test suite, built from the #260 tests, for the databases and files it covers now | None | v0.24.0 |
+| 2a | The check before a change, and confirmed row counts | Some quiet failures become errors | v0.25.0 |
 | 3 | Row changes in the engine, with Neo4j first (#342) | `REWRITE_LOSES_DATA` goes away | v0.25.0 |
 | 4 | Row changes for MongoDB (#342) | The same, on a replica set | v0.25.0 |
 | 5 | Row changes by primary key for PostgreSQL, SQL Server, MySQL, Oracle and ODBC | Fewer `DESTINATION_CHANGED` errors | v0.25.0 |
 | 6 | The rule for values, one connector at a time, Neo4j dates first | Some loads are refused | v0.25.0 |
 
-**Why parts 1 and 2 fit this week:** they change no behavior, and they make the later parts smaller. Part 1 touches
+**Why parts 1, 1a and 2 fit this week:** they change no result of a script, and they make the later parts smaller. Part 1 touches
 connectors that await verification, so their full tests run again. If part 1 isn't finished and passing by the checkpoint
-on 27 December, both move to v0.25.0.
+on 27 December, all three move to v0.25.0. The linter's errors, which
+stop a run, come with v0.25.0.
 
 **Why the rest waits:** part 3 onwards changes how data is written, and needs more testing than the time before the
 freeze on 29 December allows. #338 (Oracle cuts long text) breaks the rule for values too. It is already planned for
