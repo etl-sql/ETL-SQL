@@ -251,7 +251,9 @@ namespace ETL_SQL.Connectors.Odbc
             catch (Exception ex)
             {
                 if (localTx != null) Undo(localTx);
-                else if (deleting) _transactionState.MustRollBack = true;
+                // Before the DELETE, only a refusal by ETL-SQL itself leaves the transaction intact. After a provider error,
+                // such as a deadlock while locking, the server may have ended it, and later statements would be saved.
+                else if (!append && (deleting || ex is not ExecutionException)) _transactionState.MustRollBack = true;
                 if (!ShouldWrapProviderException(ex)) throw;
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }

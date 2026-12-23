@@ -152,6 +152,29 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
             "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Query(sql));
     }
 
+    /// <summary>The server may have ended the transaction, for example in a deadlock, so nothing may be saved after such an error.</summary>
+    [SqlServerOdbcFact]
+    public async Task AfterTheLockFailsInATransaction_OnlyRollbackIsPossible()
+    {
+        await Seed();
+        await using var holder = new SqlConnection(server.Native);
+        await holder.OpenAsync();
+        await using (var hold = new SqlCommand("BEGIN TRANSACTION; UPDATE d SET b = b WHERE a = '8'", holder)) await hold.ExecuteNonQueryAsync();
+
+        await using var db = new OdbcDataSource(SystemExecutionContext.Instance, server.Odbc());
+        await db.BeginTransactionAsync();
+        await foreach (var _ in db.ExecuteRawSql("SET LOCK_TIMEOUT 500")) { }
+        var checkedRows = false;
+        var error = await Assert.ThrowsAnyAsync<ExecutionException>(() => ((ICheckedReplacement)db.WithTable("d")).ReplaceAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), (_, _) => { checkedRows = true; return Task.CompletedTask; }, CancellationToken.None));
+        Assert.False(checkedRows, $"{error}");
+        await using (var release = new SqlCommand("ROLLBACK", holder)) await release.ExecuteNonQueryAsync();
+
+        await Assert.ThrowsAsync<ExecutionException>(() => db.WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("9", "late") }.ToAsyncEnumerable(), append: true));
+        await db.RollbackAsync();
+        Assert.Equal(Kept, await Rows());
+    }
+
     private Evaluator Evaluator(ScriptedSource? source = null)
     {
         var ev = ReplaceTestRun.Evaluator(source);

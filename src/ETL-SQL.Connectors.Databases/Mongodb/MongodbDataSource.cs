@@ -407,7 +407,8 @@ namespace ETL_SQL.Connectors.Mongodb
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [EnumeratorCancellation] CancellationToken cancellationToken = default,
+            bool fromPrimary = false)
         {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No collection specified for MongoDB data source read.");
@@ -416,6 +417,7 @@ namespace ETL_SQL.Connectors.Mongodb
             var client = GetClient();
             var db = client.GetDatabase(_databaseName);
             var coll = db.GetCollection<BsonDocument>(_tableName);
+            if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
 
             var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken)).ToList();
 
@@ -519,7 +521,12 @@ namespace ETL_SQL.Connectors.Mongodb
                 await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => db.CreateCollectionAsync(stage, null, cancellationToken));
                 await InsertAsync(db.GetCollection<BsonDocument>(stage), batches, cancellationToken);
                 // MongoDB cannot lock a collection, so this is as late as possible: a change after it, during the rename, is lost.
-                if (check != null) await check(ReadBatches(10000, cancellationToken), cancellationToken);
+                if (check != null)
+                {
+                    // A secondary can lag behind and would still show the old documents.
+                    await check(ConnectorExceptionWrapper.WrapAsync(
+                        ReadBatchesCore(10000, cancellationToken, fromPrimary: true), "MongoDB", ShouldWrapProviderException), cancellationToken);
+                }
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
