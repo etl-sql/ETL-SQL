@@ -602,14 +602,17 @@ public abstract class DockerSandboxLifecycleTestsBase : IAsyncLifetime
                 Assert.Equal(SandboxMemoryBudget.HardenedMinimumBytes, host.GetProperty("Memory").GetInt64()));
 
         var error = outcome.Result?.ErrorMessage ?? "";
+        var removed = !await ContainerExistsAsync(container);
         WriteQualificationEvidence("hr5-memory",
             $"limit={SandboxMemoryBudget.HardenedMinimumBytes} status={outcome.Status} exit={outcome.ExitCode} " +
-            $"elapsed={elapsed.TotalSeconds:F1}s teardown=removed error={error}");
+            $"elapsed={elapsed.TotalSeconds:F1}s teardown={(removed ? "removed" : "container-left")} error={error}");
 
         Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
         Assert.Equal(1, outcome.ExitCode);
         Assert.Contains("OutOfMemoryException", error, StringComparison.Ordinal);
-        Assert.False(await ContainerExistsAsync(container));
+        // Local and hosted runs took 4 to 10 s; the stall in #306 lasted until the duration limit.
+        Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(60)); // flaky-time-bound-ok: six times the slowest measured run
+        Assert.True(removed, "The sandbox container was left behind.");
     }
 
     /// <summary>
