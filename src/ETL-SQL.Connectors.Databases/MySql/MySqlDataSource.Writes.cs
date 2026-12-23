@@ -28,6 +28,8 @@ public partial class MySqlDataSource
 
     private const string ReplaceSavepoint = "etlsql_replace";
     private const int SavepointMissing = 1305;
+    private const int LockWaitTimeout = 1205;
+    private const int LockTableFull = 1206;
     private const int Deadlock = 1213;
 
     /// <summary>
@@ -102,25 +104,42 @@ public partial class MySqlDataSource
         }
     }
 
-    /// <summary>A table that is not listed, such as a session's temporary table, counts as transactional: DELETE never commits by itself.</summary>
     private async Task<bool> SupportsTransactionsAsync(CancellationToken token)
     {
         var parts = _tableName!.Split('.').Select(part => WriteIdentifier(part)[1..^1].Replace("``", "`")).ToArray();
+        string? kind = null, transactions = null;
         try
         {
             var (connection, shared) = await GetConnectionAsync(token);
             await using var owned = shared ? null : connection;
             await using var cmd = WriteCommand(connection,
-                "SELECT e.TRANSACTIONS FROM information_schema.TABLES t JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE "
+                "SELECT t.TABLE_TYPE, e.TRANSACTIONS FROM information_schema.TABLES t LEFT JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE "
                 + "WHERE t.TABLE_SCHEMA = COALESCE(@schema, DATABASE()) AND t.TABLE_NAME = @name");
             cmd.Parameters.AddWithValue("@schema", parts.Length > 1 ? parts[^2] : DBNull.Value);
             cmd.Parameters.AddWithValue("@name", parts[^1]);
-            return await cmd.ExecuteScalarAsync(token) is not string value || !value.Equals("NO", StringComparison.OrdinalIgnoreCase);
+            await using var reader = await cmd.ExecuteReaderAsync(token);
+            if (await reader.ReadAsync(token))
+            {
+                kind = reader.GetString(0);
+                transactions = reader.IsDBNull(1) ? null : reader.GetString(1);
+            }
         }
         catch (Exception ex) when (ShouldWrapProviderException(ex))
         {
             throw new ExecutionException(PreflightFailure);
         }
+
+        // Its rows live in other tables, whose storage engines are not known here.
+        if (kind is not null and not "BASE TABLE")
+            throw new ExecutionException("MySQL write [MYSQL_REPLACE_VIEW]: a view cannot be replaced. No changes were made. Name the table itself.");
+        if (kind is null)
+        {
+            // Only a temporary table of this session is usable and not listed. Outside a transaction the write has its
+            // own session and cannot see one, so there the server reports the missing table.
+            if (_activeTransaction == null) return true;
+            throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: the table is missing, or is a temporary table, whose storage engine cannot be checked. No changes were made.");
+        }
+        return string.Equals(transactions, "YES", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -170,20 +189,45 @@ public partial class MySqlDataSource
         ex is MySqlException { SqlState: { Length: 5 } state, Number: not (1053 or 1077 or 1079 or 1180) }
         && !state.StartsWith("08", StringComparison.Ordinal);
 
+    private enum TransactionState { Open, Doubtful, Ended }
+
     // Clones share the transaction, so what is known about it is kept with the transaction.
-    private static readonly ConditionalWeakTable<MySqlTransaction, object> EndedTransactions = [];
+    private static readonly ConditionalWeakTable<MySqlTransaction, StrongBox<TransactionState>> TransactionStates = [];
 
-    private bool TransactionEnded => _activeTransaction is { } open && EndedTransactions.TryGetValue(open, out _);
-
-    private void MarkTransactionEnded()
+    private void MarkTransaction(TransactionState state)
     {
-        if (_activeTransaction is { } open) EndedTransactions.AddOrUpdate(open, open.IsolationLevel);
+        if (_activeTransaction is { } open) TransactionStates.GetOrCreateValue(open).Value = state;
     }
 
-    /// <summary>MySQL answers a deadlock by rolling back the whole transaction, and then saves each later statement at once.</summary>
+    private void MarkTransactionEnded() => MarkTransaction(TransactionState.Ended);
+
+    /// <summary>
+    /// MySQL answers a deadlock by rolling back the whole transaction, and then saves each later statement at once. A
+    /// lock timeout does the same only under innodb_rollback_on_timeout, so that is checked before the next statement.
+    /// </summary>
     private void NoteTransactionEnd(Exception ex)
     {
         if (ex is MySqlException { Number: Deadlock }) MarkTransactionEnded();
+        else if (ex is MySqlException { Number: LockWaitTimeout or LockTableFull }) MarkTransaction(TransactionState.Doubtful);
+    }
+
+    /// <summary>Whether the server ended <paramref name="open"/>. In doubt it asks: a savepoint exists only inside a transaction.</summary>
+    private static async Task<bool> HasEndedAsync(MySqlTransaction open, CancellationToken token)
+    {
+        if (!TransactionStates.TryGetValue(open, out var state) || state.Value == TransactionState.Open) return false;
+        if (state.Value == TransactionState.Ended) return true;
+        try
+        {
+            await open.SaveAsync("etlsql_probe", token);
+            await open.RollbackAsync("etlsql_probe", token);
+            state.Value = TransactionState.Open;
+            return false;
+        }
+        catch (MySqlException ex) when (ex.Number == SavepointMissing)
+        {
+            state.Value = TransactionState.Ended;
+            return true;
+        }
     }
 
     private static ExecutionException EndedTransactionError() => new(
@@ -265,7 +309,8 @@ public partial class MySqlDataSource
         {
             NoteTransactionEnd(ex);
             token.ThrowIfCancellationRequested();
-            if (TransactionEnded) throw EndedTransactionError();
+            if (_activeTransaction is { } current && TransactionStates.TryGetValue(current, out var state) && state.Value == TransactionState.Ended)
+                throw EndedTransactionError();
             throw new ExecutionException(
                 !dispatched ? PreflightFailure
                 : atomic ? "MySQL write [MYSQL_REPLACE_FAILED]: the new rows could not be written, so the table keeps its previous rows. Check permissions, column types, lengths and constraints."

@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.MySql
     /// Data source implementation for MySQL & MariaDB.
     /// Supports parameterized inserts, opt-in bulk loading and caller-owned transactions.
     /// </summary>
-    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalReplacement, IStoredProcedureSource
+    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalDataSource, ITransactionalReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -103,7 +103,8 @@ namespace ETL_SQL.Connectors.MySql
             ConnectorExceptionWrapper.WrapAsync(
                 ReadBatchesCore(batchSize, cancellationToken),
                 "MySql",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                NoteAndClassify);
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
@@ -181,11 +182,13 @@ namespace ETL_SQL.Connectors.MySql
                 ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "MySql",
                 ShouldWrapProviderException,
-                ex =>
-                {
-                    NoteTransactionEnd(ex);
-                    return ClassifyTransientException(ex);
-                });
+                NoteAndClassify);
+
+        private TransientFailureKind NoteAndClassify(Exception ex)
+        {
+            NoteTransactionEnd(ex);
+            return ClassifyTransientException(ex);
+        }
 
         private static TransientFailureKind ClassifyTransientException(Exception ex)
         {
@@ -421,7 +424,7 @@ namespace ETL_SQL.Connectors.MySql
             _transactionalConnection = null;
             try
             {
-                if (EndedTransactions.TryGetValue(tx, out _)) throw EndedTransactionError();
+                if (await HasEndedAsync(tx, CancellationToken.None)) throw EndedTransactionError();
                 await tx.CommitAsync();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
@@ -473,6 +476,11 @@ namespace ETL_SQL.Connectors.MySql
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 return await read(reader, cancellationToken);
             }
+            catch (MySqlException ex)
+            {
+                NoteTransactionEnd(ex);
+                throw;
+            }
             finally
             {
                 if (!isShared) await conn.DisposeAsync();
@@ -483,7 +491,7 @@ namespace ETL_SQL.Connectors.MySql
         {
             if (_transactionalConnection != null)
             {
-                if (TransactionEnded) throw EndedTransactionError();
+                if (_activeTransaction is { } open && await HasEndedAsync(open, cancellationToken)) throw EndedTransactionError();
                 return (_transactionalConnection, true);
             }
             var conn = new MySqlConnection(_connectionString);
@@ -567,6 +575,7 @@ namespace ETL_SQL.Connectors.MySql
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
+                NoteTransactionEnd(ex);
                 throw ConnectorExceptionWrapper.Wrap("MySql", ex);
             }
             finally
