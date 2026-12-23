@@ -219,6 +219,12 @@
         "sql": 1
       }
     },
+    "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.Writes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 4
+      }
+    },
     "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
