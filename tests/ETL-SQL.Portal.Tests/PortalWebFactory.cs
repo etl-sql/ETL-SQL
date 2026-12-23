@@ -31,6 +31,9 @@ public class PortalWebFactory : WebApplicationFactory<PortalMarker>
     private readonly int authPermitLimit;
     private readonly int anonymousTokenPermitLimit;
 
+    // One per host: WithWebHostBuilder builds further hosts from this factory's configuration.
+    private readonly List<DisposedHostCleanup> hostCleanups = [];
+
     public PortalWebFactory() : this(500, 500)
     {
     }
@@ -200,6 +203,13 @@ public class PortalWebFactory : WebApplicationFactory<PortalMarker>
             services.RemoveAll<ETL_SQL.Orchestrator.Scheduling.INodeCapacityMonitor>();
             services.AddSingleton<ETL_SQL.Orchestrator.Scheduling.INodeCapacityMonitor>(new PortalTestCapacityMonitor());
 
+            var cleanup = new DisposedHostCleanup();
+            hostCleanups.Add(cleanup);
+            services.AddSingleton<IStartupFilter>(cleanup);
+            services.RemoveAll<PortalPiiProtector>();
+            services.AddSingleton(sp => new PortalPiiProtector(cleanup.Wrap(
+                sp.GetRequiredService<IDataProtectionProvider>().CreateProtector("ETL-SQL.Portal.PII"))));
+
             ConfigureHostedServices(services);
             CustomizeServices(services);
         });
@@ -260,6 +270,9 @@ public class PortalWebFactory : WebApplicationFactory<PortalMarker>
         }
 
         await base.DisposeAsync();
+        foreach (var cleanup in hostCleanups)
+            await cleanup.ReleaseAsync();
+        hostCleanups.Clear();
         DeleteTempDir();
     }
 
