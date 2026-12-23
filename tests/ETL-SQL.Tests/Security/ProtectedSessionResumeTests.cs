@@ -302,6 +302,27 @@ public sealed class ProtectedSessionResumeTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ATableDroppedAfterACheckpoint_DoesNotComeBackOnResume()
+    {
+        var (eval, sessions) = NewRun(keys: false, "s1");
+        await eval.Evaluate(TestHelpers.Parse(
+            "CREATE TABLE #gone (Id INT, SYNTHCOLUMN STRING); INSERT INTO #gone VALUES (1, 'x'); " +
+            "CREATE TABLE #kept (Id INT); INSERT INTO #kept VALUES (7);"));
+        await sessions.SaveSession("s1", eval);
+        await eval.Evaluate(TestHelpers.Parse("DROP TABLE #gone;"));
+        await sessions.SaveSession("s1", eval);
+        SqliteConnection.ClearAllPools();
+
+        var (resumed, restoring) = NewRun(keys: false, "s1");
+        await resumed.LoadSessionState((await restoring.LoadSession("s1"))!);
+
+        Assert.DoesNotContain("#gone", resumed.Connections.Keys);
+        await resumed.Evaluate(TestHelpers.Parse("SELECT Id FROM #kept;"));
+        Assert.Equal("7", Assert.Single(resumed.LastResult!.Rows)["Id"]?.ToString());
+        Assert.DoesNotContain("SYNTHCOLUMN", Encoding.UTF8.GetString(ReadShared(DbPath())));
+    }
+
     /// <summary>
     /// A checkpoint written before 0.24 holds credentials sealed for the machine user, and the last Docker connection
     /// string in plaintext. They are neither used nor kept.

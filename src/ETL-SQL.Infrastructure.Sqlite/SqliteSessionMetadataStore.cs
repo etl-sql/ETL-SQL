@@ -265,6 +265,13 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
     public async Task SaveTempTablesAsync(IEnumerable<SavedTempTable> tables)
     {
         using var transaction = _connection!.BeginTransaction();
+        using (var clear = _connection.CreateCommand())
+        {
+            // A checkpoint holds the tables that exist now; one dropped since an earlier checkpoint must not come back.
+            clear.Transaction = transaction;
+            clear.CommandText = "DELETE FROM temp_table_chunks; DELETE FROM temp_tables";
+            await clear.ExecuteNonQueryAsync();
+        }
         foreach (var table in tables)
         {
             using var cmd = _connection.CreateCommand();
@@ -273,12 +280,6 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             cmd.Parameters.AddWithValue("@name", table.TableName);
             cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(JsonSerializer.Serialize(table.Schema)));
             await cmd.ExecuteNonQueryAsync();
-
-            using var clearChunks = _connection.CreateCommand();
-            clearChunks.Transaction = transaction;
-            clearChunks.CommandText = "DELETE FROM temp_table_chunks WHERE table_name = @name";
-            clearChunks.Parameters.AddWithValue("@name", table.TableName);
-            await clearChunks.ExecuteNonQueryAsync();
 
             foreach (var chunk in table.ChunkNames)
             {
