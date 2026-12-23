@@ -110,6 +110,18 @@ public interface IConnectorManagedReplacement : IDataSource { }
 public interface ITransactionalReplacement : IDataSource { }
 
 /// <summary>
+/// #260: WriteBatches(append: false) writes the new rows beside the destination and swaps them in with one server
+/// operation, or leaves the previous rows. Nothing is locked while the batches are read, so they need not be saved first.
+/// </summary>
+public interface IStagedReplacement : IDataSource { }
+
+/// <summary>
+/// A destination whose rows each carry their own fields. A replacement writes the query's columns; the columns found in
+/// the rows being replaced must not reshape it.
+/// </summary>
+public interface ISchemalessDestination : IDataSource { }
+
+/// <summary>
 /// Base interface for all data sources (Files, SQL Databases, In-Memory).
 /// </summary>
 public interface IDataSource : IAsyncDisposable

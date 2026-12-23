@@ -448,5 +448,9 @@ public sealed class P0ReviewRegressionTests
         var parsedArr = optInDs.ConvertToBsonValue("[123]");
         Assert.IsType<MongoDB.Bson.BsonArray>(parsedArr);
         Assert.Equal(123, parsedArr.AsBsonArray[0].AsInt32);
+
+        // Text that only looks like JSON stays text.
+        foreach (var text in new[] { "{not json}", "[1, 2", "[1,,2]", "{\"a\": }", "{}{}", "[a b]" })
+            Assert.Equal(text, Assert.IsType<MongoDB.Bson.BsonString>(optInDs.ConvertToBsonValue(text)).AsString);
     }
 }

@@ -38,7 +38,7 @@ internal static class DestinationReplacement
     }
 
     public static bool RequiresSingleWrite(IDataSource destination) =>
-        destination is IConnectorManagedReplacement or ITransactionalReplacement || IsStaged(destination);
+        destination is IConnectorManagedReplacement or ITransactionalReplacement or IStagedReplacement || IsStaged(destination);
 
     /// <summary>
     /// Writes the whole new result in one <c>append: false</c> call, for a destination that

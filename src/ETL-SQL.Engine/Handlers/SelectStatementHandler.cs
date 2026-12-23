@@ -158,7 +158,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
             // #181, #259: staged file targets and temp tables are not emptied first.
             // Temp tables write into an unregistered empty copy and swap only on success.
-            var stagedReplace = destination is IFileBackedDataSource { ReplacesByStaging: true };
+            var keepsQueryColumns = DestinationReplacement.IsStaged(destination) || destination is ISchemalessDestination;
             var singleWrite = DestinationReplacement.RequiresSingleWrite(destination);
             var tempReplace = DestinationReplacement.IsTempTable(destination);
             var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;
@@ -201,7 +201,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
                 // A staged replacement takes the query's columns, as truncating first did: the existing file's columns
                 // belong to the contents being replaced and must not reshape the new rows (#181 review F-1).
-                if (!stagedReplace)
+                if (!keepsQueryColumns)
                 {
                     var targetCols = (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
                     if (targetCols.Count > 0) batches = context.AlignColumns(batches, targetCols);

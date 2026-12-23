@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Odbc
     /// Universal data source implementation for ODBC providers.
     /// Provides standard SQL pushdown and transactional support across legacy drivers.
     /// </summary>
-    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource
+    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -31,6 +31,8 @@ namespace ETL_SQL.Connectors.Odbc
         {
             public OdbcConnection? Connection;
             public OdbcTransaction? Transaction;
+            /// <summary>#260: a replacement failed part way, and ODBC has no portable savepoint to undo only that.</summary>
+            public bool MustRollBack;
         }
 
         public OdbcDataSource(IExecutionContext context, string connectionString, string? tableName = null, Dictionary<string, string>? options = null)
@@ -106,7 +108,6 @@ namespace ETL_SQL.Connectors.Odbc
             try
             {
                 using var cmd = CreateCommand($"SELECT * FROM {OdbcSyntax.QuoteIdentifier(_tableName)}", conn);
-                if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
                 using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 
                 var columns = new List<string>();
@@ -159,15 +160,21 @@ namespace ETL_SQL.Connectors.Odbc
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for ODBC data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
-
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             OdbcTransaction? localTx = null;
             if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
 
             OdbcCommand? insertCmd = null;
+            var committing = false;
             try
             {
+                // #260: in the same transaction as the inserts, so a failure brings the previous rows back.
+                if (!append)
+                {
+                    using var clear = CreateCommand($"DELETE FROM {OdbcSyntax.QuoteIdentifier(_tableName)}", conn);
+                    clear.Transaction ??= localTx;
+                    await clear.ExecuteNonQueryAsync(effectiveCancellationToken);
+                }
                 var isFirstBatch = true;
 
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -179,8 +186,7 @@ namespace ETL_SQL.Connectors.Odbc
                         var cols = string.Join(", ", batch.ColumnNames.Select(OdbcSyntax.QuoteIdentifier));
                         var params_arr = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
                         insertCmd = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName)} ({cols}) VALUES ({params_arr})", conn);
-                        if (_transactionState.Transaction != null) insertCmd.Transaction = _transactionState.Transaction;
-                        else insertCmd.Transaction = localTx;
+                        insertCmd.Transaction ??= localTx;
 
                         foreach (var col in batch.ColumnNames)
                         {
@@ -199,17 +205,23 @@ namespace ETL_SQL.Connectors.Odbc
                         await insertCmd!.ExecuteNonQueryAsync(effectiveCancellationToken);
                     }
                 }
+                effectiveCancellationToken.ThrowIfCancellationRequested();
+                committing = true;
                 localTx?.Commit();
             }
-            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            catch (Exception ex) when (committing && localTx != null && !append && ShouldWrapProviderException(ex) && !IsServerRefusal(ex))
             {
-                localTx?.Rollback();
-                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
+                // No transient kind: a retry could replace the table a second time.
+                throw new ExecutionException(
+                    "ODBC connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
+                    + "The table holds either the previous rows or the whole new result. Check it before you run the statement again.");
             }
-            catch
+            catch (Exception ex)
             {
-                localTx?.Rollback();
-                throw;
+                if (localTx != null) Undo(localTx);
+                else if (!append) _transactionState.MustRollBack = true;
+                if (!ShouldWrapProviderException(ex)) throw;
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -252,7 +264,6 @@ namespace ETL_SQL.Connectors.Odbc
                 var (commandText, ordered) = BindPositionally(sql, parameters?.ToList());
                 using var cmd = CreateCommand(commandText, conn);
                 if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
-                if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
 
                 for (int paramCount = 0; paramCount < ordered.Count; paramCount++)
                 {
@@ -439,6 +450,11 @@ namespace ETL_SQL.Connectors.Odbc
             if (_transactionState.Transaction == null) return Task.CompletedTask;
             try
             {
+                if (_transactionState.MustRollBack)
+                {
+                    Undo(_transactionState.Transaction);
+                    throw MustRollBackError();
+                }
                 _transactionState.Transaction.Commit();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
@@ -451,6 +467,7 @@ namespace ETL_SQL.Connectors.Odbc
                 _transactionState.Connection?.Dispose();
                 _transactionState.Transaction = null;
                 _transactionState.Connection = null;
+                _transactionState.MustRollBack = false;
             }
             return Task.CompletedTask;
         }
@@ -472,13 +489,18 @@ namespace ETL_SQL.Connectors.Odbc
                 _transactionState.Connection?.Dispose();
                 _transactionState.Transaction = null;
                 _transactionState.Connection = null;
+                _transactionState.MustRollBack = false;
             }
             return Task.CompletedTask;
         }
 
         private async Task<(OdbcConnection, bool isShared)> GetConnectionAsync(CancellationToken cancellationToken = default)
         {
-            if (_transactionState.Connection != null) return (_transactionState.Connection, true);
+            if (_transactionState.Connection != null)
+            {
+                if (_transactionState.MustRollBack) throw MustRollBackError();
+                return (_transactionState.Connection, true);
+            }
             if (string.IsNullOrWhiteSpace(_connectionString))
                 throw new ExecutionException("Connection string is missing for ODBC data source.");
 
@@ -501,6 +523,27 @@ namespace ETL_SQL.Connectors.Odbc
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, EffectiveCancellationToken(cancellationToken));
             }
         }
+
+        private static ExecutionException MustRollBackError() => new(
+            "ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");
+
+        /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
+        private void Undo(OdbcTransaction transaction)
+        {
+            try
+            {
+                transaction.Rollback();
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                _logger.Warning("ODBC could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
+            }
+        }
+
+        /// <summary>Classes 23 (constraint) and 40 (rolled back): the server answered the commit and saved nothing.</summary>
+        private static bool IsServerRefusal(Exception ex) =>
+            ex is OdbcException { Errors: { Count: > 0 } errors }
+            && errors[0].SQLState is { Length: 5 } state && (state.StartsWith("23", StringComparison.Ordinal) || state is "40001" or "40002");
 
         public async Task TruncateAsync()
             => await TruncateAsync(CancellationToken.None);
@@ -533,6 +576,8 @@ namespace ETL_SQL.Connectors.Odbc
             var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
             cmd.CommandTimeout = _commandTimeout;
+            // ODBC refuses a command that does not name its connection's open transaction.
+            if (ReferenceEquals(conn, _transactionState.Connection)) cmd.Transaction = _transactionState.Transaction;
             return cmd;
         }
 

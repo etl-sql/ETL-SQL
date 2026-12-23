@@ -41,8 +41,8 @@ partial file.
 Engine-owned `#temp` tables are also protected: the new result is built in an unregistered empty copy and
 swapped in only when the statement completes, so a failure or cancellation leaves the previous rows intact
 and `SELECT … INTO #t FROM #t` reads the previous rows.
-A PostgreSQL or SQL Server table keeps its previous rows until the new ones are committed. Any other
-database table is emptied first and then written, so it is **not** replaced atomically.
+PostgreSQL, SQL Server, MySQL (InnoDB), Oracle, ODBC, Neo4j and MongoDB destinations keep their previous rows until the
+new ones are complete. A Snowflake or BigQuery table is emptied first and then written, so it is **not** replaced atomically.
 
 What a destination holds after the statement fails:
 
@@ -51,6 +51,7 @@ What a destination holds after the statement fails:
 | File (`FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET`, `AVRO`) | Unchanged | Unchanged | Unchanged |
 | `#temp` table | Unchanged | Unchanged | Unchanged |
 | PostgreSQL, SQL Server, MySQL (InnoDB) or Oracle table | Unchanged | Unchanged | Unchanged |
+| ODBC table (driver and database with transactions), Neo4j nodes or relationships, MongoDB collection | Unchanged | Unchanged | Unchanged |
 | Other database table | Unchanged | Empty, or part of the new result | Empty, or part of the new result |
 | Other database table on a transactional connector, statement inside `BEGIN TRANSACTION` with `ROLLBACK` in `CATCH` | Unchanged | Unchanged (rolled back) | Unchanged (rolled back when the run ends) |
 | SQLite table | Unchanged: these statements are refused before any effect | Unchanged | Unchanged |
@@ -85,9 +86,30 @@ empties the table, writes the rows and commits in one transaction.
 - **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either
   the previous rows or the whole new result. Check it before you run the statement again.
 
+### ODBC and Neo4j
+
+They work like the databases above: the result is saved first, then the old rows are deleted and the new ones written in
+one transaction.
+
+- **Inside `BEGIN TRANSACTION`**, a failed replacement ends the whole transaction, because these connectors have no
+  savepoints. Later statements and `COMMIT` fail until you use `ROLLBACK`, and nothing in that transaction is saved.
+- **ODBC** depends on the driver. If the driver or the database does not really support transactions, the table is not protected.
+- **Neo4j** nodes and relationships take the query's columns, not the properties of the old ones. Deleting nodes also
+  deletes their relationships.
+
+### MongoDB collections
+
+ETL-SQL writes the new documents to a second collection, named `etlsql_stage_…`, and then renames it over the old one in
+one server operation. Other sessions read the previous documents until then.
+
+- **The new collection has no indexes, validation rules or other options** from the old one. Create them again after the load.
+- **A view** is refused and stays as it was.
+- **If ETL-SQL is stopped hard or loses the server during the load**, the `etlsql_stage_…` collection can remain. Drop it by hand.
+- MongoDB takes no part in ETL-SQL transactions, so `ROLLBACK` does not undo a replacement.
+
 ### Other databases
 
-They empty the table before writing it. The transactional connectors are ODBC and Snowflake.
+Snowflake and BigQuery empty the table before writing it. Snowflake is a transactional connector; BigQuery is not.
 
 To keep such a table's previous contents until the new result is complete, build the
 result in a `#temp` table first, then replace the destination from it. A failure while reading the

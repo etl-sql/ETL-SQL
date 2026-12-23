@@ -353,6 +353,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `ORA-12899: value too large for column`
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: ODBC, Neo4j and MongoDB replace a destination all or nothing
+- **What changed**: Replacing an ODBC table or Neo4j nodes and relationships is one transaction. If it fails inside `BEGIN TRANSACTION`, later statements and `COMMIT` fail until `ROLLBACK`. Neo4j writes are no longer repeated automatically after a temporary error. MongoDB writes a second collection and renames it over the old one; a view is refused.
+- **Who is affected**: Scripts that catch such a failure and then commit, Neo4j loads that relied on automatic repeats (for example after a deadlock), and scripts that replaced a MongoDB view.
+- **Migration**: Use `ROLLBACK` in `CATCH`. Run a failed Neo4j statement again; after an "outcome is unknown" error, check the graph first. Drop a MongoDB view before you load a collection with its name.
+- **Diagnostic**: `ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: SFTP no longer offers SHA-1 and CBC algorithms
 - **What changed**: SFTP connections offered every algorithm the SSH library has, including `diffie-hellman-group1-sha1`, `ssh-rsa`, `3des-cbc` and `hmac-sha1`. By default they no longer offer SHA-1 or CBC algorithms, and an RSA key file no longer signs with SHA-1.
 - **Who is affected**: Connections to old SFTP servers that support nothing newer.

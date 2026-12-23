@@ -15,7 +15,7 @@ using Neo4j.Driver;
 
 namespace ETL_SQL.Connectors.Neo4j
 {
-    public class Neo4jDataSource : IDatabaseSource, ITransactionalDataSource
+    public class Neo4jDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ISchemalessDestination
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -500,7 +500,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         if (!append)
                         {
                             effectiveCancellationToken.ThrowIfCancellationRequested();
-                            await tx.RunAsync($"MATCH (n:{labelIdentifier}) DETACH DELETE n");
+                            await RunToEndAsync(tx, $"MATCH (n:{labelIdentifier}) DETACH DELETE n");
                         }
 
                         await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -528,22 +528,11 @@ namespace ETL_SQL.Connectors.Neo4j
                             }
 
                             effectiveCancellationToken.ThrowIfCancellationRequested();
-                            await tx.RunAsync(writeCypher, new { rows = rowsList });
+                            await RunToEndAsync(tx, writeCypher, new { rows = rowsList });
                         }
                     }
 
-                    if (_activeTransaction != null)
-                    {
-                        await WriteNodesAsync(_activeTransaction);
-                    }
-                    else
-                    {
-                        var session = driver.AsyncSession(o => o.WithDatabase(database));
-                        await using (session)
-                        {
-                            await session.ExecuteWriteAsync(WriteNodesAsync);
-                        }
-                    }
+                    await WriteInOneTransactionAsync(driver, database, WriteNodesAsync, replacing: !append, effectiveCancellationToken);
                 }
                 else if (_tableName.StartsWith("EDGE_", StringComparison.OrdinalIgnoreCase))
                 {
@@ -566,7 +555,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         if (!append)
                         {
                             effectiveCancellationToken.ThrowIfCancellationRequested();
-                            await tx.RunAsync($"MATCH ()-[r:{typeIdentifier}]->() DELETE r");
+                            await RunToEndAsync(tx, $"MATCH ()-[r:{typeIdentifier}]->() DELETE r");
                         }
 
                         await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -645,18 +634,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         }
                     }
 
-                    if (_activeTransaction != null)
-                    {
-                        await WriteEdgesAsync(_activeTransaction);
-                    }
-                    else
-                    {
-                        var session = driver.AsyncSession(o => o.WithDatabase(database));
-                        await using (session)
-                        {
-                            await session.ExecuteWriteAsync(WriteEdgesAsync);
-                        }
-                    }
+                    await WriteInOneTransactionAsync(driver, database, WriteEdgesAsync, replacing: !append, effectiveCancellationToken);
                 }
                 else
                 {
@@ -1084,6 +1062,80 @@ namespace ETL_SQL.Connectors.Neo4j
             throw new ExecutionException($"Neo4j option {key} must be TRUE or FALSE.");
         }
 
+        /// <summary>Reads the result to its end. The driver otherwise reports a failed query only with a later one.</summary>
+        private static async Task RunToEndAsync(IAsyncQueryRunner tx, string cypher, object? parameters = null)
+        {
+            var cursor = parameters == null ? await tx.RunAsync(cypher) : await tx.RunAsync(cypher, parameters);
+            await cursor.ConsumeAsync();
+        }
+
+        /// <summary>
+        /// Transactions that a failed replacement already rolled back (#260). Neo4j has no savepoints, so the whole
+        /// transaction goes: the driver then refuses every later query and the commit.
+        /// </summary>
+        private static readonly ConditionalWeakTable<IAsyncTransaction, object> RolledBack = [];
+
+        /// <summary>
+        /// Runs a write once. The driver's ExecuteWriteAsync would run it again after a lost connection, although the
+        /// first run may have been committed and the batches may be partly read.
+        /// </summary>
+        private async Task WriteInOneTransactionAsync(
+            IDriver driver, string database, Func<IAsyncQueryRunner, Task> write, bool replacing, CancellationToken cancellationToken)
+        {
+            if (_activeTransaction is { } open)
+            {
+                try
+                {
+                    await write(open);
+                }
+                catch when (replacing)
+                {
+                    RolledBack.AddOrUpdate(open, database);
+                    await UndoAsync(open);
+                    throw;
+                }
+                return;
+            }
+
+            await using var session = driver.AsyncSession(o => o.WithDatabase(database));
+            await using var own = await session.BeginTransactionAsync();
+            try
+            {
+                await write(own);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                await UndoAsync(own);
+                throw;
+            }
+
+            try
+            {
+                await own.CommitAsync();
+            }
+            catch (Exception ex) when (ex is ServiceUnavailableException or SessionExpiredException or System.IO.IOException)
+            {
+                // No transient kind: a retry could write the rows a second time.
+                throw new ExecutionException(
+                    "Neo4j connector error: the connection was lost while the write was being committed, so its outcome is unknown. "
+                    + "Either all of it was saved or nothing. Check the graph before you run the statement again.");
+            }
+        }
+
+        /// <summary>The first failure stays the reported one. Without a connection the server discards the work itself.</summary>
+        private async Task UndoAsync(IAsyncTransaction transaction)
+        {
+            try
+            {
+                await transaction.RollbackAsync();
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                _context?.Logger.Warning("Neo4j had already ended a transaction whose write failed: {Message}", ex.Message);
+            }
+        }
+
         private async Task RunWriteAsync(IDriver driver, string database, Func<IAsyncQueryRunner, Task> action)
         {
             if (_activeTransaction != null)
@@ -1150,7 +1202,7 @@ namespace ETL_SQL.Connectors.Neo4j
 
             try
             {
-                await _activeTransaction.RollbackAsync();
+                if (!RolledBack.TryGetValue(_activeTransaction, out _)) await _activeTransaction.RollbackAsync();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
