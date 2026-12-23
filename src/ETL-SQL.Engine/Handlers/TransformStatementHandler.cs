@@ -3079,7 +3079,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         // #234 C-1: a staged file target is replaced by one streamed write, fed through this channel, so it keeps
         // its old contents until CompleteAsync. Disposing before completion aborts the write.
-        private readonly bool _streamToStagedTarget;
+        private readonly bool _streamSingleWrite;
         private System.Threading.Channels.Channel<DataTable>? _stream;
         private Task? _streamWrite;
         private bool _completed;
@@ -3109,8 +3109,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             _createdTempTarget = createdTempTarget;
             _batch = batch;
             _replaceOnNextWrite = replaceOnNextWrite;
-            _streamToStagedTarget = replaceOnNextWrite && target != null
-                && ETL_SQL.Engine.Services.DestinationReplacement.IsStaged(target);
+            _streamSingleWrite = replaceOnNextWrite && target != null
+                && ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target);
         }
 
         public static Task<TransformOutputSink> CreateAsync(
@@ -3165,7 +3165,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
 
             IDataSource? originalTempTarget = null;
-            var truncateTarget = !isTempTarget && target is IDatabaseSource { SupportsSqlPushdown: true };
+            var truncateTarget = !isTempTarget && target is not IConnectorManagedReplacement && target is IDatabaseSource { SupportsSqlPushdown: true };
             if (truncateTarget)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -3270,7 +3270,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         private async Task FlushAsync()
         {
-            if (_streamToStagedTarget)
+            if (_streamSingleWrite)
             {
                 if (_stream == null)
                 {

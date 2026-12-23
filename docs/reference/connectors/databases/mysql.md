@@ -1,7 +1,7 @@
 # MYSQL
 
 Native connector for MySQL and MariaDB databases using the MySqlConnector driver. Supports full SQL
-pushdown, schema introspection, high-throughput bulk inserts via `MySqlBulkCopy`, transactions,
+pushdown, schema introspection, parameterized inserts and optional bulk loading, transactions,
 connection pooling, and SSL.
 
 Aliases: `MARIADB`
@@ -66,9 +66,12 @@ excluded (use MySQL's `IFNULL` or `COALESCE`).
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` writes through `MySqlBulkCopy` (`WriteToServerAsync`, using `TIMEOUT_SECONDS` as `BulkCopyTimeout`). Same-connection `INSERT INTO ... SELECT` pushes down as native MySQL SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` first. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
-- **`MERGE` behavior** — Engine-emulated. `MERGE` against a `MYSQL` target evaluates in bounded engine memory and rewrites the target via `TRUNCATE TABLE` + `MySqlBulkCopy`. For large tables, load `#delta` into a staging table on the same MySQL connection and run native `INSERT INTO target ... SELECT ... FROM stage ON DUPLICATE KEY UPDATE ...` inside `EXECUTE mysql_db BEGIN ... END`.
-- **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists `MySqlBulkCopy`, pushed-down DML, and `EXECUTE ... BEGIN ... END` on the same `MySqlTransaction` (note that MySQL `TRUNCATE TABLE` and other DDL, such as `CREATE TABLE` or `DROP TABLE` in an `EXECUTE` block, cause an implicit commit on the server, so `ROLLBACK` cannot undo what ran before them).
+- **Writes** — Cross-source writes use batched, parameterized `INSERT` by default. Same-connection queries can use native MySQL pushdown.
+- **Bulk loading** — `MySqlBulkCopy` requires explicit `AllowLoadLocalInfile=true` in the connection string, server `local_infile` enabled and either a loopback IP address or `SslMode=VerifyFull`. ETL-SQL never enables these settings. If the server capability is unavailable or access to the variable is denied, a healthy connection uses parameterized inserts.
+- **Write failures** — The connector chooses the route before clearing a table and never retries a failed batch through another route. If you see `MYSQL_WRITE_PARTIAL`, inspect the destination and transaction before retrying. Earlier batches may have been written.
+- **Replacement** — Outside a transaction, replacement uses `TRUNCATE TABLE` and can leave partial results. Inside a transaction the connector refuses replacement before clearing because MySQL implicitly commits `TRUNCATE TABLE`.
+- **`MERGE` behavior** — Engine-emulated. `MERGE` against a `MYSQL` target evaluates in bounded engine memory and rewrites the target through the replacement path. For large tables, load `#delta` into a staging table on the same MySQL connection and run native `INSERT INTO target ... SELECT ... FROM stage ON DUPLICATE KEY UPDATE ...` inside `EXECUTE mysql_db BEGIN ... END`.
+- **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists parameterized appends, bulk appends, pushed-down DML, and `EXECUTE ... BEGIN ... END` on the same `MySqlTransaction` (note that MySQL `TRUNCATE TABLE` and other DDL, such as `CREATE TABLE` or `DROP TABLE` in an `EXECUTE` block, cause an implicit commit on the server, so `ROLLBACK` cannot undo what ran before them).
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` are no-ops. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.
 - **Idempotent-load pattern** — Load `#delta` into a staging table via `INSERT INTO mysql_db.stage_items SELECT * FROM #delta`, then run `INSERT ... ON DUPLICATE KEY UPDATE` inside `EXECUTE mysql_db BEGIN ... END` within a `BEGIN TRANSACTION ... COMMIT` block (using `DELETE FROM stage_items` rather than `TRUNCATE` if you need rollback across the whole unit).
 

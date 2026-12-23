@@ -96,7 +96,7 @@ Reads pass directly through `MySqlConnector` (`reader.GetValue(i)`).
 | `TINYINT`, `SMALLINT`, `INT`, `BIGINT` (signed/unsigned) | CLR integer → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
 | `DECIMAL`, `NUMERIC` | `decimal` | — |
 | `FLOAT`, `DOUBLE` | `float`, `double` | — |
-| `DATE`, `DATETIME`, `TIMESTAMP` | `DateTime` | Engine `DateOnly` writes serialize as `yyyy-MM-dd` in `MySqlBulkCopy` |
+| `DATE`, `DATETIME`, `TIMESTAMP` | `DateTime` | Engine `DateOnly` writes serialize as `yyyy-MM-dd` for both MySQL write paths |
 | `TIME` | `TimeSpan` | — |
 | `JSON`, `VARCHAR`, `CHAR`, `TEXT`, `ENUM`, `SET` | `string` | `JSON` lands as JSON text |
 | `BINARY`, `VARBINARY`, `BLOB` | `byte[]` | — |
