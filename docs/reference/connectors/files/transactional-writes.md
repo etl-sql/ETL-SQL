@@ -62,9 +62,9 @@ column holds for statements that read files. An `EXCEL` destination replaces onl
 unless `OVERWRITE_WORKBOOK = ON`, the workbook's other worksheets are kept. The database rows were
 observed on PostgreSQL and SQL Server.
 Other database connectors also empty the table before writing it; the transactional connectors are
-PostgreSQL, SQL Server, MySQL, ODBC and Snowflake. On MySQL, `SELECT … INTO` empties the table with
-`TRUNCATE`, which MySQL commits at once and which ends the open transaction, so the transactional row does
-not hold for `SELECT … INTO` there (#260); `INSERT INTO` inside the transaction is rolled back.
+PostgreSQL, SQL Server, MySQL, ODBC and Snowflake. MySQL refuses `SELECT … INTO` in an active transaction. Outside a transaction it uses
+`TRUNCATE`, which MySQL commits at once. The transactional guarantee does
+not cover MySQL replacement. You can roll back `INSERT INTO` on a transactional table.
 
 To keep a database table's previous contents until the new result is complete, build the
 result in a `#temp` table first, then replace the destination from it. A failure while reading the

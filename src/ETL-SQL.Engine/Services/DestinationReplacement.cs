@@ -18,7 +18,8 @@ namespace ETL_SQL.Engine.Services;
 /// <c>WriteBatches(append: false)</c> call, which publishes the staging file only when the stream completes. A failure
 /// or cancellation at any point leaves the previous file in place. Engine-owned temporary tables (#259) are populated
 /// in an unregistered empty copy and swapped in only when the write completes, leaving the previous rows untouched on
-/// failure or cancellation. Every other destination is emptied and then appended to batch by batch.
+/// failure or cancellation. Connector-managed replacements receive one stream to preflight before clearing.
+/// Other destinations are emptied and then appended to batch by batch.
 /// </remarks>
 internal static class DestinationReplacement
 {
@@ -34,6 +35,9 @@ internal static class DestinationReplacement
         }
         return context.ResolveDataSourceAsync(table);
     }
+
+    public static bool RequiresSingleWrite(IDataSource destination) =>
+        destination is IConnectorManagedReplacement || IsStaged(destination);
 
     /// <summary>Whether <paramref name="destination"/> keeps its old contents until a replacement completes.</summary>
     public static bool IsStaged(IDataSource destination) =>
@@ -96,7 +100,7 @@ internal static class DestinationReplacement
     /// before the write and that then write it in one <c>append: false</c> call.
     /// </summary>
     public static Task PrepareAsync(IDataSource destination) =>
-        IsStaged(destination) ? Task.CompletedTask : MutationGuard.TruncateAsync(destination);
+        RequiresSingleWrite(destination) ? Task.CompletedTask : MutationGuard.TruncateAsync(destination);
 
     /// <summary>
     /// Replaces <paramref name="destination"/> with <paramref name="batches"/>. Each batch must be a new table: the
@@ -107,7 +111,7 @@ internal static class DestinationReplacement
         IAsyncEnumerable<DataTable> batches,
         CancellationToken cancellationToken)
     {
-        if (IsStaged(destination))
+        if (RequiresSingleWrite(destination))
         {
             await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
             return;

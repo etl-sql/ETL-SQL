@@ -180,66 +180,90 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
             int mappingWarningCount = 0;
             int batchIndex = 0;
 
-            await foreach (var batch in batches.WithCancellation(context.CancellationToken))
+            async IAsyncEnumerable<DataTable> MappedBatches()
             {
-                batchIndex++;
-                // Map columns by position from source to destination
-                var mappedBatch = new DataTable();
-                mappedBatch.SetColumns(destColumns);
-
-                // Resolve the pairing once per batch, not per row. When the file carries a header and
-                // every target column matches one of its names, pair by name: positional pairing is
-                // what lets a file whose columns are merely in a different order load transposed,
-                // with no error whenever the types happen to be compatible. Any target left
-                // unmatched means the header does not describe this table, so fall back to ordinal
-                // rather than half-mapping — and say so, because a silent fallback is the same
-                // defect wearing a different hat.
-                var pairing = ResolvePairing(
-                    mapping, batch.ColumnNames, headerPresent && !forcePositional, out var pairedByName);
-
-                if (batchIndex == 1)
+                await foreach (var batch in batches.WithCancellation(context.CancellationToken))
                 {
-                    if (!headerPresent && LooksLikeTargetHeader(batch, mapping))
+                    batchIndex++;
+                    // Map columns by position from source to destination
+                    var mappedBatch = new DataTable();
+                    mappedBatch.SetColumns(destColumns);
+
+                    // Resolve the pairing once per batch, not per row. When the file carries a header and
+                    // every target column matches one of its names, pair by name: positional pairing is
+                    // what lets a file whose columns are merely in a different order load transposed,
+                    // with no error whenever the types happen to be compatible. Any target left
+                    // unmatched means the header does not describe this table, so fall back to ordinal
+                    // rather than half-mapping — and say so, because a silent fallback is the same
+                    // defect wearing a different hat.
+                    var pairing = ResolvePairing(
+                        mapping, batch.ColumnNames, headerPresent && !forcePositional, out var pairedByName);
+
+                    if (batchIndex == 1)
                     {
-                        throw new ExecutionException(
-                            $"Bulk insert source appears to begin with a header row matching target "
-                            + $"columns [{string.Join(", ", mapping)}]. Specify FIRSTROW = 2 or "
-                            + "HEADER = TRUE; the header was not loaded as data.");
+                        if (!headerPresent && LooksLikeTargetHeader(batch, mapping))
+                        {
+                            throw new ExecutionException(
+                                $"Bulk insert source appears to begin with a header row matching target "
+                                + $"columns [{string.Join(", ", mapping)}]. Specify FIRSTROW = 2 or "
+                                + "HEADER = TRUE; the header was not loaded as data.");
+                        }
+
+                        if (pairedByName)
+                            _logger.Debug("Bulk insert into '{Target}' paired {Count} columns by header name.",
+                                stmt.TargetTable.TableName, pairing.Count);
+                        else if (headerPresent && !forcePositional)
+                        {
+                            mappingWarningCount++;
+                            _logger.Warning(
+                                "Bulk insert into '{Target}': the file's header does not name every target column, "
+                                + "so columns were paired by position instead. Header: [{Header}]; target: [{Target2}]. "
+                                + "Positional pairing loads a reordered file transposed without error.",
+                                stmt.TargetTable.TableName, string.Join(", ", batch.ColumnNames), string.Join(", ", mapping));
+                        }
+
+                        if (batch.ColumnNames.Count != mapping.Count)
+                        {
+                            mappingWarningCount++;
+                            _logger.Warning(
+                                "Bulk insert into '{Target}' maps {SourceCount} source columns to {TargetCount} target "
+                                + "columns. Surplus source columns are ignored; unmatched target columns remain NULL.",
+                                stmt.TargetTable.TableName, batch.ColumnNames.Count, mapping.Count);
+                        }
                     }
 
-                    if (pairedByName)
-                        _logger.Debug("Bulk insert into '{Target}' paired {Count} columns by header name.",
-                            stmt.TargetTable.TableName, pairing.Count);
-                    else if (headerPresent && !forcePositional)
+                    foreach (var sourceRow in batch.Rows)
                     {
-                        mappingWarningCount++;
-                        _logger.Warning(
-                            "Bulk insert into '{Target}': the file's header does not name every target column, "
-                            + "so columns were paired by position instead. Header: [{Header}]; target: [{Target2}]. "
-                            + "Positional pairing loads a reordered file transposed without error.",
-                            stmt.TargetTable.TableName, string.Join(", ", batch.ColumnNames), string.Join(", ", mapping));
+                        var mappedRow = new Row();
+                        foreach (var (target, sourceColumn) in pairing)
+                        {
+                            mappedRow[target] = NullIfBlank(sourceRow[sourceColumn]);
+                        }
+                        await mappedBatch.AddRowAsync(mappedRow);
                     }
+                    yield return mappedBatch;
+                }
+            }
 
-                    if (batch.ColumnNames.Count != mapping.Count)
+            if (!context.IsWhatIf && destination is IConnectorManagedReplacement)
+            {
+                if (!string.IsNullOrEmpty(destination.Path))
+                    context.SecurityService.ValidateWriteAccess(destination.Path);
+
+                async IAsyncEnumerable<DataTable> CountedBatches()
+                {
+                    await foreach (var mapped in MappedBatches())
                     {
-                        mappingWarningCount++;
-                        _logger.Warning(
-                            "Bulk insert into '{Target}' maps {SourceCount} source columns to {TargetCount} target "
-                            + "columns. Surplus source columns are ignored; unmatched target columns remain NULL.",
-                            stmt.TargetTable.TableName, batch.ColumnNames.Count, mapping.Count);
+                        count += mapped.Rows.Count;
+                        yield return mapped;
                     }
                 }
 
-                foreach (var sourceRow in batch.Rows)
-                {
-                    var mappedRow = new Row();
-                    foreach (var (target, sourceColumn) in pairing)
-                    {
-                        mappedRow[target] = NullIfBlank(sourceRow[sourceColumn]);
-                    }
-                    await mappedBatch.AddRowAsync(mappedRow);
-                }
-
+                // One connector call owns the route. A failed write cannot safely be bisected.
+                await MutationGuard.WriteBatches(destination, CountedBatches(), append: true, cancellationToken: context.CancellationToken);
+            }
+            else await foreach (var mappedBatch in MappedBatches())
+            {
                 try
                 {
                     if (context.IsWhatIf)

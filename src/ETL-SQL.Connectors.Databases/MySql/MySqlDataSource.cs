@@ -14,9 +14,9 @@ namespace ETL_SQL.Connectors.MySql
 {
     /// <summary>
     /// Data source implementation for MySQL & MariaDB.
-    /// Supports high-performance bulk operations via MySqlBulkCopy and transaction management.
+    /// Supports parameterized inserts, opt-in bulk loading and caller-owned transactions.
     /// </summary>
-    public class MySqlDataSource : IDatabaseSource, ITransactionalDataSource, IStoredProcedureSource
+    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalDataSource, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -162,71 +162,6 @@ namespace ETL_SQL.Connectors.MySql
 
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
-
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
-        {
-            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
-
-            if (string.IsNullOrEmpty(_tableName))
-                throw new ExecutionException("No table specified for MySql data source write.");
-
-            if (!append) await TruncateAsync(effectiveCancellationToken);
-
-            var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
-            try
-            {
-                var bulkCopy = _activeTransaction != null
-                    ? new MySqlBulkCopy(conn, _activeTransaction)
-                    : new MySqlBulkCopy(conn);
-                bulkCopy.DestinationTableName = _tableName;
-                bulkCopy.BulkCopyTimeout = _commandTimeout;
-
-                var isFirstBatch = true;
-                System.Data.DataTable? dt = null;
-
-                await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                {
-                    if (batch.Rows.Count == 0) continue;
-
-                    if (isFirstBatch)
-                    {
-                        dt = new System.Data.DataTable();
-                        for (int i = 0; i < batch.ColumnNames.Count; i++)
-                        {
-                            var col = batch.ColumnNames[i];
-                            dt.Columns.Add(col);
-                            bulkCopy.ColumnMappings.Add(new MySqlBulkCopyColumnMapping(i, col));
-                        }
-                        isFirstBatch = false;
-                    }
-
-                    dt!.Clear();
-                    foreach (var row in batch.Rows)
-                    {
-                        var dataRow = dt.NewRow();
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            var val = row[col];
-                            dataRow[col] = val is DateOnly dateOnly
-                                ? dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                                : val ?? DBNull.Value;
-                        }
-                        dt.Rows.Add(dataRow);
-                    }
-
-                    await bulkCopy.WriteToServerAsync(dt, effectiveCancellationToken);
-                }
-            }
-            catch (Exception ex) when (ShouldWrapProviderException(ex))
-            {
-                throw ConnectorExceptionWrapper.Wrap("MySql", ex);
-            }
-            finally
-            {
-                if (!isShared) await conn.DisposeAsync();
-            }
-        }
 
         public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null) =>
             ExecuteRawSql(sql, parameters, CancellationToken.None);

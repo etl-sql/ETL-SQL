@@ -97,6 +97,12 @@ public interface ITransactionalDataSource : IDataSource
 }
 
 /// <summary>
+/// Requires a single WriteBatches(append: false) call for replacement so the connector
+/// can preflight the write before clearing. This does not imply atomic publication.
+/// </summary>
+public interface IConnectorManagedReplacement : IDataSource { }
+
+/// <summary>
 /// Base interface for all data sources (Files, SQL Databases, In-Memory).
 /// </summary>
 public interface IDataSource : IAsyncDisposable

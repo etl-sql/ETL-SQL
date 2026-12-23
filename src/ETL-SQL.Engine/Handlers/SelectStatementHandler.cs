@@ -159,19 +159,20 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             // #181, #259: staged file targets and temp tables are not emptied first.
             // Temp tables write into an unregistered empty copy and swap only on success.
             var stagedReplace = destination is IFileBackedDataSource { ReplacesByStaging: true };
+            var singleWrite = DestinationReplacement.RequiresSingleWrite(destination);
             var tempReplace = DestinationReplacement.IsTempTable(destination);
             var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;
             var swapped = false;
             try
             {
-                if (!stagedReplace && !tempReplace)
+                if (!singleWrite && !tempReplace)
                     await MutationGuard.TruncateAsync(destination);
 
                 // Import DB catalog metadata first so source comments inherit onto derived columns.
                 await context.EnsureCatalogMetadataImportedAsync(statement.GetSourceTables());
                 new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
 
-                if (!stagedReplace
+                if (!singleWrite
                     && !tempReplace
                     && statement is SelectStatement nativeSelect
                     && !context.DataQuality.TracksNullCounts
@@ -255,7 +256,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     await MutationGuard.WriteOwnedBatches(rowStore, CountBatches(boundBatches), append: true, context.CancellationToken);
                 }
                 else
-                    await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: !stagedReplace);
+                    await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: !singleWrite);
 
                 if (tempReplace)
                 {
