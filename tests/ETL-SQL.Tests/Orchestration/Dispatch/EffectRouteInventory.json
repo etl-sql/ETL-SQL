@@ -222,7 +222,7 @@
     "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.Writes.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 4
+        "sql": 5
       }
     },
     "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.cs": {

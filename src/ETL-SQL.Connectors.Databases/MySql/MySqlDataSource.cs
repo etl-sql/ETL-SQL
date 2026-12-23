@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.MySql
     /// Data source implementation for MySQL & MariaDB.
     /// Supports parameterized inserts, opt-in bulk loading and caller-owned transactions.
     /// </summary>
-    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalDataSource, IStoredProcedureSource
+    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -181,7 +181,11 @@ namespace ETL_SQL.Connectors.MySql
                 ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "MySql",
                 ShouldWrapProviderException,
-                ClassifyTransientException);
+                ex =>
+                {
+                    NoteTransactionEnd(ex);
+                    return ClassifyTransientException(ex);
+                });
 
         private static TransientFailureKind ClassifyTransientException(Exception ex)
         {
@@ -417,6 +421,7 @@ namespace ETL_SQL.Connectors.MySql
             _transactionalConnection = null;
             try
             {
+                if (EndedTransactions.TryGetValue(tx, out _)) throw EndedTransactionError();
                 await tx.CommitAsync();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
@@ -476,7 +481,11 @@ namespace ETL_SQL.Connectors.MySql
 
         private async Task<(MySqlConnection, bool isShared)> GetConnectionAsync(CancellationToken cancellationToken = default)
         {
-            if (_transactionalConnection != null) return (_transactionalConnection, true);
+            if (_transactionalConnection != null)
+            {
+                if (TransactionEnded) throw EndedTransactionError();
+                return (_transactionalConnection, true);
+            }
             var conn = new MySqlConnection(_connectionString);
             try
             {

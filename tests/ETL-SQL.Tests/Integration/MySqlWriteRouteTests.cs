@@ -67,7 +67,7 @@ public class MySqlWriteRouteTests
 
             await db.BeginTransactionAsync();
             await db.WriteBatches(new[] { Sample(3) }.ToAsyncEnumerable(), append: true);
-            await Assert.ThrowsAsync<ExecutionException>(() => db.WriteBatches(new[] { Sample(4) }.ToAsyncEnumerable(), append: false));
+            await db.WriteBatches(new[] { Sample(4) }.ToAsyncEnumerable(), append: false); // #260: undone with the transaction
             await db.RollbackAsync();
             Assert.Equal(2, await Count("SELECT COUNT(*) FROM dest"));
 
@@ -123,8 +123,7 @@ public class MySqlWriteRouteTests
         {
             const string sql = "SELECT 22 AS id INTO db.preserve_rows;";
             var script = new Parser(new Lexer(sql).Tokenize()).Parse();
-            var refused = await Assert.ThrowsAnyAsync<Exception>(() => ev.Evaluate(script));
-            Assert.Contains("MYSQL_REPLACE_TRANSACTION", refused.ToString());
+            await ev.Evaluate(script);
         }
         finally
         {

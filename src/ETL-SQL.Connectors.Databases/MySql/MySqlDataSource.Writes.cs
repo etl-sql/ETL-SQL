@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
@@ -20,10 +22,183 @@ public partial class MySqlDataSource
         if (_context?.IsWhatIf == true) return;
         var token = EffectiveCancellationToken(cancellationToken);
         token.ThrowIfCancellationRequested();
-        if (!append && _activeTransaction != null)
-            throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: replacement requires TRUNCATE, which implicitly commits. Use transactional append or end the transaction first.");
+        if (append) await WriteRowsAsync(batches, null, atomic: false, token);
+        else await ReplaceRowsAsync(batches, token);
+    }
 
-        var table = string.Join(".", (_tableName ?? "").Split('.').Select(WriteIdentifier));
+    private const string ReplaceSavepoint = "etlsql_replace";
+    private const int SavepointMissing = 1305;
+    private const int Deadlock = 1213;
+
+    /// <summary>
+    /// #260: empties the table and writes the new rows as one unit. It uses DELETE, because TRUNCATE commits at once.
+    /// Without an open transaction it uses its own connection and transaction; inside the script's transaction a
+    /// savepoint brings the previous rows back. A storage engine without transactions, such as MyISAM, cannot do
+    /// either, so it still truncates first.
+    /// </summary>
+    private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken token)
+    {
+        var table = WriteTable();
+        if (!await SupportsTransactionsAsync(token))
+        {
+            if (_activeTransaction != null)
+                throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: the table's storage engine has no transactions, so replacing it could not be rolled back. End the transaction first, or convert the table to InnoDB.");
+            _logger.Warning("The storage engine of MySQL table {Table} has no transactions. A replacement that fails part way leaves it empty or partly written.", table);
+            await WriteRowsAsync(batches, $"TRUNCATE TABLE {table}", atomic: false, token);
+            return;
+        }
+
+        var clear = $"DELETE FROM {table}";
+        if (_activeTransaction is { } open)
+        {
+            await SetReplaceSavepointAsync(open, token);
+            try
+            {
+                await WriteRowsAsync(batches, clear, atomic: true, token);
+            }
+            catch
+            {
+                await UndoReplacementAsync(() => open.RollbackAsync(ReplaceSavepoint, CancellationToken.None));
+                throw;
+            }
+            await open.ReleaseAsync(ReplaceSavepoint, token);
+            return;
+        }
+
+        await using var own = (MySqlDataSource)WithTable(_tableName!);
+        try
+        {
+            await own.BeginTransactionAsync();
+            await own.WriteRowsAsync(batches, clear, atomic: true, token);
+            token.ThrowIfCancellationRequested();
+        }
+        catch
+        {
+            await UndoReplacementAsync(own.RollbackAsync);
+            throw;
+        }
+        await own.CommitReplacementAsync();
+    }
+
+    /// <summary>
+    /// CREATE TABLE and other DDL commits the script's transaction without telling the driver. A savepoint set after
+    /// that is silently ignored, so returning to it once proves that the transaction is still open.
+    /// </summary>
+    private async Task SetReplaceSavepointAsync(MySqlTransaction open, CancellationToken token)
+    {
+        await GetConnectionAsync(token); // refuses a transaction that the server ended
+        try
+        {
+            await open.SaveAsync(ReplaceSavepoint, token);
+            await open.RollbackAsync(ReplaceSavepoint, token);
+        }
+        catch (MySqlException ex) when (ex.Number == SavepointMissing)
+        {
+            throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: an earlier statement, such as CREATE TABLE, already committed this transaction, so the replacement could not be rolled back. No changes were made. Use COMMIT or ROLLBACK, then start a new transaction.");
+        }
+        catch (Exception ex) when (ShouldWrapProviderException(ex))
+        {
+            throw ConnectorExceptionWrapper.Wrap("MySql", ex);
+        }
+    }
+
+    /// <summary>A table that is not listed, such as a session's temporary table, counts as transactional: DELETE never commits by itself.</summary>
+    private async Task<bool> SupportsTransactionsAsync(CancellationToken token)
+    {
+        var parts = _tableName!.Split('.').Select(part => WriteIdentifier(part)[1..^1].Replace("``", "`")).ToArray();
+        try
+        {
+            var (connection, shared) = await GetConnectionAsync(token);
+            await using var owned = shared ? null : connection;
+            await using var cmd = WriteCommand(connection,
+                "SELECT e.TRANSACTIONS FROM information_schema.TABLES t JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE "
+                + "WHERE t.TABLE_SCHEMA = COALESCE(@schema, DATABASE()) AND t.TABLE_NAME = @name");
+            cmd.Parameters.AddWithValue("@schema", parts.Length > 1 ? parts[^2] : DBNull.Value);
+            cmd.Parameters.AddWithValue("@name", parts[^1]);
+            return await cmd.ExecuteScalarAsync(token) is not string value || !value.Equals("NO", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ShouldWrapProviderException(ex))
+        {
+            throw new ExecutionException(PreflightFailure);
+        }
+    }
+
+    /// <summary>
+    /// The first failure stays the reported one. If the savepoint is gone, the server ended the whole transaction. If
+    /// the connection is gone, the server discards the work itself.
+    /// </summary>
+    private async Task UndoReplacementAsync(Func<Task> undo)
+    {
+        try
+        {
+            await undo();
+        }
+        catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
+        {
+            if (ex is MySqlException { Number: SavepointMissing }) MarkTransactionEnded();
+            _logger.Warning("MySQL could not undo a failed table replacement; the server discards it itself: {Message}", ex.Message);
+        }
+    }
+
+    private async Task CommitReplacementAsync()
+    {
+        var transaction = _activeTransaction!;
+        var connection = _transactionalConnection!;
+        _activeTransaction = null;
+        _transactionalConnection = null;
+        try
+        {
+            await transaction.CommitAsync();
+        }
+        catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
+        {
+            if (IsServerRefusal(ex)) throw ConnectorExceptionWrapper.Wrap("MySql", ex);
+            // No transient kind: a retry could replace the table a second time.
+            throw new ExecutionException(
+                "MySQL connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
+                + "The table holds either the previous rows or the whole new result. Check it before you run the statement again.");
+        }
+        finally
+        {
+            await transaction.DisposeAsync();
+            await connection.DisposeAsync();
+        }
+    }
+
+    /// <summary>The server answered and said no, so nothing was committed. Shutdowns (1053, 1077, 1079) and 1180, an error during the commit itself, do not say that.</summary>
+    private static bool IsServerRefusal(Exception ex) =>
+        ex is MySqlException { SqlState: { Length: 5 } state, Number: not (1053 or 1077 or 1079 or 1180) }
+        && !state.StartsWith("08", StringComparison.Ordinal);
+
+    // Clones share the transaction, so what is known about it is kept with the transaction.
+    private static readonly ConditionalWeakTable<MySqlTransaction, object> EndedTransactions = [];
+
+    private bool TransactionEnded => _activeTransaction is { } open && EndedTransactions.TryGetValue(open, out _);
+
+    private void MarkTransactionEnded()
+    {
+        if (_activeTransaction is { } open) EndedTransactions.AddOrUpdate(open, open.IsolationLevel);
+    }
+
+    /// <summary>MySQL answers a deadlock by rolling back the whole transaction, and then saves each later statement at once.</summary>
+    private void NoteTransactionEnd(Exception ex)
+    {
+        if (ex is MySqlException { Number: Deadlock }) MarkTransactionEnded();
+    }
+
+    private static ExecutionException EndedTransactionError() => new(
+        "MySQL ended the transaction because of an earlier error, and nothing in it was saved. Use ROLLBACK before you continue.");
+
+    private const string PreflightFailure =
+        "MySQL write [MYSQL_WRITE_PREFLIGHT]: no changes made. Check connectivity, permissions, column mappings and packet limits.";
+
+    private string WriteTable() => string.Join(".", (_tableName ?? "").Split('.').Select(WriteIdentifier));
+
+    /// <param name="clearSql">Empties the table before the first row, or null to append.</param>
+    /// <param name="atomic">The caller undoes everything when this fails.</param>
+    private async Task WriteRowsAsync(IAsyncEnumerable<DataTable> batches, string? clearSql, bool atomic, CancellationToken token)
+    {
+        var table = WriteTable();
         bool dispatched = false;
         try
         {
@@ -39,7 +214,7 @@ public partial class MySqlDataSource
             async Task ClearAsync()
             {
                 token.ThrowIfCancellationRequested();
-                await using var clear = WriteCommand(connection, $"TRUNCATE TABLE {table}");
+                await using var clear = WriteCommand(connection, clearSql!);
                 dispatched = true;
                 await clear.ExecuteNonQueryAsync(token);
             }
@@ -71,7 +246,7 @@ public partial class MySqlDataSource
                         end++;
                     }
                     if (end == start) throw new InvalidOperationException();
-                    if (!append && !dispatched) await ClearAsync();
+                    if (clearSql != null && !dispatched) await ClearAsync();
                     dispatched = true;
                     if (bulk)
                         await BulkAsync(connection, table, batch, columns, start, end, token);
@@ -80,7 +255,7 @@ public partial class MySqlDataSource
                     start = end;
                 }
             }
-            if (!append && !dispatched) await ClearAsync();
+            if (clearSql != null && !dispatched) await ClearAsync();
         }
         catch (OperationCanceledException) { throw; }
         catch (ProtectedValueException) { throw; }
@@ -88,10 +263,13 @@ public partial class MySqlDataSource
             or NotSupportedException or ExecutionException or System.Data.DataException or FormatException or OverflowException
             or InvalidCastException or System.IO.IOException or System.Net.Sockets.SocketException)
         {
+            NoteTransactionEnd(ex);
             token.ThrowIfCancellationRequested();
-            throw new ExecutionException(dispatched
-                ? "MySQL write [MYSQL_WRITE_PARTIAL]: partial completion is possible. Check the destination and transaction before retrying."
-                : "MySQL write [MYSQL_WRITE_PREFLIGHT]: no changes made. Check connectivity, permissions, column mappings and packet limits.");
+            if (TransactionEnded) throw EndedTransactionError();
+            throw new ExecutionException(
+                !dispatched ? PreflightFailure
+                : atomic ? "MySQL write [MYSQL_REPLACE_FAILED]: the new rows could not be written, so the table keeps its previous rows. Check permissions, column types, lengths and constraints."
+                : "MySQL write [MYSQL_WRITE_PARTIAL]: partial completion is possible. Check the destination and transaction before retrying.");
         }
     }
 

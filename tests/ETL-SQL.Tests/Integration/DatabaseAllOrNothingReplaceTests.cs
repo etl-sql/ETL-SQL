@@ -11,8 +11,10 @@ using ETL_SQL.Data;
 using ETL_SQL.Engine;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using MySqlConnector;
 using Npgsql;
 using Testcontainers.MsSql;
+using Testcontainers.MySql;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -69,6 +71,105 @@ public sealed class SqlServerAllOrNothingReplaceTests(SqlServerAllOrNothingRepla
     }
 }
 
+public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.Server server)
+    : DatabaseAllOrNothingReplaceTests(server), IClassFixture<MySqlAllOrNothingReplaceTests.Server>
+{
+    public sealed class Server : IReplaceTestServer, IAsyncLifetime
+    {
+        private readonly MySqlContainer _container = new MySqlBuilder("mysql:8.0").WithUsername("root").WithCommand("--local-infile=1").Build();
+        public Task InitializeAsync() => _container.StartAsync();
+        public async Task DisposeAsync() { await MySqlConnection.ClearAllPoolsAsync(); await _container.DisposeAsync(); }
+        public string Type => "MYSQL";
+        public string LockTimeout => "SET innodb_lock_wait_timeout = 1";
+        public int Port => _container.GetMappedPublicPort(3306);
+        public string ConnectionString(int? port = null) => new MySqlConnectionStringBuilder(_container.GetConnectionString())
+        {
+            Server = "127.0.0.1",
+            Port = (uint)(port ?? Port),
+            SslMode = MySqlSslMode.None,
+            AllowPublicKeyRetrieval = true,
+            Pooling = false
+        }.ConnectionString;
+        public DbConnection Open() => new MySqlConnection(ConnectionString());
+
+        // Packet: 3-byte length, sequence number, then 3 for a text query, whose text ends the packet.
+        public bool IsCommit(byte[] data, int count) => count is > 10 and < 32 && data[4] == 3
+            && Encoding.Latin1.GetString(data, 0, count).EndsWith("commit", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ATableWithoutTransactions_IsStillReplaced_ButRefusedInsideATransaction()
+    {
+        await Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20)) ENGINE = MyISAM",
+            "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+        var (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nCOMMIT;");
+        Assert.Contains("MYSQL_REPLACE_TRANSACTION", $"{error}");
+        Assert.Equal(Kept, await Rows());
+
+        (_, error) = await Run("SELECT a, 'new' AS b INTO db.d FROM db.d;");
+        Assert.Null(error);
+        Assert.Equal("7:new,8:new", await Rows());
+    }
+
+    [Fact]
+    public async Task AfterDdlCommittedTheTransaction_AReplacementIsRefused()
+    {
+        await Seed();
+        await Execute("DROP TABLE IF EXISTS other");
+        var (_, error) = await Run("BEGIN TRANSACTION;\nEXECUTE db BEGIN CREATE TABLE other (x INT) END;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nCOMMIT;");
+        Assert.Contains("already committed this transaction", $"{error}");
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AfterADeadlock_LaterStatementsFailUntilRollback(bool replacing)
+    {
+        await Seed();
+        await using var other = server.Open();
+        await other.OpenAsync();
+        await using var ev = await Evaluator();
+        var db = (ITransactionalDataSource)ev.Connections["db"];
+        await db.BeginTransactionAsync();
+        async Task Sql(string sql)
+        {
+            await foreach (var _ in ((IDatabaseSource)db).ExecuteRawSql(sql)) { }
+        }
+        await Sql("INSERT INTO d VALUES ('6', 'tx')");
+
+        // The other session changes more rows, so the server picks this one as the victim.
+        await using (var first = other.CreateCommand())
+        {
+            first.CommandText = "START TRANSACTION; INSERT INTO d VALUES ('91','o'),('92','o'),('93','o'),('94','o'),('95','o'); UPDATE d SET b = 'other' WHERE a = '8'";
+            await first.ExecuteNonQueryAsync();
+        }
+        var blocked = Record.ExceptionAsync(() => replacing
+            ? db.WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false)
+            : Sql("UPDATE d SET b = 'tx' WHERE a = '8'"));
+        await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+            "MySQL to report the blocked transaction",
+            async _ => await Scalar("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'"),
+            waiting => waiting == "1",
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromMilliseconds(200));
+        await using (var second = other.CreateCommand())
+        {
+            second.CommandText = "UPDATE d SET b = 'other' WHERE a = '6'; ROLLBACK";
+            await second.ExecuteNonQueryAsync();
+        }
+
+        Assert.NotNull(await blocked);
+        var later = await Assert.ThrowsAnyAsync<Exception>(() => Sql("INSERT INTO d VALUES ('9', 'tx')"));
+        Assert.Contains("ended the transaction", $"{later}");
+        Assert.Equal(Kept, await Rows());
+        await db.RollbackAsync();
+        await Sql("INSERT INTO d VALUES ('9', 'after')");
+        Assert.Equal(Kept + ",9:after", await Rows());
+    }
+}
+
 public interface IReplaceTestServer
 {
     string Type { get; }
@@ -80,13 +181,13 @@ public interface IReplaceTestServer
 }
 
 /// <summary>
-/// GitHub #260: a statement that replaces a PostgreSQL or SQL Server table publishes the whole new result, or
+/// GitHub #260: a statement that replaces a PostgreSQL, SQL Server or MySQL table publishes the whole new result, or
 /// leaves the previous rows. The table used to be emptied before the query ran, and committed at once.
 /// </summary>
 [Trait("Category", "Integration")]
 public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server) : IDisposable
 {
-    private const string Kept = "7:keep,8:keep";
+    protected const string Kept = "7:keep,8:keep";
     private readonly string _root = Directory.CreateTempSubdirectory("etlsql-gh260-").FullName;
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -171,16 +272,18 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         await Seed();
         await using var ev = await Evaluator();
         Exception? blocked = null;
+        string? seen = null;
         async IAsyncEnumerable<DataTable> ReadBetweenBatches()
         {
             yield return ScriptedSource.Batch("1", "new");
-            blocked = await Record.ExceptionAsync(() => Rows(server.LockTimeout));
+            blocked = await Record.ExceptionAsync(async () => seen = await Rows(server.LockTimeout));
             yield return ScriptedSource.Batch("2", "new");
         }
 
         await ev.Connections["db"].WithTable("d").WriteBatches(ReadBetweenBatches(), append: false);
 
-        Assert.IsAssignableFrom<DbException>(blocked); // it waits for the commit; here it gives up on the lock
+        if (server.Type == "MYSQL") Assert.Equal(Kept, seen); // it reads the previous rows without waiting
+        else Assert.IsAssignableFrom<DbException>(blocked); // it waits for the commit; here it gives up on the lock
         Assert.Equal("1:new,2:new", await Rows());
     }
 
@@ -329,13 +432,19 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         await Seed();
         await File.WriteAllTextAsync(P("bulk.csv"), $"a,b\n1,ok\n2,{new string('x', 50)}\n3,ok\n");
         var (_, error) = await Run($"BULK INSERT db.d FROM '{P("bulk.csv")}' WITH (FORMAT = 'CSV', FIRSTROW = 2, MAXERRORS = 5);");
+        if (server.Type == "MYSQL")
+        {
+            Assert.Contains("MYSQL_WRITE_PARTIAL", $"{error}"); // it never retries a failed batch row by row (#262)
+            Assert.Equal("1:ok,7:keep,8:keep", await Rows());
+            return;
+        }
         Assert.Null(error);
         Assert.Equal("1:ok,3:ok,7:keep,8:keep", await Rows());
     }
 
     // ---- helpers -------------------------------------------------------------------------------------
 
-    private async Task Execute(params string[] statements)
+    protected async Task Execute(params string[] statements)
     {
         await using var connection = server.Open();
         await connection.OpenAsync();
@@ -347,10 +456,10 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         }
     }
 
-    private Task Seed() => Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20))",
+    protected Task Seed() => Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20))",
         "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
 
-    private async Task<string> Scalar(string sql)
+    protected async Task<string> Scalar(string sql)
     {
         await using var connection = server.Open();
         await connection.OpenAsync();
@@ -359,7 +468,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         return $"{await command.ExecuteScalarAsync()}";
     }
 
-    private async Task<string> Rows(string? setup = null)
+    protected async Task<string> Rows(string? setup = null)
     {
         await using var connection = server.Open();
         await connection.OpenAsync();
@@ -371,7 +480,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         return string.Join(",", rows);
     }
 
-    private async Task<Evaluator> Evaluator(ScriptedSource? source = null, int? port = null)
+    private protected async Task<Evaluator> Evaluator(ScriptedSource? source = null, int? port = null)
     {
         var provider = DependencyInjectionSetup.BuildServiceProvider();
         provider.GetRequiredService<ILogger>().SuppressConsole = true;
@@ -382,7 +491,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         return ev;
     }
 
-    private async Task<(Evaluator Evaluator, Exception? Error)> Run(string sql, ScriptedSource? source = null)
+    private protected async Task<(Evaluator Evaluator, Exception? Error)> Run(string sql, ScriptedSource? source = null)
     {
         var ev = await Evaluator(source);
         // A replacement that waits for its own lock must fail the test, not hang it.
@@ -393,7 +502,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 
     /// <summary>Rows ('1','x'), ('2','x')… one per batch, then a failure, a last value, or a wait until cancelled.</summary>
-    private sealed class ScriptedSource(int rows, bool fail, string? lastValue = null, string lastKey = "99") : IDataSource
+    private protected sealed class ScriptedSource(int rows, bool fail, string? lastValue = null, string lastKey = "99") : IDataSource
     {
         public const string Failure = "the scripted source failed";
         public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

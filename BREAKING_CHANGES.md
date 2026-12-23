@@ -339,6 +339,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `SQL Server ended the transaction because of an earlier error, and nothing in it was saved.`
 - **Earliest removal**: N/A
 
+### v0.24.0 — Connector: replacing a MySQL table uses DELETE, and statements fail after a deadlock
+- **What changed**: `SELECT … INTO` and the other replacing statements used `TRUNCATE TABLE` on MySQL. They now use `DELETE` and the inserts in one transaction, so a failure keeps the previous rows. The table's delete triggers run and `AUTO_INCREMENT` continues instead of restarting. After a deadlock, which makes MySQL roll back the whole transaction, later statements fail until `ROLLBACK`; they used to be saved outside the transaction.
+- **Who is affected**: Scripts that replace a MySQL table and rely on `AUTO_INCREMENT` restarting, tables with delete triggers, and scripts that catch a deadlock inside `BEGIN TRANSACTION` and continue without `ROLLBACK`.
+- **Migration**: Grant the login `DELETE` on the table if it has only `DROP`. To restart `AUTO_INCREMENT`, run `TRUNCATE TABLE` before the statement. Use `ROLLBACK` in the `CATCH` block.
+- **Diagnostic**: `MySQL ended the transaction because of an earlier error, and nothing in it was saved.` The other changes give no message.
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: SFTP no longer offers SHA-1 and CBC algorithms
 - **What changed**: SFTP connections offered every algorithm the SSH library has, including `diffie-hellman-group1-sha1`, `ssh-rsa`, `3des-cbc` and `hmac-sha1`. By default they no longer offer SHA-1 or CBC algorithms, and an RSA key file no longer signs with SHA-1.
 - **Who is affected**: Connections to old SFTP servers that support nothing newer.
