@@ -214,6 +214,8 @@ namespace ETL_SQL.Connectors.Parquet
                 // staged as plain Parquet and the new rows are added as row groups, in its schema.
                 bool appendToExisting = append && System.IO.File.Exists(_filePath);
                 ParquetSchema schema;
+                // DOUBLE columns whose type comes from the replaced file: a value they can't hold exactly is refused.
+                var inheritedDoubles = new HashSet<string>(StringComparer.Ordinal);
                 if (appendToExisting)
                 {
                     if (_encryption.Enabled)
@@ -225,8 +227,17 @@ namespace ETL_SQL.Connectors.Parquet
                 else
                 {
                     var previous = append ? [] : await ReadReplacedColumnTypesAsync(effectiveCancellationToken);
-                    schema = new ParquetSchema(colNames.Select(col => (Field)CreateField(col,
-                        SettleColumnType(InferValueType(firstBatch.Rows, col), previous.GetValueOrDefault(col)))).ToList());
+                    schema = new ParquetSchema(colNames.Select(col =>
+                    {
+                        var inferred = InferValueType(firstBatch.Rows, col);
+                        var settled = SettleColumnType(inferred, previous.GetValueOrDefault(col));
+                        if (settled == typeof(double) && inferred != typeof(double))
+                        {
+                            if (firstBatch.Rows.All(row => FitsDouble(row[col]))) inheritedDoubles.Add(col);
+                            else settled = inferred!;
+                        }
+                        return (Field)CreateField(col, settled);
+                    }).ToList());
                 }
 
                 var options = new ParquetOptions();
@@ -249,6 +260,10 @@ namespace ETL_SQL.Connectors.Parquet
                             var dataFields = schema.GetDataFields();
                             for (int i = 0; i < dataFields.Length; i++)
                             {
+                                if (inheritedDoubles.Contains(dataFields[i].Name) && !batch.Rows.All(row => FitsDouble(row[dataFields[i].Name])))
+                                    throw new ExecutionException(
+                                        $"Parquet column '{dataFields[i].Name}' is DOUBLE in the file being replaced, and a new value can't be stored in it exactly. "
+                                        + "The previous file was kept. CAST the column to DOUBLE to accept rounding, or delete the file first.");
                                 await WriteColumnToGroupAsync(rgWriter, dataFields[i], batch.Rows, effectiveCancellationToken);
                             }
                         }
@@ -595,6 +610,14 @@ namespace ETL_SQL.Connectors.Parquet
             inferred is null ? previous ?? typeof(string)
             : previous is null ? inferred
             : CommonType(inferred, previous) ?? inferred;
+
+        /// <summary>Whether a DOUBLE holds the value exactly, or as the same decimal digits (0.1). Text and other kinds are not its concern.</summary>
+        private static bool FitsDouble(object? value) => value switch
+        {
+            long n => (Int128)(double)n == n,
+            decimal m => Math.Abs(m) < 1e28m && new decimal((double)m) == m,
+            _ => true
+        };
 
         /// <summary>The narrowest type that holds both, or null when only text would.</summary>
         private static Type? CommonType(Type a, Type b)

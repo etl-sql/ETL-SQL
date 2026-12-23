@@ -150,6 +150,54 @@ public sealed class StagedFileDestinationReplacementTests : IDisposable
         Assert.Equal(2.5m, stored[1]); // a decimal, not the text "2.5"
     }
 
+    public static TheoryData<object?[], object[]?> ReplacementsOfADoubleColumn => new()
+    {
+        // The new rows, and what the file must hold afterwards; null when the write must be refused.
+        { [9007199254740993L], [9007199254740993L] },         // no DOUBLE holds this whole number
+        { [0.12345678901234567m], [0.12345678901234567m] },   // nor this many digits
+        { [5L, 2.5m], [5.0, 2.5] },                           // these fit, so the column stays DOUBLE
+        { [null, 2.5m], [2.5] },
+        { [5L, 9007199254740993L], null },                    // the column is settled before the second batch arrives
+        { [null, 9007199254740993L], null },
+        { [null, 0.12345678901234567m], null },
+    };
+
+    [Theory]
+    [MemberData(nameof(ReplacementsOfADoubleColumn))]
+    public async Task ReplacingAParquetDoubleColumn_NeverRoundsAValue(object?[] values, object[]? expected)
+    {
+        var (ev, _) = await Run($"CREATE CONNECTION d AS PARQUET(PATH='{P("dest.parquet")}');");
+        async Task Write(object?[] rows) => await ev.Connections["d"].WriteBatches(rows.Select(v =>
+        {
+            var batch = new ETL_SQL.Data.DataTable();
+            batch.SetColumns(["id"]);
+            batch.Rows.Add(new ETL_SQL.Data.Row(batch.Schema, [v]));
+            return batch;
+        }).ToAsyncEnumerable());
+        async Task<object?[]> Read() => (await ev.Connections["d"].ReadBatches().ToListAsync()).SelectMany(t => t.Rows).Select(r => r["id"]).ToArray();
+
+        // A new file has no old type to follow.
+        await Write([9007199254740993L]);
+        Assert.Equal(9007199254740993L, Assert.Single(await Read()));
+
+        File.Delete(P("dest.parquet"));
+        await Write([1.25]);
+        var before = File.ReadAllBytes(P("dest.parquet"));
+
+        var error = await Record.ExceptionAsync(() => Write(values));
+
+        if (expected is null)
+        {
+            Assert.Contains("'id'", Assert.IsAssignableFrom<Exception>(error).Message);
+            Assert.Equal(before, File.ReadAllBytes(P("dest.parquet")));
+        }
+        else
+        {
+            Assert.Null(error);
+            Assert.Equal(expected, (await Read()).Where(v => v is not null));
+        }
+    }
+
     [Fact]
     public async Task AnUnreadableParquetFile_CanStillBeOverwritten()
     {
