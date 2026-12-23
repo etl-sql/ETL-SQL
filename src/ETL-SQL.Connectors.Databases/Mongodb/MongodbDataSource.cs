@@ -419,7 +419,7 @@ namespace ETL_SQL.Connectors.Mongodb
             var coll = db.GetCollection<BsonDocument>(_tableName);
             if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
 
-            var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken)).ToList();
+            var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken, fromPrimary)).ToList();
 
             IAsyncCursor<BsonDocument> cursor;
             try
@@ -647,7 +647,7 @@ namespace ETL_SQL.Connectors.Mongodb
 
         public Task<IEnumerable<string>> GetTablesAsync() => GetTablesAsync(CancellationToken.None);
 
-        private async Task<IEnumerable<string>> GetColumnsInternalAsync(CancellationToken cancellationToken = default)
+        private async Task<IEnumerable<string>> GetColumnsInternalAsync(CancellationToken cancellationToken = default, bool fromPrimary = false)
         {
             if (string.IsNullOrEmpty(_tableName)) return Enumerable.Empty<string>();
             try
@@ -655,6 +655,7 @@ namespace ETL_SQL.Connectors.Mongodb
                 var client = GetClient();
                 var db = client.GetDatabase(_databaseName);
                 var coll = db.GetCollection<BsonDocument>(_tableName);
+                if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
                 var firstDoc = await coll
                     .Find(new BsonDocument())
                     .FirstOrDefaultAsync(EffectiveCancellationToken(cancellationToken));

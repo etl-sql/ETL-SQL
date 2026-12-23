@@ -187,6 +187,7 @@ namespace ETL_SQL.Connectors.Odbc
             catch (Exception ex)
             {
                 if (!isShared) conn.Dispose();
+                else if (ex is not ExecutionException) _transactionState.MustRollBack = true; // as below: the server may have ended it
                 if (!ShouldWrapProviderException(ex)) throw;
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }

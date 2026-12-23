@@ -58,6 +58,12 @@ public sealed class OdbcReplacementGuaranteeTests
         await db.BeginTransactionAsync();
         await Refused();
         await db.CommitAsync(); // the refusal changed nothing, so the transaction is still usable
+        // An error from the server during that check may have ended the transaction, so it can only be rolled back.
+        await db.BeginTransactionAsync();
+        await Assert.ThrowsAsync<ExecutionException>(() => db.WithTable("missing").WriteBatches(New("1"), append: false));
+        await Assert.ThrowsAsync<ExecutionException>(() => db.WithTable("d").WriteBatches(New("9"), append: true));
+        await db.RollbackAsync();
+        Assert.Equal(Kept, await Native(MySqlRows));
         await Native("CREATE VIEW v AS SELECT * FROM d");
         await Refused("v");
 
