@@ -360,6 +360,67 @@ public sealed class ProtectedSessionResumeTests : IDisposable
             Assert.DoesNotContain(Marker, Encoding.UTF8.GetString(ReadShared(file)));
     }
 
+    /// <summary>A session file as 0.23 left it: a deleted value still readable in its unused space, and one live value.</summary>
+    private async Task WriteOlderSessionFileAsync()
+    {
+        using (var store = OlderStore()) await store.InitializeAsync();
+        SqliteConnection.ClearAllPools();
+        Execute(DbPath(), $$"""
+            PRAGMA user_version = 0;
+            PRAGMA secure_delete = OFF;
+            INSERT INTO variables VALUES ('@gone', '"{{Marker}}"', '{}'), ('@n', '5', '{}');
+            DELETE FROM variables WHERE name = '@gone';
+            """);
+        Assert.Contains(Marker, Encoding.UTF8.GetString(ReadShared(DbPath())));
+    }
+
+    private SqliteSessionMetadataStore OlderStore(ETL_SQL.Common.ILogger? logger = null) =>
+        new("s1", Path.Combine(_dir, "sessions"), "synthetic-entropy", logger: logger);
+
+    [Fact]
+    public async Task OpeningAnOlderSessionFile_ClearsDeletedValuesAndKeepsTheRest()
+    {
+        await WriteOlderSessionFileAsync();
+
+        using (var store = OlderStore())
+        {
+            await store.InitializeAsync();
+            Assert.Equal(["@n"], (await store.LoadVariablesAsync()).Item1.Keys);
+        }
+        SqliteConnection.ClearAllPools();
+
+        foreach (var file in Directory.GetFiles(Path.GetDirectoryName(DbPath())!))
+            Assert.DoesNotContain(Marker, Encoding.UTF8.GetString(ReadShared(file)));
+    }
+
+    [Fact]
+    public async Task AnOlderSessionFileInUse_StillOpensAndIsClearedNextTime()
+    {
+        await WriteOlderSessionFileAsync();
+        var logger = new Moq.Mock<ETL_SQL.Common.ILogger>();
+        using (var reader = new SqliteConnection($"Data Source={DbPath()}"))
+        {
+            reader.Open();
+            using var hold = reader.BeginTransaction(deferred: true);
+            using var read = reader.CreateCommand();
+            read.Transaction = hold;
+            read.CommandText = "SELECT name FROM variables";
+            using var rows = read.ExecuteReader();
+            Assert.True(rows.Read());
+
+            using var store = OlderStore(logger.Object);
+            await store.InitializeAsync();
+            Assert.Equal(["@n"], (await store.LoadVariablesAsync()).Item1.Keys);
+        }
+        SqliteConnection.ClearAllPools();
+        Assert.Contains(logger.Invocations, call => call.Method.Name == "Warning");
+        Assert.Contains(Marker, Encoding.UTF8.GetString(ReadShared(DbPath())));
+
+        using (var store = OlderStore()) await store.InitializeAsync();
+        SqliteConnection.ClearAllPools();
+        Assert.DoesNotContain(Marker, Encoding.UTF8.GetString(ReadShared(DbPath())));
+    }
+
     private sealed class UnavailableKeys : IKeyMaterialProvider
     {
         public ValueTask<ResolvedKeyMaterial> ResolveAsync(KeyMaterialRequest request, System.Threading.CancellationToken cancellationToken = default) =>

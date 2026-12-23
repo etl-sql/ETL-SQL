@@ -20,6 +20,9 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 {
     private const int MaxSqliteParametersPerCommand = 900;
 
+    /// <summary>The <c>user_version</c> of a session file that holds no readable deleted values.</summary>
+    private const int DeletedValuesOverwritten = 1;
+
     /// <summary>Stands for a protected value that was not saved. Not valid JSON, so no saved value equals it.</summary>
     private const string Withheld = "WITHHELD";
     private readonly string _sessionId;
@@ -27,6 +30,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
     private readonly string _entropy;
     private readonly IKeyMaterialProvider? _keyProvider;
     private readonly string _keyScope;
+    private readonly ETL_SQL.Common.ILogger? _logger;
     private SqliteConnection? _connection;
 
     public SqliteSessionMetadataStore(
@@ -34,7 +38,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         string sessionRoot,
         string machineKeyEntropy,
         IKeyMaterialProvider? keyProvider = null,
-        string keyScope = "engine-host")
+        string keyScope = "engine-host",
+        ETL_SQL.Common.ILogger? logger = null)
     {
         var resolvedRoot = Path.GetFullPath(sessionRoot);
         var candidatePath = Path.Combine(resolvedRoot, sessionId, "metadata.db");
@@ -44,6 +49,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         _entropy = machineKeyEntropy;
         _keyProvider = keyProvider;
         _keyScope = keyScope;
+        _logger = logger;
     }
 
     public async Task InitializeAsync()
@@ -57,6 +63,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         var builder = new SqliteConnectionStringBuilder { DataSource = _dbPath };
         _connection = new SqliteConnection(builder.ConnectionString);
         await _connection.OpenAsync();
+        await ClearOlderDeletedValuesAsync();
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = @"
@@ -99,6 +106,32 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             );
         ";
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// Before 0.24 a deleted value stayed readable in the file's unused space. Rebuilds such a file once; the
+    /// version it then carries says that everything deleted since was overwritten.
+    /// </summary>
+    private async Task ClearOlderDeletedValuesAsync()
+    {
+        using var cmd = _connection!.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt64(await cmd.ExecuteScalarAsync()) >= DeletedValuesOverwritten) return;
+
+        // A session in use elsewhere is not worth a long wait; the next open tries again.
+        cmd.CommandTimeout = 2;
+        try
+        {
+            // SQLite rebuilds through a temporary copy, which would otherwise be a file in the system's temp folder.
+            cmd.CommandText = $"PRAGMA temp_store = MEMORY; VACUUM; PRAGMA user_version = {DeletedValuesOverwritten};";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        catch (SqliteException ex)
+        {
+            _logger?.Warning(
+                "[SESSION] Session {SessionId}: values deleted before 0.24 could not be cleared from its file yet: {Message}",
+                _sessionId, ex.Message);
+        }
     }
 
     public async Task SaveVariablesAsync(IDictionary<string, object?> variables, IDictionary<string, VariableMetadata> metadata)
@@ -541,7 +574,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 
 public sealed class SqliteSessionMetadataStoreFactory(
     IKeyMaterialProvider? keyProvider = null,
-    KeyMaterialHostScope? hostScope = null) : ISessionMetadataStoreFactory
+    KeyMaterialHostScope? hostScope = null,
+    ETL_SQL.Common.ILogger? logger = null) : ISessionMetadataStoreFactory
 {
     public ISessionMetadataStore Create(
         string sessionId,
@@ -560,6 +594,7 @@ public sealed class SqliteSessionMetadataStoreFactory(
             sessionRoot,
             machineKeyEntropy,
             keyProvider,
-            resolvedScope);
+            resolvedScope,
+            logger);
     }
 }
