@@ -12,6 +12,8 @@ namespace ETL_SQL.Connectors.Avro
     /// </summary>
     public class AvroConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "AVRO";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;

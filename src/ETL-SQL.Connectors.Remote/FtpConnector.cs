@@ -30,6 +30,8 @@ namespace ETL_SQL.Connectors
         public string Path => $"ftp://{_host}";
         public Dictionary<string, string>? Options => null;
         public string ConnectorType => "FTP";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         private readonly AsyncFtpClient? _client;
 

@@ -32,6 +32,8 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         public OrchestratorConnector(ILogger logger) => _logger = logger;
 
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
+
         public string Name => "ORCHESTRATOR";
         public IReadOnlyList<string> Aliases => ["ORCH"];
 

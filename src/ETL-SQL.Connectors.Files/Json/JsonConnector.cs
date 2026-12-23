@@ -12,6 +12,8 @@ namespace ETL_SQL.Connectors.Json
     /// </summary>
     public class JsonConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "JSON";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;

@@ -137,6 +137,8 @@ namespace ETL_SQL.Connectors
         public string Path => _port == 22 ? $"sftp://{_host}" : $"sftp://{_host}:{_port}";
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SFTP";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public async Task<string> GetVersionAsync(IExecutionContext context, string connectionString)
         {

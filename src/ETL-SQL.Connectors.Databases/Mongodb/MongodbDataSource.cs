@@ -19,7 +19,7 @@ namespace ETL_SQL.Connectors.Mongodb
     /// Records its own sends (route MONGODB): one entry per batch write, per collection drop,
     /// and per aggregate the engine runs as an effect; a failed batch, which may have applied a prefix, is uncertain.
     /// </remarks>
-    public class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, IStagedReplacement, ICheckedReplacement, ISchemalessDestination
+    public class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, ICheckedReplacement
     {
         private string _connectionString;
         private readonly string _databaseName;
@@ -62,11 +62,7 @@ namespace ETL_SQL.Connectors.Mongodb
             _keyColumns = options != null && options.TryGetValue("KEY_COLUMNS", out var rawKeys)
                 ? ParseKeyColumns(rawKeys)
                 : Array.Empty<string>();
-            _parseJsonStrings = options != null
-                && options.TryGetValue("PARSE_JSON_STRINGS", out var parseJsonRaw)
-                && (parseJsonRaw.Equals("ON", StringComparison.OrdinalIgnoreCase)
-                    || parseJsonRaw.Equals("TRUE", StringComparison.OrdinalIgnoreCase)
-                    || parseJsonRaw.Equals("1", StringComparison.Ordinal));
+            _parseJsonStrings = MongodbConnector.ParsesJsonStrings(options);
             _client = client;
             _databaseName = databaseName;
 
@@ -88,6 +84,7 @@ namespace ETL_SQL.Connectors.Mongodb
         public string Path => _tableName ?? _databaseName;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "MONGODB";
+        public WriteContract Writes => MongodbConnector.Describe(_parseJsonStrings);
         public string ConnectionString => _connectionString;
         public string Dialect => "MONGODB";
         public bool SupportsSqlPushdown => false;

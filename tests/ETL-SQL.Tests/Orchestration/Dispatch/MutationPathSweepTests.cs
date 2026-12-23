@@ -118,7 +118,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
             ["ETL-SQL.Connectors/Rest/RestDataSource.cs"] = new(1, NoneUnguarded),
             ["ETL-SQL.Connectors.Messaging/Email/SmtpDataSource.cs"] = new(1, NoneUnguarded),
             ["ETL-SQL.Connectors.Messaging/Kafka/KafkaDataSource.cs"] = new(1, NoneUnguarded),
-            ["ETL-SQL.Connectors.Databases/Mongodb/MongodbDataSource.cs"] = new(4, NoneUnguarded),
+            ["ETL-SQL.Connectors.Databases/Mongodb/MongodbDataSource.cs"] = new(8, NoneUnguarded),
             ["ETL-SQL.Connectors.Databases/BigQuery/BigQueryDataSource.cs"] = new(2, NoneUnguarded),
             ["ETL-SQL.Connectors/Portal/PortalDataSource.cs"] = new(3, new Dictionary<string, (int, string)>(StringComparer.Ordinal)
             {

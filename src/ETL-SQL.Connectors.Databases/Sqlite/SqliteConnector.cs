@@ -9,6 +9,16 @@ namespace ETL_SQL.Connectors.Sqlite
 {
     public class SqliteConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.NotSupported, ChangeMethod.Rewrite)
+        {
+            Notices =
+            [
+                new(WriteAction.UpdateAndDelete, NoticeLevel.Refused, "ETLSQL-SQLITE-PROFILE-Mutation",
+                    "ETL-SQL does not run UPDATE or DELETE on SQLite.", "Run the statement inside EXECUTE ... BEGIN ... END.")
+            ]
+        };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "SQLITE";
         public IReadOnlyList<string> Aliases => new[] { "SQLITE3" };
         // SQLite is SQL-capable even though its Data Source may be a file. SqliteDataSource resolves

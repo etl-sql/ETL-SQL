@@ -94,12 +94,12 @@ public class MergeStatementHandler : IStatementHandler
             }
         }
 
-        // Strategy 1: SQL Pushdown (Same connection, MSSQL)
+        // Strategy 1: the database runs the statement itself (same connection)
         if (targetSource is IDatabaseSource targetSql && sourceSource is IDatabaseSource sourceSql &&
-            targetSql.Dialect == "MSSQL" && targetSql.Dialect == sourceSql.Dialect &&
+            targetSql.Writes.Native.HasFlag(NativeChanges.Merge) && targetSql.Dialect == sourceSql.Dialect &&
             string.Equals(targetSql.Path, sourceSql.Path, StringComparison.OrdinalIgnoreCase))
         {
-            _logger.Debug("Strategy: Remote SQL MERGE Pushdown (MSSQL)");
+            _logger.Debug("Strategy: Remote SQL MERGE Pushdown ({Dialect})", targetSql.Dialect);
             var compiled = context.CompileQuery(stmt, targetSql.Dialect);
             if (context.IsWhatIf)
             {
@@ -129,7 +129,7 @@ public class MergeStatementHandler : IStatementHandler
         long retainedBytes = 0;
         var sourceRows = await ReadBoundedRows(source, "source");
         var baseline = new RewriteBaseline();
-        var targetRows = await ReadBoundedRows(target, "target", target is ICheckedReplacement && !context.IsWhatIf ? baseline : null);
+        var targetRows = await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
         if (context.IsWhatIf)
         {
             targetRows = targetRows.Select(row => row.Clone()).ToList();

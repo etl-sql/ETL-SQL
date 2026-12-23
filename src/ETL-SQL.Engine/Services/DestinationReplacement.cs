@@ -37,8 +37,23 @@ internal static class DestinationReplacement
         return context.ResolveDataSourceAsync(table);
     }
 
+    private static readonly WriteContract EngineStore = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
+
+    /// <summary>What the destination says about its writes (#343). The engine asks nothing else about a connector.</summary>
+    public static WriteContract ContractOf(IDataSource destination)
+    {
+        if (destination is IEngineLocalDataSource) return EngineStore;
+        var contract = destination.Writes;
+        if (contract.Replace == ReplaceMethod.Undeclared || contract.Change == ChangeMethod.Undeclared)
+            throw new ExecutionException($"[WRITES_UNDECLARED] The connector {destination.ConnectorType} does not declare how it replaces and changes data. Nothing was changed.");
+        return contract;
+    }
+
     public static bool RequiresSingleWrite(IDataSource destination) =>
-        destination is IConnectorManagedReplacement or ITransactionalReplacement or IStagedReplacement || IsStaged(destination);
+        ContractOf(destination).Replace is ReplaceMethod.Transaction or ReplaceMethod.Staged;
+
+    /// <summary>Whether a rewrite is checked against the rows that the statement read, so that it must remember them.</summary>
+    public static bool ChecksRewrites(IDataSource destination) => ContractOf(destination).Change == ChangeMethod.CheckedRewrite;
 
     /// <summary>
     /// Writes the whole new result in one <c>append: false</c> call, for a destination that
@@ -52,7 +67,7 @@ internal static class DestinationReplacement
         IAsyncEnumerable<DataTable> batches,
         CancellationToken cancellationToken)
     {
-        if (destination is not ITransactionalReplacement)
+        if (ContractOf(destination).Replace != ReplaceMethod.Transaction)
         {
             await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
             return;
@@ -71,7 +86,7 @@ internal static class DestinationReplacement
 
     /// <summary>Whether <paramref name="destination"/> keeps its old contents until a replacement completes.</summary>
     public static bool IsStaged(IDataSource destination) =>
-        destination is IFileBackedDataSource { ReplacesByStaging: true };
+        ContractOf(destination).Replace == ReplaceMethod.Staged;
 
     /// <summary>Whether <paramref name="destination"/> is an engine-owned temporary table store (#259).</summary>
     public static bool IsTempTable(IDataSource destination) =>
@@ -216,8 +231,8 @@ internal static class DestinationReplacement
     /// </summary>
     public static Task RewriteAsync(
         IDataSource destination, string table, RewriteBaseline baseline, IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken) =>
-        destination is ICheckedReplacement database
-            ? MutationGuard.ReplaceChecked(database, batches, baseline.CheckFor(table), cancellationToken)
+        ChecksRewrites(destination)
+            ? MutationGuard.ReplaceChecked((ICheckedReplacement)destination, batches, baseline.CheckFor(table), cancellationToken)
             : MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
 
     /// <summary>

@@ -100,6 +100,7 @@ namespace ETL_SQL.Connectors.FlatFile
         public Dictionary<string, string>? Options => _options;
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "FLATFILE";
+        public WriteContract Writes => WriteContract.StagedFile;
 
         private static Encoding WithoutByteOrderMark(Encoding encoding) => encoding switch
         {
@@ -1222,7 +1223,6 @@ namespace ETL_SQL.Connectors.FlatFile
             catch (Exception ex) { _logger?.Debug("[FlatFileDataSource.GetColumnsAsync] Failed to read headers from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
         }
 
-        bool IFileBackedDataSource.ReplacesByStaging => true;
 
         void IFileBackedDataSource.EnsureReadable()
         {

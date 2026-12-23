@@ -18,6 +18,7 @@ namespace ETL_SQL.Connectors.Directory
         public IDataSource WithTable(string tableName) => this;
         public Dictionary<string, string>? Options { get; }
         public string ConnectorType => "DIRECTORY";
+        public WriteContract Writes => WriteContract.ReadOnly;
 
         public DirectoryDataSource(IExecutionContext context, string path, Dictionary<string, string>? options = null)
         {

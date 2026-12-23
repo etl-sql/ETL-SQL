@@ -9,6 +9,8 @@ namespace ETL_SQL.Connectors.Directory
 {
     public class DirectoryConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
+
         public string Name => "DIRECTORY";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;

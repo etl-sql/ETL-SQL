@@ -330,6 +330,7 @@ public class AlertingCookbookRuntimeTests : IDisposable
         public string Path => "fake-db";
         public Dictionary<string, string>? Options => null;
         public string ConnectorType => "MOCKDB";
+        public WriteContract Writes => new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
 
         public async IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000)
         {

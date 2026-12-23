@@ -32,6 +32,7 @@ namespace ETL_SQL.Connectors.Avro
         public Dictionary<string, string>? Options => _options;
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "AVRO";
+        public WriteContract Writes => WriteContract.StagedFile;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -363,7 +364,6 @@ namespace ETL_SQL.Connectors.Avro
             FileSourceAcquisition.EnsureOpenable(_filePath);
         }
 
-        bool IFileBackedDataSource.ReplacesByStaging => true; // #254: a non-append write is staged and published after the last row
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
             FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);

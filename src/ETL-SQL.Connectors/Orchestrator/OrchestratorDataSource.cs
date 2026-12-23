@@ -51,6 +51,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         public string Path => _baseUrl;
         public string ConnectorType => "ORCHESTRATOR";
+        public WriteContract Writes => WriteContract.ReadOnly;
         public Dictionary<string, string>? Options { get; }
 
         public OrchestratorDataSource(
@@ -1635,6 +1636,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         private readonly string _tableName = tableName.Trim();
         public string Path => _tableName;
         public string ConnectorType => "ORCHESTRATOR";
+        public WriteContract Writes => WriteContract.ReadOnly;
         public Dictionary<string, string>? Options => null;
         public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) => ReadBatches(batchSize, CancellationToken.None);
 

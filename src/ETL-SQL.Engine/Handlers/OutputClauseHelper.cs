@@ -138,7 +138,8 @@ public static class OutputClauseHelper
                 var intoDest = await context.ResolveDataSourceAsync(output.IntoTable);
                 var targetCols = (await intoDest.GetColumnsAsync(context.CancellationToken)).ToList();
                 IAsyncEnumerable<DataTable> alignedBatches = new[] { outputTable }.ToAsyncEnumerable();
-                if (targetCols.Count > 0 && intoDest is not ISchemalessDestination)
+                // OUTPUT INTO adds to a file's existing layout, unlike SELECT INTO.
+                if (targetCols.Count > 0 && (intoDest is IFileBackedDataSource || !DestinationReplacement.ContractOf(intoDest).KeepsQueryColumns))
                 {
                     alignedBatches = context.AlignColumns(alignedBatches, targetCols);
                 }

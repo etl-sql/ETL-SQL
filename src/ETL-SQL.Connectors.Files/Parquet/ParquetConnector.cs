@@ -13,6 +13,8 @@ namespace ETL_SQL.Connectors.Parquet
     /// </summary>
     public class ParquetConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "PARQUET";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;

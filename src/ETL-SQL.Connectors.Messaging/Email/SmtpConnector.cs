@@ -12,6 +12,9 @@ namespace ETL_SQL.Connectors.Email
     /// </summary>
     public class SmtpConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Sends, ChangeMethod.NotSupported);
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "SMTP";
         public IReadOnlyList<string> Aliases => new[] { "EMAIL" };
 

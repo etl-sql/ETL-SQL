@@ -1,0 +1,273 @@
+using System.Reflection;
+using ETL_SQL.App;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Parser;
+using ETL_SQL.Data;
+using ETL_SQL.Engine;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace ETL_SQL.Tests.Integration;
+
+/// <summary>What <see cref="ConnectorContractTests"/> needs from a connector: a table with the text columns a and b.</summary>
+public interface IContractFixture
+{
+    string Connector { get; }
+
+    /// <summary>The table, or null if the connection itself is the destination, as it is for a file.</summary>
+    string? Table { get; }
+
+    IDataSource Connect(IExecutionContext context, int? port = null);
+
+    /// <summary>Leaves only the rows ('7','keep') and ('8','keep'). Column a accepts no duplicates if the system can enforce that.</summary>
+    Task SeedAsync();
+
+    /// <summary>The rows as "7:keep,8:keep", read in another session, and without ETL-SQL where possible.</summary>
+    Task<string> RowsAsync();
+
+    /// <summary>"insert" adds ('9','other'), "update" sets b to 'other' in row 8 and "delete" removes row 8, all in another session.</summary>
+    Task OtherSessionAsync(string change);
+
+    bool RefusesDuplicates => true;
+
+    private static readonly Lazy<IConnectorRegistry> Registry = new(() =>
+        DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<IConnectorRegistry>());
+
+    static IDataSource Create(string connector, IExecutionContext context, string target, Dictionary<string, string>? options = null) =>
+        Registry.Value.GetConnector(connector)!.CreateDataSource(context, target, options);
+}
+
+/// <summary>
+/// GitHub #343: what a connector declares in its <see cref="WriteContract"/> is what happens. A new connector gets all of
+/// this from one <see cref="IContractFixture"/>.
+/// </summary>
+public abstract class ConnectorContractTests(IContractFixture fixture)
+{
+    protected const string Kept = "7:keep,8:keep";
+    private string Target => fixture.Table == null ? "db" : $"db.{fixture.Table}";
+
+    /// <summary>A statement is refused, with nothing changed, exactly if the connector declares that.</summary>
+    [Fact]
+    public virtual async Task WhatItDeclares_IsWhatHappens()
+    {
+        var contract = Contract();
+        bool Refuses(WriteAction action) => contract.Change == ChangeMethod.NotSupported
+            || contract.Notices.Any(n => n.Level == NoticeLevel.Refused && n.Action.HasFlag(action));
+
+        foreach (var (statement, refused, expected) in new[]
+        {
+            ($"SELECT a, 'new' AS b INTO {Target} FROM #s;", contract.Replace == ReplaceMethod.NotSupported, "7:new"),
+            ($"UPDATE {Target} SET b = 'new' WHERE a = '7';", Refuses(WriteAction.UpdateAndDelete), "7:new,8:keep"),
+            ($"DELETE FROM {Target} WHERE a = '7';", Refuses(WriteAction.UpdateAndDelete), "8:keep"),
+            ($"MERGE INTO {Target} AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';", Refuses(WriteAction.Merge), "7:new,8:keep")
+        })
+        {
+            await fixture.SeedAsync();
+            var error = await Run("CREATE TABLE #s (a VARCHAR(20)); INSERT INTO #s VALUES ('7');\n" + statement);
+            Assert.True(refused == error is not null, $"{statement} declared refused: {refused}, error: {error}");
+            var rows = await fixture.RowsAsync();
+            Assert.True((refused ? Kept : expected) == rows, $"{statement} left {rows}");
+        }
+    }
+
+    [Fact]
+    public virtual async Task AReplacementThatFails_LeavesThePreviousRows()
+    {
+        if (!KeepsRowsOnFailure()) return;
+        var sources = new List<ScriptedSource> { new(0, fail: true), new(3, fail: true) }; // before the first row, and after several batches
+        if (fixture.RefusesDuplicates) sources.Add(new(3, fail: false, lastValue: "x", lastKey: "1")); // the system refuses the last row
+        foreach (var source in sources)
+        {
+            await fixture.SeedAsync();
+            Assert.NotNull(await Run($"SELECT a, b INTO {Target} FROM scripted;", source));
+            Assert.Equal(Kept, await fixture.RowsAsync());
+        }
+    }
+
+    [Fact]
+    public virtual async Task ACancelledReplacement_LeavesThePreviousRows()
+    {
+        if (!KeepsRowsOnFailure()) return;
+        await fixture.SeedAsync();
+        await using var ev = Evaluator();
+        using var cts = new CancellationTokenSource();
+        async IAsyncEnumerable<DataTable> CancelAfterOne()
+        {
+            yield return ScriptedSource.Batch("1", "new");
+            await cts.CancelAsync();
+            yield return ScriptedSource.Batch("2", "new");
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Destination(ev).WriteBatches(CancelAfterOne(), append: false, cts.Token));
+        Assert.Equal(Kept, await fixture.RowsAsync());
+    }
+
+    [Fact]
+    public virtual async Task AReplacement_CanReadWhatItReplaces_AndCanBeEmpty()
+    {
+        if (!KeepsRowsOnFailure()) return;
+        await fixture.SeedAsync();
+        Assert.Null(await Run($"SELECT a, 'new' AS b INTO {Target} FROM {Target};"));
+        Assert.Equal("7:new,8:new", await fixture.RowsAsync());
+        Assert.Null(await Run($"SELECT a, b INTO {Target} FROM {Target} WHERE a = 'none';"));
+        Assert.Equal("", await fixture.RowsAsync());
+    }
+
+    [Fact]
+    public virtual async Task AFailedReplacementInATransaction_NeverLosesTheRows()
+    {
+        if (!KeepsRowsOnFailure()) return;
+        await fixture.SeedAsync();
+        // COMMIT may be refused, but the previous rows stay either way.
+        await Run($"BEGIN TRANSACTION;\nBEGIN TRY\nSELECT a, b INTO {Target} FROM scripted;\nEND TRY\nBEGIN CATCH\nPRINT 'caught';\nEND CATCH;\nCOMMIT;",
+            fixture.RefusesDuplicates ? new(3, fail: false, lastValue: "x", lastKey: "1") : new(3, fail: true));
+        Assert.Equal(Kept, await fixture.RowsAsync());
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public virtual async Task ACheckedRewrite_NeverUndoesAnotherSessionsChange()
+    {
+        if (Contract().Change != ChangeMethod.CheckedRewrite) return;
+        await using var ev = Evaluator();
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync(Target, () => fixture.Connect(ev), fixture.SeedAsync, fixture.RowsAsync,
+            "insert", "update", "delete", fixture.OtherSessionAsync);
+    }
+
+    [Fact]
+    public virtual async Task AConnectionLostWhileTheRowsArePublished_ReportsAnUnknownOutcome_AndIsNotRetried()
+    {
+        if (fixture is not ICommitTarget server) return;
+        foreach (var serverGetsIt in new[] { true, false })
+        {
+            await fixture.SeedAsync();
+            await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
+            await using var ev = Evaluator(port: proxy.Port);
+            var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+                Destination(ev).WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false));
+            Assert.Contains("unknown", error.Message);
+            Assert.Equal(TransientFailureKind.None, error.TransientKind);
+            Assert.Equal(1, proxy.Commits);
+            Assert.Equal(serverGetsIt ? "1:new" : Kept, await fixture.RowsAsync());
+        }
+    }
+
+    private bool KeepsRowsOnFailure() => Contract().Replace is ReplaceMethod.Staged or ReplaceMethod.Transaction;
+
+    private WriteContract Contract() => fixture.Connect(ETL_SQL.Core.Common.SystemExecutionContext.Instance).Writes;
+
+    private IDataSource Destination(Evaluator ev) => fixture.Table == null ? ev.Connections["db"] : ev.Connections["db"].WithTable(fixture.Table);
+
+    private Evaluator Evaluator(ScriptedSource? source = null, int? port = null)
+    {
+        var ev = ReplaceTestRun.Evaluator(source);
+        ev.Connections["db"] = fixture.Connect(ev, port);
+        return ev;
+    }
+
+    private Task<Exception?> Run(string sql, ScriptedSource? source = null) => ReplaceTestRun.RunAsync(Evaluator(source), sql);
+}
+
+/// <summary>Every connector that replaces or changes data takes part in the suite, or has a reason not to.</summary>
+public class ConnectorContractCoverageTests
+{
+    private static readonly Dictionary<string, string> Excused = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["SNOWFLAKE"] = "there is no account to test with",
+        ["BIGQUERY"] = "there is no account to test with",
+        ["MOCKDB"] = "it is a test double that keeps its rows in memory",
+    };
+
+    [Fact]
+    public async Task EveryConnectorThatRewritesData_IsCovered()
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var writable = services.GetServices<IConnector>()
+            .Where(c => c.DescribeWrites(new Dictionary<string, string>()) is var w
+                && (w.Replace is not (ReplaceMethod.NotSupported or ReplaceMethod.Sends) || w.Change != ChangeMethod.NotSupported))
+            .Select(c => c.Name);
+        var covered = Assembly.GetExecutingAssembly().GetTypes()
+            .Where(t => !t.IsAbstract && t.IsSubclassOf(typeof(ConnectorContractTests)))
+            .Select(t => ((IContractFixture)Activator.CreateInstance(t.GetConstructors().Single().GetParameters().Single().ParameterType)!).Connector)
+            .Concat(Excused.Keys);
+        Assert.Equal(writable.Order(StringComparer.Ordinal), covered.Order(StringComparer.Ordinal));
+    }
+}
+
+/// <summary>A file in its own folder. A file has no other sessions and no rule against duplicates.</summary>
+public abstract class FileContractFixture(string connector, string extension) : IContractFixture, IDisposable
+{
+    private readonly string _root = Directory.CreateDirectory(Path.GetFullPath($"xar_{Guid.NewGuid():N}")).FullName;
+    private string File => Path.Combine(_root, "d." + extension);
+
+    public string Connector => connector;
+    public string? Table => null;
+    public bool RefusesDuplicates => false;
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    public IDataSource Connect(IExecutionContext context, int? port = null) =>
+        IContractFixture.Create(connector, context, File, new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File });
+
+    public async Task SeedAsync()
+    {
+        System.IO.File.Delete(File);
+        await Query("CREATE TABLE #old (a VARCHAR(20), b VARCHAR(20)); INSERT INTO #old VALUES ('7', 'keep'), ('8', 'keep'); INSERT INTO db SELECT a, b FROM #old;");
+    }
+
+    /// <summary>Read by the connector itself, on a new connection. An empty JSON or XML file has no columns to name.</summary>
+    public async Task<string> RowsAsync() =>
+        string.Join(",", (await Query("SELECT * FROM db;"))!.Rows.Select(r => $"{r["a"]}:{r["b"]}").Order(StringComparer.Ordinal));
+
+    public Task OtherSessionAsync(string change) => throw new NotSupportedException();
+
+    private async Task<DataTable?> Query(string sql)
+    {
+        await using var ev = ReplaceTestRun.Evaluator(null);
+        ev.Connections["db"] = Connect(ev);
+        await ev.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+        return ev.LastResult;
+    }
+}
+
+public sealed class FlatFileContractFixture() : FileContractFixture("FLATFILE", "csv");
+public sealed class JsonContractFixture() : FileContractFixture("JSON", "json");
+public sealed class XmlContractFixture() : FileContractFixture("XML", "xml");
+public sealed class ExcelContractFixture() : FileContractFixture("EXCEL", "xlsx");
+public sealed class AvroContractFixture() : FileContractFixture("AVRO", "avro");
+public sealed class ParquetContractFixture() : FileContractFixture("PARQUET", "parquet");
+
+public sealed class FlatFileContractTests(FlatFileContractFixture f) : ConnectorContractTests(f), IClassFixture<FlatFileContractFixture>;
+public sealed class JsonContractTests(JsonContractFixture f) : ConnectorContractTests(f), IClassFixture<JsonContractFixture>;
+public sealed class XmlContractTests(XmlContractFixture f) : ConnectorContractTests(f), IClassFixture<XmlContractFixture>;
+public sealed class ExcelContractTests(ExcelContractFixture f) : ConnectorContractTests(f), IClassFixture<ExcelContractFixture>;
+public sealed class AvroContractTests(AvroContractFixture f) : ConnectorContractTests(f), IClassFixture<AvroContractFixture>;
+public sealed class ParquetContractTests(ParquetContractFixture f) : ConnectorContractTests(f), IClassFixture<ParquetContractFixture>;
+
+public sealed class SqliteContractFixture : IContractFixture, IDisposable
+{
+    private readonly string _file = Path.GetFullPath($"xar_{Guid.NewGuid():N}.db");
+    public string Connector => "SQLITE";
+    public string? Table => "d";
+    public IDataSource Connect(IExecutionContext context, int? port = null) => IContractFixture.Create("SQLITE", context, $"Data Source={_file}");
+    public Task SeedAsync() => Query("DROP TABLE IF EXISTS d; CREATE TABLE d (a TEXT PRIMARY KEY, b TEXT); INSERT INTO d VALUES ('7','keep'),('8','keep')");
+    public Task<string> RowsAsync() => Query("SELECT COALESCE(GROUP_CONCAT(a || ':' || b), '') FROM (SELECT a, b FROM d ORDER BY a)");
+    public Task OtherSessionAsync(string change) => throw new NotSupportedException();
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        File.Delete(_file);
+    }
+
+    private async Task<string> Query(string sql)
+    {
+        await using var connection = new SqliteConnection($"Data Source={_file};Pooling=False");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return $"{await command.ExecuteScalarAsync()}";
+    }
+}
+
+public sealed class SqliteContractTests(SqliteContractFixture f) : ConnectorContractTests(f), IClassFixture<SqliteContractFixture>;

@@ -74,6 +74,7 @@ namespace ETL_SQL.Connectors.Rest
         public string Path => _url;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "API";
+        public WriteContract Writes => WriteContract.ReadOnly;
         public string Dialect => "REST";
         public bool SupportsSqlPushdown => false;
 

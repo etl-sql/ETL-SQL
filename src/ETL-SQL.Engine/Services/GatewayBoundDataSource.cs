@@ -20,6 +20,7 @@ internal sealed class GatewayBoundDataSource(
     public string Path => $"GATEWAY:{binding.GatewayId}/{binding.ResourceId}";
     public Dictionary<string, string>? Options => null;
     public string ConnectorType => connectorType;
+    public WriteContract Writes => new(ReplaceMethod.NotSupported, ChangeMethod.Rewrite);
 
     public async IAsyncEnumerable<DataTable> ReadBatches(
         int batchSize = 10_000,

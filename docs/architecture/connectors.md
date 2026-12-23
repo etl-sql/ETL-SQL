@@ -167,6 +167,12 @@ public interface IConnector
     /// </summary>
     string GetHelp();
 
+    /// <summary>
+    /// How connections of this type replace and change data (see "Write contract" below).
+    /// The editor calls it without connecting. The engine refuses to write when it is left Undeclared.
+    /// </summary>
+    WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.Undeclared;
+
     /// <summary>Creates an active IDataSource from a validated connection string.</summary>
     IDataSource CreateDataSource(
         IExecutionContext context,
@@ -229,6 +235,22 @@ public interface IConnector
     ICatalogMetadataProvider? GetCatalogProvider(string connectionString) => null;
 }
 ```
+
+#### Write contract
+
+A connector declares how it writes with a `WriteContract`. The engine and the linter read the declaration and never check
+which connector they have. `IDataSource.Writes` returns the same declaration at run time.
+
+| Field | Meaning |
+| :--- | :--- |
+| `Replace` | How everything is replaced: `Staged`, `Transaction`, `EmptyThenFill`, `Sends` (each row is sent, so there is nothing to replace) or `NotSupported` |
+| `Change` | How a computed `UPDATE`, `DELETE` or `MERGE` is written: `CheckedRewrite`, `Rewrite` or `NotSupported` |
+| `Native` | The statements that the database can run itself |
+| `KeepsQueryColumns` | A replacement takes the query's columns, not those of the old rows |
+| `AppendsInOneCall` | Added rows must arrive in one call |
+| `Notices` | What a script author should know. The linter shows them. They never contain data or option values |
+
+The reasons are in [One contract for how connectors write](decisions/connector-write-contract.md).
 
 #### `CommandTimeoutSeconds` and `TIMEOUT_SECONDS` override
 

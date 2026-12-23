@@ -26,14 +26,6 @@ public interface IFileBackedDataSource
     /// Null means the file has rows (or is absent), and the row evaluator reports unknown names.
     /// </summary>
     Task<IReadOnlyList<string>?> GetReadSchemaAsync(CancellationToken cancellationToken);
-
-    /// <summary>
-    /// True when <c>WriteBatches(append: false)</c> builds the new file in a staging file and
-    /// publishes it only after the last batch, producing the same file as truncating first and then
-    /// appending. A statement that replaces the destination then needs no up-front truncate, and a
-    /// failure while reading its source leaves the existing file as it was.
-    /// </summary>
-    bool ReplacesByStaging { get; }
 }
 
 /// <summary>The acquisition checks shared by the file connectors (#181).</summary>

@@ -10,6 +10,8 @@ namespace ETL_SQL.Connectors.Excel
 {
     public class ExcelConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "EXCEL";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;

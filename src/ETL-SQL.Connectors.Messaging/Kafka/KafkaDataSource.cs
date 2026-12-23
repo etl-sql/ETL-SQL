@@ -58,6 +58,7 @@ namespace ETL_SQL.Connectors.Kafka
         public string Path => _topic;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "KAFKA";
+        public WriteContract Writes => WriteContract.ReadOnly;
 
         private IConsumer<string, string> GetConsumer(ConsumerConfig config)
         {

@@ -37,6 +37,7 @@ namespace ETL_SQL.Connectors.Xml
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "XML";
+        public WriteContract Writes => WriteContract.StagedFile;
 
         public XmlDataSource(IExecutionContext context, string filePath, Dictionary<string, string>? options = null)
         {
@@ -479,7 +480,6 @@ namespace ETL_SQL.Connectors.Xml
         }
 
         // COMPAT_BREAK: 0.24 — a replaced file used to be emptied before the new rows were read.
-        bool IFileBackedDataSource.ReplacesByStaging => true; // #260: a non-append write is staged and published after the last row
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
             FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);

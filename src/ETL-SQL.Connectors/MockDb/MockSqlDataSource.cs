@@ -21,6 +21,7 @@ namespace ETL_SQL.Connectors.MockDb
         public string Path => "MOCK";
         private readonly Dictionary<string, string>? _options;
         public string ConnectorType => "MOCKDB";
+        public WriteContract Writes => _dialect == "MSSQL" ? MockDbConnector.Contract with { Native = NativeChanges.Merge } : MockDbConnector.Contract;
         public Dictionary<string, string>? Options => _options ?? new Dictionary<string, string>();
         public IDataSource WithTable(string tableName)
         {

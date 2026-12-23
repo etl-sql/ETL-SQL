@@ -13,6 +13,9 @@ namespace ETL_SQL.Connectors.Odbc
     /// </summary>
     public class OdbcConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite) { Native = NativeChanges.UpdateAndDelete };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "ODBC";
         public IReadOnlyList<string> Aliases => new[] { "ODBC_BRIDGE" };
 

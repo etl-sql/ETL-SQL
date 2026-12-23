@@ -11,12 +11,38 @@ namespace ETL_SQL.Tests.Integration.Connectors;
 /// <summary>GitHub #260: replaced Neo4j nodes and relationships stay until the new ones are committed.</summary>
 [Trait("Category", "Integration")]
 [Trait("Connector", "NEO4J")]
-public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.Server server) : IClassFixture<Neo4jAllOrNothingReplaceTests.Server>
+public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.Server server) : ConnectorContractTests(server), IClassFixture<Neo4jAllOrNothingReplaceTests.Server>
 {
-    private const string Kept = "7:keep,8:keep";
-
-    public sealed class Server : ICommitTarget, IAsyncLifetime
+    public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime
     {
+        public string Connector => "NEO4J";
+        public string Table => "NODE_D";
+        public IDataSource Connect(IExecutionContext context, int? port = null) => IContractFixture.Create("NEO4J", context, $"bolt://127.0.0.1:{port ?? Port}",
+            new(StringComparer.OrdinalIgnoreCase) { ["USER"] = "neo4j", ["PASSWORD"] = "password", ["DATABASE"] = "neo4j" });
+
+        public async Task SeedAsync()
+        {
+            await QueryAsync("MATCH (n) DETACH DELETE n");
+            await QueryAsync("CREATE CONSTRAINT d_a IF NOT EXISTS FOR (n:D) REQUIRE n.a IS UNIQUE");
+            await QueryAsync("CREATE (:D {a: '7', b: 'keep'}), (:D {a: '8', b: 'keep'})");
+        }
+
+        public Task<string> RowsAsync() => QueryAsync("MATCH (n:D) RETURN n.a + ':' + n.b AS v ORDER BY v");
+
+        public Task OtherSessionAsync(string change) => QueryAsync(change switch
+        {
+            "insert" => "CREATE (:D {a: '9', b: 'other'})",
+            "update" => "MATCH (n:D {a: '8'}) SET n.b = 'other'",
+            _ => "MATCH (n:D {a: '8'}) DELETE n"
+        });
+
+        public async Task<string> QueryAsync(string cypher)
+        {
+            await using var session = Driver.AsyncSession();
+            var cursor = await session.RunAsync(cypher);
+            return string.Join(",", (await cursor.ToListAsync()).Select(r => $"{r[0]}"));
+        }
+
         private readonly Neo4jFixture _fixture = new();
         public IDriver Driver { get; private set; } = null!;
         public int Port => _fixture.Port;
@@ -32,37 +58,6 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
 
         // Bolt: a two-byte chunk that holds the COMMIT message (structure B0, tag 12).
         public bool IsCommit(byte[] data, int count) => data.AsSpan(0, count).IndexOf(new byte[] { 0, 2, 0xB0, 0x12, 0, 0 }) >= 0;
-    }
-
-    [Fact]
-    public async Task ASourceOrAWriteThatFails_LeavesThePreviousNodes()
-    {
-        foreach (var source in new[]
-        {
-            new ScriptedSource(0, fail: true),
-            new ScriptedSource(3, fail: true),
-            new ScriptedSource(3, fail: false, lastValue: "x", lastKey: "1") // breaks the uniqueness constraint
-        })
-        {
-            await Seed();
-            Assert.NotNull(await Run("SELECT a, b INTO db.NODE_D FROM scripted;", source));
-            Assert.Equal(Kept, await Rows());
-        }
-    }
-
-    [Fact]
-    public async Task ACancelledWrite_LeavesThePreviousNodes()
-    {
-        await Seed();
-        await using var db = Source("NODE_D");
-        using var cts = new CancellationTokenSource();
-        async IAsyncEnumerable<DataTable> CancelAfterOne()
-        {
-            yield return ScriptedSource.Batch("1", "new");
-            await cts.CancelAsync();
-        }
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.WriteBatches(CancelAfterOne(), append: false, cts.Token));
-        Assert.Equal(Kept, await Rows());
     }
 
     [Fact]
@@ -122,8 +117,6 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
     }
 
     [Theory]
-    [InlineData(true, false, "1:new")]
-    [InlineData(false, false, Kept)]
     [InlineData(true, true, "1:new," + Kept)] // the driver used to run the append again, which wrote the row twice
     [InlineData(false, true, Kept)]
     public async Task AConnectionLostDuringCommit_ReportsAnUnknownOutcome_AndIsNotRetried(bool serverGetsIt, bool append, string expected)
@@ -270,19 +263,7 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
         return ReplaceTestRun.RunAsync(ev, sql);
     }
 
-    private async Task Seed()
-    {
-        await Query("MATCH (n) DETACH DELETE n");
-        await Query("CREATE CONSTRAINT d_a IF NOT EXISTS FOR (n:D) REQUIRE n.a IS UNIQUE");
-        await Query("CREATE (:D {a: '7', b: 'keep'}), (:D {a: '8', b: 'keep'})");
-    }
-
-    private Task<string> Rows() => Query("MATCH (n:D) RETURN n.a + ':' + n.b AS v ORDER BY v");
-
-    private async Task<string> Query(string cypher)
-    {
-        await using var session = server.Driver.AsyncSession();
-        var cursor = await session.RunAsync(cypher);
-        return string.Join(",", (await cursor.ToListAsync()).Select(r => $"{r[0]}"));
-    }
+    private Task Seed() => server.SeedAsync();
+    private Task<string> Rows() => server.RowsAsync();
+    private Task<string> Query(string cypher) => server.QueryAsync(cypher);
 }

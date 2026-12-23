@@ -94,7 +94,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
             int deletedCount = 0;
             var baseline = new RewriteBaseline();
             var batches = connection.ReadBatches(context.EffectiveBatchSize);
-            if (connection is ICheckedReplacement) batches = baseline.Observe(batches, context.CancellationToken);
+            if (DestinationReplacement.ChecksRewrites(connection)) batches = baseline.Observe(batches, context.CancellationToken);
             var rowInfos = new List<(Row? Before, Row? After, string? Action)>();
 
             async IAsyncEnumerable<DataTable> FilterBatches()

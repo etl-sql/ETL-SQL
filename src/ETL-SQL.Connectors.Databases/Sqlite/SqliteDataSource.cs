@@ -125,6 +125,7 @@ namespace ETL_SQL.Connectors.Sqlite
         public bool PreservesExactDecimal => false;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SQLITE";
+        public WriteContract Writes => SqliteConnector.Contract;
 
         /// <summary>
         /// Serves declared column types from <c>PRAGMA table_info</c>. Without this the metadata

@@ -29,6 +29,8 @@ namespace ETL_SQL.Connectors
         public string Path => $"azure-blob://{_containerName}";
         public Dictionary<string, string>? Options => null;
         public string ConnectorType => "AZURE_BLOB";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         private readonly BlobServiceClient? _client;
         private readonly string? _containerName;

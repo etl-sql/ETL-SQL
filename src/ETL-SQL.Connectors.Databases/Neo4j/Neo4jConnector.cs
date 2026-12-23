@@ -10,6 +10,18 @@ namespace ETL_SQL.Connectors.Neo4j
 {
     public class Neo4jConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite)
+        {
+            KeepsQueryColumns = true,
+            Notices =
+            [
+                new(WriteAction.Change, NoticeLevel.Notice, "REWRITE_LOSES_DATA",
+                    "The run stops, with nothing changed, if a node with this label has a relationship or a second label, or if a property could not be written back unchanged.",
+                    "Use Cypher in EXECUTE to change only the matching nodes or relationships.")
+            ]
+        };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "NEO4J";
         public IReadOnlyList<string> Aliases => new[] { "NEO" };
         public bool IsFileBased => false;

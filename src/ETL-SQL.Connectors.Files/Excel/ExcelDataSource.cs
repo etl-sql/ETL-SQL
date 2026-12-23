@@ -61,6 +61,7 @@ namespace ETL_SQL.Connectors.Excel
             return new ExcelDataSource(_context!, _filePath, derived, _templateSchema);
         }
         public string ConnectorType => "EXCEL";
+        public WriteContract Writes => WriteContract.StagedFile;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -1268,7 +1269,6 @@ namespace ETL_SQL.Connectors.Excel
             FileSourceAcquisition.EnsureOpenable(_filePath);
         }
 
-        bool IFileBackedDataSource.ReplacesByStaging => true; // #254: a non-append write is staged and published after the last row
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
             FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
@@ -1380,6 +1380,7 @@ namespace ETL_SQL.Connectors.Excel
         private sealed class ExcelSheetsMetadataDataSource(ExcelDataSource parent) : IDataSource
         {
             public string ConnectorType => "EXCEL";
+            public WriteContract Writes => WriteContract.ReadOnly;
             public string Path => parent.Path;
             public Dictionary<string, string>? Options => parent.Options;
             public IDataSource WithTable(string tableName) => parent.WithTable(tableName);

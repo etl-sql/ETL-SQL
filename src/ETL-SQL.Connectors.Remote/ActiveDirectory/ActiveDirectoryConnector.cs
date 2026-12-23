@@ -42,6 +42,8 @@ namespace ETL_SQL.Connectors
         public string Path => $"ldap://{_host}:{_port}/{_baseDn}";
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "ACTIVE_DIRECTORY";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public ActiveDirectoryConnector()
         {

@@ -13,12 +13,39 @@ namespace ETL_SQL.Tests.Integration.Connectors;
 /// <summary>GitHub #260: a replaced ODBC table keeps its previous rows until the new ones are committed.</summary>
 [Trait("Category", "Integration")]
 [Trait("Connector", "ODBC")]
-public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Server server) : IClassFixture<OdbcAllOrNothingReplaceTests.Server>
+public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Server server) : ConnectorContractTests(server), IClassFixture<OdbcAllOrNothingReplaceTests.Server>
 {
-    private const string Kept = "7:keep,8:keep";
+    // The shared tests, skipped where the driver is not installed.
+    [SqlServerOdbcFact] public override Task WhatItDeclares_IsWhatHappens() => base.WhatItDeclares_IsWhatHappens();
+    [SqlServerOdbcFact] public override Task AReplacementThatFails_LeavesThePreviousRows() => base.AReplacementThatFails_LeavesThePreviousRows();
+    [SqlServerOdbcFact] public override Task ACancelledReplacement_LeavesThePreviousRows() => base.ACancelledReplacement_LeavesThePreviousRows();
+    [SqlServerOdbcFact] public override Task AReplacement_CanReadWhatItReplaces_AndCanBeEmpty() => base.AReplacement_CanReadWhatItReplaces_AndCanBeEmpty();
+    [SqlServerOdbcFact] public override Task AFailedReplacementInATransaction_NeverLosesTheRows() => base.AFailedReplacementInATransaction_NeverLosesTheRows();
+    [SqlServerOdbcFact] public override Task ACheckedRewrite_NeverUndoesAnotherSessionsChange() => base.ACheckedRewrite_NeverUndoesAnotherSessionsChange();
+    [SqlServerOdbcFact] public override Task AConnectionLostWhileTheRowsArePublished_ReportsAnUnknownOutcome_AndIsNotRetried() => base.AConnectionLostWhileTheRowsArePublished_ReportsAnUnknownOutcome_AndIsNotRetried();
 
-    public sealed class Server : ICommitTarget, IAsyncLifetime
+    public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime
     {
+        public string Connector => "ODBC";
+        public string Table => "d";
+        public IDataSource Connect(IExecutionContext context, int? port = null) => IContractFixture.Create("ODBC", context, Odbc(port));
+        public Task SeedAsync() => QueryAsync("DROP TABLE IF EXISTS d; CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20)); INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+        public Task<string> RowsAsync() => QueryAsync("SELECT STRING_AGG(a + ':' + b, ',') WITHIN GROUP (ORDER BY a) FROM d");
+        public Task OtherSessionAsync(string change) => QueryAsync(change switch
+        {
+            "insert" => "INSERT INTO d VALUES ('9', 'other')",
+            "update" => "UPDATE d SET b = 'other' WHERE a = '8'",
+            _ => "DELETE FROM d WHERE a = '8'"
+        });
+
+        public async Task<string> QueryAsync(string sql)
+        {
+            await using var connection = new SqlConnection(Native);
+            await connection.OpenAsync();
+            await using var command = new SqlCommand(sql, connection);
+            return $"{await command.ExecuteScalarAsync()}";
+        }
+
         private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
         private readonly bool _hasDriver = new SqlServerOdbcFactAttribute().Skip is null;
         public Task InitializeAsync() => _hasDriver ? _container.StartAsync() : Task.CompletedTask;
@@ -48,39 +75,6 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
             var at = 8 + BitConverter.ToInt32(data, 8);
             return at + 2 <= count && BitConverter.ToUInt16(data, at) == 7;
         }
-    }
-
-    [SqlServerOdbcFact]
-    public async Task ASourceOrAWriteThatFails_LeavesThePreviousRows()
-    {
-        foreach (var source in new[]
-        {
-            new ScriptedSource(0, fail: true),
-            new ScriptedSource(3, fail: true),
-            new ScriptedSource(3, fail: false, lastValue: new string('x', 50))
-        })
-        {
-            await Seed();
-            Assert.NotNull(await Run("SELECT a, b INTO db.d FROM scripted;", source));
-            Assert.Equal(Kept, await Rows());
-        }
-    }
-
-    [SqlServerOdbcFact]
-    public async Task ACancelledWrite_LeavesThePreviousRows()
-    {
-        await Seed();
-        await using var ev = Evaluator();
-        using var cts = new CancellationTokenSource();
-        async IAsyncEnumerable<DataTable> CancelAfterOne()
-        {
-            yield return ScriptedSource.Batch("1", "new");
-            await cts.CancelAsync();
-            yield return ScriptedSource.Batch("2", "new");
-        }
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            ev.Connections["db"].WithTable("d").WriteBatches(CancelAfterOne(), append: false, cts.Token));
-        Assert.Equal(Kept, await Rows());
     }
 
     [SqlServerOdbcFact]
@@ -126,32 +120,6 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
         Assert.Equal(Kept + ",9:after", await Rows());
     }
 
-    [SqlServerOdbcFact]
-    public async Task AConnectionLostDuringCommit_ReportsAnUnknownOutcome()
-    {
-        foreach (var serverGetsIt in new[] { true, false })
-        {
-            await Seed();
-            await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
-            await using var db = new OdbcDataSource(SystemExecutionContext.Instance, server.Odbc(proxy.Port), "d");
-            var error = await Assert.ThrowsAsync<ExecutionException>(() =>
-                db.WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false));
-            Assert.Contains("unknown", error.Message);
-            Assert.Equal(TransientFailureKind.None, error.TransientKind);
-            Assert.Equal(1, proxy.Commits);
-            Assert.Equal(serverGetsIt ? "1:new" : Kept, await Rows());
-        }
-    }
-
-    [SqlServerOdbcFact]
-    [Trait("CompatBreak", "0.24")]
-    public async Task ARewrite_NeverUndoesAnotherSessionsChange()
-    {
-        await using var db = new OdbcDataSource(SystemExecutionContext.Instance, server.Odbc());
-        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db, Seed, Rows,
-            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Query(sql));
-    }
-
     /// <summary>The server may have ended the transaction, for example in a deadlock, so nothing may be saved after such an error.</summary>
     [SqlServerOdbcFact]
     public async Task AfterTheLockFailsInATransaction_OnlyRollbackIsPossible()
@@ -184,15 +152,6 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
 
     private Task<Exception?> Run(string sql, ScriptedSource? source = null) => ReplaceTestRun.RunAsync(Evaluator(source), sql);
 
-    private Task<string> Seed() => Query("DROP TABLE IF EXISTS d; CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20)); INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
-
-    private Task<string> Rows() => Query("SELECT STRING_AGG(a + ':' + b, ',') WITHIN GROUP (ORDER BY a) FROM d");
-
-    private async Task<string> Query(string sql)
-    {
-        await using var connection = new SqlConnection(server.Native);
-        await connection.OpenAsync();
-        await using var command = new SqlCommand(sql, connection);
-        return $"{await command.ExecuteScalarAsync()}";
-    }
+    private Task Seed() => server.SeedAsync();
+    private Task<string> Rows() => server.RowsAsync();
 }

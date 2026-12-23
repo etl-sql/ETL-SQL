@@ -37,6 +37,8 @@ namespace ETL_SQL.Connectors.S3
         public string Path => _bucketName;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "S3";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public S3Connector()
         {

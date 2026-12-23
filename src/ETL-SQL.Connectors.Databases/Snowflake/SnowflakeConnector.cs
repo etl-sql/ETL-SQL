@@ -12,6 +12,9 @@ namespace ETL_SQL.Connectors.Snowflake
     /// </summary>
     public class SnowflakeConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite) { Native = NativeChanges.UpdateAndDelete };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "SNOWFLAKE";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public int CommandTimeoutSeconds => 1800;

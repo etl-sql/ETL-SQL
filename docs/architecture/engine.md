@@ -473,7 +473,6 @@ Currently 39 rules:
 | `FileSystemSecurityRule` | Operations attempting to read/write from restricted system paths or outside workspace root |
 | `FlatFileDelimiterConflictRule` | Incompatible flat file properties (e.g., specifying both CSV and custom delimiters) |
 | `ForLoopImplicitStartRule` | Implicit or unbounded start/end expressions in FOR loops |
-| `FullyMaterializingDmlRule` | Destructive operations (DELETE/UPDATE) that lack safety filters or transactional guards |
 | `InsertColumnCountMismatchRule` | Mismatched column counts between destination lists and query select lists in `INSERT INTO` |
 | `LayerOrderRule` | Incorrect structural ordering in Report-SQL scripts (e.g., creating visuals after page bindings) |
 | `PageVisualReferencedRule` | A page referring to a visual component that does not exist in the script |
@@ -492,6 +491,7 @@ Currently 39 rules:
 | `VisualMappingCompletenessRule` | Layout configurations missing required dimensional or coordinate properties |
 | `VisualSourceExistsRule` | Visual components referencing source datasets that do not exist |
 | `VisualSourceRequiredRule` | Visual components declared without a mapped source dataset or query reference |
+| `WriteBehaviorRule` | `UPDATE`, `DELETE`, `MERGE`, `SELECT INTO` and `TRANSFORM` that the destination cannot do, that rewrite all its rows, or that can lose data if the run fails. It reads what the connector declares with `DescribeWrites` |
 
 ### Analysis flow
 

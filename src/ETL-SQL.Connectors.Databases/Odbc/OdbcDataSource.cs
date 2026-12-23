@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Odbc
     /// Universal data source implementation for ODBC providers.
     /// Provides standard SQL pushdown and transactional support across legacy drivers.
     /// </summary>
-    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement
+    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -60,6 +60,7 @@ namespace ETL_SQL.Connectors.Odbc
         public string Dialect => "ODBC";
         public bool SupportsSqlPushdown => true;
         public string ConnectorType => "ODBC";
+        public WriteContract Writes => OdbcConnector.Contract;
         public Dictionary<string, string>? Options => _options;
 
         // COMPAT_BREAK: 0.21.0 — table views share live state and do not own transaction disposal.

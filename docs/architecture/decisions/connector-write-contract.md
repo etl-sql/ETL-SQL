@@ -1,7 +1,7 @@
 # How connectors write: one contract
 
-**Status:** the design was approved by the Product Owner on 23 December 2026. The section "Telling the script author" was
-added afterwards at their request, and awaits approval.
+**Status:** approved by the Product Owner on 23 December 2026, including the trade-offs and "Telling the script author".
+Parts 1, 1a and 2 are being built for v0.24.0.
 
 ## Why
 
@@ -54,10 +54,17 @@ The last engine row can't be handed over. Every action still goes through `Mutat
 ### 1. Declare
 
 ```csharp
-public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change, bool KeepsQueryColumns, IReadOnlyList<WriteNotice> Notices);
+public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
+{
+    public bool KeepsQueryColumns { get; init; }
+    public bool AppendsInOneCall { get; init; }
+    public NativeChanges Native { get; init; }
+    public IReadOnlyList<WriteNotice> Notices { get; init; }
+}
 
-public enum ReplaceMethod { Undeclared, NotSupported, Staged, Transaction, EmptyThenFill }
-public enum ChangeMethod  { Undeclared, NotSupported, ByRow, CheckedRewrite, Rewrite }
+public enum ReplaceMethod { Undeclared, NotSupported, Sends, Staged, Transaction, EmptyThenFill }
+public enum ChangeMethod  { Undeclared, NotSupported, ByRow, CheckedRewrite, Rewrite }   // ByRow arrives with part 3
+[Flags] public enum NativeChanges { None, UpdateAndDelete, Merge }
 ```
 
 The declaration is on the connector itself, not on an open connection, so the editor can read it without connecting:
@@ -73,6 +80,10 @@ The default is `Undeclared`, which the engine refuses. A test fails for any regi
 
 - `EmptyThenFill` names today's unsafe method, so that it is visible. Whether to refuse it is still the open decision in
   #260, and becomes one rule in one place.
+- `Sends` is for e-mail and webhooks: each row is sent, so there is nothing to replace.
+- `Native` names the statements that the database runs itself. It replaced a check for SQL Server in `MERGE`, and keeps the
+  linter quiet when nothing is rewritten.
+- `AppendsInOneCall` keeps a rule for MySQL that `BULK INSERT` used to find with a marker interface.
 - `Rewrite` writes the whole table back without noticing another session's changes. Files use it.
 - The declaration says what a connector can do. It may still refuse one table, as ODBC does for MyISAM.
 

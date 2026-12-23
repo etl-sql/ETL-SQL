@@ -65,6 +65,7 @@ internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : I
     public string Path => table.Path;
     public Dictionary<string, string>? Options => table.Options;
     public string ConnectorType => table.ConnectorType;
+    public WriteContract Writes => table.Writes;
 
     public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) => ReadBatches(batchSize, CancellationToken.None);
 

@@ -43,6 +43,8 @@ namespace ETL_SQL.Connectors
         public string Path => _siteUrl;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SHAREPOINT";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public SharePointConnector()
         {

@@ -14,6 +14,9 @@ namespace ETL_SQL.Connectors.SqlServer
     /// </summary>
     public class SqlServerConnector : IConnector, IConnectionDiagnosticAuthProbe
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite) { Native = NativeChanges.UpdateAndDelete | NativeChanges.Merge };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "MSSQL";
         public IReadOnlyList<string> Aliases => new[] { "SQLSERVER" };
 

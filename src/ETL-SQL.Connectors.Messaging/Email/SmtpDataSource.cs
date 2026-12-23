@@ -33,6 +33,7 @@ namespace ETL_SQL.Connectors.Email
         public Dictionary<string, string>? Options => _options;
         /// <summary>The type name of the connector (SMTP).</summary>
         public string ConnectorType => "SMTP";
+        public WriteContract Writes => SmtpConnector.Contract;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="SmtpDataSource"/> class.

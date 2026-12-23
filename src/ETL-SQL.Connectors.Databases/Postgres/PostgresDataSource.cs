@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Postgres
     /// Data source implementation for PostgreSQL.
     /// Supports high-performance batch operations via COPY and transaction management.
     /// </summary>
-    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement
+    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -81,6 +81,7 @@ namespace ETL_SQL.Connectors.Postgres
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "POSTGRES";
+        public WriteContract Writes => PostgresConnector.Contract;
         public ETL_SQL.Data.ICatalogMetadataProvider? GetCatalogProvider() => new PostgresCatalogProvider(_connectionString);
 
         public IDataSource WithTable(string tableName)

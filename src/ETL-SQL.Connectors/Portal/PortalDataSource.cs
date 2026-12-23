@@ -59,6 +59,7 @@ namespace ETL_SQL.Connectors.Portal
 
         public string Path => _baseUrl;
         public string ConnectorType => "PORTAL";
+        public WriteContract Writes => WriteContract.ReadOnly;
         public Dictionary<string, string>? Options { get; }
 
         public PortalDataSource(string baseUrl, string username, string password, ILogger logger)

@@ -11,6 +11,9 @@ namespace ETL_SQL.Connectors.MockDb
     {
         private static readonly IMockDataSeeder SchemaSeeder = new MockDataSeeder();
 
+        internal static readonly WriteContract Contract = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "MOCKDB";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
 

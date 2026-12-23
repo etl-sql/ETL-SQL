@@ -333,12 +333,48 @@ public sealed class OracleAllOrNothingReplaceTests(OracleAllOrNothingReplaceTest
     }
 }
 
-public interface IReplaceTestServer : ICommitTarget
+public interface IReplaceTestServer : ICommitTarget, IContractFixture
 {
     string Type { get; }
+    string IContractFixture.Connector => Type;
+    string IContractFixture.Table => "d";
+    IDataSource IContractFixture.Connect(IExecutionContext context, int? port) => IContractFixture.Create(Type, context, ConnectionString(port));
+    Task IContractFixture.SeedAsync() => ExecuteAsync("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20))",
+        "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+    Task<string> IContractFixture.RowsAsync() => ReadAsync();
+    Task IContractFixture.OtherSessionAsync(string change) => ExecuteAsync(change switch
+    {
+        "insert" => "INSERT INTO d VALUES ('9', 'other')",
+        "update" => "UPDATE d SET b = 'other' WHERE a = '8'",
+        _ => "DELETE FROM d WHERE a = '8'"
+    });
     string? LockTimeout { get; }
     string ConnectionString(int? port = null);
     DbConnection Open();
+
+    async Task ExecuteAsync(params string[] statements)
+    {
+        await using var connection = Open();
+        await connection.OpenAsync();
+        foreach (var sql in statements)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    async Task<string> ReadAsync(string? setup = null)
+    {
+        await using var connection = Open();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"{setup}{(setup is null ? "" : "; ")}SELECT a, b FROM d ORDER BY a";
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync()) rows.Add($"{reader.GetString(0)}:{reader.GetString(1)}");
+        return string.Join(",", rows);
+    }
 }
 
 /// <summary>
@@ -346,9 +382,8 @@ public interface IReplaceTestServer : ICommitTarget
 /// leaves the previous rows. The table used to be emptied before the query ran, and committed at once.
 /// </summary>
 [Trait("Category", "Integration")]
-public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server) : IDisposable
+public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server) : ConnectorContractTests(server), IDisposable
 {
-    protected const string Kept = "7:keep,8:keep";
     private readonly string _root = Directory.CreateTempSubdirectory("etlsql-gh260-").FullName;
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -356,17 +391,6 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
     private string P(string name) => Path.Combine(_root, name).Replace('\\', '/');
 
     // ---- the source fails ----------------------------------------------------------------------------
-
-    [Theory]
-    [InlineData(0)] // before the first row
-    [InlineData(3)] // after several batches
-    public async Task ASourceThatFails_LeavesThePreviousRows(int rowsFirst)
-    {
-        await Seed();
-        var (_, error) = await Run("SELECT a, b INTO db.d FROM scripted;", new ScriptedSource(rowsFirst, fail: true));
-        Assert.Contains(ScriptedSource.Failure, $"{error}");
-        Assert.Equal(Kept, await Rows());
-    }
 
     [Theory]
     [InlineData("GENERATE 5 ROWS INTO db.d AS (a = 'CHOICE(same)', b = 'CHOICE(x)');")]
@@ -410,24 +434,6 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
     }
 
     [Fact]
-    public async Task ACancelledWrite_LeavesThePreviousRows()
-    {
-        await Seed();
-        await using var ev = await Evaluator();
-        using var cts = new CancellationTokenSource();
-        async IAsyncEnumerable<DataTable> CancelAfterOne()
-        {
-            yield return ScriptedSource.Batch("1", "new");
-            await cts.CancelAsync();
-            yield return ScriptedSource.Batch("2", "new");
-        }
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            ev.Connections["db"].WithTable("d").WriteBatches(CancelAfterOne(), append: false, cts.Token));
-        Assert.Equal(Kept, await Rows());
-    }
-
-    [Fact]
     public async Task ASecondSession_NeverSeesTheTableEmptyDuringTheWrite()
     {
         await Seed();
@@ -461,15 +467,6 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'tx' AS b INTO db.d FROM db.d;\nCOMMIT;");
         Assert.Null(error);
         Assert.Equal("8:tx", await Rows());
-    }
-
-    [Fact]
-    public async Task AnEmptyResult_EmptiesTheTable()
-    {
-        await Seed();
-        var (_, error) = await Run("SELECT a, b INTO db.d FROM db.d WHERE a = 'none';");
-        Assert.Null(error);
-        Assert.Equal("", await Rows());
     }
 
     [Fact]
@@ -570,15 +567,6 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
     // ---- UPDATE, DELETE and MERGE that write the whole table back ------------------------------------
 
     [Fact]
-    [Trait("CompatBreak", "0.24")]
-    public async Task ARewrite_NeverUndoesAnotherSessionsChange()
-    {
-        await using var ev = await Evaluator();
-        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => ev.Connections["db"], Seed, () => Rows(),
-            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Execute(sql));
-    }
-
-    [Fact]
     public async Task ARewriteInATransaction_SeesItsOwnChanges_AndARefusalLeavesTheTransactionUsable()
     {
         if (server.Type == "ORACLE") return; // it takes no part in ETL-SQL transactions
@@ -618,26 +606,6 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         Assert.Equal("1:new", await Rows());
     }
 
-    // ---- the connection is lost during the commit ------------------------------------------------------
-
-    [Theory]
-    [InlineData(true, "1:new")]
-    [InlineData(false, Kept)]
-    public async Task AConnectionLostDuringCommit_ReportsAnUnknownOutcome_AndIsNotRetried(bool serverGetsIt, string expected)
-    {
-        await Seed();
-        await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
-        await using var ev = await Evaluator(port: proxy.Port);
-
-        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
-            ev.Connections["db"].WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false));
-
-        Assert.Contains("unknown", error.Message);
-        Assert.Equal(TransientFailureKind.None, error.TransientKind);
-        Assert.Equal(1, proxy.Commits);
-        Assert.Equal(expected, await Rows());
-    }
-
     [Fact]
     public async Task BulkInsert_StillSkipsBadRows()
     {
@@ -656,20 +624,9 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
 
     // ---- helpers -------------------------------------------------------------------------------------
 
-    protected async Task Execute(params string[] statements)
-    {
-        await using var connection = server.Open();
-        await connection.OpenAsync();
-        foreach (var sql in statements)
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = sql;
-            await command.ExecuteNonQueryAsync();
-        }
-    }
+    protected Task Execute(params string[] statements) => server.ExecuteAsync(statements);
 
-    protected Task Seed() => Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20))",
-        "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+    protected Task Seed() => server.SeedAsync();
 
     protected async Task<string> Scalar(string sql)
     {
@@ -680,17 +637,7 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         return $"{await command.ExecuteScalarAsync()}";
     }
 
-    protected async Task<string> Rows(string? setup = null)
-    {
-        await using var connection = server.Open();
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"{setup}{(setup is null ? "" : "; ")}SELECT a, b FROM d ORDER BY a";
-        await using var reader = await command.ExecuteReaderAsync();
-        var rows = new List<string>();
-        while (await reader.ReadAsync()) rows.Add($"{reader.GetString(0)}:{reader.GetString(1)}");
-        return string.Join(",", rows);
-    }
+    protected Task<string> Rows(string? setup = null) => server.ReadAsync(setup);
 
     private protected async Task<Evaluator> Evaluator(ScriptedSource? source = null, int? port = null)
     {

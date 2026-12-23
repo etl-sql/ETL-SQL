@@ -1,0 +1,77 @@
+using ETL_SQL.Analysis.Linting;
+using ETL_SQL.Analysis.Linting.Rules;
+using ETL_SQL.App;
+using ETL_SQL.Data;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace ETL_SQL.Tests.Analysis;
+
+/// <summary>#343 part 1a: the editor says what a write will do, from what the connector declares.</summary>
+public class WriteBehaviorRuleTests
+{
+    private const string Connections = """
+        CREATE CONNECTION pg AS POSTGRES(CONNECTION_STRING = 'Host=x');
+        CREATE CONNECTION ms AS MSSQL(CONNECTION_STRING = 'Server=x');
+        CREATE CONNECTION my AS MYSQL(CONNECTION_STRING = 'Server=x');
+        CREATE CONNECTION sf AS SNOWFLAKE(CONNECTION_STRING = 'account=x');
+        CREATE CONNECTION lite AS SQLITE(PATH = 'x.db');
+        CREATE CONNECTION mongo AS MONGODB(CONNECTION_STRING = 'mongodb://x');
+        CREATE CONNECTION mongojson AS MONGODB(CONNECTION_STRING = 'mongodb://x', PARSE_JSON_STRINGS = 'ON');
+        CREATE CONNECTION neo AS NEO4J(CONNECTION_STRING = 'bolt://x');
+        CREATE CONNECTION kafka AS KAFKA(BOOTSTRAP_SERVERS = 'x');
+        CREATE CONNECTION csv AS FLATFILE(PATH = 'x.csv');
+
+        """;
+
+    [Theory]
+    // The database runs these itself.
+    [InlineData("UPDATE pg.t SET a = 1 WHERE id = 1;", "")]
+    [InlineData("DELETE FROM pg.t WHERE id IN (SELECT id FROM pg.u);", "")]
+    [InlineData("MERGE INTO ms.t AS T USING ms.s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "")]
+    // These it cannot, because the rows come from somewhere else, or it has no such statement.
+    [InlineData("DELETE FROM pg.t WHERE id IN (SELECT id FROM #u);", "FULL_REWRITE")]
+    [InlineData("MERGE INTO ms.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "FULL_REWRITE")]
+    [InlineData("MERGE INTO pg.t AS T USING pg.s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "FULL_REWRITE")]
+    [InlineData("DELETE FROM #t WHERE id = 1;", "FULL_REWRITE")]
+    [InlineData("DELETE FROM unknown.t WHERE id = 1;", "FULL_REWRITE")]
+    // What the connector itself says.
+    [InlineData("UPDATE lite.t SET a = 1 WHERE id = 1;", "ETLSQL-SQLITE-PROFILE-Mutation")]
+    [InlineData("UPDATE mongo.t SET a = 1 WHERE id = 1;", "REWRITE_LOSES_DATA,FULL_REWRITE")]
+    [InlineData("DELETE FROM neo.t WHERE id = 1;", "REWRITE_LOSES_DATA,FULL_REWRITE")]
+    [InlineData("MERGE INTO kafka.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "WRITE_NOT_SUPPORTED")]
+    // Replacing everything.
+    [InlineData("SELECT * INTO pg.t FROM #s;", "")]
+    [InlineData("SELECT * INTO csv FROM #s;", "")]
+    [InlineData("SELECT * INTO #t FROM pg.s;", "")]
+    [InlineData("SELECT * INTO sf.t FROM #s;", "PARTIAL_REPLACE")]
+    [InlineData("SELECT a INTO sf.t FROM #s UNION ALL SELECT a FROM #u;", "PARTIAL_REPLACE")]
+    [InlineData("SELECT * INTO lite.t FROM #s;", "WRITE_NOT_SUPPORTED")]
+    [InlineData("INSERT INTO kafka.t SELECT * FROM #s;", "")]
+    [InlineData("IF 1 = 1 BEGIN SELECT * INTO sf.t FROM #s; END", "PARTIAL_REPLACE")]
+    public async Task SaysWhatTheConnectorDeclares(string statement, string codes)
+    {
+        var results = await Lint(statement);
+        Assert.Equal(codes, string.Join(",", results.Select(r => r.Code)));
+        // v0.24.0: a warning never stops a run.
+        Assert.All(results, r => Assert.Equal(LintSeverity.Warning, r.Severity));
+    }
+
+    [Fact]
+    public async Task ReadsTheOptionsWrittenInTheScript()
+    {
+        Assert.Contains("PARSE_JSON_STRINGS = ON", (await Lint("DELETE FROM mongo.t WHERE a = 1;"))[0].Message);
+        Assert.DoesNotContain("PARSE_JSON_STRINGS", (await Lint("DELETE FROM mongojson.t WHERE a = 1;"))[0].Message);
+    }
+
+    private static async Task<List<LintResult>> Lint(string statement)
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var linter = new Linter();
+        linter.AddRule(new WriteBehaviorRule());
+        var script = TestHelpers.Parse(Connections + statement);
+        Assert.Empty(script.Diagnostics);
+        return await linter.AnalyzeAsync(script,
+            new DefaultLintContext { Connectors = services.GetRequiredService<IConnectorRegistry>() });
+    }
+}

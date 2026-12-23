@@ -96,25 +96,6 @@ public interface ITransactionalDataSource : IDataSource
     }
 }
 
-/// <summary>
-/// Requires a single WriteBatches(append: false) call for replacement so the connector
-/// can preflight the write before clearing. This does not imply atomic publication.
-/// </summary>
-public interface IConnectorManagedReplacement : IDataSource { }
-
-/// <summary>
-/// #260: WriteBatches(append: false) empties the table, writes every batch and commits as one unit, or leaves the
-/// previous rows. A transactional source does the same behind a savepoint inside an open transaction. The table stays locked while the
-/// batches are read, so the engine saves the whole result before it makes the call.
-/// </summary>
-public interface ITransactionalReplacement : IDataSource { }
-
-/// <summary>
-/// #260: WriteBatches(append: false) writes the new rows beside the destination and swaps them in with one server
-/// operation, or leaves the previous rows. Nothing is locked while the batches are read, so they need not be saved first.
-/// </summary>
-public interface IStagedReplacement : IDataSource { }
-
 /// <summary>Compares the rows a destination holds now with the ones a statement read, and throws <see cref="ETL_SQL.Core.Common.Exceptions.DestinationChangedException"/> when they differ.</summary>
 public delegate Task CurrentRowsCheck(IAsyncEnumerable<DataTable> currentRows, CancellationToken cancellationToken);
 
@@ -127,12 +108,6 @@ public interface ICheckedReplacement : IDataSource
 {
     Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken);
 }
-
-/// <summary>
-/// A destination whose rows each carry their own fields. A replacement writes the query's columns; the columns found in
-/// the rows being replaced must not reshape it.
-/// </summary>
-public interface ISchemalessDestination : IDataSource { }
 
 /// <summary>
 /// Base interface for all data sources (Files, SQL Databases, In-Memory).
@@ -178,6 +153,9 @@ public interface IDataSource : IAsyncDisposable
     Dictionary<string, string>? Options { get; }
     /// <summary>The type name of the connector that created this data source (e.g., MSSQL, FLATFILE).</summary>
     string ConnectorType { get; }
+
+    /// <summary>#343: how this source replaces and changes what it holds. It must match <see cref="IConnector.DescribeWrites"/>.</summary>
+    WriteContract Writes => WriteContract.Undeclared;
 
     /// <summary>
     /// Credential-free server/database pair used to label this connection in lineage

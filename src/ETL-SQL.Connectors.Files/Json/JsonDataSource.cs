@@ -36,6 +36,7 @@ namespace ETL_SQL.Connectors.Json
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "JSON";
+        public WriteContract Writes => WriteContract.StagedFile;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -250,7 +251,6 @@ namespace ETL_SQL.Connectors.Json
         }
 
         // JSON replaces by writing a staging file; TruncateAsync is WriteBatches of no rows.
-        bool IFileBackedDataSource.ReplacesByStaging => true;
 
         // Only a bare top-level `[]` is predicted: a valid empty source with no columns.
         async Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken)

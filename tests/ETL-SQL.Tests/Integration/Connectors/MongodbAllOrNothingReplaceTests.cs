@@ -15,12 +15,35 @@ namespace ETL_SQL.Tests.Integration.Connectors;
 /// <summary>GitHub #260: a replaced MongoDB collection keeps its documents until the new collection takes its name.</summary>
 [Trait("Category", "Integration")]
 [Trait("Connector", "MONGODB")]
-public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTests.Server server) : IClassFixture<MongodbAllOrNothingReplaceTests.Server>
+public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTests.Server server) : ConnectorContractTests(server), IClassFixture<MongodbAllOrNothingReplaceTests.Server>
 {
-    private const string Kept = "7:keep,8:keep";
-
-    public sealed class Server : ICommitTarget, IAsyncLifetime
+    public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime
     {
+        public string Connector => "MONGODB";
+        public string Table => "d";
+        private IMongoCollection<BsonDocument> Documents => Database.GetCollection<BsonDocument>("d");
+        public IDataSource Connect(IExecutionContext context, int? port = null) =>
+            IContractFixture.Create("MONGODB", context, $"mongodb://127.0.0.1:{port ?? Port}", new(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db" });
+
+        public async Task SeedAsync()
+        {
+            await Database.DropCollectionAsync("d");
+            await Documents.InsertManyAsync([new BsonDocument { ["a"] = "7", ["b"] = "keep" }, new BsonDocument { ["a"] = "8", ["b"] = "keep" }]);
+        }
+
+        public async Task<string> RowsAsync() =>
+            string.Join(",", (await Documents.Find(new BsonDocument()).ToListAsync()).Select(d => $"{d["a"]}:{d["b"]}").Order());
+
+        public Task OtherSessionAsync(string change) => change switch
+        {
+            "insert" => Documents.InsertOneAsync(new BsonDocument { ["a"] = "9", ["b"] = "other" }),
+            "update" => Documents.UpdateOneAsync(new BsonDocument("a", "8"), new BsonDocument("$set", new BsonDocument("b", "other"))),
+            _ => Documents.DeleteOneAsync(new BsonDocument("a", "8"))
+        };
+
+        /// <summary>Only _id is unique, and these rows do not set it. ASourceOrAWriteThatFails covers a refused document.</summary>
+        public bool RefusesDuplicates => false;
+
         private readonly IContainer _container = new ContainerBuilder("mongo:6.0").WithPortBinding(27017, true)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(27017)).Build();
         public int Port => _container.GetMappedPublicPort(27017);
@@ -136,36 +159,6 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
         await AssertDocuments(Kept);
     }
 
-    [Theory]
-    [InlineData(true, "1:new")]
-    [InlineData(false, Kept)]
-    public async Task AConnectionLostDuringTheRename_ReportsAnUnknownOutcome_AndIsNotRetried(bool serverGetsIt, string expected)
-    {
-        await Seed();
-        await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
-        await using var db = Source("d", port: proxy.Port);
-        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
-            db.WriteBatches(new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: false));
-        Assert.Contains("unknown", error.Message);
-        Assert.Equal(TransientFailureKind.None, error.TransientKind);
-        Assert.Equal(1, proxy.Commits);
-        await AssertDocuments(expected);
-    }
-
-    [Fact]
-    [Trait("CompatBreak", "0.24")]
-    public async Task ARewrite_NeverUndoesAnotherSessionsChange()
-    {
-        await using var db = Source(null);
-        var d = server.Database.GetCollection<BsonDocument>("d");
-        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db, Seed, () => Documents(), "insert", "update", "delete", async change =>
-        {
-            if (change == "insert") await d.InsertOneAsync(new BsonDocument { ["a"] = "9", ["b"] = "other" });
-            else if (change == "update") await d.UpdateOneAsync(new BsonDocument("a", "8"), new BsonDocument("$set", new BsonDocument("b", "other")));
-            else await d.DeleteOneAsync(new BsonDocument("a", "8"));
-        });
-    }
-
     /// <summary>GitHub #341: every document is written back from its row, whose columns come from the first document.</summary>
     [Fact]
     [Trait("CompatBreak", "0.24")]
@@ -248,12 +241,7 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
         return ReplaceTestRun.RunAsync(ev, sql);
     }
 
-    private async Task Seed()
-    {
-        await server.Database.DropCollectionAsync("d");
-        await server.Database.GetCollection<BsonDocument>("d").InsertManyAsync(
-            [new BsonDocument { ["a"] = "7", ["b"] = "keep" }, new BsonDocument { ["a"] = "8", ["b"] = "keep" }]);
-    }
+    private Task Seed() => server.SeedAsync();
 
     /// <summary>Checks the documents, and that no temporary collection is left behind.</summary>
     private async Task AssertDocuments(string expected)

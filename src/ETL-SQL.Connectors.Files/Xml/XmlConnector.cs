@@ -13,6 +13,8 @@ namespace ETL_SQL.Connectors.Xml
     /// </summary>
     public class XmlConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "XML";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;

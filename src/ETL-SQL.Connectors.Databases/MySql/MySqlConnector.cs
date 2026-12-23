@@ -15,6 +15,9 @@ namespace ETL_SQL.Connectors.MySql
     /// </summary>
     public class MySqlConnector : IConnector, IConnectionDiagnosticAuthProbe
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite) { Native = NativeChanges.UpdateAndDelete, AppendsInOneCall = true };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "MYSQL";
         public IReadOnlyList<string> Aliases => new[] { "MARIADB" };
 

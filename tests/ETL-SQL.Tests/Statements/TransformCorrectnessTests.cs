@@ -28,6 +28,7 @@ public class TransformCorrectnessTests
         // TRUNCATE); the first write replaces it with append: false instead.
         var target = new Mock<IDataSource>();
         bool wrote = false;
+        target.Setup(t => t.Writes).Returns(new WriteContract(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite));
         var appendFlags = new List<bool>();
         target.Setup(t => t.WriteBatches(It.IsAny<IAsyncEnumerable<DataTable>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .Returns(async (IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>

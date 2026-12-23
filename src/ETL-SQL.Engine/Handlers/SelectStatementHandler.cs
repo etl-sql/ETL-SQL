@@ -158,7 +158,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
             // #181, #259: staged file targets and temp tables are not emptied first.
             // Temp tables write into an unregistered empty copy and swap only on success.
-            var keepsQueryColumns = DestinationReplacement.IsStaged(destination) || destination is ISchemalessDestination;
+            var keepsQueryColumns = DestinationReplacement.ContractOf(destination).KeepsQueryColumns;
             var singleWrite = DestinationReplacement.RequiresSingleWrite(destination);
             var tempReplace = DestinationReplacement.IsTempTable(destination);
             var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;

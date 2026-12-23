@@ -174,6 +174,7 @@ namespace ETL_SQL.Connectors.Snowflake
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SNOWFLAKE";
+        public WriteContract Writes => SnowflakeConnector.Contract;
 
         // COMPAT_BREAK: 0.21.0 — table views share live state and do not own transaction disposal.
         public IDataSource WithTable(string tableName) => new SnowflakeDataSource(

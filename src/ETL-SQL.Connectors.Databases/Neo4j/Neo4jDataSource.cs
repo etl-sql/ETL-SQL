@@ -15,7 +15,7 @@ using Neo4j.Driver;
 
 namespace ETL_SQL.Connectors.Neo4j
 {
-    public class Neo4jDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement, ISchemalessDestination
+    public class Neo4jDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -61,6 +61,7 @@ namespace ETL_SQL.Connectors.Neo4j
         public string Path => _tableName ?? _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "NEO4J";
+        public WriteContract Writes => Neo4jConnector.Contract;
         public string ConnectionString => _connectionString;
         public string Dialect => "NEO4J";
         public bool SupportsSqlPushdown => false;

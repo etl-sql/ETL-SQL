@@ -184,6 +184,23 @@ Vendor-native pass-through syntax is exempt when the connector intentionally exp
 
 ---
 
+### Rule 12: Every Connector Must Declare How It Writes
+
+Implement `DescribeWrites()` on the connector and return the same `WriteContract` from `IDataSource.Writes`. Never add a check for one connector to the engine or the linter. If the contract cannot express what a connector needs, extend the contract.
+
+```csharp
+// CORRECT — one declaration, used by both
+internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite);
+public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;   // connector
+public WriteContract Writes => MyConnector.Contract;                                             // data source
+```
+
+- `CheckedRewrite` requires `ICheckedReplacement`.
+- Use `EmptyThenFill` only if the system has no safer method. Script authors are warned about it.
+- If a statement can lose data, or never works, add a `WriteNotice`.
+
+**Violation indicator:** `WRITES_UNDECLARED` when a script replaces data, or a failure in `WriteContractTests`.
+
 ## Part II — Testing Standards
 
 ### Rule T1: Every New Connector Must Have a Smoke Test
@@ -398,6 +415,7 @@ re-monolithises the dependency graph and pushes a provider SDK onto hosts that n
 - [ ] `PASSWORD` is used for ETL-SQL-owned password options, with only intentional vendor-native pass-through exceptions such as ODBC `PWD`?
 - [ ] `GetOptionValues()` provides safe display values (no sensitive value defaults)?
 - [ ] `GetExcludedKeywords()` lists all baseline keywords the target dialect rejects?
+- [ ] `DescribeWrites()` and `IDataSource.Writes` return the same `WriteContract`?
 - [ ] `GetHelp()` documents authentication patterns and required vs. optional options?
 - [ ] `BuildConnectionString()` implemented for connectors that use standard DSNs?
 

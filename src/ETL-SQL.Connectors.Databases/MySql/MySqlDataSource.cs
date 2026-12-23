@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.MySql
     /// Data source implementation for MySQL & MariaDB.
     /// Supports parameterized inserts, opt-in bulk loading and caller-owned transactions.
     /// </summary>
-    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement, IStoredProcedureSource
+    public partial class MySqlDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -64,6 +64,7 @@ namespace ETL_SQL.Connectors.MySql
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "MYSQL";
+        public WriteContract Writes => MySqlConnector.Contract;
         public ICatalogMetadataProvider? GetCatalogProvider() => new MySqlCatalogProvider(_connectionString);
 
         public IDataSource WithTable(string tableName)

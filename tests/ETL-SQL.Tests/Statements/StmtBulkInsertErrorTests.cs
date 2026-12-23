@@ -32,6 +32,7 @@ namespace ETL_SQL.Tests.Statements
             public string Path => "FAIL_MOCK";
             public Dictionary<string, string>? Options => null;
             public string ConnectorType => "FAIL_MOCK";
+            public WriteContract Writes => new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
 
             public async IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000)
             {

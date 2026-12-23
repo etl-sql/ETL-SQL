@@ -1,3 +1,4 @@
+using ETL_SQL.Engine.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -245,7 +246,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                 }
             }
 
-            if (!context.IsWhatIf && destination is IConnectorManagedReplacement)
+            if (!context.IsWhatIf && DestinationReplacement.ContractOf(destination).AppendsInOneCall)
             {
                 if (!string.IsNullOrEmpty(destination.Path))
                     context.SecurityService.ValidateWriteAccess(destination.Path);

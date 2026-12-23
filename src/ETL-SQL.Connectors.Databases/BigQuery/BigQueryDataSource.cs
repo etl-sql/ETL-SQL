@@ -79,6 +79,7 @@ namespace ETL_SQL.Connectors.BigQuery
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "BIGQUERY";
+        public WriteContract Writes => BigQueryConnector.Contract;
 
         public IDataSource WithTable(string tableName)
             => new BigQueryDataSource(_context, _connectionString, tableName, _options);

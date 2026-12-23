@@ -15,6 +15,8 @@ namespace ETL_SQL.Connectors.FlatFile
     /// </summary>
     public class FlatFileConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "FLATFILE";
         public IReadOnlyList<string> Aliases => new[] { "CSV" };
         public bool IsFileBased => true;

@@ -82,6 +82,7 @@ namespace ETL_SQL.Connectors.Webhook
         public string Path => _url;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "WEBHOOK";
+        public WriteContract Writes => WebhookConnector.Contract;
 
         // SHOW CONNECTIONS prints ToString(); the URL path embeds the auth token, so only
         // scheme + host are ever shown.

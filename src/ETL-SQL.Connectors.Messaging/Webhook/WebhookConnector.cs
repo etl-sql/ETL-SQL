@@ -15,6 +15,9 @@ namespace ETL_SQL.Connectors.Webhook
     /// </summary>
     public class WebhookConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Sends, ChangeMethod.NotSupported);
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "WEBHOOK";
         public IReadOnlyList<string> Aliases => new[] { "SLACK", "TEAMS" };
 

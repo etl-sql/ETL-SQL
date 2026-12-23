@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.SqlServer
     /// Data source implementation for Microsoft SQL Server.
     /// Supports high-performance bulk operations via <see cref="SqlBulkCopy"/> and transaction management.
     /// </summary>
-    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement, IStoredProcedureSource
+    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -91,6 +91,7 @@ namespace ETL_SQL.Connectors.SqlServer
         public string Dialect => "MSSQL";
         public bool SupportsSqlPushdown => true;
         public string ConnectorType => "MSSQL";
+        public WriteContract Writes => SqlServerConnector.Contract;
         public Dictionary<string, string>? Options => _options;
         public ETL_SQL.Data.ICatalogMetadataProvider? GetCatalogProvider() => new SqlServerCatalogProvider(_connectionString);
 
