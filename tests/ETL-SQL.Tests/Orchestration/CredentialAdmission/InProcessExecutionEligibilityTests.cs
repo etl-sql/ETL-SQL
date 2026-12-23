@@ -158,7 +158,13 @@ public sealed class InProcessExecutionEligibilityTests : IDisposable
         {
             var definition = new JobDefinition("Repeat", Script(rows), 1, "DAY", null, null, DateTime.UtcNow.AddDays(1), true, MaxRetries: 0);
             await store.SaveJobAsync(definition);
-            Assert.True(await scheduler.TriggerJobAsync(Assert.Single(await store.GetAllJobsAsync()).Id));
+            var id = Assert.Single(await store.GetAllJobsAsync()).Id;
+            // A run records its end before it gives up its place, and a trigger in between joins that run.
+            await LoadAwareWait.UntilAsync(
+                $"run {expectedRuns} to be accepted",
+                async _ => await scheduler.TriggerJobWithOverridesAsync(id, null),
+                result => result == ETL_SQL.Orchestrator.Scheduling.ManualTriggerResult.Accepted,
+                TimeSpan.FromSeconds(60));
             var runs = await LoadAwareWait.UntilAsync(
                 $"run {expectedRuns} to finish",
                 async _ => (await store.GetHistoryForNameAsync(null, "Repeat", 50)).ToList(),
