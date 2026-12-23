@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.MySql
     /// Data source implementation for MySQL & MariaDB.
     /// Supports parameterized inserts, opt-in bulk loading and caller-owned transactions.
     /// </summary>
-    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalDataSource, ITransactionalReplacement, IStoredProcedureSource
+    public partial class MySqlDataSource : IDatabaseSource, IConnectorManagedReplacement, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -108,7 +108,8 @@ namespace ETL_SQL.Connectors.MySql
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [EnumeratorCancellation] CancellationToken cancellationToken = default,
+            bool forUpdate = false)
         {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for MySql data source read.");
@@ -117,7 +118,8 @@ namespace ETL_SQL.Connectors.MySql
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
-                await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)}", conn);
+                // FOR UPDATE reads the latest rows, not those from the start of the transaction, and locks them.
+                await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)}{(forUpdate ? " FOR UPDATE" : "")}", conn);
                 if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 

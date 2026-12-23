@@ -110,3 +110,8 @@ public class RowSkipException : ETLException
     /// <summary>The violated rule and column, without row values.</summary>
     public string Reason { get; }
 }
+
+/// <summary>#260: another session changed a table between a statement's read and its write. Nothing was changed.</summary>
+public sealed class DestinationChangedException(string table) : ExecutionException(
+    $"[DESTINATION_CHANGED] {table} was changed by another session while this statement was running, so writing its result would undo that change. "
+    + "No changes were made. Run the statement again.");

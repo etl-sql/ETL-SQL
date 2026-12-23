@@ -92,6 +92,15 @@ triggers, identity columns and views must be checked on a live server before a p
 `UPDATE`, `DELETE` and `MERGE` use the same methods. For a database they also need to detect changes made since
 the read. Where they cannot, they are refused, and the message names the native statement to use.
 
+- **Done in v0.24.0** for PostgreSQL, SQL Server, MySQL, Oracle, ODBC, Neo4j and MongoDB (`ICheckedReplacement`). In the
+  transaction of the replacement, the connector locks the table and hands its current rows to the engine, which compares
+  them with the ones the statement read (`RewriteBaseline`: a row count and a sum of row hashes). Holding a lock from
+  the first read was rejected, because it would block other sessions while the engine computes.
+- **Locks differ.** PostgreSQL, SQL Server and Oracle lock the table. MySQL reads `FOR UPDATE` with `REPEATABLE READ`,
+  which also keeps new rows out. Neo4j, and MySQL through ODBC, can lock only existing rows, so the number of deleted
+  rows must equal the number checked. MongoDB has no lock: the comparison runs just before the rename.
+- **Open:** Snowflake and BigQuery, and what a rewrite of Neo4j nodes or MongoDB documents loses.
+
 ## Delivery
 
 | Step | Content | Size |
@@ -101,7 +110,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 | 3 | ODBC and Neo4j (done) | Medium |
 | 4 | Refusal, and the setting below | Small, breaking |
 | 5 | Provider swaps (MongoDB done; Snowflake and BigQuery open), one at a time, each tested on a live server | Large |
-| 6 | Whole-table rewrites | Medium |
+| 6 | Whole-table rewrites (done, except Snowflake and BigQuery) | Medium |
 
 ## Decisions needed
 

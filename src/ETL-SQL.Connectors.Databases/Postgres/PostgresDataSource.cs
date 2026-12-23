@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Postgres
     /// Data source implementation for PostgreSQL.
     /// Supports high-performance batch operations via COPY and transaction management.
     /// </summary>
-    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement
+    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -188,7 +188,15 @@ namespace ETL_SQL.Connectors.Postgres
                 throw new ExecutionException("No table specified for Postgres data source write.");
 
             if (append) await AppendRowsAsync(batches, effectiveCancellationToken);
-            else await ReplaceRowsAsync(batches, effectiveCancellationToken);
+            else await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
+        }
+
+        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+        {
+            if (_context != null && _context.IsWhatIf) return Task.CompletedTask;
+            if (string.IsNullOrEmpty(_tableName))
+                throw new ExecutionException("No table specified for Postgres data source write.");
+            return ReplaceRowsAsync(batches, check, EffectiveCancellationToken(cancellationToken));
         }
 
         private const string ReplaceSavepoint = "etlsql_replace";
@@ -198,7 +206,7 @@ namespace ETL_SQL.Connectors.Postgres
         /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
         /// caught failure followed by COMMIT keeps them.
         /// </summary>
-        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             if (_activeTransaction is { } open)
             {
@@ -212,7 +220,7 @@ namespace ETL_SQL.Connectors.Postgres
                 }
                 try
                 {
-                    await EmptyAndFillAsync(batches, cancellationToken);
+                    await EmptyAndFillAsync(batches, check, cancellationToken);
                 }
                 catch
                 {
@@ -227,7 +235,7 @@ namespace ETL_SQL.Connectors.Postgres
             try
             {
                 await own.BeginTransactionAsync();
-                await own.EmptyAndFillAsync(batches, cancellationToken);
+                await own.EmptyAndFillAsync(batches, check, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
@@ -238,8 +246,36 @@ namespace ETL_SQL.Connectors.Postgres
             await own.CommitReplacementAsync();
         }
 
-        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        /// <summary>Locks the table against every other session until the transaction ends. The next read then sees its latest rows.</summary>
+        private async Task LockForCheckAsync(CancellationToken cancellationToken)
         {
+            var (conn, _) = await GetConnectionAsync(cancellationToken);
+            try
+            {
+                await using (var level = CreateCommand("SELECT current_setting('transaction_isolation') IN ('read committed', 'read uncommitted')", conn))
+                {
+                    level.Transaction = _activeTransaction;
+                    // Such a transaction goes on seeing the rows from its start, so it cannot notice a change.
+                    if (await level.ExecuteScalarAsync(cancellationToken) is false)
+                        throw new ExecutionException("PostgreSQL connector error: this statement rewrites the table and must see its latest rows, which a transaction with isolation level REPEATABLE READ or SERIALIZABLE does not. No changes were made. Use READ COMMITTED, or run the statement outside the transaction.");
+                }
+                await using var command = CreateCommand($"LOCK TABLE {QuoteIdentifier(_tableName!)} IN ACCESS EXCLUSIVE MODE", conn);
+                command.Transaction = _activeTransaction;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.WrapOrCancel("PostgreSQL", ex, cancellationToken);
+            }
+        }
+
+        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        {
+            if (check != null)
+            {
+                await LockForCheckAsync(cancellationToken);
+                await check(ReadBatches(10000, cancellationToken), cancellationToken);
+            }
             await TruncateAsync(cancellationToken);
             await AppendRowsAsync(batches, cancellationToken);
         }

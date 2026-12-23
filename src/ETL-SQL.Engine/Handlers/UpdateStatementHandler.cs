@@ -140,7 +140,9 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
             // 2. Read batches from source, transform, and stream to temp
             int updatedCount = 0;
+            var baseline = new RewriteBaseline();
             var batches = connection.ReadBatches(context.EffectiveBatchSize);
+            if (connection is ICheckedReplacement) batches = baseline.Observe(batches, context.CancellationToken);
             var rowInfos = new List<(Row? Before, Row? After, string? Action)>();
 
             async IAsyncEnumerable<DataTable> ProcessBatches()
@@ -183,7 +185,8 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             var materialized = new List<DataTable>();
             await foreach (var b in processed) materialized.Add(b);
 
-            await MutationGuard.WriteBatches(connection, materialized.ToAsyncEnumerable());
+            await DestinationReplacement.RewriteAsync(
+                connection, stmt.TargetTable.FullyQualifiedName, baseline, materialized.ToAsyncEnumerable(), context.CancellationToken);
 
             if (stmt.Output != null)
             {

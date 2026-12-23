@@ -30,7 +30,7 @@ public sealed class OdbcReplacementGuaranteeTests
     public async Task MySql_OnlyAnInnoDbTableIsReplaced()
     {
         // The connector quotes names with double quotes.
-        await using var server = new MySqlBuilder("mysql:8.0").WithUsername("root").WithCommand("--sql-mode=ANSI_QUOTES").Build();
+        await using var server = new MySqlBuilder("mysql:8.0").WithUsername("root").WithCommand("--sql-mode=ANSI_QUOTES", "--transaction-isolation=READ-COMMITTED").Build();
         await server.StartAsync();
         var native = new MySqlConnectionStringBuilder(server.GetConnectionString());
         await using var other = new MySqlConnection(native.ConnectionString);
@@ -72,6 +72,17 @@ public sealed class OdbcReplacementGuaranteeTests
         await Refused();
         await db.RollbackAsync();
 
+        // READ COMMITTED lets a new row in although every row is locked. The DELETE then removes more than was checked.
+        await Assert.ThrowsAsync<DestinationChangedException>(() => ((ICheckedReplacement)db.WithTable("d")).ReplaceAsync(New("1"), async (current, token) =>
+        {
+            await foreach (var batch in current.WithCancellation(token)) Assert.NotNull(batch);
+            await Native("INSERT INTO d VALUES ('9', 'other')");
+        }, CancellationToken.None));
+        Assert.Equal(Kept + ",9:other", await Native(MySqlRows));
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db,
+            () => Native("DELETE FROM d; INSERT INTO d VALUES ('7','keep'),('8','keep')"), () => Native(MySqlRows),
+            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Native(sql));
+
         await db.WithTable("d").WriteBatches(New("1", "2"), append: false);
         Assert.Equal("1:new,2:new", await Native(MySqlRows));
     }
@@ -109,6 +120,9 @@ public sealed class OdbcReplacementGuaranteeTests
 
         await Assert.ThrowsAsync<ExecutionException>(() => db.WithTable("d").WriteBatches(New("1", "1"), append: false));
         Assert.Equal(Kept, await Native(rows));
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db,
+            () => Native("DELETE FROM d; INSERT INTO d VALUES ('7','keep'),('8','keep')"), () => Native(rows),
+            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Native(sql));
         await db.WithTable("d").WriteBatches(New("1", "2"), append: false);
         Assert.Equal("1:new,2:new", await Native(rows));
     }

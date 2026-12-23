@@ -36,6 +36,21 @@ public sealed class PostgresAllOrNothingReplaceTests(PostgresAllOrNothingReplace
         // The whole query message, because the driver's own startup batch also contains the word.
         public bool IsCommit(byte[] data, int count) => Encoding.Latin1.GetString(data, 0, count).Contains("Q\0\0\0\u000bCOMMIT\0", StringComparison.Ordinal);
     }
+
+    /// <summary>Such a transaction keeps seeing the rows from its start, so it could not notice a change.</summary>
+    [Fact]
+    public async Task ARewriteIsRefused_WhenTheTransactionCannotSeeTheLatestRows()
+    {
+        await Seed();
+        var (_, error) = await Run("""
+            BEGIN TRANSACTION;
+            EXECUTE db BEGIN SET TRANSACTION ISOLATION LEVEL REPEATABLE READ END;
+            MERGE INTO db.d AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';
+            COMMIT;
+            """, new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "7"));
+        Assert.Contains("READ COMMITTED", $"{error}");
+        Assert.Equal(Kept, await Rows());
+    }
 }
 
 public sealed class SqlServerAllOrNothingReplaceTests(SqlServerAllOrNothingReplaceTests.Server server)
@@ -108,6 +123,21 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
         (_, error) = await Run("SELECT a, 'new' AS b INTO db.d FROM db.d;");
         Assert.Null(error);
         Assert.Equal("7:new,8:new", await Rows());
+    }
+
+    /// <summary>With READ COMMITTED, locking every row would not keep a new one out. The driver does not use that default.</summary>
+    [Fact]
+    public async Task ARewriteLocksTheWholeTable_WhateverTheServersDefaultIsolation()
+    {
+        await Execute("SET GLOBAL transaction_isolation = 'READ-COMMITTED'");
+        try
+        {
+            await BetweenTheCheckAndTheCommit_NoOtherSessionCanAddARow();
+        }
+        finally
+        {
+            await Execute("SET GLOBAL transaction_isolation = 'REPEATABLE-READ'");
+        }
     }
 
     [Fact]
@@ -535,6 +565,57 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         var (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nROLLBACK;");
         Assert.Null(error);
         Assert.Equal(server.Type == "ORACLE" ? "7:new,8:new" : Kept, await Rows()); // Oracle takes no part in ETL-SQL transactions
+    }
+
+    // ---- UPDATE, DELETE and MERGE that write the whole table back ------------------------------------
+
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ARewrite_NeverUndoesAnotherSessionsChange()
+    {
+        await using var ev = await Evaluator();
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => ev.Connections["db"], Seed, () => Rows(),
+            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Execute(sql));
+    }
+
+    [Fact]
+    public async Task ARewriteInATransaction_SeesItsOwnChanges_AndARefusalLeavesTheTransactionUsable()
+    {
+        if (server.Type == "ORACLE") return; // it takes no part in ETL-SQL transactions
+        await Seed();
+        const string merge = "MERGE INTO db.d AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = CONCAT(t.b, '+') WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, s.b);\n";
+        var (_, error) = await Run($"BEGIN TRANSACTION;\n{merge}{merge}COMMIT;", new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "9"));
+        Assert.Null(error);
+        Assert.Equal(Kept + ",9:x+", await Rows());
+
+        await Seed();
+        await using var ev = await Evaluator();
+        var db = (ITransactionalDataSource)ev.Connections["db"];
+        await db.BeginTransactionAsync();
+        await db.WithTable("d").WriteBatches(new[] { ScriptedSource.Batch("6", "tx") }.ToAsyncEnumerable(), append: true);
+        await Assert.ThrowsAsync<DestinationChangedException>(() => ((ICheckedReplacement)db.WithTable("d")).ReplaceAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), (_, _) => throw new DestinationChangedException("d"), CancellationToken.None));
+        await db.CommitAsync();
+        Assert.Equal("6:tx," + Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task BetweenTheCheckAndTheCommit_NoOtherSessionCanAddARow()
+    {
+        if (server.LockTimeout == null) return; // Oracle would wait for as long as the lock is held
+        await Seed();
+        await using var ev = await Evaluator();
+        Exception? blocked = null;
+        await ((ICheckedReplacement)ev.Connections["db"].WithTable("d")).ReplaceAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(),
+            async (rows, token) =>
+            {
+                await foreach (var batch in rows.WithCancellation(token)) Assert.NotNull(batch);
+                blocked = await Record.ExceptionAsync(() => Execute(server.LockTimeout, "INSERT INTO d VALUES ('9', 'other')"));
+            },
+            CancellationToken.None);
+        Assert.IsAssignableFrom<DbException>(blocked);
+        Assert.Equal("1:new", await Rows());
     }
 
     // ---- the connection is lost during the commit ------------------------------------------------------

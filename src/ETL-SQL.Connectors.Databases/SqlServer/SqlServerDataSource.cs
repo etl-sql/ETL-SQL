@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.SqlServer
     /// Data source implementation for Microsoft SQL Server.
     /// Supports high-performance bulk operations via <see cref="SqlBulkCopy"/> and transaction management.
     /// </summary>
-    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, IStoredProcedureSource
+    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -205,7 +205,15 @@ namespace ETL_SQL.Connectors.SqlServer
                 throw new ExecutionException("No table specified for SQL Server data source write.");
 
             if (append) await AppendRowsAsync(batches, effectiveCancellationToken);
-            else await ReplaceRowsAsync(batches, effectiveCancellationToken);
+            else await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
+        }
+
+        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+        {
+            if (_context != null && _context.IsWhatIf) return Task.CompletedTask;
+            if (string.IsNullOrEmpty(_tableName))
+                throw new ExecutionException("No table specified for SQL Server data source write.");
+            return ReplaceRowsAsync(batches, check, EffectiveCancellationToken(cancellationToken));
         }
 
         /// <summary>SQL Server ends the whole transaction itself for some errors; the driver then detaches it from its connection.</summary>
@@ -218,7 +226,7 @@ namespace ETL_SQL.Connectors.SqlServer
         /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
         /// caught failure followed by COMMIT keeps them.
         /// </summary>
-        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             if (_activeTransaction is { } open)
             {
@@ -232,7 +240,7 @@ namespace ETL_SQL.Connectors.SqlServer
                 }
                 try
                 {
-                    await EmptyAndFillAsync(batches, cancellationToken);
+                    await EmptyAndFillAsync(batches, check, cancellationToken);
                 }
                 catch
                 {
@@ -246,7 +254,7 @@ namespace ETL_SQL.Connectors.SqlServer
             try
             {
                 await own.BeginTransactionAsync();
-                await own.EmptyAndFillAsync(batches, cancellationToken);
+                await own.EmptyAndFillAsync(batches, check, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
@@ -257,8 +265,36 @@ namespace ETL_SQL.Connectors.SqlServer
             await own.CommitReplacementAsync();
         }
 
-        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+        /// <summary>Locks the table against every other session until the transaction ends. The next read then sees its latest rows.</summary>
+        private async Task LockForCheckAsync(CancellationToken cancellationToken)
         {
+            var (conn, _) = await GetConnectionAsync(cancellationToken);
+            try
+            {
+                await using (var level = CreateCommand("SELECT CAST(CASE WHEN transaction_isolation_level = 5 THEN 0 ELSE 1 END AS bit) FROM sys.dm_exec_sessions WHERE session_id = @@SPID", conn))
+                {
+                    level.Transaction = _activeTransaction;
+                    // Such a transaction goes on seeing the rows from its start, so it cannot notice a change.
+                    if (await level.ExecuteScalarAsync(cancellationToken) is false)
+                        throw new ExecutionException("SQL Server connector error: this statement rewrites the table and must see its latest rows, which a transaction with isolation level SNAPSHOT does not. No changes were made. Use READ COMMITTED, or run the statement outside the transaction.");
+                }
+                await using var command = CreateCommand($"SELECT TOP (1) 1 FROM {QuoteIdentifier(_tableName!)} WITH (TABLOCKX, HOLDLOCK)", conn);
+                command.Transaction = _activeTransaction;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, cancellationToken);
+            }
+        }
+
+        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        {
+            if (check != null)
+            {
+                await LockForCheckAsync(cancellationToken);
+                await check(ReadBatches(10000, cancellationToken), cancellationToken);
+            }
             await TruncateAsync(cancellationToken);
             await AppendRowsAsync(batches, cancellationToken);
         }

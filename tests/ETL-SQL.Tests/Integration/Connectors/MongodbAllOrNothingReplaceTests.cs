@@ -152,6 +152,20 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
         await AssertDocuments(expected);
     }
 
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ARewrite_NeverUndoesAnotherSessionsChange()
+    {
+        await using var db = Source(null);
+        var d = server.Database.GetCollection<BsonDocument>("d");
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db, Seed, () => Documents(), "insert", "update", "delete", async change =>
+        {
+            if (change == "insert") await d.InsertOneAsync(new BsonDocument { ["a"] = "9", ["b"] = "other" });
+            else if (change == "update") await d.UpdateOneAsync(new BsonDocument("a", "8"), new BsonDocument("$set", new BsonDocument("b", "other")));
+            else await d.DeleteOneAsync(new BsonDocument("a", "8"));
+        });
+    }
+
     private MongodbDataSource Source(string? table, Evaluator? ev = null, int? port = null) =>
         new(ev ?? (IExecutionContext)SystemExecutionContext.Instance, $"mongodb://127.0.0.1:{port ?? server.Port}", "test_db", table,
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db" });

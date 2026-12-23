@@ -211,6 +211,16 @@ internal static class DestinationReplacement
             : WriteWholeAsync(context, destination, result, context.CancellationToken);
 
     /// <summary>
+    /// Writes back a table that UPDATE, DELETE or MERGE read as a whole and changed in memory (#260). A database first
+    /// proves that its rows are still those in <paramref name="baseline"/>, or changes nothing.
+    /// </summary>
+    public static Task RewriteAsync(
+        IDataSource destination, string table, RewriteBaseline baseline, IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken) =>
+        destination is ICheckedReplacement database
+            ? MutationGuard.ReplaceChecked(database, batches, baseline.CheckFor(table), cancellationToken)
+            : MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
+
+    /// <summary>
     /// #234 C-5: under WHAT_IF a replacing statement stops after its checks, before the destination is emptied or
     /// written. A temp table the statement created only to resolve its destination is removed again, so the preview
     /// leaves the session as it found it. Returns whether the caller must stop.

@@ -140,6 +140,16 @@ public static partial class MutationGuard
             ? destination.WriteBatches(batches, append, cancellationToken)
             : RunAsync(WriteKind(destination), destination, () => destination.WriteBatches(batches, append, cancellationToken));
 
+    /// <summary>Replaces a table with a result computed from its own rows, once <paramref name="check"/> has accepted the current ones.</summary>
+    public static Task ReplaceChecked(ICheckedReplacement destination, IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check,
+        CancellationToken cancellationToken)
+    {
+        var allowed = ProtectionBoundary.Checked(batches, cancellationToken);
+        return s_register.Value is null
+            ? destination.ReplaceAsync(allowed, check, cancellationToken)
+            : RunAsync(WriteKind(destination), destination, () => destination.ReplaceAsync(allowed, check, cancellationToken));
+    }
+
     public static Task TruncateAsync(IDataSource destination) =>
         s_register.Value is null
             ? destination.TruncateAsync()

@@ -143,6 +143,15 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
         }
     }
 
+    [SqlServerOdbcFact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ARewrite_NeverUndoesAnotherSessionsChange()
+    {
+        await using var db = new OdbcDataSource(SystemExecutionContext.Instance, server.Odbc());
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db, Seed, Rows,
+            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Query(sql));
+    }
+
     private Evaluator Evaluator(ScriptedSource? source = null)
     {
         var ev = ReplaceTestRun.Evaluator(source);

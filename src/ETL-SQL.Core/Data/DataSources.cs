@@ -115,6 +115,19 @@ public interface ITransactionalReplacement : IDataSource { }
 /// </summary>
 public interface IStagedReplacement : IDataSource { }
 
+/// <summary>Compares the rows a destination holds now with the ones a statement read, and throws <see cref="ETL_SQL.Core.Common.Exceptions.DestinationChangedException"/> when they differ.</summary>
+public delegate Task CurrentRowsCheck(IAsyncEnumerable<DataTable> currentRows, CancellationToken cancellationToken);
+
+/// <summary>
+/// #260: replaces a table with a result that was computed from its own rows, as MERGE does. Rows that another session
+/// changed since they were read would be lost, so the destination hands its current rows to a check before it removes
+/// anything. A transactional destination locks them first, so nothing can change between the check and the commit.
+/// </summary>
+public interface ICheckedReplacement : IDataSource
+{
+    Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// A destination whose rows each carry their own fields. A replacement writes the query's columns; the columns found in
 /// the rows being replaced must not reshape it.

@@ -58,6 +58,64 @@ internal sealed class ScriptedSource(int rows, bool fail, string? lastValue = nu
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
+/// <summary>A table that another session changes once, right after a statement has read it and before it writes.</summary>
+internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : ICheckedReplacement
+{
+    private bool _changed;
+    public string Path => table.Path;
+    public Dictionary<string, string>? Options => table.Options;
+    public string ConnectorType => table.ConnectorType;
+
+    public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) => ReadBatches(batchSize, CancellationToken.None);
+
+    public async IAsyncEnumerable<DataTable> ReadBatches(int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var batch in table.ReadBatches(batchSize, cancellationToken)) yield return batch;
+        if (_changed) yield break;
+        _changed = true;
+        await change();
+    }
+
+    public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+        ((ICheckedReplacement)table).ReplaceAsync(batches, check, cancellationToken);
+    public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) => table.WriteBatches(batches, append);
+    public Task<IEnumerable<string>> GetColumnsAsync() => table.GetColumnsAsync();
+    public object? Snapshot() => null;
+    public void Restore(object? snapshot) { }
+    public IDataSource WithTable(string tableName) => new ChangedAfterRead(table.WithTable(tableName), change);
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>UPDATE, DELETE and MERGE rewrite the whole table when the engine computes them (#260).</summary>
+internal static class RewriteTest
+{
+    public static async Task KeepsTheOtherSessionsChangeAsync(
+        string target, Func<IDataSource> database, Func<Task> seed, Func<Task<string>> rows, string insert9, string update8, string delete8, Func<string, Task> other)
+    {
+        foreach (var (statement, result) in new[]
+        {
+            ($"UPDATE {target} SET b = 'new' WHERE a = '7';", "7:new,8:keep"),
+            ($"DELETE FROM {target} WHERE a = '7';", "8:keep"),
+            ($"MERGE INTO {target} AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';", "7:new,8:keep")
+        })
+        {
+            foreach (var (change, expected) in new[]
+            {
+                (insert9, "7:keep,8:keep,9:other"), (update8, "7:keep,8:other"), (delete8, "7:keep"), ("", result)
+            })
+            {
+                await seed();
+                var ev = ReplaceTestRun.Evaluator(new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "7"));
+                ev.Connections["db"] = new ChangedAfterRead(database(), () => change.Length == 0 ? Task.CompletedTask : other(change));
+                var error = await ReplaceTestRun.RunAsync(ev, statement);
+                if (change.Length == 0) Assert.Null(error);
+                else Assert.Contains("DESTINATION_CHANGED", $"{error}");
+                Assert.True(expected == await rows(), $"{statement} / {change}: expected {expected}, found {await rows()}");
+            }
+        }
+    }
+}
+
 /// <summary>Forwards a database connection and cuts it at the commit, before or after the server receives it.</summary>
 internal sealed class CommitCuttingProxy : IAsyncDisposable
 {

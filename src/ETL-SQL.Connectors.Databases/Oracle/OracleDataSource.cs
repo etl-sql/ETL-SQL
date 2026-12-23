@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Oracle
     /// Data source implementation for Oracle Database.
     /// Supports batch reading, bulk insertion, and raw SQL execution.
     /// </summary>
-    public partial class OracleDataSource : IDatabaseSource, ITransactionalReplacement, IStoredProcedureSource
+    public partial class OracleDataSource : IDatabaseSource, ITransactionalReplacement, ICheckedReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -107,7 +107,15 @@ namespace ETL_SQL.Connectors.Oracle
 
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             using var conn = await OpenConnectionAsync(effectiveCancellationToken);
-            using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)}", conn);
+            await foreach (var batch in ReadRowsAsync(conn, batchSize, effectiveCancellationToken)) yield return batch;
+        }
+
+        private async IAsyncEnumerable<DataTable> ReadRowsAsync(
+            OracleConnection conn,
+            int batchSize,
+            [EnumeratorCancellation] CancellationToken effectiveCancellationToken)
+        {
+            using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName!)}", conn);
             using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 
             var columns = new List<string>();
@@ -157,7 +165,7 @@ namespace ETL_SQL.Connectors.Oracle
 
             if (!append)
             {
-                await ReplaceRowsAsync(batches, effectiveCancellationToken);
+                await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
                 return;
             }
 

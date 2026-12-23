@@ -7,6 +7,7 @@ using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -127,7 +128,8 @@ public class MergeStatementHandler : IStatementHandler
         var operatorBudget = (long)context.EffectiveOperatorMemoryGrantMB * 1024 * 1024;
         long retainedBytes = 0;
         var sourceRows = await ReadBoundedRows(source, "source");
-        var targetRows = await ReadBoundedRows(target, "target");
+        var baseline = new RewriteBaseline();
+        var targetRows = await ReadBoundedRows(target, "target", target is ICheckedReplacement && !context.IsWhatIf ? baseline : null);
         if (context.IsWhatIf)
         {
             targetRows = targetRows.Select(row => row.Clone()).ToList();
@@ -274,7 +276,8 @@ public class MergeStatementHandler : IStatementHandler
             {
                 _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
                 var finalBatch = await CreateDataTable(targetRows, await target.GetColumnsAsync(context.CancellationToken));
-                await MutationGuard.WriteBatches(target, new[] { finalBatch }.ToAsyncEnumerable());
+                await DestinationReplacement.RewriteAsync(
+                    target, stmt.TargetTable.FullyQualifiedName, baseline, new[] { finalBatch }.ToAsyncEnumerable(), context.CancellationToken);
             }
         }
 
@@ -285,11 +288,12 @@ public class MergeStatementHandler : IStatementHandler
             await OutputClauseHelper.ProcessAsync(stmt.Output, context, outputRows.Select(r => (r.Deleted, r.Inserted, (string?)r.Action)));
         }
 
-        async Task<List<Row>> ReadBoundedRows(IDataSource dataSource, string side)
+        async Task<List<Row>> ReadBoundedRows(IDataSource dataSource, string side, RewriteBaseline? observer = null)
         {
             var rows = new List<Row>();
             await foreach (var batch in dataSource.ReadBatches(context.EffectiveBatchSize))
             {
+                observer?.Add(batch);
                 foreach (var row in batch.Rows)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();

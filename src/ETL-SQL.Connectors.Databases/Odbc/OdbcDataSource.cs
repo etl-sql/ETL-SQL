@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.Odbc
     /// Universal data source implementation for ODBC providers.
     /// Provides standard SQL pushdown and transactional support across legacy drivers.
     /// </summary>
-    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement
+    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ITransactionalReplacement, ICheckedReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -107,42 +107,7 @@ namespace ETL_SQL.Connectors.Odbc
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
-                using var cmd = CreateCommand($"SELECT * FROM {OdbcSyntax.QuoteIdentifier(_tableName)}", conn);
-                using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
-                {
-                    columns.Add(reader.GetName(i));
-                }
-
-                var currentBatch = new DataTable();
-                currentBatch.SetColumns(columns);
-
-                var noRows = true;
-                while (await reader.ReadAsync(effectiveCancellationToken))
-                {
-                    noRows = false;
-                    var row = currentBatch.NewRow();
-                    for (int i = 0; i < reader.FieldCount; i++)
-                    {
-                        row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-                    }
-                    await currentBatch.AddRowAsync(row);
-
-                    if (currentBatch.Rows.Count >= batchSize)
-                    {
-                        yield return currentBatch;
-                        currentBatch = new DataTable();
-                        currentBatch.SetColumns(columns);
-                    }
-                }
-
-                // An empty result still names its columns, so an outer join can name an empty side.
-                if (currentBatch.Rows.Count > 0 || noRows)
-                {
-                    yield return currentBatch;
-                }
+                await foreach (var batch in ReadRowsAsync(conn, null, "", batchSize, effectiveCancellationToken)) yield return batch;
             }
             finally
             {
@@ -150,10 +115,62 @@ namespace ETL_SQL.Connectors.Odbc
             }
         }
 
+        private async IAsyncEnumerable<DataTable> ReadRowsAsync(
+            OdbcConnection conn,
+            OdbcTransaction? transaction,
+            string suffix,
+            int batchSize,
+            [EnumeratorCancellation] CancellationToken effectiveCancellationToken)
+        {
+            using var cmd = CreateCommand($"SELECT * FROM {OdbcSyntax.QuoteIdentifier(_tableName!)}{suffix}", conn);
+            cmd.Transaction ??= transaction;
+            using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
+
+            var columns = new List<string>();
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                columns.Add(reader.GetName(i));
+            }
+
+            var currentBatch = new DataTable();
+            currentBatch.SetColumns(columns);
+
+            var noRows = true;
+            while (await reader.ReadAsync(effectiveCancellationToken))
+            {
+                noRows = false;
+                var row = currentBatch.NewRow();
+                for (int i = 0; i < reader.FieldCount; i++)
+                {
+                    row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                }
+                await currentBatch.AddRowAsync(row);
+
+                if (currentBatch.Rows.Count >= batchSize)
+                {
+                    yield return currentBatch;
+                    currentBatch = new DataTable();
+                    currentBatch.SetColumns(columns);
+                }
+            }
+
+            // An empty result still names its columns, so an outer join can name an empty side.
+            if (currentBatch.Rows.Count > 0 || noRows)
+            {
+                yield return currentBatch;
+            }
+        }
+
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append: false, check, cancellationToken);
+
+        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             if (_context != null && _context.IsWhatIf) return;
@@ -176,14 +193,19 @@ namespace ETL_SQL.Connectors.Odbc
 
             OdbcCommand? insertCmd = null;
             var committing = false;
+            var deleting = false;
             try
             {
                 // #260: in the same transaction as the inserts, so a failure brings the previous rows back.
                 if (!append)
                 {
+                    long? checkedRows = check == null ? null : await CheckCurrentRowsAsync(check, conn, localTx, effectiveCancellationToken);
+                    deleting = true;
                     using var clear = CreateCommand($"DELETE FROM {OdbcSyntax.QuoteIdentifier(_tableName)}", conn);
                     clear.Transaction ??= localTx;
-                    await clear.ExecuteNonQueryAsync(effectiveCancellationToken);
+                    var deleted = await clear.ExecuteNonQueryAsync(effectiveCancellationToken);
+                    // Row locks do not keep new rows out, and the DELETE would take those too.
+                    if (checkedRows is { } expected && deleted != expected) throw new DestinationChangedException(_tableName);
                 }
                 var isFirstBatch = true;
 
@@ -229,7 +251,7 @@ namespace ETL_SQL.Connectors.Odbc
             catch (Exception ex)
             {
                 if (localTx != null) Undo(localTx);
-                else if (!append) _transactionState.MustRollBack = true;
+                else if (deleting) _transactionState.MustRollBack = true;
                 if (!ShouldWrapProviderException(ex)) throw;
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
@@ -556,6 +578,50 @@ namespace ETL_SQL.Connectors.Odbc
                 throw new ExecutionException(
                     $"ODBC [ODBC_REPLACE_UNSAFE]: the table cannot be replaced all or nothing, because {reason}. No changes were made. "
                     + "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+        }
+
+        /// <summary>#260: locks the table, hands its rows to the check, and returns how many there are.</summary>
+        private async Task<long> CheckCurrentRowsAsync(
+            CurrentRowsCheck check, OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
+        {
+            string product;
+            using (var information = conn.GetSchema("DataSourceInformation")) product = $"{information.Rows[0]["DataSourceProductName"]}".Trim();
+            var table = OdbcSyntax.QuoteIdentifier(_tableName!);
+            // MySQL has no table lock that leaves the transaction open; there the read locks the rows and sees the latest ones.
+            var (sees, takeLock, suffix) = product.ToUpperInvariant() switch
+            {
+                "MICROSOFT SQL SERVER" => ("SELECT CASE WHEN transaction_isolation_level = 5 THEN 0 ELSE 1 END FROM sys.dm_exec_sessions WHERE session_id = @@SPID",
+                    $"SELECT TOP (1) 1 FROM {table} WITH (TABLOCKX, HOLDLOCK)", ""),
+                "POSTGRESQL" => ("SELECT CASE WHEN current_setting('transaction_isolation') IN ('read committed', 'read uncommitted') THEN 1 ELSE 0 END",
+                    $"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE", ""),
+                "ORACLE" => (null, $"LOCK TABLE {table} IN EXCLUSIVE MODE", ""),
+                _ => ((string?)null, (string?)null, " FOR UPDATE")
+            };
+            if (sees != null)
+            {
+                using var level = CreateCommand(sees, conn);
+                level.Transaction ??= transaction;
+                if (Convert.ToInt32(await level.ExecuteScalarAsync(cancellationToken)) == 0)
+                    throw new ExecutionException("ODBC connector error: this statement rewrites the table and must see its latest rows, which the transaction's isolation level prevents. No changes were made. Use READ COMMITTED.");
+            }
+            if (takeLock != null)
+            {
+                using var command = CreateCommand(takeLock, conn);
+                command.Transaction ??= transaction;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            long rows = 0;
+            async IAsyncEnumerable<DataTable> Counted()
+            {
+                await foreach (var batch in ReadRowsAsync(conn, transaction, suffix, 10000, cancellationToken))
+                {
+                    rows += batch.Rows.Count;
+                    yield return batch;
+                }
+            }
+            await check(Counted(), cancellationToken);
+            return rows;
         }
 
         internal enum TransactionSupport { Unknown, EveryTable, DependsOnMySqlEngine, DependsOnPostgresKind }

@@ -360,6 +360,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `ODBC_REPLACE_UNSAFE`, or `ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved.`
 - **Earliest removal**: N/A
 
+### v0.24.0 — Engine: a whole-table rewrite no longer undoes another session's change
+- **What changed**: `MERGE`, and an `UPDATE` or `DELETE` that the engine computes itself, compare the table with the rows they read before they write it back. If another session changed it, they fail and change nothing. Applies to PostgreSQL, SQL Server, MySQL, Oracle, ODBC, Neo4j and MongoDB. Neo4j reads inside `BEGIN TRANSACTION` also see the transaction's own changes.
+- **Who is affected**: Scripts that `MERGE` into a table while other sessions write to it, and scripts that do so in a PostgreSQL transaction with `REPEATABLE READ` or `SERIALIZABLE`, or a SQL Server transaction with `SNAPSHOT`, which are refused.
+- **Migration**: Run the statement again, schedule the jobs apart, or use the database's own `MERGE` in `EXECUTE`. Use `READ COMMITTED`.
+- **Diagnostic**: `DESTINATION_CHANGED`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — File connectors: every write is staged in the target's folder
 - **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET` and `AVRO` build the new file as `<target>.etl-stage-…` beside the target and rename it into place. Without `TRANSACTIONAL=ON` they used the system temporary folder. The option is still accepted and no longer changes anything. The plain content of an encrypted file is built in the system temporary folder.
 - **Who is affected**: Accounts that may change the target file but not create files in its folder, and tools that pick up every file in that folder whatever its name.

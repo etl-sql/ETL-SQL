@@ -16,13 +16,10 @@ public sealed class ReplacementRouteSweepTests
 {
     private static readonly Dictionary<string, (int Count, string Reason)> Allowed = new(StringComparer.Ordinal)
     {
-        ["Services/DestinationReplacement.cs"] = (4, "the shared route itself"),
+        ["Services/DestinationReplacement.cs"] = (5, "the shared route itself"),
         ["Handlers/SelectStatementHandler.cs"] = (1, "empties a destination with no safe method, after asking DestinationReplacement"),
         ["Handlers/TransformStatementHandler.cs"] = (2, "same, and the batch write that follows it"),
         ["Handlers/TruncateTableStatementHandler.cs"] = (1, "TRUNCATE TABLE is meant to empty the table"),
-        ["Handlers/DeleteStatementHandler.cs"] = (1, "whole-table rewrite in one write (#260 step 6)"),
-        ["Handlers/UpdateStatementHandler.cs"] = (1, "whole-table rewrite in one write (#260 step 6)"),
-        ["Handlers/MergeStatementHandler.cs"] = (1, "whole-table rewrite in one write (#260 step 6)"),
         ["Handlers/EmailStatementHandler.cs"] = (1, "sends a message; nothing is replaced"),
         ["Handlers/ReplayQuarantineStatementHandler.cs"] = (2, "fills a private work table"),
         ["Services/TempTableStorageRouter.cs"] = (1, "fills a new temporary table"),

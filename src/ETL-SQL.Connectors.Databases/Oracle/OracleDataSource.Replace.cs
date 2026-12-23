@@ -23,7 +23,7 @@ public partial class OracleDataSource
     /// themselves, so this uses DELETE and array-bound inserts. The table lock keeps out rows that another session
     /// would otherwise add between the two; readers go on seeing the previous rows.
     /// </summary>
-    private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+    private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
     {
         var table = QuoteIdentifier(_tableName!);
         using var connection = await OpenConnectionAsync(cancellationToken);
@@ -31,6 +31,7 @@ public partial class OracleDataSource
         try
         {
             await RunAsync(connection, $"LOCK TABLE {table} IN EXCLUSIVE MODE", cancellationToken);
+            if (check != null) await check(ReadRowsAsync(connection, 10000, cancellationToken), cancellationToken);
             await RunAsync(connection, $"DELETE FROM {table}", cancellationToken);
             await InsertRowsAsync(connection, table, batches, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
@@ -54,6 +55,13 @@ public partial class OracleDataSource
                 "Oracle connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
                 + "The table holds either the previous rows or the whole new result. Check it before you run the statement again.");
         }
+    }
+
+    public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+    {
+        if (_context?.IsWhatIf == true) return Task.CompletedTask;
+        if (string.IsNullOrEmpty(_tableName)) throw new ExecutionException("No table specified for Oracle data source write.");
+        return ReplaceRowsAsync(batches, check, EffectiveCancellationToken(cancellationToken));
     }
 
     /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>

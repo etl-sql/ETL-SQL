@@ -86,6 +86,19 @@ empties the table, writes the rows and commits in one transaction.
 - **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either
   the previous rows or the whole new result. Check it before you run the statement again.
 
+### `MERGE`, `UPDATE` and `DELETE` that rewrite the whole table
+
+`MERGE`, except between two tables of the same SQL Server database, reads the whole table and writes it back. So does an
+`UPDATE` or `DELETE` that the engine computes itself, as it does for Neo4j and MongoDB. The database first compares its
+rows with the ones the statement read.
+
+- **If another session changed them**, the statement fails with `DESTINATION_CHANGED` and changes nothing. Run it again.
+- **The table is locked** from that comparison to the commit. MongoDB has no such lock, so a change in the moment between
+  the comparison and the rename is still lost. The same is true of a MySQL table without transactions.
+- **In a transaction that can't see later changes**, these statements are refused: `REPEATABLE READ` or `SERIALIZABLE` in
+  PostgreSQL, and `SNAPSHOT` in SQL Server.
+- **Not covered:** Snowflake, BigQuery and files.
+
 ### ODBC and Neo4j
 
 They work like the databases above: the result is saved first, then the old rows are deleted and the new ones written in

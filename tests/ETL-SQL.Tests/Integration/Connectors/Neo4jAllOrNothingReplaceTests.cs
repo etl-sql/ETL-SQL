@@ -139,6 +139,37 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
         Assert.Equal(expected, await Rows());
     }
 
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ARewrite_NeverUndoesAnotherSessionsChange_AndSeesItsOwnTransaction()
+    {
+        await using var db = Source(null);
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.NODE_D", () => db, Seed, Rows,
+            "CREATE (:D {a: '9', b: 'other'})", "MATCH (n:D {a: '8'}) SET n.b = 'other'", "MATCH (n:D {a: '8'}) DELETE n", cypher => Query(cypher));
+
+        await Seed();
+        const string merge = "MERGE INTO db.NODE_D AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = CONCAT(t.b, '+') WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, s.b);\n";
+        Assert.Null(await Run($"BEGIN TRANSACTION;\n{merge}{merge}COMMIT;", new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "9")));
+        Assert.Equal(Kept + ",9:x+", await Rows());
+    }
+
+    /// <summary>A new node cannot be locked out, so the number removed is compared with the number checked.</summary>
+    [Fact]
+    public async Task ANodeAddedAfterTheCheck_IsNotLost()
+    {
+        await Seed();
+        await using var db = Source("NODE_D");
+        await Assert.ThrowsAsync<DestinationChangedException>(() => db.ReplaceAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(),
+            async (rows, token) =>
+            {
+                await foreach (var batch in rows.WithCancellation(token)) Assert.NotNull(batch);
+                await Query("CREATE (:D {a: '9', b: 'other'})");
+            },
+            CancellationToken.None));
+        Assert.Equal(Kept + ",9:other", await Rows());
+    }
+
     private Neo4jDataSource Source(string? table, params (string Key, string Value)[] extra) => Source(table, null, null, extra);
 
     private Neo4jDataSource Source(string? table, int? port, Evaluator? ev = null, params (string Key, string Value)[] extra)

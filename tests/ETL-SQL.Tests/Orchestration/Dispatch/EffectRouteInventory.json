@@ -234,7 +234,7 @@
     "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 7
+        "sql": 9
       }
     },
     "ETL-SQL.Connectors.Databases/Oracle/OracleConnector.cs": {
@@ -270,7 +270,7 @@
     "ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 7
+        "sql": 9
       }
     },
     "ETL-SQL.Connectors.Databases/Snowflake/SnowflakeDataSource.cs": {
@@ -294,7 +294,7 @@
     "ETL-SQL.Connectors.Databases/SqlServer/SqlServerDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 7
+        "sql": 9
       }
     },
     "ETL-SQL.Connectors.Databases/Sqlite/SqliteCatalogProvider.cs": {

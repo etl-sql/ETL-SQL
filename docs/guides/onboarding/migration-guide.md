@@ -165,6 +165,9 @@ alternatives.
   Neo4j transaction, use `ROLLBACK`; `COMMIT` now fails. Neo4j writes are no longer repeated automatically after a
   temporary error such as a deadlock. An ODBC table that is not known to support rollback is refused; use
   `TRUNCATE TABLE` and then `INSERT INTO`.
+- **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran,
+  it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
+  the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself.
 - **File writes are staged in the target's folder.** The account needs permission to create files there. Tools that
   watch the folder should ignore `*.etl-stage-*`.
 - **SFTP no longer offers SHA-1 and CBC algorithms.** Test connections to old servers before you upgrade. If one
