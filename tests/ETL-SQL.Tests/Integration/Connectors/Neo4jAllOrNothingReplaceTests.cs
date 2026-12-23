@@ -176,6 +176,8 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
     [InlineData("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R]->(y)", "relationships")]
     [InlineData("MATCH (x:D {a: '7'}) SET x:Extra", "more than one label")]
     [InlineData("MATCH (x:D {a: '7'}) SET x.day = date('2026-12-23')", "'day'")]
+    [InlineData("MATCH (x:D {a: '7'}) SET x._id = 'own'", "'_id'")]
+    [InlineData("MATCH (x:D {a: '7'}) SET x._LABELS = 'own'", "'_LABELS'")]
     [InlineData("MATCH (x:D {a: '7'}) SET x.place = point({x: 1, y: 2})", "'place'")]
     public async Task ARewriteThatWouldLoseData_IsRefused(string setup, string reason)
     {
@@ -212,6 +214,25 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
             new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), (_, _) => Task.CompletedTask, CancellationToken.None));
         Assert.Contains("SCHEMA_SAMPLE_SIZE", error.Message);
         Assert.Equal("7:keep,8:new", await Rows());
+    }
+
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("_id")]
+    [InlineData("_from_id")]
+    [InlineData("_to_id")]
+    [InlineData("_from_label")]
+    [InlineData("_to_label")]
+    [InlineData("_from_key")]
+    [InlineData("_to_key")]
+    public async Task ARewriteOfRelationships_WithAPropertyNamedLikeAnAddedColumn_IsRefused(string property)
+    {
+        await Seed();
+        await Query($"MATCH (x:D {{a: '7'}}), (y:D {{a: '8'}}) CREATE (x)-[:R {{v: 'one', {property}: 'own'}}]->(y), (x)-[:R {{v: 'two'}}]->(y)");
+        var error = $"{await Run("UPDATE db.EDGE_R SET v = 'new' WHERE v = 'two';")}";
+        Assert.Contains("REWRITE_LOSES_DATA", error);
+        Assert.Contains($"'{property}'", error);
+        Assert.Equal("one:own,two:", await Query($"MATCH ()-[r:R]->() RETURN r.v + ':' + coalesce(r.{property}, '') AS v ORDER BY v"));
     }
 
     /// <summary>Upsert keys and skipped endpoints are for loading. In a rewrite they would drop what was there.</summary>

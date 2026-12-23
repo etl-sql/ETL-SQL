@@ -209,8 +209,7 @@ namespace ETL_SQL.Connectors.Neo4j
 
             if (tableName.StartsWith("NODE_", StringComparison.OrdinalIgnoreCase))
             {
-                columns.Add("_id");
-                columns.Add("_labels");
+                foreach (var column in NodeColumns) columns.Add(column);
 
                 var label = tableName.Substring(5);
                 var actualLabel = await ResolveActualLabelOrTypeAsync(label, isNode: true, effectiveCancellationToken, within);
@@ -246,11 +245,7 @@ namespace ETL_SQL.Connectors.Neo4j
             }
             else if (tableName.StartsWith("EDGE_", StringComparison.OrdinalIgnoreCase))
             {
-                columns.Add("_id");
-                columns.Add("_from_id");
-                columns.Add("_to_id");
-                columns.Add("_from_label");
-                columns.Add("_to_label");
+                foreach (var column in EdgeColumns) columns.Add(column);
 
                 var relType = tableName.Substring(5);
                 var actualType = await ResolveActualLabelOrTypeAsync(relType, isNode: false, effectiveCancellationToken, within);
@@ -389,7 +384,7 @@ namespace ETL_SQL.Connectors.Neo4j
 
                         foreach (var col in columnNames)
                         {
-                            if (col == "_id" || col == "_labels") continue;
+                            if (NodeColumns.Contains(col)) continue;
                             if (node.Properties.TryGetValue(col, out var val))
                             {
                                 row[col] = val;
@@ -439,7 +434,7 @@ namespace ETL_SQL.Connectors.Neo4j
 
                         foreach (var col in columnNames)
                         {
-                            if (col == "_id" || col == "_from_id" || col == "_to_id" || col == "_from_label" || col == "_to_label") continue;
+                            if (EdgeColumns.Contains(col)) continue;
                             if (rel.Properties.TryGetValue(col, out var val))
                             {
                                 row[col] = val;
@@ -520,10 +515,16 @@ namespace ETL_SQL.Connectors.Neo4j
             if ((variable == "n" ? removed.NodesDeleted : removed.RelationshipsDeleted) != rows) throw new DestinationChangedException(_tableName!);
         }
 
+        // Columns that ETL-SQL adds to a row. They are never written as properties, so a property with such a name is not visible.
+        private static readonly string[] NodeColumns = ["_id", "_labels"];
+        private static readonly string[] EdgeColumns = ["_id", "_from_id", "_to_id", "_from_label", "_to_label"];
+        private static readonly string[] EdgeKeyColumns = ["_from_key", "_to_key"];
+
         /// <summary>#341: nodes and relationships are deleted and created again from their rows, so everything on them must survive that unchanged.</summary>
         private async Task EnsureRewriteKeepsEverythingAsync(IAsyncQueryRunner tx, string match, string variable, CancellationToken cancellationToken)
         {
             var columns = (await GetColumnsInternalAsync(_tableName!, cancellationToken, tx)).ToHashSet(StringComparer.Ordinal);
+            var reserved = variable == "n" ? NodeColumns : [.. EdgeColumns, .. EdgeKeyColumns];
             var found = await tx.RunAsync(variable == "n"
                 ? $"{match} RETURN n AS item, size([(n)--() | 1]) AS links"
                 : $"{match} RETURN r AS item, 0 AS links");
@@ -535,6 +536,8 @@ namespace ETL_SQL.Connectors.Neo4j
                 if (item is INode { Labels.Count: > 1 } node) throw Loses($"a node has more than one label ({string.Join(", ", node.Labels)}), and only one would be kept");
                 foreach (var (name, value) in item.Properties)
                 {
+                    if (reserved.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        throw Loses($"the property '{name}' has the name of a column that ETL-SQL adds itself, so it would not be written back");
                     if (!columns.Contains(name))
                         throw Loses($"the property '{name}' is not in the sample that ETL-SQL reads its columns from. SCHEMA_SAMPLE_SIZE = 0 reads them all");
                     if (!SurvivesRewrite(value, name))
@@ -607,7 +610,7 @@ namespace ETL_SQL.Connectors.Neo4j
                                 var propDict = new Dictionary<string, object?>();
                                 foreach (var col in batch.ColumnNames)
                                 {
-                                    if (col == "_id" || col == "_labels") continue;
+                                    if (NodeColumns.Contains(col)) continue;
                                     propDict[col] = NormalizePropertyValue(row[col], col);
                                 }
                                 foreach (var keyColumn in keyColumns)
@@ -675,7 +678,7 @@ namespace ETL_SQL.Connectors.Neo4j
                                 var propDict = new Dictionary<string, object?>();
                                 foreach (var col in batch.ColumnNames)
                                 {
-                                    if (col == "_id" || col == "_from_id" || col == "_to_id" || col == "_from_key" || col == "_to_key" || col == "_from_label" || col == "_to_label") continue;
+                                    if (EdgeColumns.Contains(col) || EdgeKeyColumns.Contains(col)) continue;
                                     propDict[col] = NormalizePropertyValue(row[col], col);
                                 }
                                 foreach (var keyColumn in edgeKeyColumns)
