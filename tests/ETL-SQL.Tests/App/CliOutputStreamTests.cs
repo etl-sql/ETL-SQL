@@ -126,6 +126,21 @@ public sealed class CliOutputStreamTests : IDisposable
         Assert.Contains("history.db", missing.Detail);
     }
 
+    [Fact]
+    public async Task AHelperThatRunsTooLong_IsStoppedRatherThanAbandoned()
+    {
+        var start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("ping", "-n 60 127.0.0.1")
+            : new ProcessStartInfo("sleep", "60");
+        var pid = 0;
+
+        var exit = await ETL_SQL.App.EngineRunner.RunHelperAsync(start, TimeSpan.FromMilliseconds(500), started => pid = started.Id);
+
+        Assert.Null(exit);
+        Assert.NotEqual(0, pid);
+        Assert.DoesNotContain(Process.GetProcesses(), p => p.Id == pid);
+    }
+
     private static (string Status, string Detail) Check(string[] output, string name)
     {
         var check = JsonDocument.Parse(string.Join('\n', output)).RootElement.GetProperty("checks").EnumerateArray()

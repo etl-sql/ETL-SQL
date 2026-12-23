@@ -1578,21 +1578,17 @@ CREATE PAGE Main AS DASHBOARD (
                         var psi = new ProcessStartInfo
                         {
                             FileName = pwshExe,
-                            Arguments = $"-NoProfile -NonInteractive -File \"{syncScript}\" -Check",
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
+                            Arguments = $"-NoProfile -NonInteractive -File \"{syncScript}\" -Check"
                         };
-                        using var proc = Process.Start(psi);
-                        if (proc != null)
+                        // The check holds a lock that blocks builds, so it must be allowed to finish.
+                        var exitCode = await RunHelperAsync(psi, TimeSpan.FromMinutes(2));
+                        driftStatus = exitCode == 0 ? "OK" : "WARN";
+                        driftDetail = exitCode switch
                         {
-                            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
-                            await proc.WaitForExitAsync(cts.Token);
-                            driftDetail = proc.ExitCode == 0 ? "Runtime assets in sync" : "Asset drift detected — run sync-assets.ps1 to fix";
-                            driftStatus = proc.ExitCode == 0 ? "OK" : "WARN";
-                        }
-                        else { driftDetail = "Could not start pwsh for drift check"; driftStatus = "WARN"; }
+                            0 => "Runtime assets in sync",
+                            null => "The drift check took over two minutes and was stopped; delete .browser-assets.lock before building",
+                            _ => "Asset drift detected — run sync-assets.ps1 to fix"
+                        };
                     }
                     catch (Exception ex) { driftStatus = "WARN"; driftDetail = $"Drift check skipped: {ex.Message}"; }
                 }
@@ -1735,6 +1731,39 @@ CREATE PAGE Main AS DASHBOARD (
             return servesOthers
                 ? (name, "Every outbound host is allowed; list the ones this service needs in Security:AllowedHosts", "WARN")
                 : (name, "Every outbound host is allowed (the default); Security:AllowedHosts restricts it", "N/A");
+        }
+
+        /// <summary>
+        /// Runs a program, discarding its output, and returns its exit code; null when it ran past
+        /// <paramref name="limit"/> and was stopped, with anything it had started.
+        /// </summary>
+        internal static async Task<int?> RunHelperAsync(ProcessStartInfo start, TimeSpan limit, Action<Process>? started = null)
+        {
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            using var process = new Process { StartInfo = start };
+            // Read continuously: a program whose output nobody reads can block on it.
+            process.OutputDataReceived += static (_, _) => { };
+            process.ErrorDataReceived += static (_, _) => { };
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            started?.Invoke(process);
+
+            using var deadline = new System.Threading.CancellationTokenSource(limit);
+            try
+            {
+                await process.WaitForExitAsync(deadline.Token);
+                return process.ExitCode;
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+                return null;
+            }
         }
 
         public static int DoctorExitCode(bool isStrict, bool hasFailures, bool hasWarnings) =>
