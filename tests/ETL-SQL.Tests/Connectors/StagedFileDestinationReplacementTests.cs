@@ -93,6 +93,7 @@ public sealed class StagedFileDestinationReplacementTests : IDisposable
             ("TRANSFORM d FROM s USING CLEAN (COLS = 'b', RULES = 'TRIM');", 3),
             ("EXEC ('SELECT 1 AS a, ''x'' AS b UNION ALL SELECT 2, ''y''') AT lite INTO d;", 2),
             ("EXECUTE lite INTO d BEGIN SELECT 1 AS a, 'x' AS b UNION ALL SELECT 2, 'y'; END;", 2),
+            ("DELETE FROM #a OUTPUT DELETED.a, DELETED.b INTO d;", 2),
         })
         {
             await Seed(format);
@@ -209,11 +210,13 @@ public sealed class StagedFileDestinationReplacementTests : IDisposable
         Assert.Equal(3, await Count(ev));
     }
 
-    [Fact]
-    public async Task AParquetWriteWithNoBatches_PublishesAnEmptyFile_AndAnAppendLeavesTheRows()
+    [Theory]
+    [InlineData("PARQUET")]
+    [InlineData("AVRO")] // it used to keep the old rows
+    public async Task AWriteWithNoBatches_PublishesAnEmptyFile_AndAnAppendLeavesTheRows(string format)
     {
-        await Seed("PARQUET");
-        var (ev, error) = await Run(Connections("PARQUET"));
+        await Seed(format);
+        var (ev, error) = await Run(Connections(format));
         Assert.Null(error);
 
         await ev.Connections["d"].WriteBatches(AsyncEnumerable.Empty<ETL_SQL.Data.DataTable>(), append: true);
@@ -222,6 +225,49 @@ public sealed class StagedFileDestinationReplacementTests : IDisposable
         await ev.Connections["d"].WriteBatches(AsyncEnumerable.Empty<ETL_SQL.Data.DataTable>());
         Assert.Equal(0, await Count(ev));
         Assert.Equal(new[] { "a", "b" }, await ev.Connections["d"].GetColumnsAsync());
+    }
+
+    // ---- where the new file is built ---------------------------------------------------------------
+
+    /// <summary>
+    /// In another folder the final move can be a copy, which a crash leaves half done. The plain content of an
+    /// encrypted file must not lie beside it, not even while it is written.
+    /// </summary>
+    [Theory]
+    [InlineData("FLATFILE", false)]
+    [InlineData("JSON", false)]
+    [InlineData("XML", false)]
+    [InlineData("AVRO", false)]
+    [InlineData("PARQUET", false)]
+    [InlineData("FLATFILE", true)]
+    [InlineData("JSON", true)]
+    [InlineData("XML", true)]
+    [InlineData("AVRO", true)]
+    [InlineData("PARQUET", true)]
+    [Trait("CompatBreak", "0.24")]
+    public async Task TheNewFileIsBuiltBesideTheTarget_ButItsPlainContentIsNot_WhenItIsEncrypted(string format, bool encrypted)
+    {
+        var extension = format == "FLATFILE" ? "csv" : format.ToLowerInvariant();
+        var options = (encrypted ? ", ENCRYPT='PASSWORD', PASSWORD='pw'" : "")
+            + (format == "AVRO" ? "" : $", TRANSACTIONAL={(encrypted ? "ON" : "OFF")}"); // ON used to put the plain content beside the target
+        var (ev, error) = await Run($"CREATE CONNECTION d AS {format}(PATH='{P("out." + extension)}'{options});");
+        Assert.Null(error);
+        List<string?> during = [];
+        async IAsyncEnumerable<ETL_SQL.Data.DataTable> LookAfterTheFirstBatch()
+        {
+            await foreach (var batch in new ScriptedSource(fail: true).ReadBatches().Take(2))
+            {
+                during = Directory.EnumerateFiles(_root).Select(Path.GetFileName).Where(n => n != "src.csv").ToList();
+                yield return batch;
+            }
+        }
+
+        await ev.Connections["d"].WriteBatches(LookAfterTheFirstBatch(), append: false);
+
+        if (encrypted) Assert.Empty(during);
+        else Assert.Contains(".etl-stage-", Assert.Single(during));
+        Assert.Equal(2, Directory.EnumerateFiles(_root).Count()); // the source and the result; no staging file left
+        Assert.Equal(2, await Count(ev));
     }
 
     // ---- a failed or cancelled replacement leaves the previous file -------------------------------

@@ -32,7 +32,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
     {
         var target = Path.Combine(_directory, "out.csv");
         var stages = Enumerable.Range(0, 32)
-            .Select(_ => FileConnectorPathHelper.GetStagingFilePath(target, transactional: true))
+            .Select(_ => FileConnectorPathHelper.GetStagingFilePath(null, target))
             .ToArray();
 
         Assert.Equal(32, stages.Distinct(StringComparer.OrdinalIgnoreCase).Count());
@@ -45,10 +45,10 @@ public sealed class TransactionalFilePublicationTests : IDisposable
     {
         var target = Path.Combine(_directory, "out.json");
         File.WriteAllText(target, "old");
-        var stage = FileConnectorPathHelper.GetStagingFilePath(target, transactional: true);
+        var stage = FileConnectorPathHelper.GetStagingFilePath(null, target);
         File.WriteAllText(stage, "new");
 
-        FileConnectorPathHelper.PublishStagedFile(stage, target, transactional: true);
+        FileConnectorPathHelper.PublishStagedFile(stage, target);
 
         Assert.Equal("new", File.ReadAllText(target));
         Assert.False(File.Exists(stage));
@@ -65,7 +65,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         File.WriteAllText(stage, "candidate");
 
         Assert.Throws<InvalidOperationException>(() =>
-            FileConnectorPathHelper.PublishStagedFile(stage, target, transactional: true));
+            FileConnectorPathHelper.PublishStagedFile(stage, target));
         Assert.Equal("prior", File.ReadAllText(target));
         Assert.Equal("candidate", File.ReadAllText(stage));
     }
@@ -98,7 +98,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         var values = Enumerable.Range(0, 12).Select(i => $"complete-{i}").ToArray();
         var stages = values.Select(value =>
         {
-            var stage = FileConnectorPathHelper.GetStagingFilePath(target, transactional: true);
+            var stage = FileConnectorPathHelper.GetStagingFilePath(null, target);
             File.WriteAllText(stage, value);
             return stage;
         }).ToArray();
@@ -108,7 +108,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         {
             try
             {
-                FileConnectorPathHelper.PublishStagedFile(stage, target, transactional: true);
+                FileConnectorPathHelper.PublishStagedFile(stage, target);
                 successfulPublishes.Add(stage);
             }
             catch (IOException) { File.Delete(stage); }

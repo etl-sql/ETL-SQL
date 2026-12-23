@@ -136,50 +136,39 @@ namespace ETL_SQL.Core.Common
         }
 
         /// <summary>
-        /// Returns an engine-owned staging path for a file write. If <paramref name="transactional"/> is true,
-        /// the path is forced into the exact same directory as the target <paramref name="targetFilePath"/>
-        /// so that the final publication via File.Move is an instantaneous, atomic file-system metadata swap.
-        /// If transactional is false, falls back to the OS %TEMP% directory.
+        /// Returns an engine-owned staging path in the target's own folder, so that publication is one rename. In any
+        /// other folder the final move can be a copy, and a crash during it leaves a partial file (#260).
         /// </summary>
-        public static string GetStagingFilePath(
-            ETL_SQL.Core.IExecutionContext? context,
-            string targetFilePath,
-            bool transactional)
+        public static string GetStagingFilePath(ETL_SQL.Core.IExecutionContext? context, string targetFilePath)
         {
-            if (transactional)
-            {
-                var dir = System.IO.Path.GetDirectoryName(targetFilePath);
-                if (string.IsNullOrEmpty(dir)) dir = Environment.CurrentDirectory;
-                else System.IO.Directory.CreateDirectory(dir);
+            var dir = System.IO.Path.GetDirectoryName(targetFilePath);
+            if (string.IsNullOrEmpty(dir)) dir = Environment.CurrentDirectory;
+            else System.IO.Directory.CreateDirectory(dir);
 
-                ReconcileStaleStagingFiles(targetFilePath, TimeSpan.FromHours(24));
+            ReconcileStaleStagingFiles(targetFilePath, TimeSpan.FromHours(24));
 
-                var candidate = System.IO.Path.Combine(
-                    dir,
-                    System.IO.Path.GetFileName(targetFilePath) + ".etl-stage-" + Guid.NewGuid().ToString("N"));
-                var resolved = context?.ResolvePath(candidate) ?? System.IO.Path.GetFullPath(candidate);
-                EnsureSameDirectory(targetFilePath, resolved);
-                return resolved;
-            }
-            return System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(),
-                "etlsql-stage-" + Guid.NewGuid().ToString("N"));
+            var candidate = System.IO.Path.Combine(
+                dir,
+                System.IO.Path.GetFileName(targetFilePath) + ".etl-stage-" + Guid.NewGuid().ToString("N"));
+            var resolved = context?.ResolvePath(candidate) ?? System.IO.Path.GetFullPath(candidate);
+            EnsureSameDirectory(targetFilePath, resolved);
+            return resolved;
         }
 
-        public static string GetStagingFilePath(string targetFilePath, bool transactional) =>
-            GetStagingFilePath(null, targetFilePath, transactional);
-
         /// <summary>
-        /// Publishes a completely written staging file. Transactional publication is restricted to
-        /// a same-directory rename, and never deletes the prior target before the replacement call.
+        /// Returns the path for a file's plain content while it is built. When the target is encrypted that content must
+        /// not lie readable beside it, so the path is in the system temporary folder, and only the encrypted file is staged.
         /// </summary>
-        public static void PublishStagedFile(string stagingFilePath, string targetFilePath, bool transactional)
+        public static string GetWorkFilePath(ETL_SQL.Core.IExecutionContext? context, string targetFilePath, bool encrypted) =>
+            encrypted
+                ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "etlsql-work-" + Guid.NewGuid().ToString("N"))
+                : GetStagingFilePath(context, targetFilePath);
+
+        /// <summary>Publishes a completely written staging file with one rename in the target's folder.</summary>
+        public static void PublishStagedFile(string stagingFilePath, string targetFilePath)
         {
             if (string.Equals(stagingFilePath, targetFilePath, StringComparison.OrdinalIgnoreCase)) return;
-            if (transactional) EnsureSameDirectory(targetFilePath, stagingFilePath);
-
-            var dir = System.IO.Path.GetDirectoryName(targetFilePath);
-            if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+            EnsureSameDirectory(targetFilePath, stagingFilePath);
             System.IO.File.Move(stagingFilePath, targetFilePath, overwrite: true);
         }
 
@@ -226,7 +215,7 @@ namespace ETL_SQL.Core.Common
             if (!string.Equals(targetDirectory, stagingDirectory, comparison))
             {
                 throw new InvalidOperationException(
-                    "Transactional file publication requires the staging file and target to be in the same directory.");
+                    "File publication requires the staging file and target to be in the same directory.");
             }
         }
     }

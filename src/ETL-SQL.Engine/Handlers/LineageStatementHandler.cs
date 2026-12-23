@@ -12,6 +12,7 @@ using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Lineage;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -82,12 +83,7 @@ public class LineageStatementHandler : IStatementHandler
         if (!string.IsNullOrEmpty(stmt.IntoTable))
         {
             var table = await BuildLineageTable(entries, context.Connections);
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-            {
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            }
-            var destination = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await MutationGuard.WriteBatches(destination, new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
             context.LastResult = table;
             context.LastResultSets.Add(table);
             context.OnResultSet?.Invoke(table);

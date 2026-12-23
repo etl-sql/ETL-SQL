@@ -192,6 +192,25 @@ internal static class DestinationReplacement
     }
 
     /// <summary>
+    /// Replaces the named destination with a result that is already built, for <c>SHOW … INTO</c> and similar statements.
+    /// A name that is not known yet becomes a temporary table.
+    /// </summary>
+    public static async Task StoreResultAsync(IExecutionContext context, string destinationName, DataTable result)
+    {
+        var createdHere = !context.Connections.ContainsKey(destinationName);
+        if (createdHere) context.Connections[destinationName] = new InMemoryDataSource();
+        var destination = await context.ResolveDataSourceAsync(new TableReference(destinationName));
+        await StoreResultAsync(context, destinationName, destination, One(result), createdHere);
+    }
+
+    /// <summary>Replaces an already resolved destination with a result that is already built.</summary>
+    public static Task StoreResultAsync(
+        IExecutionContext context, string destinationName, IDataSource destination, IAsyncEnumerable<DataTable> result, bool createdHere = false) =>
+        IsTempTable(destination)
+            ? ReplaceAsync(context, destinationName, destination, createdHere, result, context.CancellationToken)
+            : WriteWholeAsync(context, destination, result, context.CancellationToken);
+
+    /// <summary>
     /// #234 C-5: under WHAT_IF a replacing statement stops after its checks, before the destination is emptied or
     /// written. A temp table the statement created only to resolve its destination is removed again, so the preview
     /// leaves the session as it found it. Returns whether the caller must stop.

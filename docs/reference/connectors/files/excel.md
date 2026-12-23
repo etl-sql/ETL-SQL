@@ -29,7 +29,7 @@ Aliases: `XLSX`, `XLS`
 | `KEYFILE` | Path to SSH key file for key-pair encryption/decryption | Conditional |
 | `PASSPHRASE` | Passphrase for an encrypted `KEYFILE` | Conditional |
 | `OVERWRITE_WORKBOOK` | `ON`/`OFF` — `OFF` (default) preserves other worksheets when writing to a named sheet in an existing `.xlsx` workbook; `ON` replaces the entire workbook with only the written sheet | No |
-| `TRANSACTIONAL` | `ON`/`OFF` — stage the complete output beside the target and publish with one replacement rename (default: `OFF`) | No |
+| `TRANSACTIONAL` | `ON`/`OFF` — accepted for older scripts. Every write is now staged beside the target and published with one rename, with or without it | No |
 
 > [!NOTE]
 > **Write-time compression and encryption:** When both `COMPRESS=ON` and `ENCRYPT=ON` are set,

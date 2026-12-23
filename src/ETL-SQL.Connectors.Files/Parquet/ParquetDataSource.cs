@@ -31,7 +31,6 @@ namespace ETL_SQL.Connectors.Parquet
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
-        private readonly bool _transactional = false;
 
         public string Path => _filePath;
         public Dictionary<string, string>? Options => _options;
@@ -54,11 +53,6 @@ namespace ETL_SQL.Connectors.Parquet
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
             context.SecurityService.ValidateFileType(_filePath, context.AllowUnknownFileTypes);
-
-            if (options != null && options.TryGetValue("TRANSACTIONAL", out var tx))
-            {
-                _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
-            }
         }
 
         public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) =>
@@ -202,7 +196,7 @@ namespace ETL_SQL.Connectors.Parquet
                 colNames = firstBatch.Rows[0].Columns.Keys.ToList();
             }
 
-            string targetPath = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string targetPath = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
 
             var dir = System.IO.Path.GetDirectoryName(_filePath);
@@ -276,13 +270,13 @@ namespace ETL_SQL.Connectors.Parquet
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
                     await _encryption.EncryptFileAsync(targetPath, publicationFile, effectiveCancellationToken);
                     fileToPublish = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToPublish, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToPublish, _filePath);
             }
             finally
             {
@@ -315,13 +309,13 @@ namespace ETL_SQL.Connectors.Parquet
         {
             string? plainCopy = null;
             string? publicationFile = null;
-            string stagedFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string stagedFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             try
             {
                 string schemaSource = _filePath;
                 if (_encryption.Enabled)
                 {
-                    plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     await _encryption.DecryptFileAsync(_filePath, plainCopy, cancellationToken);
                     schemaSource = plainCopy;
                 }
@@ -345,13 +339,13 @@ namespace ETL_SQL.Connectors.Parquet
                 string fileToPublish = stagedFile;
                 if (_encryption.Enabled)
                 {
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
                     await _encryption.EncryptFileAsync(stagedFile, publicationFile, cancellationToken);
                     fileToPublish = publicationFile;
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToPublish, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToPublish, _filePath);
             }
             finally
             {
@@ -643,7 +637,7 @@ namespace ETL_SQL.Connectors.Parquet
             {
                 if (_encryption.Enabled)
                 {
-                    plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     await _encryption.DecryptFileAsync(_filePath, plainCopy, cancellationToken);
                 }
                 await using var existing = System.IO.File.OpenRead(plainCopy ?? _filePath);

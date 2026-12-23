@@ -7,6 +7,7 @@ using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -87,12 +88,7 @@ public class ShowProfileStatementHandler : IStatementHandler
 
         if (stmt.IntoTable != null)
         {
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-            {
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            }
-            var destination = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await MutationGuard.WriteBatches(destination, new[] { dataTable }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, dataTable);
         }
         else
         {

@@ -16,7 +16,7 @@ Document extraction with XPath addressing for nested elements. When querying an 
 | `ALGORITHM` | Key-derivation hash for password encryption: `SHA2_256`/`SHA256` (default) or `SHA2_512`/`SHA512` (`MD5` and `SHA1` are rejected) | No |
 | `KEYFILE` | Path to SSH key file for key-pair encryption/decryption | Conditional |
 | `PASSPHRASE` | Passphrase for an encrypted `KEYFILE` | Conditional |
-| `TRANSACTIONAL` | `ON`/`OFF` — stage the complete output beside the target and publish with one replacement rename (default: `OFF`) | No |
+| `TRANSACTIONAL` | `ON`/`OFF` — accepted for older scripts. Every write is now staged beside the target and published with one rename, with or without it | No |
 
 > [!NOTE]
 > **Write-time compression and encryption:** When both `COMPRESS=ON` and `ENCRYPT=ON` are set,

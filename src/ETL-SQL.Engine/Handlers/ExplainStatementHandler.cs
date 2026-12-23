@@ -8,6 +8,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -126,7 +127,7 @@ public class ExplainStatementHandler : IStatementHandler
         if (stmt.IntoTable != null)
         {
             var destination = await context.ResolveDataSourceAsync(stmt.IntoTable);
-            await MutationGuard.WriteBatches(destination, new List<DataTable> { plan }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable.TableName, destination, new[] { plan }.ToAsyncEnumerable());
             context.Log($"Query plan stored in {stmt.IntoTable.TableName}.");
         }
         else

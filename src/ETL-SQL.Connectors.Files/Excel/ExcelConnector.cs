@@ -61,7 +61,7 @@ namespace ETL_SQL.Connectors.Excel
             "  ENCRYPT: ON | OFF | MACHINE | PASSWORD | KEYFILE | PORTAL (AES encryption for the file)\n" +
             "  PASSWORD: Password for encryption/decryption\n" +
             "  OVERWRITE_WORKBOOK: ON | OFF (default: OFF — preserve other sheets on write; ON replaces entire workbook)\n" +
-            "  TRANSACTIONAL: ON | OFF (Stage write locally and rename atomically)";
+            "  TRANSACTIONAL: ON | OFF (Accepted for older scripts; every write is staged and renamed atomically)";
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
             => CreateDataSource(context, connectionString, options, null);

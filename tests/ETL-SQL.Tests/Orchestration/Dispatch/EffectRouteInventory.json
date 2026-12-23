@@ -234,7 +234,7 @@
     "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 5
+        "sql": 7
       }
     },
     "ETL-SQL.Connectors.Databases/Oracle/OracleConnector.cs": {
@@ -318,7 +318,7 @@
     "ETL-SQL.Connectors.Files/Avro/AvroDataSource.cs": {
       "route": "FILE-SINK",
       "sites": {
-        "filesystem": 2
+        "filesystem": 1
       }
     },
     "ETL-SQL.Connectors.Files/Excel/ExcelDataSource.cs": {

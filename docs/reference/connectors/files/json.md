@@ -16,7 +16,7 @@ Document extraction with JSONPath addressing for nested data. When querying a `J
 | `ALGORITHM` | Key-derivation hash for password encryption: `SHA2_256`/`SHA256` (default) or `SHA2_512`/`SHA512` (`MD5` and `SHA1` are rejected) | No |
 | `KEYFILE` | Path to SSH key file for key-pair encryption/decryption | Conditional |
 | `PASSPHRASE` | Passphrase for an encrypted `KEYFILE` | Conditional |
-| `TRANSACTIONAL` | `ON`/`OFF` — stage the complete output beside the target and publish with one replacement rename (default: `OFF`) | No |
+| `TRANSACTIONAL` | `ON`/`OFF` — accepted for older scripts. Every write is now staged beside the target and published with one rename, with or without it | No |
 
 > [!NOTE]
 > **Write-time compression and encryption:** When both `COMPRESS=ON` and `ENCRYPT=ON` are set,
@@ -48,10 +48,9 @@ SELECT * FROM json_secure.FILE;
 | `INSERT INTO <conn>.FILE SELECT …` | **Appends.** The new objects are added after the ones already in the array, so running the script again adds the rows again. |
 | `SELECT … INTO <conn>.FILE FROM …` | **Replaces.** The file holds only the query's rows and columns afterwards, whatever the old file contained. |
 
-Both create the file when it does not exist. `TRANSACTIONAL=ON` changes how the result is published, not
-what it contains: the whole result is staged beside the target and published with one rename, so a reader
-never sees a half-written file. It does not turn an `INSERT` into a replacement. A `SELECT … INTO` whose
-source fails leaves the existing file as it was, with or without `TRANSACTIONAL`.
+Both create the file when it does not exist. The whole result is staged beside the
+target and published with one rename, so a reader never sees a half-written file. A `SELECT … INTO` whose
+source fails leaves the existing file as it was.
 
 ## Troubleshooting
 

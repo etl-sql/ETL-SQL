@@ -6,6 +6,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 
@@ -137,11 +138,11 @@ public static class OutputClauseHelper
                 var intoDest = await context.ResolveDataSourceAsync(output.IntoTable);
                 var targetCols = (await intoDest.GetColumnsAsync(context.CancellationToken)).ToList();
                 IAsyncEnumerable<DataTable> alignedBatches = new[] { outputTable }.ToAsyncEnumerable();
-                if (targetCols.Count > 0)
+                if (targetCols.Count > 0 && intoDest is not ISchemalessDestination)
                 {
                     alignedBatches = context.AlignColumns(alignedBatches, targetCols);
                 }
-                await MutationGuard.WriteBatches(intoDest, alignedBatches);
+                await DestinationReplacement.StoreResultAsync(context, output.IntoTable.TableName, intoDest, alignedBatches);
             }
             else
             {

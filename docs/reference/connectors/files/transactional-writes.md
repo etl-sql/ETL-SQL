@@ -1,26 +1,29 @@
 # TRANSACTIONAL FILE WRITES
 
-`TRANSACTIONAL=ON` prevents consumers from observing a partial local file and preserves the prior
+Every local file write keeps consumers from observing a partial file and preserves the prior
 target when serialization, encryption, compression, cancellation, or publication fails.
 
 ## Syntax
 
 ```sql
 CREATE CONNECTION export_file AS JSON(
-  PATH = 'C:\Exports\orders.json',
-  TRANSACTIONAL = ON
+  PATH = 'C:\Exports\orders.json'
 );
 ```
 
+The option `TRANSACTIONAL = ON | OFF` is still accepted and no longer changes anything.
+
 ## Contract
 
-- **Supported local connectors** — `FLATFILE`/`CSV`, `JSON`, `XML`, `EXCEL`, and `PARQUET`.
+- **Supported local connectors** — `FLATFILE`/`CSV`, `JSON`, `XML`, `EXCEL`, `PARQUET`, and `AVRO`.
 - **Collision safety** — each writer receives a unique engine-owned sibling stage named from the exact target.
 - **Path boundary** — the target is resolved and authorized before I/O; the sibling stage is resolved through the same execution context and must remain in the target directory.
 - **Commit point** — all serialization, compression, and encryption completes before one same-directory replacement rename publishes the file.
+- **Encrypted files** — the plain content is built in the system temporary folder. Only the encrypted file is staged beside the target.
+- **Permissions** — the account needs permission to create files in the target's folder, not only to change the target.
 - **Failure and cancellation** — the stage is removed and an existing target is left unchanged.
 - **Concurrent writers** — stages do not collide; each complete rename is atomic and the last successful publisher wins.
-- **Process loss** — stages older than 24 hours are reconciled on the next transactional write for that exact target. Fresh and unrelated stages are not removed.
+- **Process loss** — stages older than 24 hours are reconciled on the next write for that exact target. Fresh and unrelated stages are not removed.
 - **Append and retry** — append first copies the prior target into the private stage. A retry creates a new stage and never resumes a partial stage.
 - **Multi-output formats** — the supported connectors above publish one final artifact. No group-level atomicity is claimed across multiple target files.
 
@@ -34,10 +37,7 @@ not advertise transactional publication because its protocol cannot guarantee at
 `SELECT … INTO`, `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS … INTO`, `TRANSFORM` and
 `EXEC`/`EXECUTE … INTO` replace their destination. Every file format keeps its previous contents until the
 statement has its whole result: the new file is written to a stage and published only after the last row,
-with or without `TRANSACTIONAL`. With `TRANSACTIONAL=ON` it is published with one rename. Without it (and
-always for `AVRO`, which has no such option) the stage is in the system temporary folder and is then moved
-into place: that move is a copy when the folder is on another drive, so a crash during it can leave a
-partial file.
+with one rename in the target's folder.
 Engine-owned `#temp` tables are also protected: the new result is built in an unregistered empty copy and
 swapped in only when the statement completes, so a failure or cancellation leaves the previous rows intact
 and `SELECT … INTO #t FROM #t` reads the previous rows.
@@ -51,7 +51,7 @@ What a destination holds after the statement fails:
 | File (`FLATFILE`, `JSON`, `XML`, `EXCEL`, `PARQUET`, `AVRO`) | Unchanged | Unchanged | Unchanged |
 | `#temp` table | Unchanged | Unchanged | Unchanged |
 | PostgreSQL, SQL Server, MySQL (InnoDB) or Oracle table | Unchanged | Unchanged | Unchanged |
-| ODBC table (driver and database with transactions), Neo4j nodes or relationships, MongoDB collection | Unchanged | Unchanged | Unchanged |
+| ODBC table (others are refused, see below), Neo4j nodes or relationships, MongoDB collection | Unchanged | Unchanged | Unchanged |
 | Other database table | Unchanged | Empty, or part of the new result | Empty, or part of the new result |
 | Other database table on a transactional connector, statement inside `BEGIN TRANSACTION` with `ROLLBACK` in `CATCH` | Unchanged | Unchanged (rolled back) | Unchanged (rolled back when the run ends) |
 | SQLite table | Unchanged: these statements are refused before any effect | Unchanged | Unchanged |
@@ -93,13 +93,16 @@ one transaction.
 
 - **Inside `BEGIN TRANSACTION`**, a failed replacement ends the whole transaction, because these connectors have no
   savepoints. Later statements and `COMMIT` fail until you use `ROLLBACK`, and nothing in that transaction is saved.
-- **ODBC** depends on the driver. If the driver or the database does not really support transactions, the table is not protected.
+- **ODBC** replaces only a table that is known to support rollback: SQL Server, Oracle, an ordinary PostgreSQL table, or a
+  MySQL or MariaDB table that uses InnoDB. Any other is refused before a change, with `ODBC_REPLACE_UNSAFE`. If a failure
+  may leave such a table empty, use `TRUNCATE TABLE` and then `INSERT INTO`.
 - **Neo4j** nodes and relationships take the query's columns, not the properties of the old ones. Deleting nodes also
   deletes their relationships.
 
 ### MongoDB collections
 
-ETL-SQL writes the new documents to a second collection, named `etlsql_stage_…`, and then renames it over the old one in
+ETL-SQL writes the new documents to a second collection, named `etlsql_stage_…`, waits for the server to confirm them
+(even with `w=0` on the connection), and then renames it over the old one in
 one server operation. Other sessions read the previous documents until then.
 
 - **The new collection has no indexes, validation rules or other options** from the old one. Create them again after the load.
@@ -146,8 +149,7 @@ and in a long-lived session alike. See [TRANSACTION](../../statements/session-co
 ```sql
 CREATE CONNECTION safe_csv AS FLATFILE(
   PATH = 'C:\Exports\daily.csv',
-  HEADER = ON,
-  TRANSACTIONAL = ON
+  HEADER = ON
 );
 
 INSERT INTO safe_csv.FILE
@@ -156,7 +158,7 @@ SELECT * FROM #validated_rows;
 
 ## Troubleshooting
 
-- **Staging Directory Permission**: Ensure directory permits write and rename operations.
+- **Staging Directory Permission**: Ensure the target's folder permits creating and renaming files.
 - **Lock Contention**: Clean up orphaned staging files if processes terminate abnormally.
 
 ## References

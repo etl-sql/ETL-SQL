@@ -36,7 +36,6 @@ namespace ETL_SQL.Connectors.Excel
         private readonly bool _mapByHeaderName;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
-        private readonly bool _transactional = false;
         private readonly bool _overwriteWorkbook = false;
 
         public string Path => _filePath;
@@ -98,7 +97,6 @@ namespace ETL_SQL.Connectors.Excel
                 if (options.TryGetValue("IGNORE_EXTRA_COLUMNS", out var iec)) _ignoreExtraColumns = iec.ToUpperInvariant() == "ON" || iec.ToUpperInvariant() == "TRUE";
                 if (options.TryGetValue("NULL_MISSING_COLUMNS", out var nmc)) _nullMissingColumns = nmc.ToUpperInvariant() == "ON" || nmc.ToUpperInvariant() == "TRUE";
                 if (options.TryGetValue("MAP_BY_HEADER_NAME", out var mbh)) _mapByHeaderName = mbh.ToUpperInvariant() == "ON" || mbh.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("TRANSACTIONAL", out var tx)) _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
                 if (options.TryGetValue("OVERWRITE_WORKBOOK", out var ow)) _overwriteWorkbook = ow.ToUpperInvariant() == "ON" || ow.ToUpperInvariant() == "TRUE";
             }
 
@@ -517,7 +515,7 @@ namespace ETL_SQL.Connectors.Excel
             bool targetInserted = false;
             bool patchedExistingXlsx = false;
 
-            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             string? zippedTemp = null;
             try
@@ -638,7 +636,7 @@ namespace ETL_SQL.Connectors.Excel
                 if (_compress)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
                     {
                         string entryName = System.IO.Path.GetFileName(_filePath);
@@ -655,13 +653,13 @@ namespace ETL_SQL.Connectors.Excel
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
                     await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
                     fileToEncrypt = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath);
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {

@@ -67,6 +67,8 @@ only for the write. The cost is temporary disk space for one copy of the result,
   array-bound inserts. The lock keeps out rows that another session would add between the two.
 - **ODBC and Neo4j** have no savepoint that can be relied on. A failed replacement inside the script's transaction
   makes that whole transaction unusable until `ROLLBACK`.
+- **An open ODBC transaction proves nothing about the table.** A MyISAM table keeps the `DELETE` after a rollback. The
+  connector asks the database for its product and the table's kind, and refuses what it cannot establish.
 - **MongoDB** writes a second collection and renames it over the old one. The result is not saved first, because
   nothing is locked while it is written.
 - **MySQL** cannot use `TRUNCATE` here, because it commits at once, so it uses `DELETE`. This replaces the first
@@ -82,8 +84,8 @@ triggers, identity columns and views must be checked on a live server before a p
 - **Done in v0.24.0:** `PARQUET` and `XML` are no longer emptied first. A replaced file takes the query's columns.
   A `PARQUET` write with no batches publishes an empty file, and a column keeps or widens its old type when the
   first batch does not settle it.
-- **Still open:** replacement should always stage in the target's folder. Without `TRANSACTIONAL=ON` every format
-  stages in the system temporary folder, where the final move is a copy if that folder is on another drive.
+- **Done in v0.24.0:** every format stages in the target's folder, with or without `TRANSACTIONAL`. The plain content of
+  an encrypted file is the exception: it is built in the system temporary folder, never beside the target.
 
 ### Whole-table rewrites
 
@@ -94,7 +96,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 
 | Step | Content | Size |
 | :--- | :--- | :--- |
-| 1 | `PARQUET` and `XML` (done); staging in the target's folder; the single entry point and its test | Small |
+| 1 | `PARQUET` and `XML`; staging in the target's folder; the single entry point and its test (`ReplacementRouteSweepTests`) (all done) | Small |
 | 2 | Save and replace for PostgreSQL, SQL Server and MySQL with savepoints, and for Oracle (done) | Medium |
 | 3 | ODBC and Neo4j (done) | Medium |
 | 4 | Refusal, and the setting below | Small, breaking |
@@ -105,7 +107,7 @@ the read. Where they cannot, they are refused, and the message names the native 
 
 1. **Accept the contract and the "save first" cost?** Approved for PostgreSQL and SQL Server by the Product Owner,
    22 December 2026.
-2. **Refuse destinations that have no safe method?** Recommended: yes, in v0.25.0, with
+2. **Refuse destinations that have no safe method?** Done for ODBC in v0.24.0, after review. For the others recommended: yes, in v0.25.0, with
    `SET ALLOW_PARTIAL_REPLACE = ON` as a logged way back. Without it, existing scripts for those databases stop working.
 3. **Ship `PARQUET` and `XML` in v0.24.0?** Approved by the Product Owner, 22 December 2026.
 

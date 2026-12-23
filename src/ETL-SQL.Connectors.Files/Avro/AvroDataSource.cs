@@ -161,10 +161,10 @@ namespace ETL_SQL.Connectors.Avro
         private async Task WriteBatchesCore(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken effectiveCancellationToken)
         {
             await using var enumerator = batches.GetAsyncEnumerator(effectiveCancellationToken);
-            if (!await enumerator.MoveNextAsync()) return;
-
-            var firstBatch = enumerator.Current;
-            if (firstBatch == null) return;
+            var firstBatch = await enumerator.MoveNextAsync() ? enumerator.Current : null;
+            // Nothing names the new columns, so a replaced file keeps its own and loses its rows.
+            bool emptied = firstBatch == null && !append && System.IO.File.Exists(_filePath);
+            if (firstBatch == null && !emptied) return;
 
             var dir = System.IO.Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
@@ -173,17 +173,18 @@ namespace ETL_SQL.Connectors.Avro
             // INSERT INTO an Avro file arrives with append: true; the existing file is staged first
             // and the new records are appended to it in its own schema. It used to be overwritten.
             bool appendToExisting = append && System.IO.File.Exists(_filePath);
-            string stagingFile = System.IO.Path.GetTempFileName();
+            string stagingFile = FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
+            string? publicationFile = null;
             try
             {
                 RecordSchema schema;
-                if (appendToExisting)
+                if (appendToExisting || emptied)
                 {
                     if (_encryption.Enabled)
                         await _encryption.DecryptFileAsync(_filePath, stagingFile, effectiveCancellationToken);
                     else
                         System.IO.File.Copy(_filePath, stagingFile, overwrite: true);
-                    schema = ReadAppendableSchema(stagingFile, firstBatch.ColumnNames);
+                    schema = ReadAppendableSchema(stagingFile, firstBatch?.ColumnNames ?? []);
                 }
                 else if (!string.IsNullOrEmpty(_schemaFile) && System.IO.File.Exists(_schemaFile))
                 {
@@ -191,7 +192,7 @@ namespace ETL_SQL.Connectors.Avro
                 }
                 else
                 {
-                    schema = (RecordSchema)Schema.Parse(GenerateSchemaJson(firstBatch));
+                    schema = (RecordSchema)Schema.Parse(GenerateSchemaJson(firstBatch!));
                 }
 
                 var datumWriter = new GenericWriter<GenericRecord>(schema);
@@ -199,7 +200,8 @@ namespace ETL_SQL.Connectors.Avro
                     ? await Task.Run(() => DataFileWriter<GenericRecord>.OpenAppendWriter(datumWriter, stagingFile), effectiveCancellationToken)
                     : await Task.Run(() => DataFileWriter<GenericRecord>.OpenWriter(datumWriter, stagingFile), effectiveCancellationToken))
                 {
-                    do
+                    var more = firstBatch != null;
+                    while (more)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
                         var batch = enumerator.Current;
@@ -217,17 +219,22 @@ namespace ETL_SQL.Connectors.Avro
                                 writer.Append(record);
                             }
                         }, effectiveCancellationToken);
-                    } while (await enumerator.MoveNextAsync());
+                        more = await enumerator.MoveNextAsync();
+                    }
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 if (_encryption.Enabled)
-                    await _encryption.EncryptFileAsync(stagingFile, _filePath, effectiveCancellationToken);
-                else
-                    System.IO.File.Move(stagingFile, _filePath, overwrite: true);
+                {
+                    publicationFile = FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
+                    await _encryption.EncryptFileAsync(stagingFile, publicationFile, effectiveCancellationToken);
+                    effectiveCancellationToken.ThrowIfCancellationRequested();
+                }
+                FileConnectorPathHelper.PublishStagedFile(publicationFile ?? stagingFile, _filePath);
             }
             finally
             {
+                TempFileHelper.SafeDelete(publicationFile, _logger);
                 TempFileHelper.SafeDelete(stagingFile, _logger);
             }
         }

@@ -64,7 +64,6 @@ namespace ETL_SQL.Connectors.FlatFile
             IFormattable formattable when _cultureNamed => formattable.ToString(null, _culture),
             _ => ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? ""
         };
-        private readonly bool _transactional = false;
 
         private class FixedWidthColumn
         {
@@ -299,11 +298,6 @@ namespace ETL_SQL.Connectors.FlatFile
                         });
                         currentStart += width.Value;
                     }
-                }
-
-                if (options.TryGetValue("TRANSACTIONAL", out var tx))
-                {
-                    _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
                 }
 
                 // GitHub #165: BOM=OFF writes UTF-8, UTF-16 and UTF-32 without a byte order mark, for
@@ -963,7 +957,7 @@ namespace ETL_SQL.Connectors.FlatFile
             // Security Hardening: local write guardrail + enterprise policy re-check at the boundary.
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
 
-            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             string? zippedTemp = null;
 
@@ -1147,7 +1141,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 if (_compress)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
                     {
                         string entryName = System.IO.Path.GetFileName(_filePath);
@@ -1164,13 +1158,13 @@ namespace ETL_SQL.Connectors.FlatFile
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
                     await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
                     fileToEncrypt = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath);
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
