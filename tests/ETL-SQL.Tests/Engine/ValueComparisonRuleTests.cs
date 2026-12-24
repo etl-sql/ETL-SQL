@@ -31,6 +31,7 @@ public class ValueComparisonRuleTests
     [InlineData("SELECT a.id * 10 + b.id AS n FROM #t a JOIN #t b ON a.v = b.v WHERE a.id < b.id", "13")]
     [InlineData("SELECT a.id * 10 + b.id AS n FROM #t a CROSS JOIN #t b WHERE a.v = b.v AND a.id < b.id", "13")]
     [InlineData("SELECT a.id * 10 + b.id AS n FROM #t a CROSS JOIN #t b WHERE a.v < b.v ORDER BY b.id", "21,23")]
+    [InlineData("SELECT a.id * 10 + b.id AS n FROM #t a CROSS JOIN #t b WHERE a.v > b.v ORDER BY a.id", "12,32")]
     [InlineData("SELECT id AS n FROM #t ORDER BY v, id", "2,1,3")]
     [InlineData("SELECT id AS n FROM #t WHERE v IN (SELECT v FROM #t WHERE id = 3) ORDER BY id", "1,3")]
     [InlineData("SELECT id AS n FROM #t WHERE v IN (CAST('2026-12-23T16:00:00+00:00' AS DATETIMEOFFSET)) ORDER BY id", "1,3")]
@@ -38,8 +39,10 @@ public class ValueComparisonRuleTests
     [InlineData("SELECT id AS n FROM #t WHERE v = '2026-12-23T08:00:00-08:00' ORDER BY id", "1,3")]
     [InlineData("SELECT id AS n FROM #t WHERE v = CAST('2026-12-23 16:00:00' AS DATETIME) ORDER BY id", "1,3")]
     [InlineData("SELECT id AS n FROM #t WHERE v = (SELECT MIN(v) FROM #t)", "2")]
+    [InlineData("SELECT id AS n FROM #t WHERE v = (SELECT MAX(v) FROM #t) ORDER BY id", "1,3")]
     [InlineData("SELECT COUNT(*) AS n FROM (SELECT v FROM #t UNION SELECT v FROM #t) u", "2")]
     [InlineData("SELECT COUNT(*) AS n FROM (SELECT v FROM #t WHERE id = 1 EXCEPT SELECT v FROM #t WHERE id = 3) u", "0")]
+    [InlineData("SELECT COUNT(*) AS n FROM (SELECT v FROM #t WHERE id = 1 INTERSECT SELECT v FROM #t WHERE id <> 1) u", "1")]
     [InlineData("SELECT ROW_NUMBER() OVER (PARTITION BY v ORDER BY id) AS n FROM #t ORDER BY id", "1,1,2")]
     public async Task Values_with_an_offset_compare_by_their_moment(string query, string expected)
     {
