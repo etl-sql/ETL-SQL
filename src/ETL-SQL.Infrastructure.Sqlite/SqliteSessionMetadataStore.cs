@@ -311,7 +311,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             cmd.Transaction = transaction;
             cmd.CommandText = "INSERT OR REPLACE INTO temp_tables (name, schema_json) VALUES (@name, @schema)";
             cmd.Parameters.AddWithValue("@name", table.TableName);
-            cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(JsonSerializer.Serialize(table.Schema)));
+            cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(table.Rules == null
+                ? JsonSerializer.Serialize(table.Schema) : JsonSerializer.Serialize(new SchemaWithRules(table.Schema, table.Rules))));
             await cmd.ExecuteNonQueryAsync();
 
             foreach (var chunk in table.ChunkNames)
@@ -343,9 +344,12 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             var name = reader.GetString(0);
             if (!tables.TryGetValue(name, out var table))
             {
-                var schema = JsonSerializer.Deserialize<List<ColumnDefinition>>(
-                    await UnprotectCheckpointAsync(reader.GetString(1))) ?? new();
-                table = new TempTableLoadRow(schema);
+                // A list of columns when the table has no rules. Older versions wrote only that.
+                var json = await UnprotectCheckpointAsync(reader.GetString(1));
+                var saved = json.StartsWith('[')
+                    ? new SchemaWithRules(JsonSerializer.Deserialize<List<ColumnDefinition>>(json) ?? [], null)
+                    : JsonSerializer.Deserialize<SchemaWithRules>(json)!;
+                table = new TempTableLoadRow(saved.Columns, saved.Rules);
                 tables[name] = table;
             }
 
@@ -354,7 +358,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
 
         return tables
-            .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Schema, kvp.Value.ChunkNames))
+            .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Schema, kvp.Value.ChunkNames, kvp.Value.Rules))
             .ToList();
     }
 
@@ -529,7 +533,9 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
     }
 
-    private sealed record TempTableLoadRow(List<ColumnDefinition> Schema)
+    private sealed record SchemaWithRules(List<ColumnDefinition> Columns, string? Rules);
+
+    private sealed record TempTableLoadRow(List<ColumnDefinition> Schema, string? Rules)
     {
         public List<string> ChunkNames { get; } = [];
     }

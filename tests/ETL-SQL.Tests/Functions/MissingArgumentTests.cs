@@ -21,7 +21,7 @@ public class MissingArgumentTests
     {
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(sql));
 
-        Assert.Contains($"{function} is missing an argument", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"{function}(", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

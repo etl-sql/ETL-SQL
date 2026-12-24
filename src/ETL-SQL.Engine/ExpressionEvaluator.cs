@@ -260,11 +260,26 @@ public class ExpressionEvaluator
         }
     }
 
-    /// <summary>Evaluates an expression against a row context.</summary>
+    /// <summary>Evaluates an expression against a row context. The result is one value, so a table is an error.</summary>
     public ValueTask<object?> Evaluate(Expression? expr, Row context, bool decryptSensitive = false)
     {
-        return EvaluateInternal(expr, context, decryptSensitive);
+        var result = EvaluateInternal(expr, context, decryptSensitive);
+        if (expr is null or LiteralExpression or IdentifierExpression or VariableExpression or ParameterExpression) return result;
+        return result.IsCompletedSuccessfully ? new ValueTask<object?>(OneValue(result.Result, expr)) : OneValueAsync(result, expr);
     }
+
+    /// <summary>Evaluates an expression where a table is allowed: a variable, or what a function returns.</summary>
+    public ValueTask<object?> EvaluateValueOrTable(Expression? expr, Row context, bool decryptSensitive = false)
+        => EvaluateInternal(expr, context, decryptSensitive);
+
+    private static async ValueTask<object?> OneValueAsync(ValueTask<object?> result, Expression expr) => OneValue(await result, expr);
+
+    // COMPAT_BREAK: 0.24.0 — the value was the text 'ETL_SQL.Data.DataTable' (#379).
+    private static object? OneValue(object? value, Expression? expr) => value is DataTable
+        ? throw new ExecutionException(expr is FunctionCallExpression call
+            ? $"{call.FunctionName.ToUpperInvariant()} returns a table, so it can't be used as a value. Use it in FROM or CROSS APPLY."
+            : "A table can't be used as a value. Use it in FROM or CROSS APPLY.", null, expr?.Line ?? 0, expr?.Column ?? 0)
+        : value;
 
     /// <summary>Evaluates an expression as an asynchronous stream of rows.</summary>
     public async IAsyncEnumerable<Row> EvaluateStream(Expression? expr, Row context)
@@ -409,7 +424,7 @@ public class ExpressionEvaluator
 
     /// <summary>An operand's real value. The scope remembers that it was protected.</summary>
     private async ValueTask<object?> Operand(Expression? expr, Row context, ProtectionScope scope)
-        => scope.Open(await EvaluateInternal(expr, context, scope.OpenSealed));
+        => OneValue(scope.Open(await EvaluateInternal(expr, context, scope.OpenSealed)), expr);
 
     private async ValueTask<object?> EvaluateCompound(Expression expr, Row context, ProtectionScope scope)
     {
@@ -516,8 +531,20 @@ public class ExpressionEvaluator
         {
             foreach (var item in list.Items)
             {
-                hasElements = true;
                 var itemVal = await Operand(item, context, scope);
+                // IN ([1, 3]) looks at the items, as IN (@list) does (#387).
+                if (list.Items.Count == 1 && ListValue.Of(itemVal) is { } items && ListValue.Of(l) == null)
+                {
+                    foreach (var listed in items)
+                    {
+                        hasElements = true;
+                        var same = l.IsNull() || listed.IsNull() ? null : AreEqual(l, scope.Open(listed));
+                        if (same == true) { found = true; break; }
+                        hasNullRight |= same == null;
+                    }
+                    break;
+                }
+                hasElements = true;
                 if (itemVal.IsNull())
                 {
                     hasNullRight = true;
@@ -710,7 +737,10 @@ public class ExpressionEvaluator
             {
                 var value = await EvaluateInternal(arg, context ?? Row.Empty, scope.OpenSealed);
                 carried.Add(value);
-                args.Add(scope.Open(value));
+                var opened = scope.Open(value);
+                // UNNEST and FLATTEN read a table, and a function in the script may return its argument.
+                if (opened is DataTable && fn is not ("UNNEST" or "FLATTEN") && _context.FunctionRegistry.IsRegistered(fn)) OneValue(opened, arg);
+                args.Add(opened);
             }
         }
 
@@ -1239,7 +1269,7 @@ public class ExpressionEvaluator
         // Check function registry for no-arg functions (e.g. SYSDATE, NOW, CURRENT_DATE)
         if (_context.FunctionRegistry.IsRegistered(id.Name))
         {
-            return await _context.FunctionRegistry.ExecuteAsync(id.Name, new List<object?>(), _context);
+            return OneValue(await _context.FunctionRegistry.ExecuteAsync(id.Name, new List<object?>(), _context), id);
         }
 
         // A variable that reached here is not declared. System variables answer by name.

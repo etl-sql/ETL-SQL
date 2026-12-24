@@ -235,15 +235,8 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     private static async IAsyncEnumerable<DataTable> AddOmittedColumns(
         IAsyncEnumerable<DataTable> batches, IDataSource destination, IExecutionContext context)
     {
-        List<ColumnDefinition> definitions = destination switch
-        {
-            AppendOnlyColumnDataSource byColumn => byColumn.LogicalSchema.Values.ToList(),
-            InMemoryDataSource byRow => byRow.Schema.Values.ToList(),
-            _ => [],
-        };
-        var names = definitions.Count == 0 ? [] : (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
-        var defaults = names.Select(name =>
-            definitions.Find(definition => definition.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase))?.DefaultExpression).ToArray();
+        var names = destination is AppendOnlyColumnDataSource or InMemoryDataSource
+            ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : [];
         await foreach (var batch in batches)
         {
             var given = batch.ColumnNames.ToList();
@@ -256,13 +249,15 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var positions = names.Select(name => given.FindIndex(g => g.Equals(name, StringComparison.OrdinalIgnoreCase))).ToArray();
             var complete = new DataTable();
             complete.SetColumns(names);
+            var omitted = OmittedColumns.Of(destination, given);
             foreach (var row in batch.Rows)
             {
                 var values = new object?[names.Count];
                 for (int i = 0; i < values.Length; i++)
-                    values[i] = positions[i] >= 0 ? row[positions[i]]
-                        : defaults[i] is { } expression ? await context.EvaluateOperand(expression, new Row()) : null;
-                complete.Rows.Add(new Row(complete.Schema, values));
+                    values[i] = positions[i] >= 0 ? row[positions[i]] : null;
+                var added = new Row(complete.Schema, values);
+                if (omitted != null) await omitted.FillAsync(added, context);
+                complete.Rows.Add(added);
             }
             yield return complete;
         }
@@ -271,6 +266,21 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     private async Task PerformBatchTransfer(InsertStatement stmt, IDataSource destination, IExecutionContext context)
     {
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
+        // WHAT_IF shows the numbers, but does not use them up.
+        var numbered = context.IsWhatIf ? destination as InMemoryDataSource : null;
+        var lastIdentity = numbered?.LastIdentity;
+        try
+        {
+            await InsertRowsAsync(stmt, destination, connName, context);
+        }
+        finally
+        {
+            if (numbered != null) numbered.LastIdentity = lastIdentity;
+        }
+    }
+
+    private async Task InsertRowsAsync(InsertStatement stmt, IDataSource destination, string connName, IExecutionContext context)
+    {
         if (stmt.SelectQuery != null)
         {
             _logger.Debug("Strategy: Batch Transfer from SELECT/EXECUTE");
@@ -296,8 +306,9 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 ?? (hasColumnOrder ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : new List<string>());
             if (targetCols.Count > 0)
             {
-                batches = QueryMetadataHelper.AlignByPosition(context, batches, targetCols, $"INSERT INTO {stmt.TargetTable.TableName}", stmt);
-                if (stmt.Columns != null) batches = AddOmittedColumns(batches, destination, context);
+                batches = QueryMetadataHelper.AlignByPosition(context, batches, targetCols, $"INSERT INTO {stmt.TargetTable.TableName}", stmt,
+                    stmt.Columns == null ? (destination as InMemoryDataSource)?.IdentityColumn?.ColumnName : null);
+                if (stmt.Columns != null || destination is InMemoryDataSource { IdentityColumn: not null }) batches = AddOmittedColumns(batches, destination, context);
             }
 
             var boundBatches = context.InterceptProgress(batches);
@@ -325,7 +336,10 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     context.SecurityService.ValidateWriteAccess(destination.Path);
                 }
 
-                await MutationGuard.WriteBatches(destination, context.Buffer(CountBatches(boundBatches)), append: true);
+                if (SqliteExecutionProfile.Reads(stmt.SelectQuery, stmt.TargetTable, context))
+                    await DestinationReplacement.AppendFromItselfAsync(context, destination, CountBatches(boundBatches), context.CancellationToken);
+                else
+                    await MutationGuard.WriteBatches(destination, context.Buffer(CountBatches(boundBatches)), append: true);
             }
 
             if (context.IsWhatIf)
@@ -355,42 +369,18 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var batch = new DataTable();
             batch.SetColumns(destinationCols);
 
-            var schema = (destination as InMemoryDataSource)?.Schema;
-
+            var hasColumnOrder = stmt.Columns != null || HasColumnOrder(destination);
             foreach (var rowExprs in stmt.Values)
             {
                 var row = batch.NewRow();
+                var given = stmt.Columns ?? OmittedColumns.Receiving(destination, destinationCols, rowExprs.Count);
+                if (hasColumnOrder)
+                    OmittedColumns.RequireSameCount(rowExprs.Count, given.Count, $"INSERT INTO {stmt.TargetTable.TableName}", stmt.Columns != null, stmt);
 
-                // Map provided values to the correct row slots
-                for (int i = 0; i < rowExprs.Count; i++)
-                {
-                    string? colName = stmt.Columns != null ? stmt.Columns[i] : (i < destinationCols.Count ? destinationCols[i] : null);
-                    if (colName != null)
-                    {
-                        row[colName] = await context.EvaluateOperand(rowExprs[i], new Row());
-                    }
-                }
+                for (int i = 0; i < rowExprs.Count && i < given.Count; i++)
+                    row[given[i]] = await context.EvaluateOperand(rowExprs[i], new Row());
 
-                // Apply defaults for missing columns
-                if (schema != null)
-                {
-                    foreach (var colDef in schema.Values)
-                    {
-                        bool isProvided = false;
-                        if (stmt.Columns != null)
-                            isProvided = stmt.Columns.Any(c => string.Equals(c, colDef.ColumnName, StringComparison.OrdinalIgnoreCase));
-                        else
-                        {
-                            int destIdx = destinationCols.FindIndex(c => string.Equals(c, colDef.ColumnName, StringComparison.OrdinalIgnoreCase));
-                            isProvided = destIdx >= 0 && destIdx < rowExprs.Count;
-                        }
-
-                        if (!isProvided && colDef.DefaultExpression != null)
-                        {
-                            row[colDef.ColumnName] = await context.EvaluateOperand(colDef.DefaultExpression, new Row());
-                        }
-                    }
-                }
+                if (OmittedColumns.Of(destination, given) is { } omitted) await omitted.FillAsync(row, context);
 
                 await batch.AddRowAsync(row);
             }

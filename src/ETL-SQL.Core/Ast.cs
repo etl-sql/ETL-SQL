@@ -1194,9 +1194,13 @@ public sealed record TableCheckConstraint : TableConstraint
 
 public sealed record ColumnDefinition : AstNode
 {
-    public string ColumnName { get; }
+    public string ColumnName { get; init; }
     public string DataType { get; }
-    public bool IsIdentity { get; }
+    public bool IsIdentity { get; init; }
+    /// <summary>The first number of an IDENTITY column.</summary>
+    public long IdentitySeed { get; init; } = 1;
+    /// <summary>The difference between two numbers of an IDENTITY column.</summary>
+    public long IdentityStep { get; init; } = 1;
     public Expression? DefaultExpression { get; set; }
     public Dictionary<string, string> Metadata { get; }
     public string? Description => Metadata.TryGetValue("d", out var d) ? d : null;

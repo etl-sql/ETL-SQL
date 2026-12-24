@@ -2390,6 +2390,9 @@ public class Parser : IParser
 
     public Expression ParseExpression() => _expressionParser.ParseExpression();
 
+    /// <inheritdoc cref="ExpressionParser.ParseColumnDefault"/>
+    public Expression ParseColumnDefault() => _expressionParser.ParseColumnDefault();
+
     /// <inheritdoc />
     public Expression ParseExpressionNoLogical() => _expressionParser.ParseExpressionNoLogical();
 

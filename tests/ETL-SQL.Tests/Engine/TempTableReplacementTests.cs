@@ -77,7 +77,7 @@ public sealed class TempTableReplacementTests
         var schema = new[]
         {
             new ColumnDefinition("id", "INT", false),
-            new ColumnDefinition("name", "VARCHAR", true),
+            new ColumnDefinition("name", "VARCHAR", false),
         };
         IDataSource ds = columnar
             ? new AppendOnlyColumnDataSource(schema)
@@ -231,7 +231,7 @@ public sealed class TempTableReplacementTests
         var schema = new[]
         {
             new ColumnDefinition("id", "INT", false),
-            new ColumnDefinition("name", "VARCHAR", true),
+            new ColumnDefinition("name", "VARCHAR", false),
         };
         var original = new AppendOnlyColumnDataSource(schema, segmentRowCapacity: 2, segmentByteCapacity: 1);
         await original.WriteBatches(SingleBatch(MakeBatch((1, "old-1"), (2, "old-2"), (3, "old-3"))), append: false);

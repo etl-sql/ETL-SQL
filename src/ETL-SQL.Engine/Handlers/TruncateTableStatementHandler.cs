@@ -4,6 +4,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Execution.Effects;
+using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -36,5 +37,7 @@ public class TruncateTableStatementHandler(ILogger logger) : IStatementHandler
         }
 
         await MutationGuard.TruncateAsync(dataSource);
+        // A ROLLBACK brings the rows back, so their numbers stay used in a transaction.
+        if (context.TranCount == 0 && dataSource is InMemoryDataSource table) table.LastIdentity = null;
     }
 }

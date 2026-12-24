@@ -21,4 +21,10 @@ public interface ISqlDialect
     string FormatOffsetLimit(string? compiledOffset, string? compiledLimit);
 
     string FormatTableAlias(string alias);
+
+    /// <summary>The words after the type that make the database number the rows. Refuses numbers that it cannot give.</summary>
+    string FormatIdentity(ColumnDefinition column);
+
+    /// <summary>CREATE TABLE that keeps a table that exists. <paramref name="definition"/> is all that follows the name.</summary>
+    string FormatCreateTableIfNotExists(string name, string definition);
 }

@@ -409,6 +409,16 @@ internal readonly record struct IntegerConstraint(int Digits, string Sign)
             return new IntegerConstraint(digits, match.Groups[3].Value);
         });
     }
+
+    /// <summary>Returns the number when CAST may give it this type.</summary>
+    internal object Check(object number, string typeName)
+    {
+        var value = Convert.ToDecimal(number, System.Globalization.CultureInfo.InvariantCulture);
+        if (Sign == "+" && value < 0 || Sign == "-" && value > 0
+            || Math.Abs(value).ToString(System.Globalization.CultureInfo.InvariantCulture).Length > Digits)
+            throw new ExecutionException($"Failed to cast value '{number}' to type '{typeName}': the type does not allow it.");
+        return number;
+    }
 }
 
 public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinalityDataSource, IValidatedRowCountDataSource, IEngineLocalDataSource
@@ -432,6 +442,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             MaxInMemoryBatches = MaxInMemoryBatches,
             ReplaceOnConflict = ReplaceOnConflict,
             SpillExtentTargetBytes = SpillExtentTargetBytes,
+            _identity = _identity,
         };
         if (_columnOrder.Count > 0)
         {
@@ -554,7 +565,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         }
     }
 
-    private int? GetMaxLen(string dataType)
+    internal static int? GetMaxLen(string dataType)
     {
         if (string.IsNullOrEmpty(dataType)) return null;
         int idx = dataType.IndexOf('(');
@@ -822,8 +833,48 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         }
     }
 
+    /// <summary>The highest number of the IDENTITY column. A copy that replaces the table shares it.</summary>
+    private sealed class IdentityPosition { public long? Last; }
+
+    private IdentityPosition _identity = new();
+
+    public ColumnDefinition? IdentityColumn { get; private set; }
+
+    /// <summary>The last number of the IDENTITY column. NULL starts again at the first number.</summary>
+    public long? LastIdentity
+    {
+        get => _identity.Last;
+        set => _identity.Last = value;
+    }
+
+    /// <summary>Takes the next number of the IDENTITY column (#357).</summary>
+    public object? NextIdentity()
+    {
+        var column = IdentityColumn ?? throw new InvalidOperationException("The table has no IDENTITY column.");
+        try
+        {
+            var next = _identity.Last is { } last ? checked(last + column.IdentityStep) : column.IdentitySeed;
+            var value = TypeConverter.Cast(next, column.DataType);
+            _identity.Last = next;
+            return value;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            throw new ExecutionException($"IDENTITY column '{column.ColumnName}' has no more numbers for its type {column.DataType}.", ex);
+        }
+    }
+
+    /// <summary>The next number continues after a number that a statement gave.</summary>
+    private void ObserveIdentity(Row row)
+    {
+        if (IdentityColumn is not { } column || row[column.ColumnName] is not { } value || value == DBNull.Value) return;
+        var number = Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
+        if (_identity.Last is not { } last || (column.IdentityStep > 0 ? number > last : number < last)) _identity.Last = number;
+    }
+
     public void SetSchema(IEnumerable<ColumnDefinition> columns, IEnumerable<TableConstraint>? tableConstraints = null)
     {
+        IdentityColumn = null;
         Schema.Clear();
         _columnOrder.Clear();
         _index.Clear();
@@ -833,6 +884,11 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         {
             Schema[col.ColumnName] = col;
             _columnOrder.Add(col.ColumnName);
+            if (col.IsIdentity)
+            {
+                col.IsNullable = false;
+                IdentityColumn = col;
+            }
             if (col.IsPrimaryKey)
             {
                 col.IsNullable = false;
@@ -883,9 +939,26 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
     public void DropColumn(string columnName)
     {
-        if (!Schema.Remove(columnName))
+        if (!Schema.ContainsKey(columnName))
             throw new ExecutionException($"Column {columnName} not found.");
+        // COMPAT_BREAK: 0.24.0 — the column was dropped, and then no row could be added (#380).
+        bool Has(List<string> columns) => columns.Contains(columnName, StringComparer.OrdinalIgnoreCase);
+        if (TableConstraints.Any(rule => rule switch
+        {
+            TablePrimaryKeyConstraint key => key.Columns.Count > 1 && Has(key.Columns),
+            TableUniqueConstraint key => key.Columns.Count > 1 && Has(key.Columns),
+            TableForeignKeyConstraint key => key.Columns.Count > 1 && Has(key.Columns),
+            TableCheckConstraint check => TableRules.Uses(check.Expression, columnName),
+            _ => false
+        }) || Schema.Values.Any(column => column.CheckConstraint is { } check
+            && !column.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase) && TableRules.Uses(check, columnName)))
+            throw new ExecutionException($"Column {columnName} can't be dropped: another rule of the table uses it.");
+        // A key of this column only goes with it.
+        TableConstraints.RemoveAll(rule => rule is TablePrimaryKeyConstraint key && Has(key.Columns)
+            || rule is TableUniqueConstraint unique && Has(unique.Columns) || rule is TableForeignKeyConstraint foreign && Has(foreign.Columns));
+        Schema.Remove(columnName);
         _columnOrder.RemoveAll(c => c.Equals(columnName, StringComparison.OrdinalIgnoreCase));
+        if (IdentityColumn?.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase) == true) IdentityColumn = null;
         _index.Remove(columnName);
 
         foreach (var batch in _batches)
@@ -904,7 +977,25 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         if (Schema.ContainsKey(newName))
             throw new ExecutionException($"Column {newName} already exists.");
 
-        var newColDef = new ColumnDefinition(newName, colDef.DataType, colDef.IsIdentity, colDef.DefaultExpression);
+        // COMPAT_BREAK: 0.24.0 — the new name keeps NOT NULL and the other rules of the column (#380).
+        var newColDef = colDef with { ColumnName = newName };
+        if (ReferenceEquals(IdentityColumn, colDef)) IdentityColumn = newColDef;
+        var order = _columnOrder.Select(name => Schema[name]).ToList();
+        if (TableConstraints.Count > 0 || order.Exists(column => column.CheckConstraint != null))
+        {
+            var renamed = TableRules.Rename(order, TableConstraints, oldName, newName);
+            for (int i = 0; i < order.Count; i++)
+            {
+                if (order[i].CheckConstraint == null) continue;
+                var check = renamed.Columns[i].CheckConstraint;
+                if (ReferenceEquals(order[i], colDef)) newColDef.CheckConstraint = check;
+                else Schema[order[i].ColumnName] = order[i] with { CheckConstraint = check };
+            }
+            if (IdentityColumn != null && Schema.TryGetValue(IdentityColumn.ColumnName, out var numbered) && !ReferenceEquals(numbered, colDef))
+                IdentityColumn = numbered;
+            TableConstraints.Clear();
+            TableConstraints.AddRange(renamed.TableConstraints);
+        }
         Schema.Remove(oldName);
         Schema[newName] = newColDef;
 
@@ -1339,6 +1430,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             var rowClone = takeOwnership ? row : row.Clone();
                             await ValidateRow(rowClone, activeBatches);
                             await processedBatch.AddRowAsync(rowClone);
+                            ObserveIdentity(rowClone);
                         }
                         catch (RowSkipException ex)
                         {
@@ -1850,13 +1942,24 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         _spillChunkNames.Clear();
     }
 
-    public void Rehydrate(IEnumerable<ColumnDefinition> schema, IEnumerable<string> chunks)
+    /// <summary>Takes over the saved rows. The unique keys are read again, so that a later duplicate is found.</summary>
+    public async Task RehydrateAsync(IEnumerable<string> chunks, int batchSize, CancellationToken cancellationToken)
     {
-        SetSchema(schema);
         _spillChunkNames.Clear();
         foreach (var chunk in chunks)
             _spillChunkNames.Enqueue(chunk);
         _totalRowCount = 0; // Will be recalculatable from chunks if needed, but for now we assume recovered
+        if (_index.UniqueIndexCount == 0) return;
+
+        long rows = 0;
+        await foreach (var batch in ReadBatches(batchSize).WithCancellation(cancellationToken))
+        {
+            rows += batch.Rows.Count;
+            foreach (var columns in _index.IndexedColumnSets) _index.UpdateIndexWithBatch(columns, batch);
+        }
+        _index.ClearData(preserveUniqueKeys: true);
+        _totalRowCount = rows;
+        ResetMemoryReservation(_index.EstimatedUniqueKeyBytes);
     }
 
     public IEnumerable<string> GetSpillChunks() => _spillChunkNames.ToArray();

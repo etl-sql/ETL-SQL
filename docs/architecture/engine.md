@@ -473,6 +473,7 @@ Currently 39 rules:
 | `FileSystemSecurityRule` | Operations attempting to read/write from restricted system paths or outside workspace root |
 | `FlatFileDelimiterConflictRule` | Incompatible flat file properties (e.g., specifying both CSV and custom delimiters) |
 | `ForLoopImplicitStartRule` | Implicit or unbounded start/end expressions in FOR loops |
+| `FunctionArgumentCountRule` | Calls with too many or too few arguments, from the signature in each function's help text |
 | `InsertColumnCountMismatchRule` | Mismatched column counts between destination lists and query select lists in `INSERT INTO` |
 | `LayerOrderRule` | Incorrect structural ordering in Report-SQL scripts (e.g., creating visuals after page bindings) |
 | `PageVisualReferencedRule` | A page referring to a visual component that does not exist in the script |

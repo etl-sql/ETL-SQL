@@ -74,6 +74,9 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
         _head = CreateHead();
     }
 
+    /// <summary>The run that writes to the table. Its TRUNCATE_STRING setting applies.</summary>
+    public IExecutionContext? ExecutionContext { get; init; }
+
     public int SegmentRowCapacity { get; }
     public long SegmentByteCapacity { get; }
     public int SegmentCount { get { lock (_segments) return _segments.Count; } }
@@ -109,7 +112,10 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
             SegmentRowCapacity,
             _memoryArbiter,
             TableConstraints,
-            SegmentByteCapacity);
+            SegmentByteCapacity)
+        {
+            ExecutionContext = ExecutionContext
+        };
     }
 
     public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false)
@@ -683,9 +689,23 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
                 normalized[ordinal] = null;
                 continue;
             }
-            normalized[ordinal] = TypeConverter.Cast(value, definition.DataType);
+            normalized[ordinal] = WithinLimits(TypeConverter.Cast(value, definition.DataType), definition);
         }
         return normalized;
+    }
+
+    // COMPAT_BREAK: 0.24.0 — a table stored by column took any length and any number of digits (#375).
+    private object? WithinLimits(object? value, ColumnDefinition definition)
+    {
+        if (value is string text)
+        {
+            if (InMemoryDataSource.GetMaxLen(definition.DataType) is not { } length || text.Length <= length) return value;
+            if (ExecutionContext?.TruncateString == true) return text[..length];
+            throw new ExecutionException($"Column '{definition.ColumnName}' is trying to insert a string with length {text.Length} "
+                + $"into a {length} character column (Value: '{text}')");
+        }
+        return value is int or long or short or byte && IntegerConstraint.For(definition.DataType) is { } digits
+            ? digits.Check(value, definition.DataType) : value;
     }
 
     private void ValidateNativeNullability(ColumnBatch batch)

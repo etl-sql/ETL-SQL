@@ -347,13 +347,9 @@ namespace ETL_SQL.Connectors.SqlServer
         private async Task AppendRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken)
         {
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            SqlBulkCopy? bulkCopy = null;
             try
             {
-                using var bulkCopy = _activeTransaction != null
-                    ? new SqlBulkCopy(conn, SqlBulkCopyOptions.Default, _activeTransaction)
-                    : new SqlBulkCopy(conn);
-                bulkCopy.DestinationTableName = _tableName;
-
                 System.Data.DataTable? dt = null;
                 SqlServerBulkValueStaging.DestinationKind[] kinds = [];
 
@@ -366,7 +362,14 @@ namespace ETL_SQL.Connectors.SqlServer
                     {
                         // Typed values pass only where they match the destination column's kind; text-kind and
                         // unresolved columns keep string staging (see SqlServerBulkValueStaging).
-                        var destination = await ReadDestinationKindsAsync(conn, effectiveCancellationToken);
+                        var (destination, identityColumn) = await ReadDestinationKindsAsync(conn, effectiveCancellationToken);
+                        // COMPAT_BREAK: 0.24.0 — SQL Server replaced the given numbers of an IDENTITY column (#382).
+                        // Only then, because KeepIdentity needs ALTER permission on the table.
+                        var keepsIdentity = identityColumn != null && columns.Contains(identityColumn, StringComparer.OrdinalIgnoreCase);
+                        bulkCopy = new SqlBulkCopy(conn, keepsIdentity ? SqlBulkCopyOptions.KeepIdentity : SqlBulkCopyOptions.Default, _activeTransaction)
+                        {
+                            DestinationTableName = _tableName,
+                        };
                         dt = new System.Data.DataTable();
                         kinds = new SqlServerBulkValueStaging.DestinationKind[columns.Count];
                         for (var i = 0; i < columns.Count; i++)
@@ -393,7 +396,7 @@ namespace ETL_SQL.Connectors.SqlServer
                         dt.Rows.Add(dataRow);
                     }
 
-                    await bulkCopy.WriteToServerAsync(dt, effectiveCancellationToken);
+                    await bulkCopy!.WriteToServerAsync(dt, effectiveCancellationToken);
                 }
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
@@ -402,6 +405,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             finally
             {
+                (bulkCopy as IDisposable)?.Dispose();
                 if (!isShared) await conn.DisposeAsync();
             }
         }
@@ -429,14 +433,14 @@ namespace ETL_SQL.Connectors.SqlServer
                     SELECT @catalog = COALESCE(@database, DB_NAME()), @lookup = @name;
                 IF DB_ID(@catalog) IS NOT NULL
                 BEGIN
-                    DECLARE @sql nvarchar(max) = N'SELECT c.name, TYPE_NAME(c.system_type_id) FROM ' + QUOTENAME(@catalog)
+                    DECLARE @sql nvarchar(max) = N'SELECT c.name, TYPE_NAME(c.system_type_id), c.is_identity FROM ' + QUOTENAME(@catalog)
                         + N'.sys.columns AS c WHERE c.object_id = OBJECT_ID(@lookup);';
                     EXEC sys.sp_executesql @sql, N'@lookup nvarchar(776)', @lookup = @lookup;
                 END
             END
             """;
 
-        private async Task<Dictionary<string, SqlServerBulkValueStaging.DestinationKind>> ReadDestinationKindsAsync(
+        private async Task<(Dictionary<string, SqlServerBulkValueStaging.DestinationKind> Kinds, string? IdentityColumn)> ReadDestinationKindsAsync(
             SqlConnection conn,
             CancellationToken cancellationToken)
         {
@@ -447,13 +451,15 @@ namespace ETL_SQL.Connectors.SqlServer
                 Value = _tableName!,
             });
 
+            string? identityColumn = null;
             var kinds = new Dictionary<string, SqlServerBulkValueStaging.DestinationKind>(StringComparer.OrdinalIgnoreCase);
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 kinds.TryAdd(reader.GetString(0), SqlServerBulkValueStaging.KindOf(reader.IsDBNull(1) ? null : reader.GetString(1)));
+                if (reader.GetBoolean(2)) identityColumn = reader.GetString(0);
             }
-            return kinds;
+            return (kinds, identityColumn);
         }
 
         public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null) =>

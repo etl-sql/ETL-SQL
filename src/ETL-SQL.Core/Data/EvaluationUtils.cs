@@ -505,6 +505,13 @@ public static class EvaluationUtils
         }
     }
 
+    /// <summary>CAST, TRY_CAST and CONVERT: applies the length of the type, and refuses an unknown type.</summary>
+    public static object? CastExplicit(object? value, string type)
+    {
+        TypeConverter.RequireKnown(type);
+        return value is null or DBNull ? null : TypeConverter.CastExplicit(value, type);
+    }
+
     // These lambdas capture a parameter. Inside the methods above they would allocate for every value compared.
     private static bool ListsAreEqual(ListValue left, ListValue right, ILogger? logger, bool caseSensitive) =>
         ListValue.Compare(left, right, (x, y) => IsSoftEqual(x, y, logger, caseSensitive) ? 0 : 1) == 0;

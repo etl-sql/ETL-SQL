@@ -140,6 +140,7 @@ public static class TypeConverter
                 var converted = converter(value);
                 if (converted != null)
                 {
+                    if (parameterStart >= 0 && converted is decimal number) return DecimalLimits.Of(typeName).Apply(number, typeName);
                     if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" && typeName.Contains('('))
                     {
                         var idx = typeName.IndexOf('(');
@@ -172,6 +173,85 @@ public static class TypeConverter
             }
         }
         return value;
+    }
+
+    /// <summary>
+    /// CAST as a script writes it: text and binary values are cut to the length of the type, as in SQL Server and PostgreSQL.
+    /// A column refuses such a value instead, so <see cref="Cast"/> does not cut it.
+    /// </summary>
+    // COMPAT_BREAK: 0.24.0 — CAST ignored the length, and returned the value unchanged for an unknown type (#375).
+    public static object? CastExplicit(object value, string typeName)
+    {
+        RequireKnown(typeName);
+        if (value is ProtectedValue) return CastProtectedExplicit(value, typeName);
+        var converted = Cast(value, typeName);
+        if (!typeName.Contains('(')) return converted;
+        return converted switch
+        {
+            string text when LengthOf(typeName) is { } length && text.Length > length => text[..length],
+            byte[] bytes when LengthOf(typeName) is { } length && bytes.Length > length => bytes[..length],
+            int or long or short or byte when ETL_SQL.Data.IntegerConstraint.For(typeName) is { } limit => limit.Check(converted, typeName),
+            _ => converted,
+        };
+    }
+
+    // Separate, because a lambda in CastExplicit would allocate its closure on every call.
+    private static object? CastProtectedExplicit(object value, string typeName) =>
+        ProtectedValue.Lift(value, inner => CastExplicit(inner!, typeName));
+
+    /// <summary>Refuses a type name that a script wrote and that the engine does not have.</summary>
+    public static void RequireKnown(string? typeName)
+    {
+        if (string.IsNullOrWhiteSpace(typeName)) return;
+        var length = typeName.IndexOf('(');
+        var name = (length < 0 ? typeName : typeName[..length]).Trim();
+        if (_converters.ContainsKey(name) || TypeCatalog.Find(name) != null || TypeCatalog.IsUntyped(name)) return;
+        throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Unknown type '{typeName}'.");
+    }
+
+    /// <summary>The 3 of VARCHAR(3). Null for VARCHAR(MAX).</summary>
+    private static int? LengthOf(string typeName)
+    {
+        var start = typeName.IndexOf('(');
+        var end = typeName.IndexOf(')', start + 1);
+        return end > start && int.TryParse(typeName.AsSpan(start + 1, end - start - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
+            ? length : null;
+    }
+
+    /// <summary>The precision and scale of DECIMAL(p, s).</summary>
+    private sealed record DecimalLimits(int Precision, int Scale)
+    {
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DecimalLimits> s_byType = new();
+
+        public static DecimalLimits Of(string typeName) => s_byType.GetOrAdd(typeName, static name =>
+        {
+            var parts = name[(name.IndexOf('(') + 1)..].TrimEnd(' ', ')').Split(',');
+            var scale = 0;
+            if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var precision) || precision < 1
+                || parts.Length > 1 && !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out scale)
+                || scale < 0 || scale > precision)
+                throw new ArgumentException("The precision must be at least 1, and the scale between 0 and the precision.");
+            return new DecimalLimits(precision, scale);
+        });
+
+        // Null when the limit always holds: a decimal never has more than 29 digits.
+        private readonly decimal? _limit = Precision - Scale < 29 ? PowerOfTen(Precision - Scale) : null;
+
+        // COMPAT_BREAK: 0.24.0 — precision and scale were ignored (#375).
+        public decimal Apply(decimal value, string typeName)
+        {
+            var rounded = Scale >= 28 ? value : Math.Round(value, Scale, MidpointRounding.AwayFromZero);
+            if (_limit is { } limit && Math.Abs(rounded) >= limit)
+                throw new OverflowException($"The value has more than {Precision - Scale} digit(s) before the decimal point, which {typeName} cannot hold.");
+            return rounded;
+        }
+
+        private static decimal PowerOfTen(int digits)
+        {
+            var result = 1m;
+            for (var i = 0; i < digits; i++) result *= 10m;
+            return result;
+        }
     }
 
     /// <summary>

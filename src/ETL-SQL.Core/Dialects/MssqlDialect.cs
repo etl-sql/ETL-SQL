@@ -64,4 +64,10 @@ public class MssqlDialect : DefaultSqlDialect
         }
         return sql;
     }
+
+    public override string FormatIdentity(ColumnDefinition column) =>
+        $"IDENTITY({column.IdentitySeed}, {column.IdentityStep})";
+
+    public override string FormatCreateTableIfNotExists(string name, string definition) =>
+        $"IF OBJECT_ID(N'{name.Replace("'", "''")}', N'U') IS NULL CREATE TABLE {name} {definition};";
 }

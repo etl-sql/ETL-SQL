@@ -52,10 +52,27 @@ public class DataSourceManager(
             {
                 await mem.FlushToSpillAsync();
                 var chunks = mem.GetSpillChunks().ToList();
-                result.Add(new ETL_SQL.Core.Execution.SavedTempTable(kvp.Key, mem.Schema.Values.ToList(), chunks));
+                result.Add(new ETL_SQL.Core.Execution.SavedTempTable(kvp.Key, SavedColumns(mem), chunks, SavedRules(kvp.Key, mem)));
             }
         }
         return result;
+    }
+
+    /// <summary>A restored table goes on with the next IDENTITY number. <see cref="SavedRules"/> holds the expressions.</summary>
+    private static List<ColumnDefinition> SavedColumns(InMemoryDataSource table) =>
+        table.Schema.Values.Select(column => column with
+        {
+            IdentitySeed = column.IsIdentity && table.LastIdentity is { } last ? last + column.IdentityStep : column.IdentitySeed,
+            DefaultExpression = null,
+            CheckConstraint = null,
+            ForeignKey = null
+        }).ToList();
+
+    private static string? SavedRules(string name, InMemoryDataSource table)
+    {
+        if (table.TableConstraints.Count == 0 && table.Schema.Values.All(column =>
+            column is { DefaultExpression: null, CheckConstraint: null, ForeignKey: null })) return null;
+        return TableRules.Write(name, table.Schema.Values, table.TableConstraints);
     }
 
     /// <summary>
@@ -622,60 +639,34 @@ public class DataSourceManager(
         return mem;
     }
 
-    /// <summary>Restores a temporary table from its persisted spill chunks.</summary>
-    public IDataSource RestoreTempTable(TempTableInfo info)
+    /// <summary>Restores a temporary table, with its rules, from its persisted spill chunks.</summary>
+    public async Task<IDataSource> RestoreTempTableAsync(TempTableInfo info)
     {
         _evaluator.CancellationToken.ThrowIfCancellationRequested();
 
-        var ds = new InMemoryDataSource();
-        ds.Validator = _evaluator;
-        ds.ExecutionContext = _evaluator;
-
-        // Restore schema (full ColumnDefinitions and TableConstraints)
-        if (info.Columns != null && info.Columns.Count > 0)
+        var ds = new InMemoryDataSource { Validator = _evaluator, ExecutionContext = _evaluator };
+        // COMPAT_BREAK: 0.24.0 — only NOT NULL and the types came back (#384).
+        List<TableConstraint> constraints = [];
+        if (info.Rules != null)
         {
-            ds.SetSchema(info.Columns, MapToAst(info.Constraints));
+            if (TableRules.Read(info.Rules) is not { } create || create.Columns.Count != info.Columns.Count)
+                throw new ExecutionException($"The rules of the saved table {info.Name} can't be read, so the session was not opened.");
+            for (var i = 0; i < info.Columns.Count; i++)
+            {
+                info.Columns[i].DefaultExpression = create.Columns[i].DefaultExpression;
+                info.Columns[i].CheckConstraint = create.Columns[i].CheckConstraint;
+                info.Columns[i].ForeignKey = create.Columns[i].ForeignKey;
+            }
+            constraints = create.TableConstraints;
         }
+        ds.SetSchema(info.Columns, constraints);
 
-        // High-Performance Path: Restore from Persistent Spill Chunks
-        if (info.SpillChunkNames != null && info.SpillChunkNames.Count > 0)
+        if (info.SpillChunkNames.Count > 0)
         {
-            ds.Rehydrate(info.Columns ?? new(), info.SpillChunkNames);
+            await ds.RehydrateAsync(info.SpillChunkNames, ((IExecutionContext)_evaluator).EffectiveBatchSize, _evaluator.CancellationToken);
             _logger.Debug("[SESSION] Rehydrated temp table {TableName} from {ChunkCount} spill chunks.", info.Name, info.SpillChunkNames.Count);
-            return ds;
         }
-
         return ds;
-    }
-
-    private List<TableConstraint> MapToAst(IEnumerable<TableConstraintInfo> constraints)
-    {
-        var result = new List<TableConstraint>();
-        foreach (var info in constraints)
-        {
-            TableConstraint? tc = null;
-            switch (info.Type)
-            {
-                case ConstraintType.PrimaryKey:
-                    tc = new TablePrimaryKeyConstraint(info.Columns);
-                    break;
-                case ConstraintType.Unique:
-                    tc = new TableUniqueConstraint(info.Columns);
-                    break;
-                case ConstraintType.Check:
-                    tc = new TableCheckConstraint(info.Expression!);
-                    break;
-                case ConstraintType.ForeignKey:
-                    tc = new TableForeignKeyConstraint(info.Columns, info.ForeignKey!);
-                    break;
-            }
-            if (tc != null)
-            {
-                tc.ConstraintName = info.Name;
-                result.Add(tc);
-            }
-        }
-        return result;
     }
 
     /// <summary>

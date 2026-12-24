@@ -121,12 +121,12 @@ public class CteManager(ILogger logger)
                             else if (val is DateOnly) type = "DATE";
                             else if (val is DateTime) type = "DATETIME";
                             else if (val is bool) type = "BOOLEAN";
-                            colDefs.Add(new ColumnDefinition(colName, type, true));
+                            colDefs.Add(new ColumnDefinition(colName, type, false));
                         }
                     }
                     else if (depth == 1)
                     {
-                        foreach (var colName in currentStep.ColumnNames) colDefs.Add(new ColumnDefinition(colName, "STRING", true));
+                        foreach (var colName in currentStep.ColumnNames) colDefs.Add(new ColumnDefinition(colName, "STRING", false));
                     }
 
                     mem.SetSchema(colDefs);
@@ -256,7 +256,7 @@ public class CteManager(ILogger logger)
         foreach (var col in colDefs)
         {
             if (col.DataType == "DECIMAL" && AllValuesIntegral(rows, col.ColumnName))
-                result.Add(new ColumnDefinition(col.ColumnName, "INT", col.IsNullable));
+                result.Add(new ColumnDefinition(col.ColumnName, "INT", false) { IsNullable = col.IsNullable });
             else
                 result.Add(col);
         }

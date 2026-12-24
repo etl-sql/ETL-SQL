@@ -198,7 +198,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                     // rather than half-mapping — and say so, because a silent fallback is the same
                     // defect wearing a different hat.
                     var pairing = ResolvePairing(
-                        mapping, batch.ColumnNames, headerPresent && !forcePositional, out var pairedByName);
+                        stmt.Columns ?? OmittedColumns.Receiving(destination, destColumns, batch.ColumnNames.Count), batch.ColumnNames, headerPresent && !forcePositional, out var pairedByName);
 
                     if (batchIndex == 1)
                     {
@@ -228,11 +228,12 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                             mappingWarningCount++;
                             _logger.Warning(
                                 "Bulk insert into '{Target}' maps {SourceCount} source columns to {TargetCount} target "
-                                + "columns. Surplus source columns are ignored; unmatched target columns remain NULL.",
+                                + "columns. Surplus source columns are ignored; unmatched target columns get their DEFAULT, or NULL.",
                                 stmt.TargetTable.TableName, batch.ColumnNames.Count, mapping.Count);
                         }
                     }
 
+                    var omitted = OmittedColumns.Of(destination, pairing.Select(pair => pair.Target).ToList());
                     foreach (var sourceRow in batch.Rows)
                     {
                         var mappedRow = new Row();
@@ -240,6 +241,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                         {
                             mappedRow[target] = NullIfBlank(sourceRow[sourceColumn]);
                         }
+                        if (omitted != null && !context.IsWhatIf) await omitted.FillAsync(mappedRow, context);
                         await mappedBatch.AddRowAsync(mappedRow);
                     }
                     yield return mappedBatch;

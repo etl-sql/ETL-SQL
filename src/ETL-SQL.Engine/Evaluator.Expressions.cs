@@ -33,7 +33,7 @@ public partial class Evaluator
     }
 
     public ValueTask<object?> EvaluateForAssignment(Expression? expr, Row context, bool openSealed)
-        => _expressionEvaluator.Evaluate(expr, context, openSealed);
+        => _expressionEvaluator.EvaluateValueOrTable(expr, context, openSealed);
 
     public IAsyncEnumerable<Row> EvaluateStream(Expression? expr, Row context)
         => _expressionEvaluator.EvaluateStream(expr, context);

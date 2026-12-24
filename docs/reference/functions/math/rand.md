@@ -11,7 +11,7 @@ RAND(seed)
 
 ## Parameters
 
-- **seed** - Optional integer seed value for a reproducible sequence.
+- **seed** - Optional whole number. The same seed always gives the same number.
 
 ## Returns
 
@@ -23,7 +23,7 @@ When `seed` is `NULL`, behavior is the same as calling `RAND()` without a seed.
 
 ## Remarks
 
-- Without a seed, each call returns a different value. With a seed, the same seed always starts the same sequence.
+- Without a seed, each call returns a different value. With a seed, every call with that seed returns the same value, also in each row of a query.
 - To generate a random integer in a range: `FLOOR(RAND() * (max - min + 1)) + min`.
 - See also [`RANDOM_INT`](../random-guid/random_int.md) and [`RANDOM_DECIMAL`](../random-guid/random_decimal.md) for range-bounded shortcuts.
 

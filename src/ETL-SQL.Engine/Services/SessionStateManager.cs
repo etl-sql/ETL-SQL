@@ -238,7 +238,8 @@ public class SessionStateManager : ISessionStateManager
                 {
                     Name = saved.TableName,
                     Columns = saved.Schema,
-                    SpillChunkNames = saved.ChunkNames
+                    SpillChunkNames = saved.ChunkNames,
+                    Rules = saved.Rules
                 });
             }
 

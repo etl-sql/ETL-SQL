@@ -938,6 +938,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         // 4. Strategy Selection
         bool hasAgg = finalColumns.Any(c => aggregateEngine.IsAggregate(c.Expression)) || stmt.GroupBy != null;
+        if ((hasAgg || stmt.HavingClause != null) && context.OuterRowStack.Count > 0 && IsWithoutTable(stmt))
+            aggregateEngine.RefuseOuterColumns(finalColumns.Select(column => column.Expression).Append(stmt.HavingClause), context.OuterRowStack);
         bool hasWindow = finalColumns.Any(c => windowEngine.IsWindowFunction(c.Expression));
         bool hasOnlyStreamingRowNumber = hasWindow
             && finalColumns.Where(column => windowEngine.IsWindowFunction(column.Expression))
@@ -1362,4 +1364,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 return expr;
         }
     }
+
+    /// <summary>A SELECT without FROM reads the one row of DUAL.</summary>
+    private static bool IsWithoutTable(SelectStatement stmt) =>
+        stmt.Joins.Count == 0 && stmt.FromTable is { Subquery: null, FunctionCall: null, ConnectionName: null } from
+        && from.TableName.Equals("DUAL", StringComparison.OrdinalIgnoreCase);
 }

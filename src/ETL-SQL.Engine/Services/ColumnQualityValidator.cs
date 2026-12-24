@@ -856,7 +856,8 @@ public sealed class ColumnQualityValidator
         object? converted;
         try
         {
-            converted = _context.CastToType(value, rule.DeclaredType);
+            // Without DECIMAL(p,s): the conversion rounds to it, and a value that loses digits must fail.
+            converted = _context.CastToType(value, rule.Scale == null ? rule.DeclaredType : rule.DeclaredType.Split('(')[0]);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -866,7 +867,7 @@ public sealed class ColumnQualityValidator
         if (converted is null or DBNull) return false;
         if (rule.Precision is not { } precision) return true;
 
-        // The shared converter ignores DECIMAL(p,s) and VARCHAR(n) widths, so they are checked here.
+        // The conversion above keeps the whole number and the whole text, so the widths are checked here.
         // Leaving them unchecked would let a declaration that reads as a constraint verify nothing.
         return rule.Scale is { } scale
             ? converted is decimal number && FitsPrecisionScale(number, precision, scale)

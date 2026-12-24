@@ -53,7 +53,24 @@ END;
 
 See syntax above for connections, tables, indexes, sets, and views.
 
+## Generated Numbers
+
+`IDENTITY` gives each new row the next number. `IDENTITY(100, 5)` starts at 100 and counts in steps of 5; the default is `IDENTITY(1, 1)`.
+
+```sql
+CREATE TABLE #orders (id INT IDENTITY, item VARCHAR(20));
+INSERT INTO #orders VALUES ('pen'), ('ink');        -- ids 1 and 2
+INSERT INTO #orders (id, item) VALUES (10, 'pad');  -- the next id is 11
+```
+
+- A table can have one `IDENTITY` column, with a whole-number type. The column is `NOT NULL`, and it can't have a `DEFAULT`.
+- `INSERT`, `MERGE` and `BULK INSERT` can leave the column out, also without a column list.
+- `DELETE` and `ROLLBACK` don't give numbers back. `TRUNCATE TABLE` starts again at the first number, except in a transaction.
+- On a database connection, the database generates the numbers. MSSQL, Snowflake, PostgreSQL and Oracle support a start and a step, and MySQL only `IDENTITY(1, 1)`. Other databases refuse `IDENTITY`.
+
 ## Notes
+- `CREATE TABLE` on a database connection sends every rule of the table: keys, `NOT NULL`, `UNIQUE`, `CHECK` and `REFERENCES`. A database that does not support a rule returns an error.
+- `CREATE TABLE IF NOT EXISTS` keeps an existing table and its rows. Oracle connections refuse it.
 - Connection types: MSSQL, POSTGRES, MYSQL, SQLITE, ORACLE, FLATFILE, SFTP, S3, SMTP, API, SNOWFLAKE, BIGQUERY, REDSHIFT, ODBC.
 - Supported lifecycle modifiers vary by object kind. See the [Lifecycle Capability Matrix](../lifecycle-matrix.md) before using `CREATE IF NOT EXISTS`, `CREATE OR ALTER`, or `CREATE OR REPLACE`.
 - `ENC:` prefix marks an encrypted credential value decrypted at connect time.

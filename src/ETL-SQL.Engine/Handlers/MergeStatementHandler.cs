@@ -124,6 +124,13 @@ public class MergeStatementHandler : IStatementHandler
     /// <remarks>Optimized with O(S+T) hash-join for equality conditions.</remarks>
     private async Task PerformInMemoryMerge(MergeStatement stmt, IDataSource target, IDataSource source, IExecutionContext context)
     {
+        foreach (var clause in stmt.NotMatchedClauses.Where(c => c.ActionType == MergeActionType.INSERT))
+        {
+            var columns = clause.InsertColumns is { Count: > 0 } listed ? listed
+                : OmittedColumns.Receiving(target, (await target.GetColumnsAsync(context.CancellationToken)).ToList(), clause.InsertValues!.Count);
+            OmittedColumns.RequireSameCount(clause.InsertValues!.Count, columns.Count, $"MERGE INTO {stmt.TargetTable.TableName}", clause.InsertColumns is { Count: > 0 }, stmt);
+        }
+
         using var mergeLease = context.MemoryArbiter.AcquireLease();
         var operatorBudget = (long)context.EffectiveOperatorMemoryGrantMB * 1024 * 1024;
         long retainedBytes = 0;
@@ -353,8 +360,10 @@ public class MergeStatementHandler : IStatementHandler
                 var newRow = new Row();
                 var targetCols = (await target.GetColumnsAsync(context.CancellationToken)).ToList();
                 var colNames = (clause.InsertColumns != null && clause.InsertColumns.Count > 0) ? clause.InsertColumns : targetCols;
-                for (int i = 0; i < colNames.Count && i < clause.InsertValues!.Count; i++)
-                    newRow[colNames[i]] = await context.EvaluateOperand(clause.InsertValues[i], sEvalRow);
+                var given = clause.InsertColumns is { Count: > 0 } ? colNames : OmittedColumns.Receiving(target, colNames, clause.InsertValues!.Count);
+                for (int i = 0; i < given.Count; i++)
+                    newRow[given[i]] = await context.EvaluateOperand(clause.InsertValues![i], sEvalRow);
+                if (OmittedColumns.Of(target, given) is { } omitted) await omitted.FillAsync(newRow, context);
 
                 rowsToAdd.Add(newRow);
                 outputRows.Add(new MergeOutputRow(newRow.Clone(), null, "INSERT"));

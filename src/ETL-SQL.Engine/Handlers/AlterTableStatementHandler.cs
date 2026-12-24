@@ -52,7 +52,8 @@ public class AlterTableStatementHandler : IStatementHandler
             switch (stmt.Action)
             {
                 case AlterTableActionType.ADD:
-                    mem.AddColumn(stmt.NewColumn!);
+                    ETL_SQL.Core.Data.TypeConverter.RequireKnown(stmt.NewColumn!.DataType);
+                    mem.AddColumn(stmt.NewColumn);
                     break;
                 case AlterTableActionType.DROP_COLUMN:
                     mem.DropColumn(stmt.ColumnToDelete!);

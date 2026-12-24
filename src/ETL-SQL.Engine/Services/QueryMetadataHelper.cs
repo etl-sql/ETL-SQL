@@ -127,13 +127,17 @@ public class QueryMetadataHelper
     /// <param name="receiver">What receives the rows, for messages: <c>INSERT INTO #t</c>.</param>
     // COMPAT_BREAK: 0.24.0 — INSERT ... SELECT, UNION ALL and recursive CTEs used to match by name first.
     internal static async IAsyncEnumerable<DataTable> AlignByPosition(
-        IExecutionContext context, IAsyncEnumerable<DataTable> batches, IReadOnlyList<string> targetColumns, string receiver, AstNode at)
+        IExecutionContext context, IAsyncEnumerable<DataTable> batches, IReadOnlyList<string> targetColumns, string receiver, AstNode at,
+        string? identityColumn = null)
     {
         IReadOnlyList<string>? checkedNames = null;
         await foreach (var batch in batches)
         {
             var names = batch.ColumnNames;
             if (names.Count == 0) { yield return batch; continue; }
+            // The query may leave out the IDENTITY column, as in SQL Server.
+            if (identityColumn != null && names.Count == targetColumns.Count - 1)
+                targetColumns = targetColumns.Where(column => !column.Equals(identityColumn, StringComparison.OrdinalIgnoreCase)).ToList();
             RequireSameCount(names.Count, targetColumns.Count, receiver, at);
             if (checkedNames == null)
             {

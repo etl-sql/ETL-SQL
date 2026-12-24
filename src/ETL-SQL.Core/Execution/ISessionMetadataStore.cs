@@ -59,4 +59,8 @@ public sealed record PreflightPins(string SessionId, string Root, SortedDictiona
         && SessionId == other.SessionId && Root == other.Root && Children.SequenceEqual(other.Children);
 }
 
-public record SavedTempTable(string TableName, List<ColumnDefinition> Schema, List<string> ChunkNames);
+/// <param name="Rules">
+/// CREATE TABLE as text, when the table has a DEFAULT, CHECK, foreign key or table-level rule. An expression can't be read
+/// back from JSON, so <paramref name="Schema"/> leaves these out.
+/// </param>
+public record SavedTempTable(string TableName, List<ColumnDefinition> Schema, List<string> ChunkNames, string? Rules = null);

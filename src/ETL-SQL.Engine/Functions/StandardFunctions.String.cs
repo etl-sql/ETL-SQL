@@ -98,11 +98,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("CONCAT_WS", ConcatWs, "CONCAT_WS(sep, str1, str2, ...): Concatenates strings with a separator.");
             registry.RegisterWithHelp("SPLIT_PART", SplitPart, "SPLIT_PART(str, sep, part): Returns the nth part of a string after splitting by a separator.");
             registry.RegisterWithHelp("SPACE", (args, ctx) => args[0] == null ? null : new string(' ', Math.Max(0, Convert.ToInt32(args[0]))), "SPACE(n): Returns a string of n spaces.");
-            registry.RegisterWithHelp("REGEXP_LIKE", RegexpLike, "REGEXP_LIKE(str, pattern): Returns 1 if the string matches the pattern, 0 otherwise.");
-            registry.RegisterWithHelp("REGEXP_SUBSTR", RegexpSubstr, "REGEXP_SUBSTR(str, pattern): Returns the substring that matches the pattern.");
-            registry.RegisterWithHelp("REGEXP_REPLACE", RegexpReplace, "REGEXP_REPLACE(str, pat, repl): Replaces matches of a pattern with a replacement string.");
-            registry.RegisterWithHelp("REGEXP_INSTR", RegexpInstr, "REGEXP_INSTR(str, pattern): Returns the 1-based position of the first pattern match.");
-            registry.RegisterWithHelp("REGEXP_COUNT", RegexpCount, "REGEXP_COUNT(str, pattern): Returns the number of times a pattern occurs in the string.");
+            RegexFunctions.Register(registry);
             registry.RegisterWithHelp("LPAD", Lpad, "LPAD(str, length [, pad_str]): Left-pads str to length using pad_str (defaults to space). Truncates if str exceeds length.");
             registry.RegisterWithHelp("RPAD", Rpad, "RPAD(str, length [, pad_str]): Right-pads str to length using pad_str (defaults to space). Truncates if str exceeds length.");
             registry.RegisterWithHelp("REPEAT", (args, ctx) =>
@@ -382,78 +378,6 @@ namespace ETL_SQL.Engine.Functions
             if (part <= 0) return null;
             var parts = s.Split(new[] { sep }, StringSplitOptions.None);
             return part <= parts.Length ? parts[part - 1] : "";
-        }
-
-        private static object? RegexpLike(List<object?> args, IExecutionContext ctx)
-        {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return 0m;
-            try
-            {
-                return Regex.IsMatch(Text(args[0])!, Text(args[1])!, RegexOptions.IgnoreCase, RegexTimeout(ctx)) ? 1m : 0m;
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                ctx.Logger.Warning("Regex timeout exceeded in REGEXP_LIKE.");
-                return null;
-            }
-        }
-
-        private static object? RegexpSubstr(List<object?> args, IExecutionContext ctx)
-        {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return null;
-            try
-            {
-                var match = Regex.Match(Text(args[0])!, Text(args[1])!, RegexOptions.IgnoreCase, RegexTimeout(ctx));
-                return match.Success ? match.Value : null;
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                ctx.Logger.Warning("Regex timeout exceeded in REGEXP_SUBSTR.");
-                return null;
-            }
-        }
-
-        private static object? RegexpReplace(List<object?> args, IExecutionContext ctx)
-        {
-            if (args.Count < 3 || args[0] == null || args[1] == null) return args.FirstOrDefault();
-            try
-            {
-                return Regex.Replace(Text(args[0])!, Text(args[1])!, Text(args[2]) ?? "", RegexOptions.IgnoreCase, RegexTimeout(ctx));
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                ctx.Logger.Warning("Regex timeout exceeded in REGEXP_REPLACE.");
-                return args[0];
-            }
-        }
-
-        private static object? RegexpInstr(List<object?> args, IExecutionContext ctx)
-        {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return 0m;
-            try
-            {
-                var match = Regex.Match(Text(args[0])!, Text(args[1])!, RegexOptions.IgnoreCase, RegexTimeout(ctx));
-                return match.Success ? (decimal)(match.Index + 1) : 0m;
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                ctx.Logger.Warning("Regex timeout exceeded in REGEXP_INSTR.");
-                return null;
-            }
-        }
-
-        private static object? RegexpCount(List<object?> args, IExecutionContext ctx)
-        {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return 0m;
-            try
-            {
-                return (decimal)Regex.Matches(Text(args[0])!, Text(args[1])!, RegexOptions.IgnoreCase, RegexTimeout(ctx)).Count;
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                ctx.Logger.Warning("Regex timeout exceeded in REGEXP_COUNT.");
-                return null;
-            }
         }
 
         private static TimeSpan RegexTimeout(IExecutionContext ctx)

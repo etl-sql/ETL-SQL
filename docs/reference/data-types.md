@@ -16,6 +16,9 @@ ETL-SQL's built-in data types. For converting between them, see
 | `REAL` | 4 bytes | Approximate (~6-9 significant digits) |
 | `MONEY` | 8 bytes | Fixed-precision currency (4 decimal places) |
 
+A `DECIMAL(P,S)` value is rounded to `S` decimals in `CAST`, in variables and in temp-table columns. A number that needs
+more than `P - S` digits before the decimal point is an error. `DECIMAL` without a precision keeps the value as it is.
+
 ### Integer Precision & Sign Constraints
 
 Integer types (`INT`, `INTEGER`, `BIGINT`, `SMALLINT`, `TINYINT`) support optional digit precision limits and sign constraints in table definitions (both `#temp` tables and `FLATFILE` fixed-width schemas):

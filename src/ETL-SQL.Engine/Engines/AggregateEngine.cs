@@ -562,6 +562,31 @@ public class AggregateEngine
         }
     }
 
+    /// <summary>
+    /// #386: in a subquery without its own table, an aggregate over a column belongs to the outer query. ETL-SQL would
+    /// run it for each row, which gives other results, so it is refused.
+    /// </summary>
+    public void RefuseOuterColumns(IEnumerable<Expression?> expressions, IEnumerable<Row> outerRows)
+    {
+        var aggregates = new List<FunctionCallExpression>();
+        foreach (var expression in expressions) if (expression != null) CollectAggregates(expression, aggregates);
+        foreach (var aggregate in aggregates)
+        {
+            // The name of a date part, as in DATEADD(day, 1, @d), is no column.
+            var column = aggregate.GetSourceColumns().FirstOrDefault(name => name != "*"
+                && (!s_dateParts.Contains(name) || outerRows.Any(row => row != null && row.TryGetValue(name, out _))));
+            if (column != null)
+                throw new ExecutionException($"{aggregate.ToSql()} is in a subquery without FROM, but '{column}' is a column of the outer query. "
+                    + "Write the aggregate in the outer query, or give the subquery its own FROM.");
+        }
+    }
+
+    private static readonly HashSet<string> s_dateParts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "year", "yyyy", "yy", "quarter", "qq", "q", "month", "mm", "m", "week", "wk", "ww", "isoweek", "weekday", "dw", "dayofyear", "dy", "y",
+        "day", "dd", "d", "hour", "hh", "minute", "mi", "n", "second", "ss", "s", "millisecond", "ms", "microsecond", "mcs",
+    };
+
     private static string AggregateName(FunctionCallExpression function)
     {
         var name = function.FunctionName.ToUpperInvariant();

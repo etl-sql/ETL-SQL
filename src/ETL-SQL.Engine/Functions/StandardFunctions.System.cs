@@ -20,7 +20,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("REMOVE_FROM_LIST", RemoveFromList, "REMOVE_FROM_LIST(@list, value): Removes all occurrences of a value from a list variable.");
             registry.RegisterWithHelp("SORT_LIST", SortList, "SORT_LIST(list[, 'ASC'|'DESC']): Returns a sorted version of the list.");
 
-            registry.RegisterWithHelp("CAST", (args, ctx) => args.Count >= 2 ? EvaluationUtils.CastToType(args[0], args[1]?.ToString() ?? "STRING") : args[0], "CAST(expr AS type): Converts an expression to a target data type.");
+            registry.RegisterWithHelp("CAST", (args, ctx) => args.Count >= 2 ? EvaluationUtils.CastExplicit(args[0], args[1]?.ToString() ?? "STRING") : args[0], "CAST(expr AS type): Converts an expression to a target data type.");
             registry.RegisterWithHelp("COUNT", Count, "COUNT(col): Returns the number of items in a collection.");
             registry.RegisterWithHelp("GENERATE_SERIES", GenerateSeries, "GENERATE_SERIES(start, stop[, step]): Generates a series of numbers.");
             registry.RegisterWithHelp("UNNEST", Unnest, "UNNEST(list): Table-valued — expands a list/array into one 'Value' row per element. Use in FROM or CROSS APPLY.");
@@ -276,9 +276,11 @@ namespace ETL_SQL.Engine.Functions
         private static object? TryCast(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 2) return null;
+            var type = args[1]?.ToString() ?? "STRING";
+            TypeConverter.RequireKnown(type);
             try
             {
-                return EvaluationUtils.CastToType(args[0], args[1]?.ToString() ?? "STRING");
+                return EvaluationUtils.CastExplicit(args[0], type);
             }
             catch
             {
@@ -321,12 +323,13 @@ namespace ETL_SQL.Engine.Functions
                 }
             }
 
-            return EvaluationUtils.CastToType(value, targetType);
+            return EvaluationUtils.CastExplicit(value, targetType);
         }
 
         private static object? TryConvertValue(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 2) return null;
+            TypeConverter.RequireKnown(args[0]?.ToString());
             try
             {
                 return ConvertValue(args, ctx);

@@ -265,9 +265,20 @@ public static class SqliteExecutionProfile
         return new QueryScan(walk.ReadsSqlite, walk.HasDataQualityRules);
     }
 
+    /// <summary>
+    /// Whether <paramref name="query"/> reads <paramref name="target"/>, also through a view or a function. True as well
+    /// when it runs something that can't be looked into.
+    /// </summary>
+    internal static bool Reads(object query, TableReference target, IExecutionContext context)
+    {
+        var walk = new Walk(context, target);
+        walk.Visit(query);
+        return walk.ReadsTarget;
+    }
+
     private static readonly ConcurrentDictionary<Type, PropertyInfo[]> Properties = new();
 
-    private sealed class Walk(IExecutionContext context)
+    private sealed class Walk(IExecutionContext context, TableReference? target = null)
     {
         private readonly bool _anySqlite = context.Connections.Values.Any(Applies)
             || context is Evaluator { IsWhatIf: true } ev && ev.PreviewConnections.Values.Any(Applies);
@@ -276,6 +287,7 @@ public static class SqliteExecutionProfile
 
         public bool ReadsSqlite { get; private set; }
         public bool HasDataQualityRules { get; private set; }
+        public bool ReadsTarget { get; private set; }
 
         public void Visit(object? value)
         {
@@ -302,6 +314,7 @@ public static class SqliteExecutionProfile
                     HasDataQualityRules = true;
                     break;
                 case Statement statement when !IsQueryShaped(statement):
+                    ReadsTarget = true;
                     ReadsSqlite |= _anySqlite;
                     break;
             }
@@ -339,7 +352,13 @@ public static class SqliteExecutionProfile
                 ?? (table.FunctionCall != null ? table.SchemaName : null)
                 ?? table.TableName;
             if (Applies(connection, context)) ReadsSqlite = true;
+            // The schema may be left out in one of the two names, so it is not compared.
+            if (target != null && LastPart(table.TableName).Equals(LastPart(target.TableName), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(table.ConnectionName, target.ConnectionName, StringComparison.OrdinalIgnoreCase))
+                ReadsTarget = true;
         }
+
+        private static string LastPart(string name) => name[(name.LastIndexOf('.') + 1)..];
 
         // Statements that only compute a value or a result set; anything else runs something.
         private static bool IsQueryShaped(Statement statement) => statement is SelectStatement or SetOperationStatement

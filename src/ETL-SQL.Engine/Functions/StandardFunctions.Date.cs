@@ -34,7 +34,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("DATETIMEOFFSETSFROMPARTS", DateTimeOffsetsFromParts, "DATETIMEOFFSETSFROMPARTS(...): Constructs a DATETIMEOFFSET from parts.");
 
             registry.RegisterWithHelp("TRUNC", Trunc, "TRUNC(val[, part]): Truncates a date to the specified part (default 'DAY') or a number to decimals.");
-            registry.RegisterWithHelp("TO_DATE", (args, ctx) => args.Count >= 1 ? EvaluationUtils.CastToType(args[0], "DATE") : null, "TO_DATE(str[, fmt]): Converts a string to a date.");
+            registry.RegisterWithHelp("TO_DATE", ToDate, "TO_DATE(str[, fmt]): Converts a string to a date, or returns NULL when it is not one.");
             registry.RegisterWithHelp("RELDATE", (args, ctx) => args.Count == 0 ? null : RelDateResolver.ResolveValue(args[0]?.ToString() ?? "", ctx.WeekStartDay), "RELDATE(expr): Resolves a relative date expression (e.g. 'D-7', 'M-1', 'W-1').");
             registry.RegisterWithHelp("DATEADD", DateAdd, "DATEADD(datepart, number, date): Adds a value to a date.");
             registry.RegisterWithHelp("TO_TIMESTAMP", ToTimestamp, "TO_TIMESTAMP(seconds): Converts Unix epoch seconds to a DATETIME.");
@@ -133,7 +133,24 @@ namespace ETL_SQL.Engine.Functions
         private static object? TimeFromParts(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 5) throw new ExecutionException("TIMEFROMPARTS requires 5 arguments");
-            return new TimeSpan(0, Convert.ToInt32(args[0]), Convert.ToInt32(args[1]), Convert.ToInt32(args[2]), Convert.ToInt32(args[3]));
+            var (hour, minute, second) = (Convert.ToInt32(args[0]), Convert.ToInt32(args[1]), Convert.ToInt32(args[2]));
+            var (fraction, precision) = (Convert.ToInt64(args[3]), Convert.ToInt32(args[4]));
+            // COMPAT_BREAK: 0.24.0 — the fraction was always milliseconds, whatever the precision (#385).
+            long units = 1;
+            for (var i = 0; i < precision && i < 7; i++) units *= 10;
+            if (hour is < 0 or > 23 || minute is < 0 or > 59 || second is < 0 or > 59 || precision is < 0 or > 7 || fraction < 0 || fraction >= units)
+                throw new ExecutionException($"TIMEFROMPARTS({hour}, {minute}, {second}, {fraction}, {precision}) is not a time: a part is out of range.");
+            return new TimeSpan(hour, minute, second) + TimeSpan.FromTicks(fraction * (TimeSpan.TicksPerSecond / units));
+        }
+
+        // COMPAT_BREAK: 0.24.0 — the format was ignored, so TO_DATE('03-04-2024', 'DD-MM-YYYY') was 4 March (#385).
+        private static object? ToDate(List<object?> args, IExecutionContext ctx)
+        {
+            if (args.Count < 1 || args[0] is null or DBNull || args.Count > 1 && args[1] is null or DBNull) return null;
+            if (args.Count > 1 && args[0] is not (DateTime or DateOnly or DateTimeOffset))
+                return DateFormat.Parse(Convert.ToString(args[0], System.Globalization.CultureInfo.InvariantCulture)!, args[1]!.ToString()!);
+            try { return EvaluationUtils.CastToType(args[0], "DATE"); }
+            catch (ExecutionException) { return null; }
         }
 
         private static object? DateTimeOffsetsFromParts(List<object?> args, IExecutionContext ctx)

@@ -84,6 +84,27 @@ internal static class DestinationReplacement
             destination, saved.ReadBatches(context.EffectiveBatchSize), append: false, cancellationToken);
     }
 
+    /// <summary>
+    /// Appends rows from a query that reads the destination. The whole result is saved first, so the query sees the rows
+    /// from before the statement. A table stored by column is locked during the write, and the query would wait forever.
+    /// </summary>
+    public static async Task AppendFromItselfAsync(
+        IExecutionContext context,
+        IDataSource destination,
+        IAsyncEnumerable<DataTable> batches,
+        CancellationToken cancellationToken)
+    {
+        await using var saved = new InMemoryDataSource
+        {
+            ExecutionContext = context,
+            MaxInMemoryBatches = context.MaxInMemoryBatches
+        };
+        await MutationGuard.WriteWorkTable(saved, batches, append: true, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        await MutationGuard.WriteBatches(
+            destination, saved.ReadBatches(context.EffectiveBatchSize), append: true, cancellationToken);
+    }
+
     /// <summary>Whether <paramref name="destination"/> keeps its old contents until a replacement completes.</summary>
     public static bool IsStaged(IDataSource destination) =>
         ContractOf(destination).Replace == ReplaceMethod.Staged;

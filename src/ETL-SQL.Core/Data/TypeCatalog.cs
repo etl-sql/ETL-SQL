@@ -58,6 +58,12 @@ public static class TypeCatalog
         return s_byName.GetValueOrDefault(name);
     }
 
+    /// <summary>Whether a declaration with this name keeps the value as it is.</summary>
+    public static bool IsUntyped(string name) => s_untyped.Contains(name);
+
+    private static readonly FrozenSet<string> s_untyped =
+        new[] { "ANY", "VARIANT", "SQL_VARIANT", "UNKNOWN", "OBJECT", "MARKDOWN", "TABLE", Mixed }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The type of a value the engine holds. Null for NULL and for values outside the catalog, such as a list.</summary>
     public static CatalogType? OfValue(object? value) =>
         value is null ? null : s_byValueType.GetValueOrDefault(value.GetType());

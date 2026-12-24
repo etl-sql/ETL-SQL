@@ -13,6 +13,9 @@ public static class SqlDialectRegistry
         Register(new MssqlDialect());
         Register(new PostgresDialect());
         Register(new OracleDialect());
+        Register(new MySqlDialect());
+        Register(new SqliteDialect());
+        Register(new SnowflakeDialect());
     }
 
     public static void Register(ISqlDialect dialect)

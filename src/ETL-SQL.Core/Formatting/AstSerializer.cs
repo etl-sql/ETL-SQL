@@ -367,7 +367,7 @@ public static class AstSerializer
         UnaryExpression e => FormatUnary(e),
         BinaryExpression e => FormatBinary(e),
         LiteralExpression e => FormatLiteral(e),
-        IdentifierExpression e => e.Name,
+        IdentifierExpression e => s_quotesNames ? QuotedName(Renamed(e.Name)) : e.Name,
         StarExpression e => FormatStar(e),
         MemberAccessExpression e => $"{e.Expression.ToSql()}.{e.MemberName}",
         SubqueryExpression e => $"({e.Query.ToSql().TrimEnd(';')})",
@@ -446,6 +446,57 @@ public static class AstSerializer
 
         _ => node is Statement ? "UNKNOWN STATEMENT" : node.GetType().Name
     };
+
+    // ── Text that is read back ──────────────────────────────────────────
+
+    [ThreadStatic] private static bool s_quotesNames;
+    [ThreadStatic] private static (string From, string To)? s_renames;
+
+    /// <summary>
+    /// The rules of a table as a CREATE TABLE statement that the parser reads back unchanged: names are in brackets where
+    /// that is needed. The types are not the real ones. See <see cref="Data.TableRules"/>.
+    /// </summary>
+    internal static string FormatTableRules(string table, IEnumerable<ColumnDefinition> columns, IEnumerable<TableConstraint> constraints,
+        (string From, string To)? rename)
+    {
+        s_quotesNames = true;
+        s_renames = rename;
+        try
+        {
+            static string Names(IEnumerable<string> names) => string.Join(", ", names.Select(name => QuotedName(Renamed(name))));
+            // The names in a reference are those of the other table.
+            static string Reference(ForeignKeyReference key) => $"REFERENCES {key.Table.ToSql()}({string.Join(", ", key.Columns.Select(QuotedName))})";
+            var items = columns.Select(column => QuotedName(Renamed(column.ColumnName)) + " ANY"
+                + (column.DefaultExpression != null ? $" DEFAULT ({column.DefaultExpression.ToSql()})" : "")
+                + (column.CheckConstraint != null ? $" CHECK ({column.CheckConstraint.ToSql()})" : "")
+                + (column.ForeignKey != null ? " " + Reference(column.ForeignKey) : ""))
+                .Concat(constraints.Select(constraint =>
+                    (constraint.ConstraintName != null ? $"CONSTRAINT {QuotedName(constraint.ConstraintName)} " : "") + constraint switch
+                    {
+                        TablePrimaryKeyConstraint key => $"PRIMARY KEY ({Names(key.Columns)})",
+                        TableUniqueConstraint key => $"UNIQUE ({Names(key.Columns)})",
+                        TableCheckConstraint check => $"CHECK ({check.Expression.ToSql()})",
+                        TableForeignKeyConstraint key => $"FOREIGN KEY ({Names(key.Columns)}) {Reference(key.Reference)}",
+                        _ => throw new NotSupportedException(constraint.GetType().Name)
+                    }));
+            return $"CREATE TABLE {table} ({string.Join(", ", items)});";
+        }
+        finally
+        {
+            s_quotesNames = false;
+            s_renames = null;
+        }
+    }
+
+    private static string Renamed(string name)
+    {
+        if (s_renames is not { } rename) return name;
+        if (name.Equals(rename.From, StringComparison.OrdinalIgnoreCase)) return rename.To;
+        return name.EndsWith("." + rename.From, StringComparison.OrdinalIgnoreCase) ? name[..^rename.From.Length] + rename.To : name;
+    }
+
+    private static string QuotedName(string name) => name.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '@' or '#')
+        && !name.Split('.').Any(ETL_SQL.Common.LanguageMetadata.IsKeyword) ? name : string.Join(".", name.Split('.').Select(part => $"[{part}]"));
 
     // ── Public overloads for non-AstNode types ──────────────────────────
 
@@ -1510,7 +1561,8 @@ public static class AstSerializer
         var pk = col.IsPrimaryKey ? " PRIMARY KEY" : "";
         var unq = col.IsUnique ? " UNIQUE" : "";
         var nullable = !col.IsNullable ? " NOT NULL" : "";
-        var identity = col.IsIdentity ? " IDENTITY" : "";
+        var identity = !col.IsIdentity ? ""
+            : col is { IdentitySeed: 1, IdentityStep: 1 } ? " IDENTITY" : $" IDENTITY({col.IdentitySeed}, {col.IdentityStep})";
         var def = col.DefaultExpression != null ? $" DEFAULT {col.DefaultExpression.ToSql()}" : "";
         var check = col.CheckConstraint != null ? $" CHECK ({col.CheckConstraint.ToSql()})" : "";
         var fk = col.ForeignKey != null ? $" {col.ForeignKey.ToSql()}" : "";

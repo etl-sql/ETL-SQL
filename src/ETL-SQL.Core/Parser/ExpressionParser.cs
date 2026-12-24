@@ -43,6 +43,24 @@ public partial class ExpressionParser
     /// <returns>The root <see cref="Expression"/> node.</returns>
     public Expression ParseExpression() => Nested(ParseArrow);
 
+    // The depth of a DEFAULT expression, where NOT NULL is the next rule of the column.
+    private int _columnDefaultDepth = -1;
+
+    /// <summary>Parses the value of DEFAULT in a column definition: <c>DEFAULT 7 NOT NULL</c> is not <c>7 IS NOT NULL</c>.</summary>
+    public Expression ParseColumnDefault()
+    {
+        var outer = _columnDefaultDepth;
+        _columnDefaultDepth = _expressionDepth + 1;
+        try
+        {
+            return ParseExpression();
+        }
+        finally
+        {
+            _columnDefaultDepth = outer;
+        }
+    }
+
     private Expression Nested(Func<Expression> parse)
     {
         ETL_SQL.Core.Common.StackGuard.Check(_parser.Current.Line, _parser.Current.Column);
@@ -220,6 +238,11 @@ public partial class ExpressionParser
                 isNot = true;
                 if (_parser.Current.Type == TokenType.NULL)
                 {
+                    if (_expressionDepth == _columnDefaultDepth)
+                    {
+                        _parser.Backtrack();
+                        break;
+                    }
                     var nullToken = _parser.Advance();
                     left = new IsNullExpression(left, true) { Line = nullToken.Line, Column = nullToken.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
                     continue;

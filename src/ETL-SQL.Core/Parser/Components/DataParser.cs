@@ -1346,7 +1346,7 @@ public class DataParser : ParserComponent
                 }
             }
             Expression? defaultExpr = null;
-            if (Match(TokenType.DEFAULT)) defaultExpr = ParseExpression();
+            if (Match(TokenType.DEFAULT)) defaultExpr = _parser.ParseColumnDefault();
             newColumn = new ColumnDefinition(colName, dataType, false, defaultExpr);
         }
         else if (Match(TokenType.DROP))
@@ -1720,18 +1720,7 @@ public class DataParser : ParserComponent
 
                 while (true)
                 {
-                    if (Match(TokenType.IDENTITY))
-                    {
-                        if (Match(TokenType.LPAREN))
-                        {
-                            ParseExpression();
-                            if (Match(TokenType.COMMA))
-                            {
-                                ParseExpression();
-                            }
-                            Consume(TokenType.RPAREN, "Expected ')' after IDENTITY parameters");
-                        }
-                    }
+                    if (Match(TokenType.IDENTITY)) colDef = ParseIdentity(colDef, columns);
                     else if (Match(TokenType.PRIMARY)) { Consume(TokenType.KEY, "Expected KEY after PRIMARY"); colDef.IsPrimaryKey = true; }
                     else if (Match(TokenType.UNIQUE)) { colDef.IsUnique = true; }
                     else if (Match(TokenType.NOT)) { Consume(TokenType.NULL, "Expected NULL after NOT"); colDef.IsNullable = false; }
@@ -1742,7 +1731,7 @@ public class DataParser : ParserComponent
                         colDef.CheckConstraint = ParseExpression();
                         Consume(TokenType.RPAREN, "Expected ')' after check expression");
                     }
-                    else if (Match(TokenType.DEFAULT)) { colDef.DefaultExpression = ParseExpression(); }
+                    else if (Match(TokenType.DEFAULT)) { colDef.DefaultExpression = _parser.ParseColumnDefault(); }
                     else if (Match(TokenType.REFERENCES)) { colDef.ForeignKey = ParseForeignKeyReference(); }
                     else break;
                 }
@@ -1750,6 +1739,8 @@ public class DataParser : ParserComponent
                 while (Match(TokenType.COLUMN_TAG))
                     _parser.ParseMetadataTags(_parser.Previous.Value, colDef.Metadata);
 
+                if (colDef is { IsIdentity: true, DefaultExpression: not null })
+                    throw new SyntaxException($"Column '{colDef.ColumnName}' cannot have both IDENTITY and DEFAULT.", _parser.Previous.Line, _parser.Previous.Column);
                 columns.Add(colDef);
             }
 
@@ -1762,6 +1753,33 @@ public class DataParser : ParserComponent
         var stmt = new CreateTableStatement(targetTable, ifNotExists, columns) { Line = startToken.Line, Column = startToken.Column };
         stmt.TableConstraints.AddRange(tableConstraints);
         return stmt;
+    }
+
+    /// <summary><c>IDENTITY [(seed [, step])]</c>. Was read and ignored, so the column stayed NULL (#357).</summary>
+    private ColumnDefinition ParseIdentity(ColumnDefinition column, List<ColumnDefinition> earlier)
+    {
+        var at = _parser.Previous;
+        if (column.IsIdentity || earlier.Exists(c => c.IsIdentity))
+            throw new SyntaxException("A table can have only one IDENTITY column.", at.Line, at.Column);
+        long seed = 1, step = 1;
+        if (Match(TokenType.LPAREN))
+        {
+            seed = ParseWholeNumber();
+            if (Match(TokenType.COMMA)) step = ParseWholeNumber();
+            Consume(TokenType.RPAREN, "Expected ')' after IDENTITY parameters");
+        }
+        if (step == 0) throw new SyntaxException("The step of IDENTITY cannot be 0.", at.Line, at.Column);
+        return column with { IsIdentity = true, IdentitySeed = seed, IdentityStep = step };
+
+        long ParseWholeNumber()
+        {
+            var minus = Match(TokenType.MINUS);
+            var number = Consume(TokenType.NUMBER, "Expected a whole number in IDENTITY");
+            return long.TryParse((minus ? "-" : "") + number.Value, System.Globalization.NumberStyles.AllowLeadingSign,
+                System.Globalization.CultureInfo.InvariantCulture, out var value)
+                ? value
+                : throw new SyntaxException("Expected a whole number in IDENTITY", number.Line, number.Column);
+        }
     }
 
     private TableConstraint ParseTableConstraint(string? constraintName)

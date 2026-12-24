@@ -72,5 +72,6 @@ public class TempTableInfo
     public string Name { get; set; } = string.Empty;
     public List<string> SpillChunkNames { get; set; } = new();
     public List<ColumnDefinition> Columns { get; set; } = new();
-    public List<TableConstraintInfo> Constraints { get; set; } = new();
+    /// <summary>See <see cref="ETL_SQL.Core.Execution.SavedTempTable"/>.</summary>
+    public string? Rules { get; set; }
 }

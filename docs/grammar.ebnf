@@ -399,7 +399,7 @@ import_lineage_statement = "IMPORT" "LINEAGE" "FOR" [ "TABLE" ] table_reference 
 create_table_statement = "CREATE" [ "OR" "REPLACE" ] "TABLE" [ "IF" "NOT" "EXISTS" ] table_reference "(" table_column { "," table_column } ")" ;
 table_column = identifier table_data_type { column_constraint } ;
 table_data_type = identifier [ "(" ( number | "MAX" ) [ "," ( number | "+" | "-" ) ] ")" ] ;
-column_constraint = "IDENTITY" [ "(" expression [ "," expression ] ")" ] | "PRIMARY" "KEY" | "UNIQUE"
+column_constraint = "IDENTITY" [ "(" [ "-" ] number [ "," [ "-" ] number ] ")" ] | "PRIMARY" "KEY" | "UNIQUE"
                   | [ "NOT" ] "NULL" | "DEFAULT" expression | "CHECK" "(" expression ")"
                   | "REFERENCES" table_reference "(" identifier ")" ;
 create_view_statement = "CREATE" [ "OR" ( "REPLACE" | "ALTER" ) ] "VIEW" identifier "AS" select_statement ;

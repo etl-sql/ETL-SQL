@@ -36,6 +36,7 @@ public class DeclareStatementHandler : IStatementHandler
 
         _logger.Debug("Declaring variable {VariableName} as {DataType}", stmt.VariableName, stmt.DataType);
 
+        ETL_SQL.Core.Data.TypeConverter.RequireKnown(stmt.DataType);
         object? val = null;
         bool hasInjectedValue = context.VarContext.CurrentVariables.TryGetValue(stmt.VariableName, out var existing) &&
                                 existing != null &&

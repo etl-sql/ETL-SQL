@@ -68,6 +68,11 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
 
         if (isTemp || !connections.ContainsKey(connName))
         {
+            // COMPAT_BREAK: 0.24.0 — IF NOT EXISTS replaced an existing table with an empty one (#380).
+            if (stmt.IfNotExists && connections.ContainsKey(connName)) return;
+            foreach (var column in stmt.Columns) ETL_SQL.Core.Data.TypeConverter.RequireKnown(column.DataType);
+            if (stmt.Columns.Find(column => column.IsIdentity) is { } identity) RequireNumberType(identity);
+
             if (isTemp && !connections.ContainsKey(connName))
                 LiveObjectLimits.EnsureTempTableCapacity(_evaluator);
 
@@ -78,7 +83,10 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
                     segmentRowCapacity: _evaluator.BatchSize,
                     memoryArbiter: ((IExecutionContext)_evaluator).MemoryArbiter,
                     tableConstraints: stmt.TableConstraints,
-                    segmentByteCapacity: ((IExecutionContext)_evaluator).EffectiveBatchTargetBytes);
+                    segmentByteCapacity: ((IExecutionContext)_evaluator).EffectiveBatchTargetBytes)
+                {
+                    ExecutionContext = _evaluator
+                };
                 return;
             }
             var mem = new InMemoryDataSource();
@@ -91,10 +99,22 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
         {
             if (connections.TryGetValue(connName, out var conn) && conn is IDatabaseSource sqlConn)
             {
-                var cols = stmt.Columns.Select(c => $"{c.ColumnName} {c.DataType}{(c.IsIdentity ? " IDENTITY" : "")}{(c.DefaultExpression != null ? $" DEFAULT {c.DefaultExpression.ToSql()}" : "")}");
-                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"CREATE TABLE {_evaluator.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)} (\n  {string.Join(",\n  ", cols)}\n);", null, _evaluator.CancellationToken))) { }
+                var sql = DatabaseTableDefinition.Compile(stmt, sqlConn.Dialect, _evaluator);
+                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, null, _evaluator.CancellationToken))) { }
             }
         }
+    }
+
+    private static void RequireNumberType(ColumnDefinition identity)
+    {
+        var type = ETL_SQL.Core.Data.TypeCatalog.Find(identity.DataType)?.ValueType;
+        var isWhole = type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(byte)
+            || type == typeof(decimal) && !identity.DataType.Equals("MONEY", StringComparison.OrdinalIgnoreCase)
+                && (!identity.DataType.Contains(',') || identity.DataType.Replace(" ", "").EndsWith(",0)", StringComparison.Ordinal));
+        if (!isWhole)
+            throw new ExecutionException(
+                $"IDENTITY column '{identity.ColumnName}' needs a whole-number type, such as INT or BIGINT, not {identity.DataType}.",
+                null, identity.Line, identity.Column);
     }
 
     private static bool IsColumnarEligible(CreateTableStatement statement)

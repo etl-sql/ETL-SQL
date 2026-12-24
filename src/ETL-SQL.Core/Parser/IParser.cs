@@ -35,6 +35,9 @@ public interface IParser
     /// <summary>Parses at additive precedence, the level SQL <c>BETWEEN</c> bounds use.</summary>
     Expression ParseExpressionTerm();
 
+    /// <summary>Parses the value of DEFAULT in a column definition, where NOT NULL is the next rule of the column.</summary>
+    Expression ParseColumnDefault();
+
     /// <summary>
     /// The text spanned by a token range, as written. Falls back to rebuilding from the tokens
     /// themselves when the parser was handed tokens with no source, so a construct that quotes

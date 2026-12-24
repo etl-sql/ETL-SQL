@@ -44,7 +44,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("EXP", (args, ctx) => args[0] == null ? null : (decimal)Math.Exp(Convert.ToDouble(args[0])), "EXP(n): Returns e raised to the power of n.");
             registry.RegisterWithHelp("LOG", (args, ctx) => args.Count >= 2 ? (decimal)Math.Log(Convert.ToDouble(args[0]), Convert.ToDouble(args[1])) : (args[0] == null ? null : (decimal)Math.Log(Convert.ToDouble(args[0]))), "LOG(n[, base]): Returns the logarithm of n.");
             registry.RegisterWithHelp("LOG10", (args, ctx) => args[0] == null ? null : (decimal)Math.Log10(Convert.ToDouble(args[0])), "LOG10(n): Returns the base-10 logarithm of n.");
-            registry.RegisterWithHelp("RAND", (args, ctx) => (decimal)_random.NextDouble(), "RAND([seed]): Returns a random number between 0 and 1.");
+            registry.RegisterWithHelp("RAND", Rand, "RAND([seed]): Returns a random number between 0 and 1. The same seed gives the same number.");
 
             registry.RegisterWithHelp("SAFE_DIVIDE", SafeDivide, "SAFE_DIVIDE(num, den[, fallback]): Returns num / den or fallback (default 0) if den is 0 or NULL.");
             registry.RegisterWithHelp("AGE_BUCKET", AgeBucket, "AGE_BUCKET(days): Buckets days into '0-30', '31-60', '61-90', '91-120', or '120+'.");
@@ -136,6 +136,12 @@ namespace ETL_SQL.Engine.Functions
                 return (decimal)(1.0 / tan);
             }, "COT(n): Returns the cotangent of a number.");
         }
+
+        // COMPAT_BREAK: 0.24.0 — the seed was ignored (#385).
+        private static object? Rand(List<object?> args, IExecutionContext ctx) =>
+            args.Count == 0 || args[0] is null or DBNull
+                ? (decimal)_random.NextDouble()
+                : (decimal)new Random(Convert.ToInt64(args[0], System.Globalization.CultureInfo.InvariantCulture).GetHashCode()).NextDouble();
 
         private static object? Round(List<object?> args, IExecutionContext ctx)
         {
