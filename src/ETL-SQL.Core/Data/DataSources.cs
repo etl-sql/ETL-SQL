@@ -621,15 +621,15 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             if (val is string strVal)
             {
                 var maxLen = GetMaxLen(col.DataType);
-                if (maxLen.HasValue && strVal.Length > maxLen.Value)
+                if (maxLen.HasValue && strVal.Length > maxLen.Value && Characters.Count(strVal) > maxLen.Value)
                 {
                     if (ExecutionContext?.TruncateString == true)
                     {
-                        row[col.ColumnName] = val = strVal.Substring(0, maxLen.Value);
+                        row[col.ColumnName] = val = Characters.First(strVal, maxLen.Value);
                     }
                     else
                     {
-                        (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' is trying to insert a string with length {strVal.Length} into a {maxLen.Value} character column (Value: '{strVal}')");
+                        (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' is trying to insert a string with length {Characters.Count(strVal)} into a {maxLen.Value} character column (Value: '{strVal}')");
                     }
                 }
             }

@@ -1942,6 +1942,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 {
                     if (LineageEnabled && _lineageTracker is LineageTracker tracker)
                         tracker.BindForExecution(statement);
+                    Services.FunctionNames.RequireKnown(statement, this);
                     await handler.Execute(statement, this);
                 }
                 finally

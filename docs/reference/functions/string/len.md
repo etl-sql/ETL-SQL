@@ -23,6 +23,7 @@ Returns `NULL` when `string` is `NULL`.
 
 ## Remarks
 
+- An emoji such as 😀 counts as one character. Some emoji, such as flags and families, are made of several characters.
 - `LEN` and `LENGTH` are interchangeable aliases.
 - For byte-level length, use [`DATALENGTH`](datalength.md) instead.
 - **Dialect Translation**: In pushdown queries, the engine transpiles `LEN` to `LENGTH` for **Postgres** and **Oracle** targets, and `LENGTH` to `LEN` for **MSSQL** targets.

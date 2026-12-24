@@ -54,7 +54,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
             string? flags = args.Count >= 3 ? args[2]?.ToString() : null;
 
             try
@@ -78,7 +78,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
 
             if (args.Count >= 3 && args[2] == null) return null;
             if (args.Count >= 4 && args[3] == null) return null;
@@ -91,12 +91,12 @@ namespace ETL_SQL.Engine.Functions
 
             if (pos < 1) pos = 1;
             if (occ < 1) occ = 1;
-            if (pos > input.Length) return null;
+            if (pos > Characters.Count(input)) return null;
 
             try
             {
                 var timeout = TimeSpan.FromMilliseconds(ctx.RegexMatchTimeoutMs);
-                var matches = Regex.Matches(input.Substring(pos - 1), pattern, GetOptions(flags), timeout);
+                var matches = Regex.Matches(input[Characters.IndexOf(input, pos - 1)..], pattern, GetOptions(flags), timeout);
                 if (matches.Count >= occ)
                 {
                     return matches[occ - 1].Value;
@@ -119,7 +119,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 3 || args[0] == null || args[1] == null || args[2] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
             string replacement = Replacement(args[2]?.ToString() ?? "");
 
             if (args.Count >= 4 && args[3] == null) return null;
@@ -132,14 +132,14 @@ namespace ETL_SQL.Engine.Functions
             string? flags = args.Count >= 6 ? args[5]?.ToString() : null;
 
             if (pos < 1) pos = 1;
-            if (pos > input.Length + 1) return input;
+            if (pos > Characters.Count(input) + 1) return input;
 
             try
             {
                 var timeout = TimeSpan.FromMilliseconds(ctx.RegexMatchTimeoutMs);
                 var regex = new Regex(pattern, GetOptions(flags), timeout);
-                string prefix = input.Substring(0, pos - 1);
-                string target = input.Substring(pos - 1);
+                string prefix = Characters.First(input, pos - 1);
+                string target = input[prefix.Length..];
 
                 if (occ == 0)
                 {
@@ -171,7 +171,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
 
             if (args.Count >= 3 && args[2] == null) return null;
             if (args.Count >= 4 && args[3] == null) return null;
@@ -184,15 +184,15 @@ namespace ETL_SQL.Engine.Functions
 
             if (pos < 1) pos = 1;
             if (occ < 1) occ = 1;
-            if (pos > input.Length) return 0m;
+            if (pos > Characters.Count(input)) return 0m;
 
             try
             {
                 var timeout = TimeSpan.FromMilliseconds(ctx.RegexMatchTimeoutMs);
-                var matches = Regex.Matches(input.Substring(pos - 1), pattern, GetOptions(flags), timeout);
+                var matches = Regex.Matches(input[Characters.IndexOf(input, pos - 1)..], pattern, GetOptions(flags), timeout);
                 if (matches.Count >= occ)
                 {
-                    return (decimal)(matches[occ - 1].Index + pos);
+                    return (decimal)Characters.Position(input, Characters.IndexOf(input, pos - 1) + matches[occ - 1].Index);
                 }
                 return 0m;
             }
@@ -212,7 +212,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
 
             if (args.Count >= 3 && args[2] == null) return null;
 
@@ -221,12 +221,12 @@ namespace ETL_SQL.Engine.Functions
             string? flags = args.Count >= 4 ? args[3]?.ToString() : null;
 
             if (pos < 1) pos = 1;
-            if (pos > input.Length) return 0m;
+            if (pos > Characters.Count(input)) return 0m;
 
             try
             {
                 var timeout = TimeSpan.FromMilliseconds(ctx.RegexMatchTimeoutMs);
-                return (decimal)Regex.Matches(input.Substring(pos - 1), pattern, GetOptions(flags), timeout).Count;
+                return (decimal)Regex.Matches(input[Characters.IndexOf(input, pos - 1)..], pattern, GetOptions(flags), timeout).Count;
             }
             catch (RegexMatchTimeoutException)
             {
@@ -244,7 +244,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
             string? flags = args.Count >= 3 ? args[2]?.ToString() : null;
 
             try
@@ -271,7 +271,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
             string input = args[0]?.ToString() ?? "";
-            string pattern = args[1]?.ToString() ?? "";
+            string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
 
             try
             {

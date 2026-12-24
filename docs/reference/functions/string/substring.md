@@ -25,6 +25,7 @@ Returns `NULL` when any required argument is `NULL`.
 
 ## Remarks
 
+- An emoji such as 😀 counts as one character. Some emoji, such as flags and families, are made of several characters.
 - Positions are **1-indexed** (first character = 1), matching SQL Server convention.
 - [`SUBSTR`](substr.md) is the same, except that a negative start counts from the end.
 - If `start + length` exceeds the string length, characters up to the end are returned without error.

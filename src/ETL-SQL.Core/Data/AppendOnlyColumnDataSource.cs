@@ -699,9 +699,9 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
     {
         if (value is string text)
         {
-            if (InMemoryDataSource.GetMaxLen(definition.DataType) is not { } length || text.Length <= length) return value;
-            if (ExecutionContext?.TruncateString == true) return text[..length];
-            throw new ExecutionException($"Column '{definition.ColumnName}' is trying to insert a string with length {text.Length} "
+            if (InMemoryDataSource.GetMaxLen(definition.DataType) is not { } length || text.Length <= length || Characters.Count(text) <= length) return value;
+            if (ExecutionContext?.TruncateString == true) return Characters.First(text, length);
+            throw new ExecutionException($"Column '{definition.ColumnName}' is trying to insert a string with length {Characters.Count(text)} "
                 + $"into a {length} character column (Value: '{text}')");
         }
         return value is int or long or short or byte && IntegerConstraint.For(definition.DataType) is { } digits

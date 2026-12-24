@@ -33,7 +33,7 @@ public static class TypeConverter
         ["DATE"] = ConvertToDateOnly,
         ["TIMESTAMP"] = ConvertToDateTime,
 
-        ["TIME"] = v => v is DateOnly ? TimeSpan.Zero : TimeSpan.Parse(v.ToString() ?? "00:00:00"),
+        ["TIME"] = ConvertToTime,
         ["STRING"] = v => ToInvariantText(v),
         ["VARCHAR"] = v => ToInvariantText(v),
         ["NVARCHAR"] = v => ToInvariantText(v),
@@ -188,7 +188,7 @@ public static class TypeConverter
         if (!typeName.Contains('(')) return converted;
         return converted switch
         {
-            string text when LengthOf(typeName) is { } length && text.Length > length => text[..length],
+            string text when LengthOf(typeName) is { } length => Characters.First(text, length),
             byte[] bytes when LengthOf(typeName) is { } length && bytes.Length > length => bytes[..length],
             int or long or short or byte when ETL_SQL.Data.IntegerConstraint.For(typeName) is { } limit => limit.Check(converted, typeName),
             _ => converted,
@@ -303,6 +303,22 @@ public static class TypeConverter
             ? dt2
             : DateTime.Parse(v.ToString() ?? "", CultureInfo.InvariantCulture))
     };
+
+    private static object ConvertToTime(object v)
+    {
+        switch (v)
+        {
+            case TimeSpan time: return time;
+            case TimeOnly time: return time.ToTimeSpan();
+            case DateOnly: return TimeSpan.Zero;
+            case DateTime value: return value.TimeOfDay;
+            case DateTimeOffset value: return value.TimeOfDay;
+        }
+        var text = ToInvariantText(v) ?? "";
+        // COMPAT_BREAK: 0.24.0 — .NET reads '11' as 11 days (#394).
+        if (!text.Contains(':')) throw new FormatException($"'{text}' is not a time. Write hours and minutes, such as 11:30.");
+        return TimeSpan.Parse(text, CultureInfo.InvariantCulture);
+    }
 
     private static string FormatDateTime(DateTime value)
     {

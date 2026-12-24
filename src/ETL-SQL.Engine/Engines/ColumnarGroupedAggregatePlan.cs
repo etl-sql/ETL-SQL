@@ -69,6 +69,11 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
         _memoryCeilingBytes = MemoryGovernor.Ceiling(context);
     }
 
+    /// <summary>In HAVING, a key is the column, and not a select item with the same alias (#396). These plans read the alias.</summary>
+    internal static bool NamesAnotherItem(IEnumerable<SelectColumn> columns, IReadOnlyCollection<string> keys) =>
+        columns.Any(column => column.Alias is { } alias && keys.Contains(alias, StringComparer.OrdinalIgnoreCase)
+            && !(column.Expression is IdentifierExpression id && id.Name.Split('.').Last().Equals(alias, StringComparison.OrdinalIgnoreCase)));
+
     public static bool TryCreate(
         IExecutionContext context,
         SelectStatement statement,
@@ -132,6 +137,7 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
             aggregateAliases[column.Expression.ToSql()] = outputName;
         }
         if (valueColumns.Count > 1 && !slots.Any(slot => slot.Kind == SlotKind.Key)) return false;
+        if (statement.HavingClause != null && NamesAnotherItem(statement.Columns, [keyColumn])) return false;
         // Eligibility only: the rewrite that runs is made in FinalizeResultAsync over the real names.
         if (!TryRewriteHaving(statement.HavingClause, aggregateAliases, projectedNames, out _))
             return false;

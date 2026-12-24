@@ -18,7 +18,12 @@ Returns a single-character string for the given code point.
 
 ## Null Behavior
 
-Returns `NULL` when `code` is `NULL` or out of range.
+Returns `NULL` when `code` is `NULL`.
+
+## Remarks
+
+- Takes any Unicode code point. `CHAR(128512)` returns 😀.
+- A code that has no character, such as `-1` or `55357`, is an error.
 
 ## Examples
 

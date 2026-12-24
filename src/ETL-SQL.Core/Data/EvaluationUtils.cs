@@ -374,103 +374,44 @@ public static class EvaluationUtils
         return BinaryOperatorFactory.Execute(tokenType.Value, a, b);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> _likeRegexCache = new();
-    private const int MaxLikeCacheSize = 1000;
-
-    public static bool EvaluateLike(object? input, object? pattern, string? escapeChar = null)
+    public static bool EvaluateLike(object? input, object? pattern, string? escapeChar = null, bool caseSensitive = false)
     {
         if (input == null || pattern == null || input is DBNull || pattern is DBNull) return false;
         string s = TypeConverter.ToInvariantText(input) ?? "";
         string p = TypeConverter.ToInvariantText(pattern) ?? "";
+
+        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         // Fast path for simple non-escaped patterns
         if (string.IsNullOrEmpty(escapeChar))
         {
             if (p == "%") return true;
             if (!p.Contains('%') && !p.Contains('_') && !p.Contains('[') && !p.Contains(']'))
-                return string.Equals(s, p, StringComparison.OrdinalIgnoreCase);
+                return string.Equals(s, p, comparison);
 
             if (p.StartsWith('%') && p.EndsWith('%') && p.Length >= 2)
             {
                 var middle = p.Substring(1, p.Length - 2);
                 if (!middle.Contains('%') && !middle.Contains('_') && !middle.Contains('[') && !middle.Contains(']'))
-                    return s.Contains(middle, StringComparison.OrdinalIgnoreCase);
+                    return s.Contains(middle, comparison);
             }
             else if (p.StartsWith('%') && p.Length >= 1)
             {
                 var suffix = p.Substring(1);
                 if (!suffix.Contains('%') && !suffix.Contains('_') && !suffix.Contains('[') && !suffix.Contains(']'))
-                    return s.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+                    return s.EndsWith(suffix, comparison);
             }
             else if (p.EndsWith('%') && p.Length >= 1)
             {
                 var prefix = p.Substring(0, p.Length - 1);
                 if (!prefix.Contains('%') && !prefix.Contains('_') && !prefix.Contains('[') && !prefix.Contains(']'))
-                    return s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                    return s.StartsWith(prefix, comparison);
             }
         }
 
-        string cacheKey = (escapeChar ?? "") + ":" + p;
-        if (!_likeRegexCache.TryGetValue(cacheKey, out var regex))
-        {
-            string regexPattern;
-            if (!string.IsNullOrEmpty(escapeChar) && escapeChar.Length == 1)
-            {
-                char esc = escapeChar[0];
-                var sb = new System.Text.StringBuilder("^");
-                bool escaped = false;
-                for (int i = 0; i < p.Length; i++)
-                {
-                    char c = p[i];
-                    if (escaped)
-                    {
-                        sb.Append(Regex.Escape(c.ToString()));
-                        escaped = false;
-                    }
-                    else if (c == esc)
-                    {
-                        escaped = true;
-                    }
-                    else if (c == '%')
-                    {
-                        sb.Append(".*");
-                    }
-                    else if (c == '_')
-                    {
-                        sb.Append(".");
-                    }
-                    else
-                    {
-                        sb.Append(Regex.Escape(c.ToString()));
-                    }
-                }
-                if (escaped)
-                {
-                    sb.Append(Regex.Escape(esc.ToString()));
-                }
-                sb.Append("$");
-                regexPattern = sb.ToString();
-            }
-            else
-            {
-                regexPattern = "^" + Regex.Escape(p).Replace("%", ".*").Replace("_", ".") + "$";
-            }
-
-            regex = new Regex(regexPattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-            if (_likeRegexCache.Count < MaxLikeCacheSize)
-            {
-                _likeRegexCache.TryAdd(cacheKey, regex);
-            }
-        }
-
-        try
-        {
-            return regex.IsMatch(s);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
+        if (escapeChar?.Length > 1) throw new ExecutionException($"ESCAPE needs one character, not '{escapeChar}'.");
+        // COMPAT_BREAK: 0.24.0 — % and _ did not match a line break, and a slow match counted as no match (#390).
+        return LikePattern.IsMatch(s, p, string.IsNullOrEmpty(escapeChar) ? null : escapeChar[0], !caseSensitive);
     }
 
     /// <summary>

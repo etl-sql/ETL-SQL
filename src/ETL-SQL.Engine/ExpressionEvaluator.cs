@@ -716,7 +716,7 @@ public class ExpressionEvaluator
             var val = await Operand(f.Arguments.FirstOrDefault(), context ?? Row.Empty, scope);
             if (val.IsNull()) return null;
             var s = val!.ToString() ?? "";
-            return fn == "OCTET_LENGTH" ? System.Text.Encoding.UTF8.GetByteCount(s) : s.Length;
+            return fn == "OCTET_LENGTH" ? System.Text.Encoding.UTF8.GetByteCount(s) : Characters.Count(s);
         }
 
         if (fn == "SYSDATE" || fn == "GETDATE" || fn == "CURRENT_TIMESTAMP") return DateTime.Now;
@@ -1111,7 +1111,8 @@ public class ExpressionEvaluator
     public object? MathOp(object? a, object? b, TokenType op) => EvaluationUtils.MathOp(a, b, op switch { TokenType.PLUS => "+", TokenType.MINUS => "-", TokenType.STAR => "*", TokenType.SLASH => "/", TokenType.MODULO => "%", _ => "" });
 
     /// <summary>Evaluates a LIKE pattern match.</summary>
-    public bool EvaluateLike(object? input, object? pattern, string? escapeChar = null) => EvaluationUtils.EvaluateLike(input, pattern, escapeChar);
+    public bool EvaluateLike(object? input, object? pattern, string? escapeChar = null, bool ignoreCase = false) =>
+        EvaluationUtils.EvaluateLike(input, pattern, escapeChar, _context.CaseSensitiveComparison && !ignoreCase);
 
     /// <summary>Casts a value to a specific data type.</summary>
     public object? CastToType(object? value, string type) => ProtectedValue.Lift(value, v => EvaluationUtils.CastToType(v, type));
@@ -1414,7 +1415,8 @@ public class ExpressionEvaluator
         // COMPAT_BREAK: 0.22.0 — SQL three-valued logic: LIKE and NOT LIKE with a NULL operand are
         // UNKNOWN, so a WHERE col NOT LIKE '...' no longer keeps the rows where col is NULL.
         if (l.IsNull() || r.IsNull()) return null;
-        bool res = EvaluateLike(l, r, escapeStr);
+        // COMPAT_BREAK: 0.24.0 — LIKE ignored SET CASE_SENSITIVE ON (#395).
+        bool res = EvaluateLike(l, r, escapeStr, like.IsCaseInsensitive);
         return like.IsNot ? !res : res;
     }
 
@@ -1489,19 +1491,8 @@ public class ExpressionEvaluator
             var lenVal = await Operand(sub.Length, context, scope);
             if (lenVal.IsNull()) return null;
             len = Convert.ToInt32(lenVal);
-            if (len <= 0) return "";
         }
-
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < s.Length; i++)
-        {
-            int pos = i + 1;
-            if (pos >= start && (len == null || pos < start + len))
-            {
-                sb.Append(s[i]);
-            }
-        }
-        return sb.ToString();
+        return Characters.Slice(s, start, len);
     }
 
     private async ValueTask<object?> EvaluatePosition(PositionExpression pos, Row context, ProtectionScope scope)
@@ -1514,8 +1505,8 @@ public class ExpressionEvaluator
         var str = strVal.ToString() ?? "";
 
         // SQL POSITION returns 1-based index, or 0 if not found
-        int index = str.IndexOf(substr, StringComparison.OrdinalIgnoreCase);
-        return (decimal)(index + 1);
+        int index = str.IndexOf(substr, _context.CaseSensitiveComparison ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        return (decimal)Characters.Position(str, index);
     }
 
     private async ValueTask<object?> EvaluateExtract(ExtractExpression ext, Row context, ProtectionScope scope)
@@ -1565,9 +1556,7 @@ public class ExpressionEvaluator
         int start = Convert.ToInt32(startVal);
 
         if (start < 1) start = 1;
-        int dotNetStart = start - 1;
-
-        int len = o.Length;
+        int len = Characters.Count(o);
         if (ovl.Length != null)
         {
             var lenVal = await Operand(ovl.Length, context, scope);
@@ -1576,12 +1565,8 @@ public class ExpressionEvaluator
             len = Convert.ToInt32(lenVal);
         }
 
-        if (dotNetStart > s.Length) return s + o;
-
-        var prefix = s.Substring(0, dotNetStart);
-        var replacedLen = Math.Min(len, s.Length - dotNetStart);
-        var suffix = (dotNetStart + replacedLen < s.Length) ? s.Substring(dotNetStart + replacedLen) : "";
-        return prefix + o + suffix;
+        var from = Characters.IndexOf(s, start - 1L);
+        return s[..from] + o + s[Characters.IndexOf(s, len, from)..];
     }
 
     private async ValueTask<object?> EvaluateTrim(TrimExpression trim, Row context, ProtectionScope scope)
@@ -1590,20 +1575,20 @@ public class ExpressionEvaluator
         if (val.IsNull()) return null;
         var s = val!.ToString() ?? "";
 
-        char[]? chars = null;
+        string? chars = null;
         if (trim.Characters != null)
         {
             var cVal = await Operand(trim.Characters, context, scope);
             // NULL trim characters used to mean "trim white space".
             if (cVal.IsNull()) return null;
-            chars = cVal!.ToString()?.ToCharArray();
+            chars = cVal!.ToString();
         }
 
         return trim.Type switch
         {
-            TrimType.LEADING => chars != null ? s.TrimStart(chars) : s.TrimStart(),
-            TrimType.TRAILING => chars != null ? s.TrimEnd(chars) : s.TrimEnd(),
-            _ => chars != null ? s.Trim(chars) : s.Trim()
+            TrimType.LEADING => chars != null ? Characters.Trim(s, chars, true, false) : s.TrimStart(),
+            TrimType.TRAILING => chars != null ? Characters.Trim(s, chars, false, true) : s.TrimEnd(),
+            _ => chars != null ? Characters.Trim(s, chars, true, true) : s.Trim()
         };
     }
 }

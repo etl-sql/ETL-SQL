@@ -22,6 +22,7 @@ Returns an `INT`.
 
 ## Remarks
 
+- An emoji such as 😀 counts as one character. Some emoji, such as flags and families, are made of several characters.
 - For strings, `LENGTH` returns the character count.
 - For list values, `LENGTH` returns the number of items.
 - Use [`DATALENGTH`](datalength.md) when byte size matters.

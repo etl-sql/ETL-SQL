@@ -474,6 +474,7 @@ Currently 39 rules:
 | `FlatFileDelimiterConflictRule` | Incompatible flat file properties (e.g., specifying both CSV and custom delimiters) |
 | `ForLoopImplicitStartRule` | Implicit or unbounded start/end expressions in FOR loops |
 | `FunctionArgumentCountRule` | Calls with too many or too few arguments, from the signature in each function's help text |
+| `GroupByAliasRule` | A `GROUP BY` name that is a column and also the alias of another expression |
 | `InsertColumnCountMismatchRule` | Mismatched column counts between destination lists and query select lists in `INSERT INTO` |
 | `LayerOrderRule` | Incorrect structural ordering in Report-SQL scripts (e.g., creating visuals after page bindings) |
 | `PageVisualReferencedRule` | A page referring to a visual component that does not exist in the script |

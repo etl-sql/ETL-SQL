@@ -682,7 +682,7 @@ public sealed class ColumnQualityValidator
 
             case LengthRule length:
                 {
-                    var characters = Stringify(value).Length;
+                    var characters = Characters.Count(Stringify(value));
                     return characters >= length.MinLength
                         && (length.MaxLength is not { } max || characters <= max);
                 }

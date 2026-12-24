@@ -1,4 +1,5 @@
 using System;
+using ETL_SQL.Core.Common.Exceptions;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -44,7 +45,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("TRIM", (args, ctx) => args[0] == null ? null : Text(args[0])?.Trim(), "TRIM(str): Removes leading and trailing whitespaces.");
             registry.RegisterWithHelp("LTRIM", (args, ctx) => args[0] == null ? null : Text(args[0])?.TrimStart(), "LTRIM(str): Removes leading whitespaces.");
             registry.RegisterWithHelp("RTRIM", (args, ctx) => args[0] == null ? null : Text(args[0])?.TrimEnd(), "RTRIM(str): Removes trailing whitespaces.");
-            registry.RegisterWithHelp("REVERSE", (args, ctx) => args[0] == null ? null : new string((Text(args[0]) ?? "").Reverse().ToArray()), "REVERSE(str): Reverses the characters in the string.");
+            registry.RegisterWithHelp("REVERSE", (args, ctx) => args[0] == null ? null : Characters.Reverse(Text(args[0]) ?? ""), "REVERSE(str): Reverses the characters in the string.");
 
             registry.RegisterWithHelp("CONCAT", (args, ctx) =>
             {
@@ -74,14 +75,14 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("STUFF", Stuff, "STUFF(str, start, len, new_str): Replaces a portion of a string with another string.");
             registry.RegisterWithHelp("STRING_ESCAPE", StringEscape, "STRING_ESCAPE(text, type): Escapes special characters (e.g. 'json').");
             registry.RegisterWithHelp("STRING_SPLIT", StringSplit, "STRING_SPLIT(str, sep): Splits a string into a list of substrings.");
-            registry.RegisterWithHelp("ASCII", (args, ctx) => Text(args[0]) == null || Text(args[0])!.Length == 0 ? null : (decimal)Text(args[0])![0], "ASCII(str): Returns the ASCII code of the first character.");
-            registry.RegisterWithHelp("CHAR", (args, ctx) => args.Count >= 1 && args[0] != null ? ((char)Convert.ToInt32(args[0])).ToString() : null, "CHAR(n): Converts an ASCII code to a character.");
+            registry.RegisterWithHelp("ASCII", (args, ctx) => Text(args[0]) == null || Text(args[0])!.Length == 0 ? null : (decimal)Characters.CodePoint(Text(args[0])!), "ASCII(str): Returns the ASCII code of the first character.");
+            registry.RegisterWithHelp("CHAR", Char, "CHAR(n): Converts an ASCII or Unicode code to a character.");
             registry.RegisterWithHelp("FORMAT", Format, "FORMAT(val, fmt): Formats a value based on a .NET format string.");
             registry.RegisterWithHelp("PATINDEX", PatIndex, "PATINDEX(pat, str): Returns the 1-based start position of a pattern in a string.");
             registry.RegisterWithHelp("STR", Str, "STR(f[, len[, dec]]): Returns character data converted from numeric data.");
             registry.RegisterWithHelp("QUOTENAME", QuoteName, "QUOTENAME(str[, char]): Returns a delimited identifier (default []).");
             registry.RegisterWithHelp("TRANSLATE", Translate, "TRANSLATE(str, from, to): Replaces characters specified in 'from' with 'to'.");
-            registry.RegisterWithHelp("UNICODE", (args, ctx) => Text(args[0]) == null || Text(args[0])!.Length == 0 ? null : (decimal)Text(args[0])![0], "UNICODE(str): Returns the Unicode point of the first character.");
+            registry.RegisterWithHelp("UNICODE", (args, ctx) => Text(args[0]) == null || Text(args[0])!.Length == 0 ? null : (decimal)Characters.CodePoint(Text(args[0])!), "UNICODE(str): Returns the Unicode point of the first character.");
             registry.RegisterWithHelp("DATALENGTH", DataLength, "DATALENGTH(val): Returns the number of bytes used to represent any expression.");
             registry.RegisterWithHelp("TO_STR", (args, ctx) => TypeConverter.ToInvariantText(args[0]), "TO_STR(val): Converts a value to a string (same text as CAST AS STRING).");
 
@@ -112,120 +113,70 @@ namespace ETL_SQL.Engine.Functions
             }, "REPEAT(str, n): Repeats a string n times.");
         }
 
-        private static object? Lpad(List<object?> args, IExecutionContext ctx)
+        private static object? Lpad(List<object?> args, IExecutionContext ctx) =>
+            Padding(args, ctx, out var str) is { } padding ? padding + str : str;
+
+        /// <summary>The text to add up to the wanted length, or null when <paramref name="str"/> is the result.</summary>
+        private static string? Padding(List<object?> args, IExecutionContext ctx, out string? str)
         {
+            str = null;
             if (args.Count < 2 || args[0] == null || args[1] == null) return null;
-            string str = Text(args[0])!;
+            var text = Text(args[0])!;
             if (!int.TryParse(Text(args[1]), out int length)) return null;
-            if (length <= 0) return "";
+            str = "";
+            if (length <= 0) return null;
 
             ctx.SecurityService.ValidateStringSize(length, ctx.MaxStringResultSize, ctx.AllowLargeStringResults, ctx.CurrentScriptPath);
 
-            if (str.Length >= length)
-            {
-                return str.Substring(0, length);
-            }
-
-            string padStr = args.Count >= 3 && args[2] != null ? Text(args[2])! : " ";
-            if (string.IsNullOrEmpty(padStr)) return str;
-
-            int padLength = length - str.Length;
-            var sb = new System.Text.StringBuilder(length);
-            while (sb.Length < padLength)
-            {
-                sb.Append(padStr);
-            }
-            string padding = sb.ToString().Substring(0, padLength);
-            return padding + str;
+            str = Characters.First(text, length);
+            var missing = length - Characters.Count(text);
+            var pad = args.Count >= 3 && args[2] != null ? Text(args[2])! : " ";
+            if (missing <= 0 || pad.Length == 0) return null;
+            var repeats = (missing - 1) / Characters.Count(pad) + 1;
+            return Characters.First(string.Concat(Enumerable.Repeat(pad, repeats)), missing);
         }
 
-        private static object? Rpad(List<object?> args, IExecutionContext ctx)
-        {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return null;
-            string str = Text(args[0])!;
-            if (!int.TryParse(Text(args[1]), out int length)) return null;
-            if (length <= 0) return "";
-
-            ctx.SecurityService.ValidateStringSize(length, ctx.MaxStringResultSize, ctx.AllowLargeStringResults, ctx.CurrentScriptPath);
-
-            if (str.Length >= length)
-            {
-                return str.Substring(0, length);
-            }
-
-            string padStr = args.Count >= 3 && args[2] != null ? Text(args[2])! : " ";
-            if (string.IsNullOrEmpty(padStr)) return str;
-
-            int padLength = length - str.Length;
-            var sb = new System.Text.StringBuilder(length);
-            while (sb.Length < padLength)
-            {
-                sb.Append(padStr);
-            }
-            string padding = sb.ToString().Substring(0, padLength);
-            return str + padding;
-        }
+        private static object? Rpad(List<object?> args, IExecutionContext ctx) =>
+            Padding(args, ctx, out var str) is { } padding ? str + padding : str;
 
         private static object? Len(List<object?> args, IExecutionContext ctx)
         {
             if (args[0].IsNull()) return null;
-            return args[0] is System.Collections.ICollection coll ? (decimal)coll.Count : (decimal)(Text(args[0])?.Length ?? 0);
+            return args[0] is System.Collections.ICollection coll ? (decimal)coll.Count : (decimal)Characters.Count(Text(args[0]) ?? "");
         }
 
         /// <summary>SUBSTRING, but a negative start counts from the end.</summary>
         private static object? Substr(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count >= 2 && Text(args[0]) is { } text && Convert.ToInt32(args[1]) is < 0 and var start)
-                args = [text, text.Length + start + 1, .. args.Skip(2)];
+                args = [text, Characters.Count(text) + start + 1, .. args.Skip(2)];
             return Substring(args, ctx);
         }
 
         private static object? Substring(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 2) return args.FirstOrDefault();
-            string? s = Text(args[0]);
-            if (s == null) return null;
-            int start = Convert.ToInt32(args[1]);
-            int? len = args.Count >= 3 ? Convert.ToInt32(args[2]) : null;
-
-            if (len != null && len <= 0) return "";
-
-            var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < s.Length; i++)
-            {
-                int pos = i + 1;
-                if (pos >= start && (len == null || pos < start + len))
-                {
-                    sb.Append(s[i]);
-                }
-            }
-            return sb.ToString();
+            return Text(args[0]) is { } s ? Characters.Slice(s, Convert.ToInt32(args[1]), args.Count >= 3 ? Convert.ToInt32(args[2]) : null) : null;
         }
 
-        private static object? Left(List<object?> args, IExecutionContext ctx)
-        {
-            string? s = Text(args[0]);
-            if (s == null) return null;
-            int len = Convert.ToInt32(args[1]);
-            return len <= 0 ? "" : (len >= s.Length ? s : s.Substring(0, len));
-        }
+        private static object? Left(List<object?> args, IExecutionContext ctx) =>
+            Text(args[0]) is { } s ? Characters.First(s, Convert.ToInt32(args[1])) : null;
 
         private static object? Right(List<object?> args, IExecutionContext ctx)
         {
-            string? s = Text(args[0]);
-            if (s == null) return null;
+            if (Text(args[0]) is not { } s) return null;
             int len = Convert.ToInt32(args[1]);
-            return len <= 0 ? "" : (len >= s.Length ? s : s.Substring(s.Length - len));
+            return len <= 0 ? "" : s[Characters.IndexOf(s, (long)Characters.Count(s) - len)..];
         }
 
         private static object? CharIndex(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 2 && Text(args[1]) != null ? (decimal)(Text(args[1])!.IndexOf(Text(args[0]) ?? "", StringComparison.OrdinalIgnoreCase) + 1) : 0m;
+            return args.Count >= 2 && Text(args[1]) != null ? (decimal)Characters.Position(Text(args[1])!, Text(args[1])!.IndexOf(Text(args[0]) ?? "", Case(ctx))) : 0m;
         }
 
         private static object? InStr(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 2 && Text(args[0]) != null ? (decimal)(Text(args[0])!.IndexOf(Text(args[1]) ?? "", StringComparison.OrdinalIgnoreCase) + 1) : 0m;
+            return args.Count >= 2 && Text(args[0]) != null ? (decimal)Characters.Position(Text(args[0])!, Text(args[0])!.IndexOf(Text(args[1]) ?? "", Case(ctx))) : 0m;
         }
 
         private static object? Stuff(List<object?> args, IExecutionContext ctx)
@@ -237,16 +188,8 @@ namespace ETL_SQL.Engine.Functions
             string newS = Text(args[3]) ?? "";
 
             if (start < 1) start = 1;
-            if (start > s.Length + 1) return s + newS;
-
-            var sb = new System.Text.StringBuilder(s);
-            if (start <= s.Length)
-            {
-                int removeLen = Math.Min(length, s.Length - start + 1);
-                sb.Remove(start - 1, removeLen);
-            }
-            sb.Insert(start - 1, newS);
-            return sb.ToString();
+            var from = Characters.IndexOf(s, start - 1L);
+            return s[..from] + newS + s[Characters.IndexOf(s, length, from)..];
         }
 
         private static object? StringEscape(List<object?> args, IExecutionContext ctx)
@@ -298,17 +241,8 @@ namespace ETL_SQL.Engine.Functions
             string pat = Text(args[0]) ?? "";
             string s = Text(args[1]) ?? "";
 
-            string regexPat = "^" + System.Text.RegularExpressions.Regex.Escape(pat).Replace("%", ".*").Replace("_", ".") + "$";
-            try
-            {
-                var match = Regex.Match(s, regexPat, RegexOptions.IgnoreCase, RegexTimeout(ctx));
-                return match.Success ? (decimal)(match.Index + 1) : 0m;
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                ctx.Logger.Warning("Regex timeout exceeded in PATINDEX.");
-                return null;
-            }
+            // COMPAT_BREAK: 0.24.0 — every match gave 1 (#390).
+            return (decimal)LikePattern.Position(s, pat, !ctx.CaseSensitiveComparison);
         }
 
         private static object? Str(List<object?> args, IExecutionContext ctx)
@@ -322,6 +256,17 @@ namespace ETL_SQL.Engine.Functions
             string s = val.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture);
             return s.Length > length ? new string('*', length) : s.PadLeft(length);
         }
+
+        private static object? Char(List<object?> args, IExecutionContext ctx)
+        {
+            if (args[0] is null or DBNull) return null;
+            var code = Convert.ToInt32(args[0]);
+            if (!System.Text.Rune.IsValid(code)) throw new ExecutionException($"CHAR({code}): there is no character with this code.");
+            return char.ConvertFromUtf32(code);
+        }
+
+        private static StringComparison Case(IExecutionContext ctx) =>
+            ctx.CaseSensitiveComparison ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         private static object? QuoteName(List<object?> args, IExecutionContext ctx)
         {
@@ -345,12 +290,10 @@ namespace ETL_SQL.Engine.Functions
             string from = Text(args[1]) ?? "";
             string to = Text(args[2]) ?? "";
 
-            var map = new Dictionary<char, char>();
-            for (int i = 0; i < Math.Min(from.Length, to.Length); i++) map.TryAdd(from[i], to[i]);
-
-            var sb = new System.Text.StringBuilder();
-            foreach (char c in s) sb.Append(map.TryGetValue(c, out var r) ? r : c);
-            return sb.ToString();
+            var (olds, news) = (Characters.Split(from), Characters.Split(to));
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (int i = 0; i < Math.Min(olds.Count, news.Count); i++) map.TryAdd(olds[i], news[i]);
+            return string.Concat(Characters.Split(s).Select(c => map.GetValueOrDefault(c, c)));
         }
 
         private static object? DataLength(List<object?> args, IExecutionContext ctx)
@@ -537,12 +480,13 @@ namespace ETL_SQL.Engine.Functions
             string user = parts[0];
             string domain = parts[1];
 
-            if (user.Length <= 2)
+            var characters = Characters.Split(user);
+            if (characters.Count <= 2)
             {
                 return $"*@{domain}";
             }
 
-            string maskedUser = $"{user[0]}***{user[^1]}";
+            string maskedUser = $"{characters[0]}***{characters[^1]}";
             return $"{maskedUser}@{domain}";
         }
 

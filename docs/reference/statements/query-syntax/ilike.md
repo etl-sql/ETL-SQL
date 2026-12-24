@@ -15,7 +15,7 @@ WHERE email ILIKE '%@company.com';
 ```
 
 ## Notes
-- Similar to `LIKE`, but ignores character casing (e.g., `ILIKE '%@company.com'` matches `User@Company.com`, `user@COMPANY.COM`, etc.).
+- Similar to `LIKE`, but always ignores character casing, also with `SET CASE_SENSITIVE ON` (e.g., `ILIKE '%@company.com'` matches `User@Company.com`, `user@COMPANY.COM`, etc.).
 - Wildcards:
   - `%` matches any sequence of zero or more characters.
   - `_` matches any single character.

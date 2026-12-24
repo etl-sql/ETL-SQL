@@ -29,7 +29,7 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
 
             if (!_scopeManager.TryGetFunction(f.FunctionName, out var funcStmt) || funcStmt == null)
             {
-                throw new ExecutionException($"Unknown function: {f.FunctionName}. If this is a database-specific function, check that the query is being pushed down to the remote source (e.g. by avoiding local-only operations like joins with CSV files).");
+                throw FunctionNames.Unknown(f);
             }
 
             var localVars = BuildParameterDictionary(funcStmt.Parameters, args.Select(v => ((string?)null, v, (string?)null)).ToList());

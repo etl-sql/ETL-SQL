@@ -58,6 +58,8 @@ public class AggregateEngine
                     $"Aggregation retained footprint ({nextBytes:N0} bytes) exceeded the memory governor ceiling (~{memoryCeilingBytes / (1024 * 1024)} MB).");
         }
 
+        (inputStream, groupBy, groupingSet) = await BindSourceKeys(inputStream, groupBy, groupingSet, finalColumns);
+
         // When groupingSet is present, expand into multiple GROUP BY passes and union the results.
         if (groupingSet != null && groupingSet.Type != GroupingSetType.None)
         {
@@ -95,43 +97,8 @@ public class AggregateEngine
                 // Pass the materialized list to avoid further materialization in recursive calls
                 var setRows = await ApplyAggregation(allBufferedRows.ToAsyncEnumerable(), activeGroupBy, finalColumns, colNames, havingClause, null, remainingCeiling, groupBy ?? expandedSets.SelectMany(set => set).ToList());
 
-                // Mark which columns were NULL-substituted (GROUPING() support)
-                var activeKeys = new HashSet<string>(activeGroupBy!.Select(e => NormalizedToSql(e)), StringComparer.OrdinalIgnoreCase);
-
                 foreach (var row in setRows)
                 {
-                    // For every groupBy column NOT in this set, null out its output column
-                    if (groupBy != null)
-                    {
-                        foreach (var expr in groupBy)
-                        {
-                            if (!activeKeys.Contains(NormalizedToSql(expr)))
-                            {
-                                var colName = expr is IdentifierExpression id ? id.Name.Split('.').Last() : NormalizedToSql(expr);
-
-                                // Match the output column name
-                                var matchIdx = colNames.FindIndex(c => c.Equals(colName, StringComparison.OrdinalIgnoreCase));
-
-                                if (matchIdx == -1)
-                                {
-                                    // Fallback 1: match by the expression's SQL representation in the final columns
-                                    matchIdx = finalColumns.FindIndex(fc => NormalizedToSql(fc.Expression).Equals(NormalizedToSql(expr), StringComparison.OrdinalIgnoreCase));
-                                }
-
-                                if (matchIdx == -1)
-                                {
-                                    // Fallback 2: match by alias if the expression is an identifier
-                                    if (expr is IdentifierExpression idExpr)
-                                    {
-                                        matchIdx = finalColumns.FindIndex(fc => string.Equals(fc.Alias, idExpr.Name, StringComparison.OrdinalIgnoreCase));
-                                    }
-                                }
-
-                                if (matchIdx >= 0) row[colNames[matchIdx]] = null;
-                            }
-                        }
-                    }
-
                     if (memoryCeilingBytes > 0)
                     {
                         resultBytes = checked(resultBytes + row.EstimateHeapBytes() + 24L);
@@ -246,8 +213,8 @@ public class AggregateEngine
             }
         }
 
-        // Handle global aggregation if no rows but aggregates present
-        if (groupStates.Count == 0 && hasAgg && (groupBy == null || groupBy.Count == 0))
+        // Without a key there is one group, also for no rows. So it is for the empty set of GROUPING SETS (#392).
+        if (groupStates.Count == 0 && (hasAgg || allKeys != null) && (groupBy == null || groupBy.Count == 0))
         {
             var sStates = aggregateSpecs.Select(s => CreateState(s.Function)).ToArray();
             var hStates = havingAggSpecs.Select(s => CreateState(s.Function)).ToArray();
@@ -287,7 +254,7 @@ public class AggregateEngine
                     groupIdx = groupBy.FindIndex(g => NormalizedToSql(g).Equals(NormalizedToSql(finalColumns[i].Expression), StringComparison.OrdinalIgnoreCase));
                     if (groupIdx == -1) // check for alias match
                     {
-                        groupIdx = groupBy.FindIndex(g => g is IdentifierExpression id && string.Equals(id.Name, finalColumns[i].Alias, StringComparison.OrdinalIgnoreCase));
+                        groupIdx = groupBy.FindIndex(g => g is IdentifierExpression { IsSourceColumn: false } id && string.Equals(id.Name, finalColumns[i].Alias, StringComparison.OrdinalIgnoreCase));
                     }
                 }
 
@@ -326,6 +293,9 @@ public class AggregateEngine
                     var val = await states.HavingStates[i].Finalize(this);
                     havingContext[$"AGG_{havingAggSpecs[i].Function.ToSql().ToUpperInvariant()}"] = val;
                 }
+                // A key of another pass of ROLLUP, CUBE or GROUPING SETS is NULL.
+                foreach (var other in allKeys?.OfType<IdentifierExpression>() ?? [])
+                    havingContext[other.Name.Split('.').Last()] = null;
                 // For grouping columns in HAVING
                 if (groupBy != null)
                 {
@@ -359,9 +329,44 @@ public class AggregateEngine
     private async Task<object?> EvaluateGroupExpr(Expression expr, List<SelectColumn> finalColumns, Row row)
         => await _context.EvaluateValue(ResolveAlias(expr, finalColumns), row);
 
+    /// <summary>
+    /// Marks the keys that name both a column and the alias of another expression. The column wins, as in other databases:
+    /// <c>SELECT a % 2 AS a ... GROUP BY a</c> has one group for each <c>a</c> (#396).
+    /// </summary>
+    internal static async Task<(IAsyncEnumerable<Row> Rows, List<Expression>? GroupBy, GroupingSetClause? GroupingSet)> BindSourceKeys(
+        IAsyncEnumerable<Row> rows, List<Expression>? groupBy, GroupingSetClause? groupingSet, List<SelectColumn> columns)
+    {
+        bool HasTwoMeanings(Expression key) => key is IdentifierExpression { IsSourceColumn: false } id && !ReferenceEquals(ResolveAlias(key, columns), key)
+            && !(ResolveAlias(key, columns) is IdentifierExpression named && named.Name.Equals(id.Name, StringComparison.OrdinalIgnoreCase));
+
+        if (!(groupBy ?? []).Concat(groupingSet?.GroupSets.SelectMany(set => set) ?? []).Any(HasTwoMeanings)) return (rows, groupBy, groupingSet);
+
+        // Only the rows tell which columns a join, a subquery or a file has.
+        var enumerator = rows.GetAsyncEnumerator();
+        bool hasRow;
+        try { hasRow = await enumerator.MoveNextAsync(); }
+        catch { await enumerator.DisposeAsync(); throw; }
+        var first = hasRow ? enumerator.Current : null;
+
+        List<Expression> Mark(List<Expression> keys) => keys.Select(key =>
+            HasTwoMeanings(key) && first?.HasColumn(((IdentifierExpression)key).Name) == true ? (IdentifierExpression)key with { IsSourceColumn = true } : key).ToList();
+        return (Replay(first, enumerator), groupBy == null ? null : Mark(groupBy),
+            groupingSet == null ? null : new GroupingSetClause(groupingSet.Type, groupingSet.GroupSets.Select(Mark).ToList()));
+
+        static async IAsyncEnumerable<Row> Replay(Row? first, IAsyncEnumerator<Row> rest)
+        {
+            await using (rest)
+            {
+                if (first == null) yield break;
+                yield return first;
+                while (await rest.MoveNextAsync()) yield return rest.Current;
+            }
+        }
+    }
+
     /// <summary>GROUP BY can name the alias of a select item. The spill path reads its keys the same way (#360).</summary>
     internal static Expression ResolveAlias(Expression key, List<SelectColumn> columns) =>
-        key is IdentifierExpression id
+        key is IdentifierExpression { IsSourceColumn: false } id
         && columns.FirstOrDefault(column => string.Equals(column.Alias, id.Name, StringComparison.OrdinalIgnoreCase)) is { } named
             ? named.Expression
             : key;
@@ -755,6 +760,13 @@ public class AggregateEngine
         return sumSqDiff / (population ? n : n - 1);
     }
 
+    /// <summary>x = ANY([1, 2]) of other databases compared x with true (#393).</summary>
+    private static void RequireCondition(object value, string function)
+    {
+        if (value is ListValue)
+            throw new ExecutionException($"{function.ToUpperInvariant()} needs a condition, such as {function.ToUpperInvariant()}(a > 5), and not a list. To compare with the items of a list, use IN, such as x IN (1, 2).");
+    }
+
     private static bool? EvaluateBooleanAggregate(IEnumerable<object?> vals, bool requireAll)
     {
         bool hasValue = false;
@@ -763,6 +775,7 @@ public class AggregateEngine
         {
             if (val == null || val == DBNull.Value) continue;
             hasValue = true;
+            RequireCondition(val, requireAll ? "EVERY" : "ANY");
             bool boolVal;
             try { boolVal = Convert.ToBoolean(val); }
             catch { boolVal = !string.IsNullOrEmpty(val.ToString()); }
@@ -1281,6 +1294,7 @@ public class AggregateEngine
             if (val == null || val == DBNull.Value) return 0;
             _hasValue = true;
             bool boolVal;
+            RequireCondition(val, f.FunctionName);
             try { boolVal = Convert.ToBoolean(val); }
             catch { boolVal = !string.IsNullOrEmpty(val.ToString()); }
 

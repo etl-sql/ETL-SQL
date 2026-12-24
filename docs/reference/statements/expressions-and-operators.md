@@ -60,7 +60,7 @@ Comparison operators evaluate expressions and return boolean values (`TRUE`, `FA
 - **`BETWEEN start AND end`** — Inclusive range test (`val >= start AND val <= end`).
 - **`NOT BETWEEN start AND end`** — Outside range test.
 - **`IN (val1, val2, ...)` / `IN (subquery)`** — Set membership test.
-- **`LIKE pattern` / `ILIKE pattern`** — Wildcard matching (`%`, `_`). `ILIKE` is case-insensitive.
+- **`LIKE pattern` / `ILIKE pattern`** — Wildcard matching (`%` for any text, `_` for one character). `LIKE` follows `SET CASE_SENSITIVE`, which is `OFF` by default. `ILIKE` always ignores case.
 - **`~ pattern` / `~* pattern`** — Regular expression matching. `~*` is case-insensitive regex.
 - **`IS [NOT] NULL`** — Tests whether an expression evaluates to `NULL`.
 - **`IS [NOT] DISTINCT FROM`** — Null-safe equality comparison treating `NULL` as a comparable value (never yields `NULL`).

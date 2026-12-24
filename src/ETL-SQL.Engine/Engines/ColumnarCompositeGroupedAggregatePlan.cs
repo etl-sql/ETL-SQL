@@ -107,6 +107,7 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
             aggregateAliases[column.Expression.ToSql()] = outputName;
         }
 
+        if (statement.HavingClause != null && ColumnarGroupedAggregatePlan.NamesAnotherItem(statement.Columns, keyColumns)) return false;
         if (!TryRewriteHaving(statement.HavingClause, aggregateAliases, projectedNames, out var having)) return false;
         plan = new ColumnarCompositeGroupedAggregatePlan(
             context, keyColumns, values.ToArray(), slots.ToArray(), having);

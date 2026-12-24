@@ -39,7 +39,7 @@ internal sealed class GroupedItems
         {
             _forms.Add((text(key), index));
             // GROUP BY can name the alias of a select item.
-            if (key is IdentifierExpression id
+            if (key is IdentifierExpression { IsSourceColumn: false } id
                 && columns.FirstOrDefault(column => string.Equals(column.Alias, id.Name, StringComparison.OrdinalIgnoreCase)) is { } named)
                 _forms.Add((text(named.Expression), index));
         }

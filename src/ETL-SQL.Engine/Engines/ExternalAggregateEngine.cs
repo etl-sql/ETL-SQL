@@ -65,6 +65,7 @@ public class ExternalAggregateEngine
         long? knownInputBytes = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        (inputStream, groupBy, groupingSet) = await AggregateEngine.BindSourceKeys(inputStream, groupBy, groupingSet, finalColumns);
         groupBy = groupBy?.Select(key => AggregateEngine.ResolveAlias(key, finalColumns)).ToList();
         if (groupingSet != null)
             groupingSet = new GroupingSetClause(groupingSet.Type,
@@ -157,6 +158,14 @@ public class ExternalAggregateEngine
                 }
             }
 
+            // The empty set gives its total row also for no rows (#392).
+            for (int setIdx = 0; setIdx < (expandedSets?.Count ?? 0); setIdx++)
+            {
+                if (expandedSets![setIdx].Count > 0 || setCounts == null || setCounts.Any(counts => counts[setIdx] > 0)) continue;
+                foreach (var total in await _inMemoryEngine.ApplyAggregation(AsyncEnumerable.Empty<Row>(), [], finalColumns, colNames, havingClause, allKeys: groupBy ?? []))
+                    yield return total;
+            }
+
             // Handle global aggregation if no rows were found but aggregates exist
             // Bug Fix: Only yield if we haven't already produced rows (avoids duplicates in partitioned external agg)
             if (!yieldedAny && (havingClause != null || finalColumns.Any(c => _inMemoryEngine.IsAggregate(c.Expression)))
@@ -228,7 +237,6 @@ public class ExternalAggregateEngine
         {
             if (partResults.Count == 0) yield break;
             _context.Telemetry.AggregateGroupsCount += partResults.Count;
-            ApplyGroupingSetNullSubstitution(partResults, activeGroupBy, fullGroupBy, finalColumns, colNames);
             foreach (var row in partResults)
                 yield return row;
             yield break;
@@ -290,36 +298,8 @@ public class ExternalAggregateEngine
             ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, allKeys: fullGroupBy);
         if (churn.Count == 0) yield break;
         _context.Telemetry.AggregateGroupsCount += churn.Count;
-        ApplyGroupingSetNullSubstitution(churn, activeGroupBy, fullGroupBy, finalColumns, colNames);
         foreach (var row in churn)
             yield return row;
-    }
-
-    private void ApplyGroupingSetNullSubstitution(
-        List<Row> partResults,
-        List<Expression> activeGroupBy,
-        List<Expression>? fullGroupBy,
-        List<SelectColumn> finalColumns,
-        List<string> colNames)
-    {
-        if (fullGroupBy == null) return;
-        var activeKeys = new HashSet<string>(activeGroupBy.Select(NormalizedToSql), StringComparer.OrdinalIgnoreCase);
-        foreach (var row in partResults)
-        {
-            foreach (var expr in fullGroupBy)
-            {
-                if (!activeKeys.Contains(NormalizedToSql(expr)))
-                {
-                    var colName = expr is IdentifierExpression id ? id.Name.Split('.').Last() : NormalizedToSql(expr);
-                    var matchIdx = colNames.FindIndex(c => c.Equals(colName, StringComparison.OrdinalIgnoreCase));
-                    if (matchIdx == -1)
-                        matchIdx = finalColumns.FindIndex(fc => NormalizedToSql(fc.Expression).Equals(NormalizedToSql(expr), StringComparison.OrdinalIgnoreCase));
-                    if (matchIdx == -1 && expr is IdentifierExpression idExpr)
-                        matchIdx = finalColumns.FindIndex(fc => string.Equals(fc.Alias, idExpr.Name, StringComparison.OrdinalIgnoreCase));
-                    if (matchIdx >= 0) row[colNames[matchIdx]] = null;
-                }
-            }
-        }
     }
 
     private async Task<PartitionResult> RepartitionGroupingSet(
@@ -981,15 +961,6 @@ public class ExternalAggregateEngine
             if (Convert.ToInt32(row["__SET_IDX"] ?? 0) == setIdx)
                 yield return row;
         }
-    }
-
-    private string NormalizedToSql(Expression e)
-    {
-        if (e == null) return "";
-        var sql = e.ToSql().ToUpperInvariant();
-        // Remove parentheses for matching purposes
-        while (sql.StartsWith("(") && sql.EndsWith(")")) sql = sql.Substring(1, sql.Length - 2);
-        return sql.Trim();
     }
 
     internal static Row WithSetIndex(

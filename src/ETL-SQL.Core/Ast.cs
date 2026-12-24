@@ -2061,6 +2061,9 @@ public sealed record IdentifierExpression : Expression
 {
     public string Name { get; }
 
+    /// <summary>A GROUP BY key that is a column of the source, although a select item has the same alias (#396).</summary>
+    public bool IsSourceColumn { get; init; }
+
     public IdentifierExpression(string name)
     {
         Name = name;
