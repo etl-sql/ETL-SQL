@@ -29,6 +29,10 @@ internal static class TestTempRoot
             return;
 
         var parent = Path.GetTempPath();
+        // A test process started by another one shares its folder: the path guard allows only files in the own temp folder.
+        if (Path.GetFileName(Path.TrimEndingDirectorySeparator(parent)).StartsWith(Prefix, StringComparison.Ordinal))
+            return;
+
         var (root, lockStream) = Create(parent);
         AppContext.SetData(ProcessKey, lockStream);
 
