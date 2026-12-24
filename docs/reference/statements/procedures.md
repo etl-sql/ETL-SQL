@@ -37,6 +37,8 @@ END;
 SELECT id, CalculateTax(price) AS Tax FROM #sales;
 ```
 
+The name of a built-in function, such as `ABS` or `MEDIAN`, is an error.
+
 ---
 
 ## `CREATE OR ALTER` / `DROP`

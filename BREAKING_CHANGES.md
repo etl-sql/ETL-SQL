@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: CREATE FUNCTION refuses the name of a built-in function
+- **What changed**: `CREATE FUNCTION ABS(...)` was accepted, but every call used the built-in `ABS`. Now it is an error. This includes the functions that are new in this version, such as `CEIL`, `LN`, `POW`, `QUOTIENT`, `TRUNCATE`, `HOUR`, `MINUTE`, `SECOND` and `MEDIAN`.
+- **Who is affected**: Scripts that create a function with the name of a built-in function.
+- **Migration**: Give the function another name, or remove it and use the built-in function.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: INSERT and BULK INSERT into a missing temp table are errors
 - **What changed**: `INSERT INTO #x` and `BULK INSERT #x` created `#x` when nothing had created it, so a misspelt name took the rows without a message. `BULK INSERT` also lost every value. Now it is an error, and no table is created. The same applies to `&x`. With `WHAT_IF ON` it is a warning, because a dry run does not create the tables of `INTO`.
 - **Who is affected**: Scripts that use `INSERT INTO` or `BULK INSERT` to create a temp table.

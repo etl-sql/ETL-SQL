@@ -33,8 +33,7 @@ internal static class FunctionNames
         FunctionCallExpression? unknown = null;
         foreach (var call in found.Calls)
         {
-            if (call.Window != null || s_builtIn.Contains(call.FunctionName) || context.FunctionRegistry.IsRegistered(call.FunctionName)
-                || context.TryGetFunction(call.FunctionName, out _) || new AggregateEngine(context, context.Logger).IsAggregate(call)
+            if (call.Window != null || IsBuiltIn(call, context) || context.TryGetFunction(call.FunctionName, out _)
                 // A function used as a table, such as LINEAGE, is resolved when the table is opened, also without rows.
                 || found.Tables.Any(table => ReferenceEquals(table.FunctionCall, call))) continue;
             unknown = call;
@@ -44,6 +43,11 @@ internal static class FunctionNames
         if (unknown == null || found.HasMatchRecognize || found.Tables.Any(table => UsesDatabase(table, context))) return;
         throw Unknown(unknown);
     }
+
+    /// <summary>Whether the engine calls its own function for this name, also when the script has a function with that name.</summary>
+    public static bool IsBuiltIn(FunctionCallExpression call, IExecutionContext context) =>
+        s_builtIn.Contains(call.FunctionName) || context.FunctionRegistry.IsRegistered(call.FunctionName)
+        || new AggregateEngine(context, context.Logger).IsAggregate(call);
 
     public static ExecutionException Unknown(FunctionCallExpression call) => new(
         $"Unknown function: {call.FunctionName}. If this is a database-specific function, check that the query is being pushed down to the remote source (e.g. by avoiding local-only operations like joins with CSV files).",

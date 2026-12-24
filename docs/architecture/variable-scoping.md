@@ -206,7 +206,7 @@ END
 
 Functions execute in an isolated scope identical to procedures. `ReturnException` carries the return value out. If no `RETURN` is hit, the function returns `null`.
 
-Functions are dispatched **before** the built-in `FunctionRegistry` in `EvaluateFunction()`, so user-defined functions can shadow built-in names within their script scope.
+`EvaluateFunction()` looks for a built-in function first, so `CREATE FUNCTION` refuses the name of a built-in function.
 
 ---
 
