@@ -30,14 +30,16 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
         _logger.Debug("Updating {ConnName}", connName);
         if (context.VarContext.TryGetView(connName, out _))
             throw new ExecutionException($"View {connName} is read-only and cannot be used as an UPDATE target.");
-        if (!context.Connections.TryGetValue(connName, out var connection)) throw new ExecutionException($"Unknown connection: {connName}");
+        context.Connections.TryGetValue(connName, out var connection);
         // GitHub #188, amendment 11: no UPDATE runs on SQLite, natively or through the engine's
         // whole-table rewrite. Refused before the target is resolved, WHAT_IF included.
-        if (SqliteExecutionProfile.Applies(connection)) SqliteExecutionProfile.RefuseMutation(stmt, connName, context);
+        if (connection != null && SqliteExecutionProfile.Applies(connection)) SqliteExecutionProfile.RefuseMutation(stmt, connName, context);
         // COMPAT_BREAK: 0.24.0 — these clauses were ignored, so the update changed every row that WHERE allowed (#368).
         if (stmt.FromTable != null || stmt.Joins is { Count: > 0 })
             throw new ExecutionException(
                 "UPDATE does not support FROM or JOIN. Use MERGE to update a table from another one.", null, stmt.Line, stmt.Column);
+        // After the check above: in UPDATE t ... FROM #orders t, the target is an alias.
+        if (connection == null) throw new ExecutionException($"Unknown connection: {connName}");
         // COMPAT_BREAK: 0.20.0 — enlist the target before executing the first transactional mutation.
         connection = await context.ResolveReadSourceAsync(stmt.TargetTable);
         _logger.Debug("Connection resolved as {ConnectionType}", connection.GetType().Name);

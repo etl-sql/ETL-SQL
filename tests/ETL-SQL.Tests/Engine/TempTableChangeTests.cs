@@ -1,3 +1,7 @@
+using ETL_SQL.App;
+using ETL_SQL.Core;
+using ETL_SQL.Engine;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ETL_SQL.Tests.Engine;
@@ -70,6 +74,40 @@ public class TempTableChangeTests
     [InlineData("MERGE INTO #s AS t USING (SELECT 1 AS k) AS u ON t.id = u.k WHEN MATCHED THEN DELETE WHEN NOT MATCHED BY SOURCE THEN UPDATE SET a = 0", "2,0,200 | 3,0,300")]
     public async Task Merge_matches_the_original_rows(string statement, string expected) =>
         await QueryResultText.AssertEverywhereAsync($"{Rows}{statement}; SELECT * FROM #s;", "id,a,b: " + expected);
+
+    /// <summary>The clauses were ignored, so every row that WHERE allowed was changed (#368).</summary>
+    [Theory]
+    [InlineData("UPDATE #s SET a = 0 FROM #c WHERE #s.id = #c.id")]
+    [InlineData("UPDATE s SET a = 0 FROM #s s JOIN #c c ON s.id = c.id WHERE c.id = 1")]
+    public async Task Update_with_from_or_join_is_refused(string statement)
+    {
+        foreach (var setting in new[] { "", "SET WHAT_IF ON; " })
+            Assert.Contains("Use MERGE", await QueryResultText.ErrorAsync($"{Rows}{Checked}{setting}{statement};"));
+        await QueryResultText.AssertEverywhereAsync(
+            $"{Rows}{Checked}BEGIN TRY {statement}; END TRY BEGIN CATCH PRINT 'x'; END CATCH; SELECT * FROM #s;", "id,a,b: 1,10,100 | 2,20,200 | 3,30,300");
+    }
+
+    [Theory]
+    [InlineData("UPDATE #s SET a = stop_now() WHERE id + 0 > 0", true)]
+    [InlineData("UPDATE #s SET a = stop_now() WHERE id + 0 > 0", false)]
+    [InlineData("DELETE FROM #s WHERE stop_now() = 1", true)]
+    [InlineData("DELETE FROM #s WHERE stop_now() = 1", false)]
+    [InlineData("MERGE INTO #s AS t " + Source + "UPDATE SET a = stop_now()", true)]
+    [InlineData("MERGE INTO #s AS t " + Source + "UPDATE SET a = stop_now()", false)]
+    public async Task A_cancelled_change_leaves_the_table_as_it_was(string statement, bool byColumn)
+    {
+        static Script Parse(string text) => new Lexer(text).TokenizeToScript();
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.IsPersistentSession = !byColumn;
+        using var cancel = new CancellationTokenSource();
+        evaluator.FunctionRegistry.Register("STOP_NOW", (_, _) => { cancel.Cancel(); return 1; });
+        await evaluator.Evaluate(Parse(Rows));
+
+        await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(Parse(statement + ";"), cancel.Token));
+
+        await evaluator.Evaluate(Parse("SELECT a FROM #s ORDER BY id;"));
+        Assert.Equal(["10", "20", "30"], evaluator.LastResult!.Rows.Select(row => row["a"]?.ToString()));
+    }
 
     /// <summary>SKIP_ERROR leaves out a row that is loaded. A row that is changed would be deleted.</summary>
     [Fact]
