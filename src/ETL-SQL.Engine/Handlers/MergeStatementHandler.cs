@@ -130,7 +130,8 @@ public class MergeStatementHandler : IStatementHandler
         var sourceRows = await ReadBoundedRows(source, "source");
         var baseline = new RewriteBaseline();
         var targetRows = await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
-        if (context.IsWhatIf)
+        // The rows of a temp table are read in place, and adding one to the new table can change it.
+        if (target is InMemoryDataSource && !context.IsWhatIf)
         {
             targetRows = targetRows.Select(row => row.Clone()).ToList();
         }
@@ -143,7 +144,9 @@ public class MergeStatementHandler : IStatementHandler
 
         int processedCount = 0;
         var matchedTargetRows = new HashSet<Row>();
-        var rowsToDelete = new HashSet<Row>();
+        // The new values of a target row, or null when it is deleted. They are applied after all rows are matched, so
+        // that every source row is matched against the target as it was.
+        var changes = new Dictionary<Row, Row?>();
         var rowsToAdd = new List<Row>();
         var outputRows = new List<MergeOutputRow>();
 
@@ -173,7 +176,7 @@ public class MergeStatementHandler : IStatementHandler
                         {
                             rowMatched = true;
                             matchedTargetRows.Add(tRow);
-                            await HandleMatched(stmt, combinedRow, tRow, rowsToDelete, outputRows, context, () => processedCount++);
+                            await HandleMatched(stmt, combinedRow, tRow, changes, outputRows, context, () => processedCount++);
                         }
                     }
                 }
@@ -192,7 +195,7 @@ public class MergeStatementHandler : IStatementHandler
 
                         rowMatched = true;
                         matchedTargetRows.Add(tRow);
-                        await HandleMatched(stmt, combinedRow, tRow, rowsToDelete, outputRows, context, () => processedCount++);
+                        await HandleMatched(stmt, combinedRow, tRow, changes, outputRows, context, () => processedCount++);
                     }
                 }
 
@@ -215,7 +218,7 @@ public class MergeStatementHandler : IStatementHandler
                     {
                         rowMatched = true;
                         matchedTargetRows.Add(tRow);
-                        await HandleMatched(stmt, combinedRow, tRow, rowsToDelete, outputRows, context, () => processedCount++);
+                        await HandleMatched(stmt, combinedRow, tRow, changes, outputRows, context, () => processedCount++);
                     }
                 }
                 if (!rowMatched)
@@ -237,16 +240,14 @@ public class MergeStatementHandler : IStatementHandler
                     {
                         if (clause.ActionType == MergeActionType.DELETE)
                         {
-                            var oldRow = tRow.Clone();
-                            rowsToDelete.Add(tRow);
-                            outputRows.Add(new MergeOutputRow(null, oldRow, "DELETE"));
+                            changes.Add(tRow, null);
+                            outputRows.Add(new MergeOutputRow(null, tRow, "DELETE"));
                         }
                         else if (clause.ActionType == MergeActionType.UPDATE)
                         {
-                            var oldRow = tRow.Clone();
-                            foreach (var a in clause.UpdateAssignments!)
-                                tRow[a.ColumnName] = await context.EvaluateOperand(a.Value, tEvalRow);
-                            outputRows.Add(new MergeOutputRow(tRow.Clone(), oldRow, "UPDATE"));
+                            var newRow = await Updated(clause.UpdateAssignments!, tRow, tEvalRow, context);
+                            changes.Add(tRow, newRow);
+                            outputRows.Add(new MergeOutputRow(newRow.Clone(), tRow.Clone(), "UPDATE"));
                         }
                         processedCount++;
                         break;
@@ -262,23 +263,12 @@ public class MergeStatementHandler : IStatementHandler
         }
         else
         {
-            foreach (var r in rowsToDelete) targetRows.Remove(r);
-            targetRows.AddRange(rowsToAdd);
+            var finalRows = targetRows.Select(row => changes.TryGetValue(row, out var changed) ? changed : row).OfType<Row>().Concat(rowsToAdd);
 
-            // Restore replaces the resident batches only and keeps rows already spilled to disk.
-            // MERGE read every row, spilled ones included, so writing the result back through
-            // Restore kept each spilled row twice (its old copy on disk and its merged copy).
-            if (target is InMemoryDataSource mem && mem.SpillChunkCount == 0)
-            {
-                mem.Restore(new List<DataTable> { await CreateDataTable(targetRows, await target.GetColumnsAsync(context.CancellationToken)) });
-            }
-            else
-            {
-                _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
-                var finalBatch = await CreateDataTable(targetRows, await target.GetColumnsAsync(context.CancellationToken));
-                await DestinationReplacement.RewriteAsync(
-                    target, stmt.TargetTable.FullyQualifiedName, baseline, new[] { finalBatch }.ToAsyncEnumerable(), context.CancellationToken);
-            }
+            _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
+            var finalBatch = await CreateDataTable(finalRows, await target.GetColumnsAsync(context.CancellationToken));
+            await DestinationReplacement.RewriteAsync(
+                context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
         }
 
         context.Telemetry.RowsProcessed += processedCount;
@@ -316,30 +306,41 @@ public class MergeStatementHandler : IStatementHandler
         }
     }
 
-    private async Task HandleMatched(MergeStatement stmt, Row combinedRow, Row tRow, HashSet<Row> rowsToDelete, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
+    private async Task HandleMatched(MergeStatement stmt, Row combinedRow, Row tRow, Dictionary<Row, Row?> changes, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
     {
         foreach (var clause in stmt.MatchedClauses)
         {
             if (clause.Condition == null || await context.EvaluateCondition(clause.Condition, combinedRow))
             {
+                // COMPAT_BREAK: 0.24 — the last source row used to win, so the result depended on their order (#377).
+                if (changes.ContainsKey(tRow))
+                    throw new ExecutionException(
+                        "MERGE would change the same target row more than once, because several source rows match it. " +
+                        "Make the source rows unique for the ON condition, for example with QUALIFY ROW_NUMBER() OVER (...) = 1.");
+
                 if (clause.ActionType == MergeActionType.UPDATE)
                 {
-                    var oldRow = tRow.Clone();
-                    foreach (var a in clause.UpdateAssignments!)
-                        tRow[a.ColumnName] = await context.EvaluateOperand(a.Value, combinedRow);
-
-                    outputRows.Add(new MergeOutputRow(tRow.Clone(), oldRow, "UPDATE"));
+                    var newRow = await Updated(clause.UpdateAssignments!, tRow, combinedRow, context);
+                    changes.Add(tRow, newRow);
+                    outputRows.Add(new MergeOutputRow(newRow.Clone(), tRow.Clone(), "UPDATE"));
                 }
                 else if (clause.ActionType == MergeActionType.DELETE)
                 {
-                    var oldRow = tRow.Clone();
-                    rowsToDelete.Add(tRow);
-                    outputRows.Add(new MergeOutputRow(null, oldRow, "DELETE"));
+                    changes.Add(tRow, null);
+                    outputRows.Add(new MergeOutputRow(null, tRow, "DELETE"));
                 }
                 onAction();
                 break;
             }
         }
+    }
+
+    private static async Task<Row> Updated(IEnumerable<Assignment> assignments, Row row, Row evaluationRow, IExecutionContext context)
+    {
+        var updated = row.Clone();
+        foreach (var assignment in assignments)
+            updated[assignment.ColumnName] = await context.EvaluateOperand(assignment.Value, evaluationRow);
+        return updated;
     }
 
     private async Task HandleNotMatched(MergeStatement stmt, Row sRow, string sAlias, IDataSource target, List<Row> rowsToAdd, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
@@ -436,7 +437,7 @@ public class MergeStatementHandler : IStatementHandler
     }
 
     /// <summary>Helper to create a DataTable from a list of rows and column names.</summary>
-    private async Task<DataTable> CreateDataTable(List<Row> rows, IEnumerable<string> columns)
+    private async Task<DataTable> CreateDataTable(IEnumerable<Row> rows, IEnumerable<string> columns)
     {
         var dt = new DataTable();
         dt.SetColumns(columns);

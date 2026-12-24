@@ -26,6 +26,9 @@ public class GroupedItemTests
     [InlineData("SELECT UPPER(s) AS u, id, GROUPING(id) AS g, COUNT(*) AS n FROM #t GROUP BY ROLLUP (s, id) ORDER BY n, g, u",
         "A,1,0,1 | A,null,1,1 | B,2,0,2 | B,null,1,2 | null,null,1,3")]
     [InlineData("SELECT TOTAL(id) OVER () AS x, LIST_AGG(s, ',') OVER () AS y FROM #t", "5,a,b,b | 5,a,b,b | 5,a,b,b")]
+    // Positions and aliases in ROLLUP, CUBE and GROUPING SETS.
+    [InlineData("SELECT id % 2 AS x, COUNT(*) AS n FROM #t GROUP BY GROUPING SETS ((1), (x), (id % 2)) ORDER BY x", "0,2 | 0,2 | 0,2 | 1,1 | 1,1 | 1,1")]
+    [InlineData("SELECT id % 2 AS x, COUNT(*) AS n, GROUPING(x) AS g FROM #t GROUP BY ROLLUP (1) ORDER BY g, x", "0,2,0 | 1,1,0 | null,3,1")]
     public async Task A_select_item_can_use_the_group_keys(string query, string expected)
     {
         foreach (var byColumn in new[] { false, true })

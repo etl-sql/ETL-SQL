@@ -131,7 +131,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
             await foreach (var b in filtered) materialized.Add(b);
 
             await DestinationReplacement.RewriteAsync(
-                connection, stmt.TargetTable.FullyQualifiedName, baseline, materialized.ToAsyncEnumerable(), context.CancellationToken);
+                context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
 
             if (stmt.Output != null)
             {

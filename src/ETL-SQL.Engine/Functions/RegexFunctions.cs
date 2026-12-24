@@ -28,6 +28,13 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("REGEXP_SPLIT_TO_TABLE", RegexpSplitToTable, "REGEXP_SPLIT_TO_TABLE(str, pattern): Splits a string into a table using regex.");
         }
 
+        // It gave false, 0, NULL or the unchanged text, so NOT REGEXP_LIKE(x, '(') was true for every row (#374).
+        private static ExecutionException InvalidPattern(ArgumentException cause) =>
+            new($"Invalid regular expression. {cause.Message}", cause);
+
+        /// <summary>A replacement can name a group as <c>\1</c>, as SQL does, or as <c>$1</c>.</summary>
+        private static string Replacement(string text) => Regex.Replace(text, @"\\([0-9])", "$${$1}");
+
         private static RegexOptions GetOptions(string? flags)
         {
             var options = RegexOptions.None;
@@ -60,9 +67,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_LIKE.");
                 return null;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return false;
+                throw InvalidPattern(ex);
             }
         }
 
@@ -101,9 +108,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_SUBSTR.");
                 return null;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return null;
+                throw InvalidPattern(ex);
             }
         }
 
@@ -113,7 +120,7 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count < 3 || args[0] == null || args[1] == null || args[2] == null) return null;
             string input = args[0]?.ToString() ?? "";
             string pattern = args[1]?.ToString() ?? "";
-            string replacement = args[2]?.ToString() ?? "";
+            string replacement = Replacement(args[2]?.ToString() ?? "");
 
             if (args.Count >= 4 && args[3] == null) return null;
             if (args.Count >= 5 && args[4] == null) return null;
@@ -144,7 +151,7 @@ namespace ETL_SQL.Engine.Functions
                     return prefix + regex.Replace(target, m =>
                     {
                         count++;
-                        return count == occ ? replacement : m.Value;
+                        return count == occ ? m.Result(replacement) : m.Value;
                     });
                 }
             }
@@ -153,9 +160,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_REPLACE.");
                 return input;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return input;
+                throw InvalidPattern(ex);
             }
         }
 
@@ -194,9 +201,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_INSTR.");
                 return null;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return 0m;
+                throw InvalidPattern(ex);
             }
         }
 
@@ -226,9 +233,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_COUNT.");
                 return null;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return 0m;
+                throw InvalidPattern(ex);
             }
         }
 
@@ -253,9 +260,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_MATCHES.");
                 return null;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return null;
+                throw InvalidPattern(ex);
             }
         }
 
@@ -283,9 +290,9 @@ namespace ETL_SQL.Engine.Functions
                 ctx.Logger.Warning("Regex timeout exceeded in REGEXP_SPLIT_TO_TABLE.");
                 return null;
             }
-            catch
+            catch (ArgumentException ex)
             {
-                return null;
+                throw InvalidPattern(ex);
             }
         }
     }

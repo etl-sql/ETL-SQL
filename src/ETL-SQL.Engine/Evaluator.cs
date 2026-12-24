@@ -628,6 +628,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Stack of row contexts for correlated subquery resolution.</summary>
     public Stack<Row> OuterRowStack => _outerRowStack;
+    public long CteScopeId { get; set; }
 
     /// <summary>Registry of all scalar and aggregate functions available in the session.</summary>
     public Core.Functions.IFunctionRegistry FunctionRegistry => _functionRegistry;

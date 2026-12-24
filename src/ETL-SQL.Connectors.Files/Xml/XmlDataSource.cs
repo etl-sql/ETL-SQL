@@ -364,7 +364,7 @@ namespace ETL_SQL.Connectors.Xml
                                         }
                                         current = sub;
                                     }
-                                    current.Add(new XElement(parts.Last(), val));
+                                    current.Add(new XElement(parts.Last(), ETL_SQL.Core.Data.ListValue.Of(val)?.ToString() ?? val));
                                 }
                                 rowElem.WriteTo(writer);
                             }

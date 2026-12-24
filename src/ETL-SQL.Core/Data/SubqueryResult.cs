@@ -76,6 +76,12 @@ public class CanonicalEqualityComparer : IEqualityComparer<object?>
         if (obj == null || obj == DBNull.Value) return 0;
 
         // Normalize to a canonical form for stable hashing
+        if (ListValue.Of(obj) is { } list)
+        {
+            var hash = new HashCode();
+            foreach (var item in list) hash.Add(GetHashCode(item));
+            return hash.ToHashCode();
+        }
         if (obj is decimal d) return d.GetHashCode();
         if (obj is int i) return ((decimal)i).GetHashCode();
         if (obj is long l) return ((decimal)l).GetHashCode();

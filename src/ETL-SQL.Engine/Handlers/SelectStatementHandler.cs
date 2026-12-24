@@ -302,7 +302,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             else if (query is SetOperationStatement setOp)
             {
                 var setEngine = new SetOperationEngine(context, _logger);
-                await foreach (var batch in setEngine.ApplySetOperation(setOp)) yield return batch;
+                var batches = setEngine.ApplySetOperation(setOp);
+                if (setOp.Tail != null) batches = ApplyTail(setOp, batches, context, _logger);
+                await foreach (var batch in batches) yield return batch;
             }
         }
         finally
@@ -311,6 +313,66 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         }
     }
 
+
+    /// <summary>Sorts and limits the whole result of a set operation (#364).</summary>
+    internal static async IAsyncEnumerable<DataTable> ApplyTail(
+        SetOperationStatement query, IAsyncEnumerable<DataTable> batches, IExecutionContext context, ILogger logger)
+    {
+        var tail = query.Tail!;
+        await using var enumerator = batches.GetAsyncEnumerator(context.CancellationToken);
+        if (!await enumerator.MoveNextAsync()) yield break;
+        var first = enumerator.Current;
+        var names = first.ColumnNames.ToList();
+        var columns = names.Select(name => new SelectColumn(new IdentifierExpression(name), name)).ToList();
+        var orderBy = tail.OrderByAll
+            ? names.Select(name => new OrderByClause(new IdentifierExpression(name), tail.OrderByAllDescending)).ToList()
+            : tail.OrderBy?.Select(item => item.On(ColumnAt(item.Expression))).ToList();
+
+        var statement = new SelectStatement(columns, null, new TableReference("__set_result"), [], null, orderBy: orderBy)
+        {
+            LimitCount = tail.LimitCount,
+            Offset = tail.Offset,
+        };
+        var output = new SelectExecutionEngine(context, logger).ExecuteHeavyPipeline(
+            statement, new StreamingQueryEngine(context, logger).ReplayBatches(first, enumerator), columns, names, names);
+        await foreach (var batch in output) yield return batch;
+
+        Expression ColumnAt(Expression item)
+        {
+            if (item is not LiteralExpression { Type: TokenType.NUMBER, Value: decimal position })
+                return PositionInParts(query, item, names) is { } index ? new IdentifierExpression(names[index]) { Line = item.Line, Column = item.Column } : item;
+            if (position != decimal.Truncate(position) || position < 1 || position > names.Count)
+                throw new ExecutionException($"ORDER BY position {position} is out of range (1..{names.Count}).", null, item.Line, item.Column);
+            return new IdentifierExpression(names[(int)position - 1]) { Line = item.Line, Column = item.Column };
+        }
+    }
+
+    /// <summary>
+    /// The result has the names of the first query. ORDER BY can also repeat a name or an expression of another one:
+    /// <c>SELECT a AS k ... UNION SELECT b AS l ... ORDER BY l</c>.
+    /// </summary>
+    private static int? PositionInParts(SetOperationStatement query, Expression item, List<string> names)
+    {
+        if (item is IdentifierExpression id && names.Contains(id.Name, StringComparer.OrdinalIgnoreCase)) return null;
+        var text = item.ToSql();
+        var parts = new Stack<Statement>([query]);
+        while (parts.TryPop(out var part))
+        {
+            if (part is SetOperationStatement { ByName: false } set)
+            {
+                parts.Push(set.Right);
+                parts.Push(set.Left);
+            }
+            else if (part is SelectStatement select && !select.Columns.Any(column => column.Expression is StarExpression
+                || column.Expression is IdentifierExpression { Name: var name } && name.EndsWith('*')))
+            {
+                var index = select.Columns.FindIndex(column => string.Equals(column.Alias, text, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(column.Expression.ToSql(), text, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0 && index < names.Count) return index;
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// Evaluates a SELECT statement, choosing between streaming or heavy multi-pass execution.
@@ -356,6 +418,11 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         if (stmt.IntoTable == null)
             RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt);
+
+        aggregateEngine.RequireOneArgument(stmt);
+        // HAVING without GROUP BY makes one group of all rows. Before #365, it was ignored.
+        if (stmt.HavingClause != null && stmt.GroupBy == null && stmt.GroupingSet == null && !stmt.GroupByAll)
+            stmt = stmt with { GroupBy = [] };
 
         // The columnar plans below emit rows without evaluating EXPECT rules.
         var allowsColumnarPlan = !HasDataQualityRules(stmt);
@@ -878,6 +945,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         bool isComplex = hasAgg || hasWindow && !hasOnlyStreamingRowNumber
             || (stmt.Joins != null && stmt.Joins.Count > 0) || stmt.OrderBy != null
             || !hasOnlyStreamingRowNumber && (stmt.Offset != null || stmt.LimitCount != null)
+            // The streaming engine does not know TOP. Before #363, TOP without ORDER BY returned every row.
+            || stmt.TopCount != null
             || stmt.IsDistinct || stmt.QualifyClause != null
             // UNIQUE data-quality rules need to see the whole stream before any row's fate is
             // known, which the single-pass streaming engine cannot do â€” route to the pipeline,
@@ -1043,6 +1112,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+            && stmt.HavingClause == null
             && !HasLateralColumnAlias(stmt.Columns)
             && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
@@ -1060,7 +1130,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     private static bool IsGroupedColumnarAggregateCandidate(SelectStatement stmt)
         => stmt.FromTable.TableOperators.Count == 0
             && (stmt.Joins == null || stmt.Joins.Count == 0)
-            && stmt.GroupBy != null && stmt.GroupingSet == null
+            && stmt.GroupBy is { Count: > 0 } && stmt.GroupingSet == null
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll

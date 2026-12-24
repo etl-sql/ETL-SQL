@@ -154,19 +154,19 @@ namespace ETL_SQL.Tests.Core
         [InlineData("", new string[0])]
         public void ListCastSplitsTextIntoItems(string value, string[] expected)
         {
-            var result = Assert.IsType<List<object?>>(TypeConverter.Cast(value, "LIST"));
+            var result = Assert.IsType<ListValue>(TypeConverter.Cast(value, "LIST"));
             Assert.Equal(expected, result.Select(item => item?.ToString()).ToArray());
         }
 
         [Fact]
         public void ListCastKeepsJsonNumbersNumericAndListsAsTheyAre()
         {
-            var numbers = Assert.IsType<List<object?>>(TypeConverter.Cast("[1, 2.5]", "LIST"));
+            var numbers = Assert.IsType<ListValue>(TypeConverter.Cast("[1, 2.5]", "LIST"));
             Assert.Equal(new object?[] { 1m, 2.5m }, numbers);
 
-            var list = new List<object?> { "North" };
+            var list = new ListValue(["North"]);
             Assert.Same(list, TypeConverter.Cast(list, "LIST"));
-            Assert.Equal(new object?[] { 7m }, Assert.IsType<List<object?>>(TypeConverter.Cast(7m, "LIST")));
+            Assert.Equal(new object?[] { 7m }, Assert.IsType<ListValue>(TypeConverter.Cast(7m, "LIST")));
         }
     }
 }

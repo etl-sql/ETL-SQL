@@ -28,6 +28,21 @@ WHEN NOT MATCHED THEN
 | `WHEN NOT MATCHED` | Record exists in source but not in target | `INSERT (...) VALUES (...)` | Ingest new entities |
 | `WHEN NOT MATCHED BY SOURCE` | Record exists in target but omitted from source | `DELETE` | Full table synchronization / prune stale records |
 
+### Several source rows for one target row
+
+`MERGE` matches every source row against the target as it was before the statement. If two source rows would update or delete the same target row, the statement fails and the target does not change. Keep one source row for each key:
+
+```sql
+MERGE INTO #stock AS tgt
+USING (
+    SELECT * FROM #incoming_stock
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY sku ORDER BY received_at DESC) = 1
+) AS src
+  ON tgt.sku = src.sku
+WHEN MATCHED THEN
+  UPDATE SET tgt.quantity = src.quantity;
+```
+
 ---
 
 ## Examples

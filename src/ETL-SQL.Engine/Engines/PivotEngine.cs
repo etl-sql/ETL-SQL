@@ -113,7 +113,7 @@ public class PivotEngine
         var unpivotCols = ResolveUnpivotColumns(rows[0], unpivot);
         var resultRows = new List<Row>();
         var allCols = rows[0].Columns.Keys.ToList();
-        var colsToKeep = allCols.Where(c => !unpivotCols.Any(uc => IsMatch(c, uc))).ToList();
+        var colsToKeep = KeptColumns(allCols, unpivotCols);
 
         foreach (var row in rows)
         {
@@ -133,6 +133,16 @@ public class PivotEngine
         }
 
         return resultRows;
+    }
+
+    /// <summary>
+    /// The columns that UNPIVOT leaves as they are. A row can also hold each column under its table name (<c>t.id</c>),
+    /// which <c>SELECT *</c> returned as one more column (#369).
+    /// </summary>
+    private List<string> KeptColumns(List<string> columns, List<string> unpivoted)
+    {
+        var plain = columns.Where(c => !c.Contains('.')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return columns.Where(c => !unpivoted.Any(u => IsMatch(c, u)) && (!c.Contains('.') || !plain.Contains(c.Split('.').Last()))).ToList();
     }
 
     /// <summary>
@@ -361,7 +371,7 @@ public class PivotEngine
         var first = enumerator.Current;
         var unpivotCols = ResolveUnpivotColumns(first, unpivot);
         var allCols = first.Columns.Keys.ToList();
-        var colsToKeep = allCols.Where(c => !unpivotCols.Any(uc => IsMatch(c, uc))).ToList();
+        var colsToKeep = KeptColumns(allCols, unpivotCols);
 
         foreach (var row in UnpivotRow(first, colsToKeep, unpivotCols, unpivot))
             yield return row;

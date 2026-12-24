@@ -92,7 +92,7 @@ Casts to string yield Base64 or hex (e.g. `0x48656C6C6F`).
 
 | Type | Notes |
 | :--- | :--- |
-| `LIST` | Ordered collection. Construct with `(v1, v2, ...)` or `[v1, v2, ...]`. Used with `IN`, `FOREACH`, collection functions |
+| `LIST` | Ordered collection. Construct with `(v1, v2, ...)` or `[v1, v2, ...]`. Used with `IN`, `FOREACH`, collection functions. Lists compare item by item. As text, a list is JSON |
 | `PATH` | File system path; normalizes separators cross-platform |
 | `ENCRYPTED` | A protected value: encrypted to `ENC:` in the saved script, decrypted when declared, masked on display, encrypted in checkpoints. `SECRET` and `SENSITIVE` are aliases. See [DECLARE](variables-parameters/declare.md#protected-variables) |
 | `UNIQUEIDENTIFIER` / `UUID` / `GUID` | 128-bit globally unique identifier |

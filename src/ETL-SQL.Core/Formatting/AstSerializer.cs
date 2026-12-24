@@ -613,7 +613,17 @@ public static class AstSerializer
             _ => "UNION"
         };
         if (s.ByName) op += " BY NAME";
-        return $"{with}({left.TrimEnd(';')}) {op} ({s.Right.ToSql().TrimEnd(';')});";
+        return $"{with}({left.TrimEnd(';')}) {op} ({s.Right.ToSql().TrimEnd(';')}){FormatTail(s.Tail)};";
+    }
+
+    private static string FormatTail(QueryTail? tail)
+    {
+        if (tail == null) return "";
+        var order = tail.OrderByAll ? $" ORDER BY ALL{(tail.OrderByAllDescending ? " DESC" : "")}"
+            : tail.OrderBy is { Count: > 0 } ? $" ORDER BY {string.Join(", ", tail.OrderBy.Select(o => o.ToSql()))}" : "";
+        var limit = tail.LimitCount != null ? $" LIMIT {tail.LimitCount.ToSql()}" : "";
+        var offset = tail.Offset != null ? $" OFFSET {tail.Offset.ToSql()} ROWS" : "";
+        return order + limit + offset;
     }
 
     private static string FormatInsert(InsertStatement s)

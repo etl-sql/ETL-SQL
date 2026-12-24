@@ -123,6 +123,10 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
             {
                 if (!StringComparer.OrdinalIgnoreCase.Equals(left, right)) return false;
             }
+            else if (_values[i] is ListValue leftList && other._values[i] is ListValue rightList)
+            {
+                if (!leftList.SameItems(rightList, !_caseInsensitive)) return false;
+            }
             else if (!object.Equals(_values[i], other._values[i])) return false;
         }
         return true;
@@ -162,6 +166,8 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
             AddBinaryToHash(ref hash, bytes);
         else if (!caseSensitive && normalized is string text)
             hash.Add(text, StringComparer.OrdinalIgnoreCase);
+        else if (normalized is ListValue list)
+            hash.Add(list.HashOf(caseSensitive));
         else
             hash.Add(normalized);
     }
@@ -231,7 +237,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
             return s.Trim();
         }
 
-        return val;
+        return ListValue.Of(val)?.Normalized() ?? val;
     }
 
     // -?(0|[1-9][0-9]*)(\.[0-9]+)?

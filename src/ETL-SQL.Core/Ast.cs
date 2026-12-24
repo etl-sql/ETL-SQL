@@ -509,8 +509,16 @@ public sealed record FailureActionClause(
 
 public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT }
 
+/// <summary>
+/// The <c>ORDER BY</c>, <c>LIMIT</c> and <c>OFFSET</c> after a set operation. They apply to its whole result. A number in
+/// <see cref="OrderBy"/> is the position of a column.
+/// </summary>
+public sealed record QueryTail(
+    List<OrderByClause>? OrderBy, bool OrderByAll, bool OrderByAllDescending, Expression? LimitCount, Expression? Offset);
+
 public sealed record SetOperationStatement : Statement
 {
+    public QueryTail? Tail { get; init; }
     public Statement Left { get; }
     public SetOpType Operation { get; }
     public Statement Right { get; }

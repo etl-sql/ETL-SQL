@@ -431,8 +431,9 @@ public class Parser : IParser
         var left = ParseQueryTerm();
         var run = new List<SetOperationStatement>();
         var steps = 0;
+        QueryTail? tail = null;
 
-        while (Current.Type == TokenType.UNION || Current.Type == TokenType.EXCEPT || Current.Type == TokenType.INTERSECT || IsMinusKeyword())
+        while (AtSetOperator())
         {
             var op = SetOpType.UNION;
             bool byName = false;
@@ -455,7 +456,14 @@ public class Parser : IParser
                 op = SetOpType.EXCEPT;
             }
 
+            var isBareSelect = Current.Type == TokenType.SELECT;
+            _keepOrderPositions = isBareSelect;
             var right = ParseQueryTerm();
+            if (isBareSelect)
+            {
+                if (AtSetOperator()) right = ResolveOrderPositions((SelectStatement)right);
+                else (right, tail) = TakeTail((SelectStatement)right);
+            }
             if (run.Count > 0 && (run[^1].Operation != op || byName))
             {
                 left = Balance(left, run);
@@ -472,6 +480,12 @@ public class Parser : IParser
             left = operation;
         }
         left = Balance(left, run);
+        if (left is SetOperationStatement whole)
+        {
+            if (tail == null && Current.Type is TokenType.ORDER or TokenType.LIMIT or TokenType.OFFSET or TokenType.FETCH && whole.Tail == null)
+                tail = ParseQueryTail();
+            if (tail != null) left = whole with { Tail = tail };
+        }
 
         if (ctes != null)
         {
@@ -481,6 +495,27 @@ public class Parser : IParser
         // Global semicolon consumption for top level queries
         if (Current.Type == TokenType.SEMICOLON) Advance();
         return left;
+    }
+
+    private bool AtSetOperator() =>
+        Current.Type is TokenType.UNION or TokenType.EXCEPT or TokenType.INTERSECT || IsMinusKeyword();
+
+    // Set while the next SELECT is a part of a set operation, where ORDER BY 1 is a column of the whole result.
+    private bool _keepOrderPositions;
+
+    /// <summary>
+    /// <c>a UNION b ORDER BY x LIMIT 1</c> sorts and limits the whole result. Before #364, only the rows of <c>b</c> were.
+    /// Parentheses keep the clauses with one SELECT.
+    /// </summary>
+    private (Statement Select, QueryTail? Tail) TakeTail(SelectStatement last)
+    {
+        if (last is { OrderBy: null, OrderByAll: false, LimitCount: null, Offset: null }) return (last, null);
+        if (last.WithTies)
+            throw new SyntaxException("TOP ... WITH TIES needs its own ORDER BY. Put this SELECT in parentheses.", last.Line, last.Column);
+        if (last.Sample != null)
+            throw new SyntaxException("USING SAMPLE after ORDER BY, LIMIT or OFFSET needs parentheses around this SELECT.", last.Line, last.Column);
+        return (last with { OrderBy = null, OrderByAll = false, OrderByAllDescending = false, LimitCount = null, Offset = null },
+            new QueryTail(last.OrderBy, last.OrderByAll, last.OrderByAllDescending, last.LimitCount, last.Offset));
     }
 
     private Statement ParseQueryTerm()
@@ -565,6 +600,8 @@ public class Parser : IParser
 
     private Statement ParseSelectBody()
     {
+        var keepOrderPositions = _keepOrderPositions;
+        _keepOrderPositions = false;
         var startToken = Current;
         bool isDistinct = Match(TokenType.DISTINCT);
         if (!isDistinct) Match(TokenType.ALL);
@@ -670,7 +707,7 @@ public class Parser : IParser
             {
                 Advance();
                 Consume(TokenType.LPAREN, "Expected '(' after ROLLUP");
-                var cols = ParseCommaSeparatedExpressions();
+                var cols = ParseCommaSeparatedExpressions().Select(key => ResolvePositionalReference(key, columns, "GROUP BY")).ToList();
                 Consume(TokenType.RPAREN, "Expected ')' after ROLLUP columns");
                 groupingSet = new GroupingSetClause(GroupingSetType.Rollup, new List<List<Expression>> { cols });
                 groupBy = cols; // plain fallback columns (engine will expand)
@@ -679,7 +716,7 @@ public class Parser : IParser
             {
                 Advance();
                 Consume(TokenType.LPAREN, "Expected '(' after CUBE");
-                var cols = ParseCommaSeparatedExpressions();
+                var cols = ParseCommaSeparatedExpressions().Select(key => ResolvePositionalReference(key, columns, "GROUP BY")).ToList();
                 Consume(TokenType.RPAREN, "Expected ')' after CUBE columns");
                 groupingSet = new GroupingSetClause(GroupingSetType.Cube, new List<List<Expression>> { cols });
                 groupBy = cols;
@@ -696,8 +733,8 @@ public class Parser : IParser
                     var setExprs = new List<Expression>();
                     if (Current.Type != TokenType.RPAREN)
                     {
-                        setExprs.Add(ParseExpression());
-                        while (Match(TokenType.COMMA)) setExprs.Add(ParseExpression());
+                        setExprs.Add(ResolvePositionalReference(ParseExpression(), columns, "GROUP BY"));
+                        while (Match(TokenType.COMMA)) setExprs.Add(ResolvePositionalReference(ParseExpression(), columns, "GROUP BY"));
                     }
                     Consume(TokenType.RPAREN, "Expected ')' to close grouping set");
                     sets.Add(setExprs);
@@ -745,6 +782,91 @@ public class Parser : IParser
             windowDefinitions.AddRange(trailingWindowDefinitions);
         }
 
+        var tail = ParseQueryTail();
+        var orderBy = tail.OrderBy;
+        var (limitCount, offset) = (tail.LimitCount, tail.Offset);
+
+        // USING SAMPLE n PERCENT|% | n ROWS  [REPEATABLE (seed)]
+        SampleClause? sample = null;
+        if (Current.Type == TokenType.USING && Peek.Type == TokenType.SAMPLE)
+        {
+            Advance(); // USING
+            Advance(); // SAMPLE
+            var numTok = Consume(TokenType.NUMBER, "Expected a number after SAMPLE");
+            decimal count = decimal.Parse(numTok.Value, System.Globalization.CultureInfo.InvariantCulture);
+            // The unit is required, as docs/grammar.ebnf says: a bare number was read as a
+            // percentage, so USING SAMPLE 10 meant 10% where it reads as 10 rows.
+            bool isPercent;
+            if (Match(TokenType.MODULO) || Match(TokenType.PERCENT)) isPercent = true; // n% | n PERCENT
+            else if (Match(TokenType.ROWS) || Match(TokenType.ROW)) isPercent = false;  // n ROWS
+            else throw new SyntaxException("Expected PERCENT or ROWS after the USING SAMPLE size", Current.Line, Current.Column);
+            // A percentage above 100 sampled every row with no error.
+            if (isPercent && count > 100)
+                throw new SyntaxException($"USING SAMPLE {count} PERCENT is above 100 percent", numTok.Line, numTok.Column);
+            int? seed = null;
+            if (Match(TokenType.REPEATABLE))
+            {
+                Consume(TokenType.LPAREN, "Expected '(' after REPEATABLE");
+                seed = (int)decimal.Parse(Consume(TokenType.NUMBER, "Expected seed number").Value, System.Globalization.CultureInfo.InvariantCulture);
+                Consume(TokenType.RPAREN, "Expected ')' after REPEATABLE seed");
+            }
+            sample = new SampleClause(count, isPercent, seed);
+        }
+
+        var selectStmt = new SelectStatement(columns, intoTable, fromTable, joins, whereClause, groupBy, havingClause, orderBy)
+        {
+            Line = startToken.Line,
+            Column = startToken.Column,
+            EndLine = LastTokenEndLine,
+            EndColumn = LastTokenEndColumn,
+            IsDistinct = isDistinct,
+            TopCount = topCount,
+            IsTopPercent = isTopPercent,
+            WithTies = withTies,
+            LimitCount = limitCount,
+            Offset = offset,
+            GroupingSet = groupingSet,
+            QualifyClause = qualifyClause,
+            WindowDefinitions = windowDefinitions,
+            GroupByAll = isGroupByAll,
+            OrderByAll = tail.OrderByAll,
+            OrderByAllDescending = tail.OrderByAllDescending,
+            Sample = sample
+        };
+
+        ResolveNamedWindows(selectStmt);
+
+        if (Match(TokenType.FOR))
+        {
+            selectStmt = selectStmt with
+            {
+                ForClause = ParseForClause(),
+                EndLine = LastTokenEndLine,
+                EndColumn = LastTokenEndColumn
+            };
+        }
+
+        var onFailureActions = ParseOnFailureClauses();
+        if (onFailureActions != null)
+        {
+            selectStmt = selectStmt with
+            {
+                OnFailureActions = onFailureActions,
+                EndLine = LastTokenEndLine,
+                EndColumn = LastTokenEndColumn
+            };
+        }
+
+        return keepOrderPositions ? selectStmt : ResolveOrderPositions(selectStmt);
+    }
+
+    private SelectStatement ResolveOrderPositions(SelectStatement select) => select.OrderBy == null
+        ? select
+        : select with { OrderBy = select.OrderBy.Select(item => item.On(ResolvePositionalReference(item.Expression, select.Columns, "ORDER BY"))).ToList() };
+
+    /// <summary>Reads <c>ORDER BY</c>, <c>LIMIT</c>, <c>OFFSET</c> and <c>FETCH</c>. A position such as <c>ORDER BY 1</c> stays a number.</summary>
+    private QueryTail ParseQueryTail()
+    {
         List<OrderByClause>? orderBy = null;
         bool orderByAll = false;
         bool orderByAllDesc = false;
@@ -764,7 +886,7 @@ public class Parser : IParser
                 orderBy = new List<OrderByClause>();
                 do
                 {
-                    var orderExpr = ResolvePositionalReference(ParseExpression(), columns, "ORDER BY");
+                    var orderExpr = ParseExpression();
                     bool descending = false;
                     if (Current.Type == TokenType.DESC)
                     {
@@ -815,78 +937,7 @@ public class Parser : IParser
             Consume(TokenType.ONLY, "Expected ONLY after FETCH ROWS");
         }
 
-        // USING SAMPLE n PERCENT|% | n ROWS  [REPEATABLE (seed)]
-        SampleClause? sample = null;
-        if (Current.Type == TokenType.USING && Peek.Type == TokenType.SAMPLE)
-        {
-            Advance(); // USING
-            Advance(); // SAMPLE
-            var numTok = Consume(TokenType.NUMBER, "Expected a number after SAMPLE");
-            decimal count = decimal.Parse(numTok.Value, System.Globalization.CultureInfo.InvariantCulture);
-            // The unit is required, as docs/grammar.ebnf says: a bare number was read as a
-            // percentage, so USING SAMPLE 10 meant 10% where it reads as 10 rows.
-            bool isPercent;
-            if (Match(TokenType.MODULO) || Match(TokenType.PERCENT)) isPercent = true; // n% | n PERCENT
-            else if (Match(TokenType.ROWS) || Match(TokenType.ROW)) isPercent = false;  // n ROWS
-            else throw new SyntaxException("Expected PERCENT or ROWS after the USING SAMPLE size", Current.Line, Current.Column);
-            // A percentage above 100 sampled every row with no error.
-            if (isPercent && count > 100)
-                throw new SyntaxException($"USING SAMPLE {count} PERCENT is above 100 percent", numTok.Line, numTok.Column);
-            int? seed = null;
-            if (Match(TokenType.REPEATABLE))
-            {
-                Consume(TokenType.LPAREN, "Expected '(' after REPEATABLE");
-                seed = (int)decimal.Parse(Consume(TokenType.NUMBER, "Expected seed number").Value, System.Globalization.CultureInfo.InvariantCulture);
-                Consume(TokenType.RPAREN, "Expected ')' after REPEATABLE seed");
-            }
-            sample = new SampleClause(count, isPercent, seed);
-        }
-
-        var selectStmt = new SelectStatement(columns, intoTable, fromTable, joins, whereClause, groupBy, havingClause, orderBy)
-        {
-            Line = startToken.Line,
-            Column = startToken.Column,
-            EndLine = LastTokenEndLine,
-            EndColumn = LastTokenEndColumn,
-            IsDistinct = isDistinct,
-            TopCount = topCount,
-            IsTopPercent = isTopPercent,
-            WithTies = withTies,
-            LimitCount = limitCount,
-            Offset = offset,
-            GroupingSet = groupingSet,
-            QualifyClause = qualifyClause,
-            WindowDefinitions = windowDefinitions,
-            GroupByAll = isGroupByAll,
-            OrderByAll = orderByAll,
-            OrderByAllDescending = orderByAllDesc,
-            Sample = sample
-        };
-
-        ResolveNamedWindows(selectStmt);
-
-        if (Match(TokenType.FOR))
-        {
-            selectStmt = selectStmt with
-            {
-                ForClause = ParseForClause(),
-                EndLine = LastTokenEndLine,
-                EndColumn = LastTokenEndColumn
-            };
-        }
-
-        var onFailureActions = ParseOnFailureClauses();
-        if (onFailureActions != null)
-        {
-            selectStmt = selectStmt with
-            {
-                OnFailureActions = onFailureActions,
-                EndLine = LastTokenEndLine,
-                EndColumn = LastTokenEndColumn
-            };
-        }
-
-        return selectStmt;
+        return new QueryTail(orderBy, orderByAll, orderByAllDesc, limitCount, offset);
     }
 
     /// <summary>
@@ -1339,32 +1390,6 @@ public class Parser : IParser
     /// <summary>True when the current token is the word <c>MINUS</c> (Oracle/DuckDB alias for EXCEPT).</summary>
     private bool IsMinusKeyword() => Current.Value.Equals("MINUS", StringComparison.OrdinalIgnoreCase)
         && (Current.Type == TokenType.IDENTIFIER || Current.Type == TokenType.MINUS);
-
-    private Statement ParseSetOperation(Statement left)
-    {
-        SetOpType op = SetOpType.UNION;
-        bool byName = false;
-        if (Match(TokenType.UNION))
-        {
-            op = Match(TokenType.ALL) ? SetOpType.UNION_ALL : SetOpType.UNION;
-            if (Current.Type == TokenType.BY) { Advance(); ConsumeWord("NAME", "Expected 'NAME' after 'BY'"); byName = true; }
-        }
-        else if (Match(TokenType.EXCEPT)) op = SetOpType.EXCEPT;
-        else if (Match(TokenType.INTERSECT)) op = SetOpType.INTERSECT;
-        else if (IsMinusKeyword()) { Advance(); op = SetOpType.EXCEPT; }
-
-        Consume(TokenType.SELECT, "Expected 'SELECT' after UNION/EXCEPT/INTERSECT/MINUS");
-        var right = ParseSelectBody(); // Parse only the body
-        var setStmt = new SetOperationStatement(left, op, right) { ByName = byName };
-
-        // Recursively check for more set operations
-        if (Current.Type == TokenType.UNION || Current.Type == TokenType.EXCEPT || Current.Type == TokenType.INTERSECT || IsMinusKeyword())
-        {
-            return ParseSetOperation(setStmt);
-        }
-
-        return setStmt;
-    }
 
     public string ParseType()
     {

@@ -1028,7 +1028,7 @@ namespace ETL_SQL.Connectors.Neo4j
                 {
                     list.Add(NormalizePropertyValue(item, columnName));
                 }
-                return list;
+                return new ETL_SQL.Core.Data.ListValue(list);
             }
             if (value.GetType().IsEnum) return value.ToString();
 

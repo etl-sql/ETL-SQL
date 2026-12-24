@@ -54,7 +54,7 @@ namespace ETL_SQL.Engine.Functions
             }, "CONCAT(str1, str2, ...): Concatenates multiple strings into one.");
 
             registry.RegisterWithHelp("SUBSTRING", Substring, "SUBSTRING(str, start, length): Extracts a substring using 1-based indexing.");
-            registry.RegisterWithHelp("SUBSTR", Substring, "SUBSTR(str, start[, length]): Extracts a substring (Oracle-style).");
+            registry.RegisterWithHelp("SUBSTR", Substr, "SUBSTR(str, start[, length]): Extracts a substring (Oracle-style).");
             registry.RegisterWithHelp("LEFT", Left, "LEFT(str, n): Extracts n characters from the left side of the string.");
             registry.RegisterWithHelp("RIGHT", Right, "RIGHT(str, n): Extracts n characters from the right side of the string.");
             registry.RegisterWithHelp("CHARINDEX", CharIndex, "CHARINDEX(sub, str): Returns the 1-based index of a substring within a string.");
@@ -174,6 +174,14 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args[0].IsNull()) return null;
             return args[0] is System.Collections.ICollection coll ? (decimal)coll.Count : (decimal)(Text(args[0])?.Length ?? 0);
+        }
+
+        /// <summary>SUBSTRING, but a negative start counts from the end.</summary>
+        private static object? Substr(List<object?> args, IExecutionContext ctx)
+        {
+            if (args.Count >= 2 && Text(args[0]) is { } text && Convert.ToInt32(args[1]) is < 0 and var start)
+                args = [text, text.Length + start + 1, .. args.Skip(2)];
+            return Substring(args, ctx);
         }
 
         private static object? Substring(List<object?> args, IExecutionContext ctx)
@@ -342,7 +350,7 @@ namespace ETL_SQL.Engine.Functions
             string to = Text(args[2]) ?? "";
 
             var map = new Dictionary<char, char>();
-            for (int i = 0; i < Math.Min(from.Length, to.Length); i++) map[from[i]] = to[i];
+            for (int i = 0; i < Math.Min(from.Length, to.Length); i++) map.TryAdd(from[i], to[i]);
 
             var sb = new System.Text.StringBuilder();
             foreach (char c in s) sb.Append(map.TryGetValue(c, out var r) ? r : c);

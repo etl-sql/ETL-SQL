@@ -101,7 +101,7 @@ internal readonly struct JoinKey
         if (val is TimeSpan && StatementDate.ForJoinKey(val) is DateTime onStatementDate)
             return FromDateTime(onStatementDate);
 
-        return FromOther(val);
+        return FromOther(ListValue.Of(val)?.Normalized() ?? val);
     }
 
     public static JoinKey FromBatchColumn(ColumnBatch batch, int columnIndex, int rowIndex)
@@ -184,6 +184,9 @@ internal readonly struct JoinKey
             case JoinKeyKind.Bytes:
                 CompoundKey.AddBinaryToHash(ref hash, (byte[])_obj!);
                 break;
+            case JoinKeyKind.Other when _obj is ListValue list:
+                hash.Add(list.HashOf(caseSensitive));
+                break;
             default:
                 hash.Add(_obj);
                 break;
@@ -215,6 +218,7 @@ internal readonly struct JoinKey
                 (string)b._obj!,
                 caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase),
             JoinKeyKind.Bytes => ((byte[])a._obj!).AsSpan().SequenceEqual((byte[])b._obj!),
+            _ when a._obj is ListValue left && b._obj is ListValue right => left.SameItems(right, caseSensitive),
             _ => object.Equals(a._obj, b._obj),
         };
     }

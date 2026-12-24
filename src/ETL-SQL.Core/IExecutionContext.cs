@@ -559,6 +559,11 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     string? DecryptValue(string? value);
 
     Stack<Row> OuterRowStack { get; }
+    /// <summary>
+    /// Changes each time a CTE gets a result. The same subquery text can then read another CTE, so an answer that was
+    /// cached under one value is not used under another (#362).
+    /// </summary>
+    long CteScopeId { get => 0; set { } }
     Common.LruCache<Data.SubqueryCacheKey, Data.SubqueryResult> SubqueryCache { get; }
     System.Threading.CancellationToken CancellationToken { get; }
     IServiceProvider ServiceProvider { get; }

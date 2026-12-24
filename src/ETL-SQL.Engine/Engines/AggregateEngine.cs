@@ -61,7 +61,9 @@ public class AggregateEngine
         // When groupingSet is present, expand into multiple GROUP BY passes and union the results.
         if (groupingSet != null && groupingSet.Type != GroupingSetType.None)
         {
-            var expandedSets = ExpandGroupingSets(groupingSet);
+            groupBy = groupBy?.Select(key => ResolveAlias(key, finalColumns)).ToList();
+            var expandedSets = ExpandGroupingSets(new GroupingSetClause(groupingSet.Type,
+                groupingSet.GroupSets.Select(set => set.Select(key => ResolveAlias(key, finalColumns)).ToList()).ToList()));
             var allResults = new List<Row>();
             using var groupingLease = memoryCeilingBytes > 0
                 ? (_context.MemoryArbiter ?? MemoryGrantArbiter.Shared).AcquireLease()
@@ -142,7 +144,7 @@ public class AggregateEngine
             return allResults;
         }
 
-        bool hasAgg = finalColumns.Any(c => IsAggregate(c.Expression));
+        bool hasAgg = havingClause != null || finalColumns.Any(c => IsAggregate(c.Expression));
         var aggregateSpecs = new List<(int ColumnIndex, FunctionCallExpression Function, AggregateState State)>();
         var havingAggSpecs = new List<(FunctionCallExpression Function, AggregateState State)>();
 
@@ -923,6 +925,28 @@ public class AggregateEngine
         }
     }
 
+
+    /// <summary>
+    /// <c>SUM(a, b)</c> and <c>COUNT(DISTINCT a, b)</c> used only the first argument, without an error (#366).
+    /// </summary>
+    internal void RequireOneArgument(SelectStatement statement)
+    {
+        foreach (var expression in statement.Columns.Select(column => column.Expression).Append(statement.HavingClause).Append(statement.QualifyClause))
+        {
+            if (expression == null) continue;
+            var calls = new List<FunctionCallExpression>(WindowEngine.CollectWindowCalls(expression));
+            CollectAggregates(expression, calls);
+            foreach (var call in calls)
+            {
+                if (call.Arguments.Count > 1 && AggregateName(call) is "SUM" or "TOTAL" or "COUNT" or "AVG" or "MIN" or "MAX" or "EVERY" or "ANY" or "SOME"
+                    or "APPROX_COUNT_DISTINCT" or "VAR" or "VAR_SAMP" or "VARP" or "VAR_POP" or "STDEV" or "STDDEV" or "STDDEV_SAMP" or "STDEVP" or "STDDEV_POP")
+                    throw new ExecutionException(
+                        $"{call.FunctionName.ToUpperInvariant()} takes one argument, but it has {call.Arguments.Count}."
+                        + (AggregateName(call) is "MIN" or "MAX" ? " Use LEAST or GREATEST to compare values in one row." : ""),
+                        null, call.Line, call.Column);
+            }
+        }
+    }
 
     private AggregateState CreateState(FunctionCallExpression f)
     {

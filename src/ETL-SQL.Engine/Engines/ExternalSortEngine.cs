@@ -1421,6 +1421,9 @@ public class ExternalSortEngine
     {
         if (key0 is byte[] bytes)
             return PrefixFromBytes(bytes);
+        // After all text and before binary data. Lists share one prefix, so the comparison orders them.
+        if (key0 is ListValue)
+            return 4UL << 60;
         if (ValueComparison.IsBeyondDecimal(key0))
             return PrefixFromDouble(Convert.ToDouble(key0));
         if (key0 is bool flag)

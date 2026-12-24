@@ -227,13 +227,44 @@ internal static class DestinationReplacement
 
     /// <summary>
     /// Writes back a table that UPDATE, DELETE or MERGE read as a whole and changed in memory (#260). A database first
-    /// proves that its rows are still those in <paramref name="baseline"/>, or changes nothing.
+    /// proves that its rows are still those in <paramref name="baseline"/>, or changes nothing. A temp table is
+    /// built again next to the old one, so a row that breaks a constraint leaves the old rows in place (#373).
     /// </summary>
-    public static Task RewriteAsync(
-        IDataSource destination, string table, RewriteBaseline baseline, IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken) =>
-        ChecksRewrites(destination)
-            ? MutationGuard.ReplaceChecked((ICheckedReplacement)destination, batches, baseline.CheckFor(table), cancellationToken)
-            : MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
+    public static async Task RewriteAsync(
+        IExecutionContext context, string destinationName, IDataSource destination, TableReference table,
+        RewriteBaseline baseline, IAsyncEnumerable<DataTable> batches)
+    {
+        var cancellationToken = context.CancellationToken;
+        if (ChecksRewrites(destination))
+        {
+            await MutationGuard.ReplaceChecked((ICheckedReplacement)destination, batches, baseline.CheckFor(table.FullyQualifiedName), cancellationToken);
+            return;
+        }
+        if (!IsTempTable(destination) || !context.Connections.TryGetValue(destinationName, out var current) || !ReferenceEquals(current, destination))
+        {
+            await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
+            return;
+        }
+
+        var copy = CreateEmptyCopy(destination);
+        try
+        {
+            if (copy is InMemoryDataSource rows)
+            {
+                rows.RefusesInvalidRows = true;
+                rows.ReplaceOnConflict = false;
+            }
+            await MutationGuard.WriteBatches(copy, batches, append: true, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (copy is InMemoryDataSource written) written.RefusesInvalidRows = false;
+        }
+        catch
+        {
+            await copy.DisposeAsync();
+            throw;
+        }
+        await SwapTempTableAsync(context, destinationName, destination, copy);
+    }
 
     /// <summary>
     /// #234 C-5: under WHAT_IF a replacing statement stops after its checks, before the destination is emptied or

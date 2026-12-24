@@ -218,6 +218,13 @@ public class QueryCompiler(Evaluator evaluator)
         if (s is SetOperationStatement setOp)
         {
             if (setOp.ByName) throw CannotSend("UNION BY NAME");
+            // Without parentheses, which not every database allows here, these clauses and nested parts would apply to
+            // other rows than in the engine.
+            if (setOp.Tail != null || HasRowLimitOrOrder(setOp.Left) || HasRowLimitOrOrder(setOp.Right))
+                throw CannotSend("ORDER BY, LIMIT, OFFSET or TOP with a set operation");
+            if (setOp.Right is SetOperationStatement
+                || setOp.Left is SetOperationStatement inner && (setOp.Operation == SetOpType.INTERSECT) != (inner.Operation == SetOpType.INTERSECT))
+                throw CannotSend("This combination of set operations");
             string op = setOp.Operation switch
             {
                 SetOpType.UNION => "UNION",
@@ -234,6 +241,10 @@ public class QueryCompiler(Evaluator evaluator)
         }
         return s.ToSql();
     }
+
+    private static bool HasRowLimitOrOrder(Statement query) =>
+        query is SelectStatement { OrderBy.Count: > 0 } or SelectStatement { TopCount: not null }
+            or SelectStatement { LimitCount: not null } or SelectStatement { Offset: not null };
 
     private string CompileTableReferenceInternal(TableReference t, ISqlDialect dialect)
     {

@@ -87,7 +87,14 @@ public class CteManager(ILogger logger)
 
             try
             {
-                while (currentStep.Rows.Count > 0 && depth < context.MaxRecursiveDepth)
+                // LIMIT without ORDER BY takes the first rows, so the recursion can stop when it has them.
+                var tail = (cte.Query as SetOperationStatement)?.Tail;
+                long? enough = tail is { LimitCount: not null, OrderBy: null, OrderByAll: false }
+                    ? Convert.ToInt64(await context.EvaluateValue(tail.LimitCount, new Row()))
+                        + (tail.Offset == null ? 0 : Convert.ToInt64(await context.EvaluateValue(tail.Offset, new Row())))
+                    : null;
+
+                while (currentStep.Rows.Count > 0 && depth < context.MaxRecursiveDepth && !(finalResult.Rows.Count >= enough))
                 {
                     depth++;
 
@@ -156,6 +163,16 @@ public class CteManager(ILogger logger)
                         }
                     }
                     currentStep = nextStep;
+                }
+
+                if (tail != null)
+                {
+                    var limited = new DataTable();
+                    limited.SetColumns(finalResult.ColumnNames);
+                    await foreach (var batch in Handlers.SelectStatementHandler.ApplyTail((SetOperationStatement)cte.Query, new[] { finalResult }.ToAsyncEnumerable(), context, _logger))
+                        foreach (var row in batch.Rows) await limited.AddRowAsync(row);
+                    if (finalResult.Rows.Count >= enough) currentStep = new DataTable();
+                    finalResult = limited;
                 }
 
                 if (depth >= context.MaxRecursiveDepth && currentStep.Rows.Count > 0)
@@ -285,6 +302,8 @@ public sealed class CteScope(IExecutionContext context) : IAsyncDisposable
     private readonly IExecutionContext _context = context;
     // Name -> (the entry it shadowed, if any; the CTE result registered now). Ordered so restore is LIFO.
     private readonly List<(string Name, IDataSource? Shadowed, IDataSource Current)> _entries = [];
+    private static long _lastId;
+    private readonly long _outerId = context.CteScopeId;
     private bool _disposed;
 
     /// <summary>Registers <paramref name="source"/> under <paramref name="name"/>, disposing an earlier result of this scope.</summary>
@@ -303,12 +322,14 @@ public sealed class CteScope(IExecutionContext context) : IAsyncDisposable
             _entries.Add((name, shadowed, source));
         }
         _context.LocalSources[name] = source;
+        _context.CteScopeId = Interlocked.Increment(ref _lastId);
     }
 
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
+        _context.CteScopeId = _outerId;
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
             var (name, shadowed, current) = _entries[i];

@@ -445,6 +445,8 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         {
             copy.SetSchema(Schema.Values, TableConstraints);
         }
+        foreach (var columns in _index.IndexedColumnSets)
+            copy.CreateIndex(columns, _index.IsUnique(_index.GetIndexKey(columns)));
         return copy;
     }
     private readonly List<string> _columnOrder = new();
@@ -455,6 +457,13 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
     public int MaxInMemoryBatches { get; set; } = LanguageMetadata.DefaultMaxInMemoryBatches;
     public bool ReplaceOnConflict { get; set; } = false;
+
+    /// <summary>
+    /// Refuses a row that breaks a constraint even with SKIP_ERROR. A changed row that is skipped would be deleted (#373).
+    /// </summary>
+    public bool RefusesInvalidRows { get; set; }
+
+    private bool SkipsInvalidRows => ExecutionContext?.SkipError == true && !RefusesInvalidRows;
 
     private readonly ConcurrentQueue<string> _spillChunkNames = new();
     public int SpillChunkCount => _spillChunkNames.Count;
@@ -586,7 +595,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 }
                 catch (Exception ex)
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         row[col.ColumnName] = val = null;
                     }
@@ -626,7 +635,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     {
                         if (signChar == "+" && numVal < 0)
                         {
-                            if (ExecutionContext?.SkipError == true)
+                            if (SkipsInvalidRows)
                             {
                                 throw new RowSkipException($"Column '{col.ColumnName}' (value '{val}') violates positive-only constraint INT({declaredDigits},+).", $"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
                             }
@@ -637,7 +646,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         }
                         else if (signChar == "-" && numVal > 0)
                         {
-                            if (ExecutionContext?.SkipError == true)
+                            if (SkipsInvalidRows)
                             {
                                 throw new RowSkipException($"Column '{col.ColumnName}' (value '{val}') violates negative-only constraint INT({declaredDigits},-).", $"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
                             }
@@ -651,7 +660,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             var absStr = Math.Abs(Math.Truncate(numVal)).ToString(System.Globalization.CultureInfo.InvariantCulture);
                             if (absStr.Length > declaredDigits)
                             {
-                                if (ExecutionContext?.SkipError == true)
+                                if (SkipsInvalidRows)
                                 {
                                     throw new RowSkipException($"Column '{col.ColumnName}' value '{val}' exceeds declared digit limit of {declaredDigits}.", $"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits}.");
                                 }
@@ -669,7 +678,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             // 1. NOT NULL
             if (!col.IsNullable && (val == null || val == DBNull.Value))
             {
-                if (ExecutionContext?.SkipError == true)
+                if (SkipsInvalidRows)
                 {
                     throw new RowSkipException($"Column '{col.ColumnName}' does not allow nulls.");
                 }
@@ -684,7 +693,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             {
                 if (!await Validator.ValidateCheckConstraint(col.CheckConstraint, row))
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Check constraint violation on column {col.ColumnName}");
                     }
@@ -700,7 +709,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             {
                 if (!await Validator.ValidateForeignKey(col.ForeignKey, new List<string> { col.ColumnName }, row))
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Foreign key violation on column {col.ColumnName} (value: {val})", $"Foreign key violation on column {col.ColumnName}");
                     }
@@ -716,7 +725,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             {
                 if (_index.IsDuplicate(new List<string> { col.ColumnName }, row, activeBatches))
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Unique constraint violation on column {col.ColumnName} (value: {val})", $"Unique constraint violation on column {col.ColumnName}");
                     }
@@ -735,7 +744,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             {
                 if (!await Validator.ValidateCheckConstraint(c.Expression, row))
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Check constraint violation: {tc.ConstraintName ?? "unnamed"}");
                     }
@@ -750,7 +759,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 if (!await Validator.ValidateForeignKey(fk.Reference, fk.Columns, row))
                 {
                     var vals = string.Join(", ", fk.Columns.Select(col => row[col]?.ToString() ?? "NULL"));
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})", $"Foreign key violation: {tc.ConstraintName ?? "unnamed"}");
                     }
@@ -769,7 +778,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     if (val == null || val == DBNull.Value)
                     {
                         hasNull = true;
-                        if (ExecutionContext?.SkipError == true)
+                        if (SkipsInvalidRows)
                         {
                             throw new RowSkipException($"Primary key column {colName} cannot be null.");
                         }
@@ -781,7 +790,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 }
                 if (!hasNull && _index.IsDuplicate(pk.Columns, row, activeBatches))
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Primary key violation: {tc.ConstraintName ?? "unnamed"}");
                     }
@@ -795,7 +804,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             {
                 if (_index.IsDuplicate(uk.Columns, row, activeBatches))
                 {
-                    if (ExecutionContext?.SkipError == true)
+                    if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Unique constraint violation: {tc.ConstraintName ?? "unnamed"}");
                     }

@@ -32,6 +32,8 @@ namespace ETL_SQL.Engine.Functions
             ["STR"] = 0,
             ["QUOTENAME"] = 0,
             ["TRANSLATE"] = 0,
+            ["REPEAT"] = 0,
+            ["REPLICATE"] = 0,
             ["PATINDEX"] = 0,
             ["STRING_ESCAPE"] = 0,
             ["LOG"] = 0,

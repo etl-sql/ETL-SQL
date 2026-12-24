@@ -88,7 +88,7 @@ internal static class RowExpressionCompiler
                             {
                                 var l = eqLeft(row);
                                 var r = eqRight(row);
-                                return !IsNull(l) && !IsNull(r) && context.IsSoftEqual(l, r);
+                                return !IsNull(l) && !IsNull(r) && AreEqual(context, l, r) == true;
                             };
                             return true;
                         }
@@ -101,7 +101,7 @@ internal static class RowExpressionCompiler
                             {
                                 var l = neqLeft(row);
                                 var r = neqRight(row);
-                                return !IsNull(l) && !IsNull(r) && !context.IsSoftEqual(l, r);
+                                return !IsNull(l) && !IsNull(r) && AreEqual(context, l, r) == false;
                             };
                             return true;
                         }
@@ -175,6 +175,10 @@ internal static class RowExpressionCompiler
         static int CompareBool(IExecutionContext ctx, object? l, object? r)
             => IsNull(l) || IsNull(r) ? 0 : ctx.CompareConstants(l, r);
     }
+
+    // A NULL item in a list can leave the answer unknown.
+    private static bool? AreEqual(IExecutionContext context, object? left, object? right) =>
+        ListValue.Of(left) is { } a && ListValue.Of(right) is { } b ? ListValue.AreEqual(a, b, context.IsSoftEqual) : context.IsSoftEqual(left, right);
 
     private static bool TryCompile(IExecutionContext context, Expression expression, out RowValue compiled)
     {
@@ -286,8 +290,8 @@ internal static class RowExpressionCompiler
 
         // One delegate per expression, not one per row.
         Func<object?, object?, object?> arithmetic = (l, r) => BinaryOperatorFactory.Execute(binary.Operator, l, r);
-        Func<object?, object?, object?> equal = (l, r) => IsNull(l) || IsNull(r) ? null : context.IsSoftEqual(l, r);
-        Func<object?, object?, object?> notEqual = (l, r) => IsNull(l) || IsNull(r) ? null : !context.IsSoftEqual(l, r);
+        Func<object?, object?, object?> equal = (l, r) => IsNull(l) || IsNull(r) ? null : AreEqual(context, l, r);
+        Func<object?, object?, object?> notEqual = (l, r) => IsNull(l) || IsNull(r) ? null : !AreEqual(context, l, r);
 
         compiled = binary.Operator switch
         {

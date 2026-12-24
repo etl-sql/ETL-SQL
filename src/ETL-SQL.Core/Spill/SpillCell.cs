@@ -127,7 +127,7 @@ public sealed record SpillCell(string Type, JsonElement Value)
         "binary" => Value.GetBytesFromBase64(),
         "json" => Value,
         "minmax" when Items() is [var min, var max] => new MinMaxValue(min, max),
-        "list" => Items(),
+        "list" => new ListValue(Items()),
         "map" => (Value.Deserialize<Dictionary<string, SpillCell?>>(s_options) ?? throw new JsonException())
             .ToDictionary(cell => cell.Key, cell => (cell.Value ?? throw new JsonException()).ToValue()),
         _ when Type.EndsWith("[]", StringComparison.Ordinal) && s_elements.TryGetValue(Type[..^2], out var element) => ToArray(element),

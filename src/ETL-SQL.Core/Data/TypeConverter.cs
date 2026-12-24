@@ -192,7 +192,7 @@ public static class TypeConverter
         DateTime dateTime => FormatDateTime(dateTime),
         DateTimeOffset offset => FormatDateTime(offset.DateTime) + offset.ToString(" zzz", CultureInfo.InvariantCulture),
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-        _ => value.ToString()
+        _ => (ListValue.Of(value) ?? value).ToString()
     };
 
     private static byte[] ConvertToBinary(object v)
@@ -259,19 +259,19 @@ public static class TypeConverter
     /// </summary>
     private static List<object?> ConvertToList(object value)
     {
-        if (value is List<object?> list) return list;
-        if (value is IEnumerable items and not string)
-            return items.Cast<object?>().ToList();
+        if (ListValue.Of(value) is { } list) return list;
+        if (value is IEnumerable items and not (string or byte[]))
+            return new ListValue(items.Cast<object?>());
 
         var text = value as string;
-        if (text is null) return [value];
+        if (text is null) return new ListValue([value]);
         text = text.Trim();
-        if (text.Length == 0) return [];
+        if (text.Length == 0) return new ListValue([]);
 
         if (text.StartsWith('[') && JsonArrayItems(text) is { } jsonItems)
-            return jsonItems;
+            return new ListValue(jsonItems);
 
-        return text.Split(',').Select(item => (object?)item.Trim()).ToList();
+        return new ListValue(text.Split(',').Select(item => (object?)item.Trim()));
     }
 
     // The items of a JSON array literal, or null when the text is not one, so the caller reads it as

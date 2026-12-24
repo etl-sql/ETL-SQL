@@ -32,7 +32,7 @@ public sealed class ReportListParameterTests
             END
             """).TokenizeToScript());
 
-        Assert.Equal(new object?[] { "North", "South" }, Assert.IsType<List<object?>>(eval.Variables["@L"]));
+        Assert.Equal(new object?[] { "North", "South" }, Assert.IsType<ETL_SQL.Core.Data.ListValue>(eval.Variables["@L"]));
         Assert.Equal("North;South;", eval.Variables["@msg"]?.ToString());
     }
 

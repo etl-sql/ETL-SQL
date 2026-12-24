@@ -157,7 +157,7 @@ FROM #orders o JOIN #customers c ON o.customer_id = c.id;
 
 ## Grouped Queries
 
-With `GROUP BY` or an aggregate function, each select item needs one value for a group. It can use the `GROUP BY` columns, aggregate functions, variables and constants. Any other column is an error.
+With `GROUP BY` or an aggregate function, each select item needs one value for a group. It can use the `GROUP BY` columns, aggregate functions, variables and constants. Any other column is an error. `HAVING` without `GROUP BY` makes one group of all rows.
 
 ```sql
 SELECT UPPER(region) AS region, SUM(amount) AS total

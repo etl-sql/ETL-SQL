@@ -38,6 +38,26 @@ SELECT 3 AS a;                    -- (1,2), (3, NULL)
 `UNION`, `UNION ALL`, `EXCEPT` and `INTERSECT` match columns by position, and the result has the names of the first
 query. Each query must return the same number of columns. `BY NAME` matches by name instead.
 
+## Sort and Limit
+
+`ORDER BY`, `LIMIT`, `OFFSET` and `FETCH` after the last query apply to the whole result. Use the column names of the
+first query, or a position. A name of a later query works too when the first has no such name. Parentheses keep the clauses
+with one query.
+
+```sql
+-- The 10 newest rows of both tables
+SELECT id, created FROM #orders
+UNION ALL
+SELECT id, created FROM #returns
+ORDER BY created DESC
+LIMIT 10;
+
+-- All orders, and the newest return
+SELECT id, created FROM #orders
+UNION ALL
+(SELECT id, created FROM #returns ORDER BY created DESC LIMIT 1);
+```
+
 ## References
 
 - [Statement Reference](../README.md)

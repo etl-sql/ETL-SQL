@@ -27,7 +27,9 @@ public class ExpressionEvaluator
     private readonly IExecutionContext _context;
     private readonly ILogger _logger;
     private static readonly ConcurrentDictionary<(Type, string), MemberInfo?> _reflectionCache = new();
-    private readonly ConcurrentDictionary<Statement, List<string>> _outerRefCache = new();
+    private readonly ConcurrentDictionary<Statement, OuterReads> _outerRefCache = new();
+    // The subqueries that run now. Each records the outer columns that it reads.
+    private readonly List<OuterReads.Frame> _outerReadFrames = [];
     private readonly ConcurrentDictionary<(TableSchema?, string), string?> _identifierCache = new();
     private readonly ConcurrentDictionary<FunctionCallExpression, FunctionLookupKeys> _functionKeyCache = new();
 
@@ -44,27 +46,6 @@ public class ExpressionEvaluator
     {
         _context = context;
         _logger = context.Logger;
-    }
-
-    private bool IsResolvableInOuterScope(string name, Row? context = null)
-    {
-        if (name.StartsWith("@")) return _context.VarContext.ContainsVariable(name);
-
-        if (context != null)
-        {
-            if (context.HasColumn(name)) return true;
-            if (ResolveIdentifierFallback(name, context) != null) return true;
-        }
-
-        foreach (var outer in _context.OuterRowStack)
-        {
-            if (outer != null)
-            {
-                if (outer.HasColumn(name)) return true;
-                if (ResolveIdentifierFallback(name, outer) != null) return true;
-            }
-        }
-        return false;
     }
 
     private bool TryResolveIdentifier(string name, Row? context, out object? value)
@@ -85,39 +66,45 @@ public class ExpressionEvaluator
         if (context != null)
         {
             if (context.TryGetValue(name, out value)) return true;
-            var fb = ResolveIdentifierFallback(name, context);
-            if (fb != null)
-            {
-                value = fb;
-                return true;
-            }
+            if (TryResolveIdentifierFallback(name, context, out value)) return true;
         }
 
         // 2. Check outer scopes (exact match)
+        int depth = _context.OuterRowStack.Count;
         foreach (var outer in _context.OuterRowStack)
         {
+            depth--;
             if (outer != null && outer.TryGetValue(name, out value))
             {
+                RecordOuterRead(name, depth);
                 return true;
             }
         }
 
         // 3. Fallback: search for column in outer scopes
+        depth = _context.OuterRowStack.Count;
         foreach (var outer in _context.OuterRowStack)
         {
-            if (outer != null)
+            depth--;
+            if (outer != null && TryResolveIdentifierFallback(name, outer, out value))
             {
-                var fb = ResolveIdentifierFallback(name, outer);
-                if (fb != null)
-                {
-                    value = fb;
-                    return true;
-                }
+                RecordOuterRead(name, depth);
+                return true;
             }
         }
 
         value = null;
         return false;
+    }
+
+    /// <summary>A subquery depends on the outer row it was given, and on every row outside that one.</summary>
+    private void RecordOuterRead(string name, int depth)
+    {
+        lock (_outerReadFrames)
+        {
+            foreach (var frame in _outerReadFrames)
+                if (frame.Depth >= depth) frame.Names.Add(name);
+        }
     }
 
     private object? ResolveIdentifier(string name, Row? context)
@@ -129,10 +116,16 @@ public class ExpressionEvaluator
     /// <summary>
     /// Provides fallback resolution for identifiers (e.g., matching 'ID' if 'T.ID' exists in the row).
     /// </summary>
-    private object? ResolveIdentifierFallback(string name, Row context)
+    private bool TryResolveIdentifierFallback(string name, Row context, out object? value)
     {
-        if (string.IsNullOrEmpty(name)) return null;
-        if (context.HasColumn(name)) return context[name];
+        // A column that is NULL is still found. Before #362, the search went on and could return an outer column.
+        var column = string.IsNullOrEmpty(name) ? null : context.HasColumn(name) ? name : FallbackColumn(name, context);
+        value = column == null ? null : context[column];
+        return column != null;
+    }
+
+    private string? FallbackColumn(string name, Row context)
+    {
 
         var schema = context.Schema;
 
@@ -145,13 +138,13 @@ public class ExpressionEvaluator
             var matchUncached = ColumnMatcher.FindMatch(name, allNamesUncached);
             if (matchUncached.IsAmbiguous)
                 throw new ExecutionException($"Ambiguous identifier '{name}'. Matches: {string.Join(", ", matchUncached.Candidates)}");
-            return matchUncached.ResolvedKey != null ? context[matchUncached.ResolvedKey] : null;
+            return matchUncached.ResolvedKey;
         }
 
         var cacheKey = (schema, name);
         if (_identifierCache.TryGetValue(cacheKey, out var resolvedKey))
         {
-            return resolvedKey != null ? context[resolvedKey] : null;
+            return resolvedKey;
         }
 
         var nameList = !context.HasDynamicColumns
@@ -163,7 +156,7 @@ public class ExpressionEvaluator
             throw new ExecutionException($"Ambiguous identifier '{name}'. Matches: {string.Join(", ", match.Candidates)}");
 
         _identifierCache[cacheKey] = match.ResolvedKey;
-        return match.ResolvedKey != null ? context[match.ResolvedKey] : null;
+        return match.ResolvedKey;
     }
 
     /// <summary>
@@ -513,7 +506,9 @@ public class ExpressionEvaluator
                 }
                 else if (!l.IsNull())
                 {
-                    if (IsSoftEqual(l, rowVal)) { found = true; break; }
+                    var same = AreEqual(l, rowVal);
+                    if (same == true) { found = true; break; }
+                    hasNullRight |= same == null;
                 }
             }
         }
@@ -529,7 +524,9 @@ public class ExpressionEvaluator
                 }
                 else if (!l.IsNull())
                 {
-                    if (IsSoftEqual(l, itemVal)) { found = true; break; }
+                    var same = AreEqual(l, itemVal);
+                    if (same == true) { found = true; break; }
+                    hasNullRight |= same == null;
                 }
             }
         }
@@ -548,7 +545,9 @@ public class ExpressionEvaluator
                     }
                     else if (!l.IsNull())
                     {
-                        if (IsSoftEqual(l, item)) { found = true; break; }
+                        var same = AreEqual(l, item);
+                        if (same == true) { found = true; break; }
+                        hasNullRight |= same == null;
                     }
                 }
             }
@@ -561,7 +560,9 @@ public class ExpressionEvaluator
                 }
                 else if (!l.IsNull())
                 {
-                    found = IsSoftEqual(l, rightVal);
+                    var same = AreEqual(l, rightVal);
+                    found = same == true;
+                    hasNullRight |= same == null;
                 }
             }
         }
@@ -643,7 +644,7 @@ public class ExpressionEvaluator
     {
         var result = new List<object?>();
         foreach (var item in listExpr.Items) result.Add(await Operand(item, context, scope));
-        return result;
+        return new ListValue(result);
     }
 
     /// <summary>Evaluates a scalar or aggregate function call.</summary>
@@ -796,26 +797,50 @@ public class ExpressionEvaluator
         }
     }
 
+    private OuterReads OuterReadsOf(Statement query) =>
+        _outerRefCache.GetOrAdd(query, static statement => new OuterReads(new SubqueryAnalyzer().GetOuterReferences(statement)));
+
+    /// <summary>
+    /// The key holds the outer values that the subquery can read. The text of a subquery does not show whether a column
+    /// without a prefix is an outer column, so a run adds the names it read (#362). A run is decided by the values it
+    /// read, so an answer is right for each row that has the same values for the same names.
+    /// </summary>
     private SubqueryCacheKey BuildSubqueryCacheKey(Statement query, Row context, SubqueryResultType resultType)
     {
-        if (!_outerRefCache.TryGetValue(query, out var outerRefs))
+        var names = new List<string>();
+        var values = new List<object?>();
+        _context.OuterRowStack.Push(context);
+        try
         {
-            var analyzer = new SubqueryAnalyzer();
-            outerRefs = analyzer.GetOuterReferences(query);
-            _outerRefCache[query] = outerRefs;
-        }
-
-        var captureValues = new List<object?>(outerRefs.Count);
-        foreach (var or in outerRefs)
-        {
-            // Only capture if it's actually an outer reference (resolvable in outer scope)
-            if (IsResolvableInOuterScope(or, context))
+            foreach (var name in OuterReadsOf(query).Names)
             {
-                captureValues.Add(ResolveIdentifier(or, context));
+                if (!TryResolveIdentifier(name, null, out var value)) continue;
+                names.Add(name);
+                values.Add(value);
             }
         }
+        finally
+        {
+            _context.OuterRowStack.Pop();
+        }
 
-        return new SubqueryCacheKey(query, new CompoundKey(captureValues.ToArray()), resultType);
+        var capture = names.Count == 0 && _context.CteScopeId == 0 ? null : new SubqueryCapture(_context.CteScopeId, names, values);
+        return new SubqueryCacheKey(query, new CompoundKey(values.ToArray()), resultType, capture);
+    }
+
+    private OuterReads.Frame EnterSubquery(Row context)
+    {
+        var frame = new OuterReads.Frame(_context.OuterRowStack.Count);
+        lock (_outerReadFrames) _outerReadFrames.Add(frame);
+        _context.OuterRowStack.Push(context);
+        return frame;
+    }
+
+    private void LeaveSubquery(OuterReads.Frame frame, Statement query)
+    {
+        _context.OuterRowStack.Pop();
+        lock (_outerReadFrames) _outerReadFrames.Remove(frame);
+        OuterReadsOf(query).Add(frame.Names);
     }
 
     private static int? GetExplicitMultiColumnCount(Statement query) => query switch
@@ -846,7 +871,7 @@ public class ExpressionEvaluator
 
         _context.Telemetry.SubqueryCacheMisses++;
 
-        _context.OuterRowStack.Push(context);
+        var frame = EnterSubquery(context);
         try
         {
             await foreach (var batch in _context.ExecuteQuery(subq.Query))
@@ -860,10 +885,10 @@ public class ExpressionEvaluator
         }
         finally
         {
-            _context.OuterRowStack.Pop();
+            LeaveSubquery(frame, subq.Query);
         }
 
-        await _context.SubqueryCache.SetAsync(cacheKey, new SubqueryResult(result));
+        await _context.SubqueryCache.SetAsync(BuildSubqueryCacheKey(subq.Query, context, SubqueryResultType.Scalar), new SubqueryResult(result));
         return result;
     }
 
@@ -927,7 +952,7 @@ public class ExpressionEvaluator
             }
         }
 
-        _context.OuterRowStack.Push(context);
+        var frame = EnterSubquery(context);
         try
         {
             await foreach (var batch in _context.ExecuteQuery(subq.Query))
@@ -963,7 +988,7 @@ public class ExpressionEvaluator
         }
         finally
         {
-            _context.OuterRowStack.Pop();
+            LeaveSubquery(frame, query);
         }
 
         // Cache is now guaranteed to be populated
@@ -972,7 +997,7 @@ public class ExpressionEvaluator
         {
             await FlushSpillBatchAsync();
             finalResult = new SubqueryResult(spillStore);
-            await _context.SubqueryCache.SetAsync(cacheKey, finalResult);
+            await _context.SubqueryCache.SetAsync(BuildSubqueryCacheKey(query, context, SubqueryResultType.Stream), finalResult);
             await foreach (var batch in spillStore.ReadBatches())
             {
                 foreach (var row in batch.Rows) yield return row[0];
@@ -981,7 +1006,7 @@ public class ExpressionEvaluator
         else
         {
             finalResult = new SubqueryResult(inSet ?? new HashSet<object?>());
-            await _context.SubqueryCache.SetAsync(cacheKey, finalResult);
+            await _context.SubqueryCache.SetAsync(BuildSubqueryCacheKey(query, context, SubqueryResultType.Stream), finalResult);
             foreach (var val in finalResult.InSet!) yield return val;
         }
     }
@@ -999,7 +1024,7 @@ public class ExpressionEvaluator
         _context.Telemetry.SubqueryCacheMisses++;
         bool found = false;
 
-        _context.OuterRowStack.Push(context);
+        var frame = EnterSubquery(context);
         try
         {
             await foreach (var batch in _context.ExecuteQuery(query))
@@ -1013,15 +1038,41 @@ public class ExpressionEvaluator
         }
         finally
         {
-            _context.OuterRowStack.Pop();
+            LeaveSubquery(frame, query);
         }
 
-        await _context.SubqueryCache.SetAsync(cacheKey, new SubqueryResult(found));
+        await _context.SubqueryCache.SetAsync(BuildSubqueryCacheKey(query, context, SubqueryResultType.Exists), new SubqueryResult(found));
         return found;
     }
 
     /// <summary>Checks for soft equality between two objects.</summary>
     public bool IsSoftEqual(object? a, object? b) => EvaluationUtils.IsSoftEqual(a, b, _logger, _context.CaseSensitiveComparison);
+
+    /// <summary>Whether two values that are not NULL are equal, or null when a NULL item in a list leaves that open.</summary>
+    private bool? AreEqual(object? a, object? b) =>
+        ListValue.Of(a) is { } left && ListValue.Of(b) is { } right ? ListValue.AreEqual(left, right, IsSoftEqual) : IsSoftEqual(a, b);
+
+    /// <summary>Compares two lists as a condition does: a NULL item can make the answer unknown.</summary>
+    private bool CompareLists(TokenType op, ListValue left, ListValue right, out object? answer)
+    {
+        var equal = op is TokenType.EQUALS or TokenType.NOT_EQUALS ? ListValue.AreEqual(left, right, IsSoftEqual) : null;
+        var order = op is TokenType.GREATER_THAN or TokenType.LESS_THAN or TokenType.GREATER_EQUALS or TokenType.LESS_EQUALS
+            ? ListValue.Compare(left, right, CompareConstants, nullIsUnknown: true) : null;
+        bool? result = op switch
+        {
+            TokenType.EQUALS => equal,
+            TokenType.NOT_EQUALS => !equal,
+            TokenType.GREATER_THAN => order > 0,
+            TokenType.LESS_THAN => order < 0,
+            TokenType.GREATER_EQUALS => order >= 0,
+            TokenType.LESS_EQUALS => order <= 0,
+            _ => null
+        };
+        if (order == null && equal == null) result = null;
+        answer = result;
+        return op is TokenType.EQUALS or TokenType.NOT_EQUALS or TokenType.GREATER_THAN or TokenType.LESS_THAN
+            or TokenType.GREATER_EQUALS or TokenType.LESS_EQUALS;
+    }
 
     /// <summary>Compares two values for ordering.</summary>
     public int CompareConstants(object? a, object? b) => EvaluationUtils.CompareConstants(a, b, _context.CaseSensitiveComparison);
@@ -1274,6 +1325,8 @@ public class ExpressionEvaluator
 
         return bin.Operator switch
         {
+            _ when ListValue.Of(leftVal) is { } leftList && ListValue.Of(rightVal) is { } rightList
+                && CompareLists(bin.Operator, leftList, rightList, out var answer) => answer,
             // SQL 3VL: comparison with NULL operand yields NULL (UNKNOWN), not false.
             TokenType.EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : BoxBoolean(IsSoftEqual(leftVal, rightVal)),
             TokenType.NOT_EQUALS => (leftVal.IsNull() || rightVal.IsNull()) ? null : BoxBoolean(!IsSoftEqual(leftVal, rightVal)),
@@ -1291,7 +1344,14 @@ public class ExpressionEvaluator
     private static object? EvaluateRegexMatch(object? input, object? pattern, RegexOptions options)
     {
         if (input.IsNull() || pattern.IsNull()) return null;
-        return Regex.IsMatch(input?.ToString() ?? "", pattern?.ToString() ?? "", options, TimeSpan.FromSeconds(2));
+        try
+        {
+            return Regex.IsMatch(input?.ToString() ?? "", pattern?.ToString() ?? "", options, TimeSpan.FromSeconds(2));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ExecutionException($"Invalid regular expression. {ex.Message}", ex);
+        }
     }
 
     private static byte[] ParseHex(string hex)
@@ -1372,7 +1432,7 @@ public class ExpressionEvaluator
             if (hasInput)
             {
                 var whenVal = await Operand(clause.Condition, context, scope);
-                if (IsSoftEqual(inputVal, whenVal)) return await Operand(clause.Result, context, scope);
+                if (AreEqual(inputVal, whenVal) == true) return await Operand(clause.Result, context, scope);
             }
             else
             {

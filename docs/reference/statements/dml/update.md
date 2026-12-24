@@ -7,11 +7,12 @@ UPDATE modifies column values in existing rows. Use WHERE to limit which rows ar
 ```sql
 UPDATE <target>
   SET col1 = val1, col2 = val2, ...
-  [FROM <source>]
   [WHERE <condition>];
 ```
 
-The FROM clause allows joining to another table to derive the new values.
+All values are computed from the row as it was before the update, so `SET a = b, b = a` swaps two columns.
+
+`UPDATE` does not support `FROM` or `JOIN`. To derive the new values from another table, use [MERGE](merge.md).
 
 ## Examples
 
@@ -19,11 +20,10 @@ The FROM clause allows joining to another table to derive the new values.
 -- Simple update
 UPDATE #orders SET status = 'complete' WHERE processed = 1;
 
--- Update from a joined source
-UPDATE tgt
-  SET tgt.region = src.region
-  FROM #orders AS tgt
-  JOIN #region_map AS src ON tgt.zip = src.zip;
+-- Update from another table
+MERGE INTO #orders AS tgt
+USING #region_map AS src ON tgt.zip = src.zip
+WHEN MATCHED THEN UPDATE SET region = src.region;
 
 -- Update with expression
 UPDATE #items

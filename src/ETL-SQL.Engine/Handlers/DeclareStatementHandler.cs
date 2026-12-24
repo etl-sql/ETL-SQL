@@ -142,7 +142,7 @@ public class DeclareStatementHandler : IStatementHandler
                 items.Add(row[column]);
             }
         }
-        return items;
+        return new ListValue(items);
     }
 }
 

@@ -159,7 +159,7 @@ public class ExternalAggregateEngine
 
             // Handle global aggregation if no rows were found but aggregates exist
             // Bug Fix: Only yield if we haven't already produced rows (avoids duplicates in partitioned external agg)
-            if (!yieldedAny && finalColumns.Any(c => _inMemoryEngine.IsAggregate(c.Expression))
+            if (!yieldedAny && (havingClause != null || finalColumns.Any(c => _inMemoryEngine.IsAggregate(c.Expression)))
                 && (groupBy == null || groupBy.Count == 0) && (groupingSet == null || groupingSet.Type == GroupingSetType.None))
             {
                 var globals = await _inMemoryEngine.ApplyAggregation(AsyncEnumerable.Empty<Row>(), groupBy, finalColumns, colNames, havingClause);
@@ -219,7 +219,8 @@ public class ExternalAggregateEngine
             }
             catch (AggregateMemoryPressureException)
             {
-                // partResults stays null → repartition or enforce governor policy below.
+                // partResults stays null, so the partition is split again or the governor policy applies below.
+                _logger.Debug("Aggregate partition {Partition} is over the memory ceiling of {Ceiling} bytes.", name, ceiling);
             }
         }
 

@@ -369,99 +369,88 @@ public class WindowEngine
             end = frame.EndBound.HasValue
                 ? await ResolveGroupBound(frame.EndBound.Value, frame.EndValue, currentGroup, groups.Count, startBound: false)
                 : currentGroup;
-            start = groups[Math.Max(0, Math.Min(groups.Count - 1, start))].Start;
-            end = groups[Math.Max(0, Math.Min(groups.Count - 1, end))].End;
+            // A frame before the first group or after the last one has no rows (#367).
+            if (start >= groups.Count || end < 0 || end < start) return NoRows;
+            start = groups[Math.Max(0, start)].Start;
+            end = groups[Math.Min(groups.Count - 1, end)].End;
         }
         else // RANGE
         {
-            bool isDefaultRange = frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING &&
-                (!frame.EndBound.HasValue || frame.EndBound == WindowFrameBoundType.CURRENT_ROW);
-
-            async Task<decimal?> RangeKey(Row r)
+            var current = partitionRows[currentIndex];
+            var hasOffset = IsOffset(frame.StartBound) || frame.EndBound is { } endBound && IsOffset(endBound);
+            var currentKey = hasOffset ? await RangeKey(window, current) : null;
+            if (currentKey is { } key)
             {
-                if (window.OrderBy == null || window.OrderBy.Count != 1) return null;
-                var v = await _context.EvaluateValue(window.OrderBy[0].Expression, r);
-                if (v == null || v == DBNull.Value) return null;
-                try { return Convert.ToDecimal(v, System.Globalization.CultureInfo.InvariantCulture); }
-                catch { return null; }
-            }
-
-            decimal? curKey = isDefaultRange ? null : await RangeKey(partitionRows[currentIndex]);
-
-            if (isDefaultRange)
-            {
-                // Default frame: UNBOUNDED PRECEDING .. CURRENT ROW (inclusive of the current peer group).
-                start = 0;
-                end = currentIndex;
-                while (end + 1 < partitionRows.Count && await ArePeers(partitionRows[currentIndex], partitionRows[end + 1], window.OrderBy))
-                    end++;
-            }
-            else if (curKey.HasValue)
-            {
-                // Value-based RANGE: bounds are offsets in ORDER BY value space (numeric keys).
-                bool desc = window.OrderBy![0].Descending;
-                decimal cur = curKey.Value;
-
-                async Task<decimal> Offset(Expression? e)
-                {
-                    if (e == null) return 0m;
-                    var v = await _context.EvaluateValue(e, partitionRows[currentIndex]);
-                    return Convert.ToDecimal(v, System.Globalization.CultureInfo.InvariantCulture);
-                }
-                async Task<decimal> BoundVal(WindowFrameBoundType b, Expression? v) => b switch
-                {
-                    WindowFrameBoundType.UNBOUNDED_PRECEDING => decimal.MinValue,
-                    WindowFrameBoundType.UNBOUNDED_FOLLOWING => decimal.MaxValue,
-                    WindowFrameBoundType.CURRENT_ROW => cur,
-                    WindowFrameBoundType.PRECEDING => cur + (desc ? await Offset(v) : -await Offset(v)),
-                    WindowFrameBoundType.FOLLOWING => cur + (desc ? -await Offset(v) : await Offset(v)),
-                    _ => cur
-                };
-
-                decimal a = await BoundVal(frame.StartBound, frame.StartValue);
-                decimal b2 = frame.EndBound.HasValue ? await BoundVal(frame.EndBound.Value, frame.EndValue) : cur;
-                decimal lo = Math.Min(a, b2), hi = Math.Max(a, b2);
-
-                int s = -1, e = -1;
-                for (int i = 0; i < partitionRows.Count; i++)
-                {
-                    var k = await RangeKey(partitionRows[i]);
-                    if (k.HasValue && k.Value >= lo && k.Value <= hi)
-                    {
-                        if (s == -1) s = i;
-                        e = i;
-                    }
-                }
-                start = s == -1 ? currentIndex : s;
-                end = e == -1 ? currentIndex : e;
-                // An unbounded end is the end of the partition, whatever the keys there are: the
-                // rows with a NULL key belong to it.
-                if (frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING) start = 0;
-                if (frame.EndBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING) end = partitionRows.Count - 1;
-            }
-            else if (window.OrderBy is { Count: 1 }
-                && await _context.EvaluateValue(window.OrderBy[0].Expression, partitionRows[currentIndex]) is null or DBNull)
-            {
-                // A NULL key has no offset: its frame is the rows that share the NULL, and an
-                // unbounded end still reaches the end of the partition.
-                start = currentIndex;
-                while (start > 0 && await ArePeers(partitionRows[currentIndex], partitionRows[start - 1], window.OrderBy))
-                    start--;
-                end = currentIndex;
-                while (end + 1 < partitionRows.Count && await ArePeers(partitionRows[currentIndex], partitionRows[end + 1], window.OrderBy))
-                    end++;
-                if (frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING) start = 0;
-                if (frame.EndBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING) end = partitionRows.Count - 1;
+                (start, end) = await ResolveValueRange(partitionRows, window, key, current);
             }
             else
             {
-                // Non-numeric ORDER BY key with explicit offsets: fall back to the whole partition.
-                start = 0;
-                end = partitionRows.Count - 1;
+                // Without an offset, a bound is the current row with its peers, or an end of the partition. A NULL key
+                // has no distance to another key, so the same is true for it.
+                bool toCurrentStart = frame.StartBound != WindowFrameBoundType.UNBOUNDED_PRECEDING;
+                bool toCurrentEnd = frame.EndBound != WindowFrameBoundType.UNBOUNDED_FOLLOWING;
+                start = toCurrentStart ? currentIndex : 0;
+                while (toCurrentStart && start > 0 && await ArePeers(current, partitionRows[start - 1], window.OrderBy)) start--;
+                end = toCurrentEnd ? currentIndex : partitionRows.Count - 1;
+                while (toCurrentEnd && end + 1 < partitionRows.Count && await ArePeers(current, partitionRows[end + 1], window.OrderBy)) end++;
             }
         }
 
         return (Math.Max(0, start), Math.Min(partitionRows.Count - 1, end));
+    }
+
+    private static readonly (int Start, int End) NoRows = (0, -1);
+
+    private static bool IsOffset(WindowFrameBoundType bound) => bound is WindowFrameBoundType.PRECEDING or WindowFrameBoundType.FOLLOWING;
+
+    /// <summary>The number that RANGE offsets are added to. <c>NULL</c> for a NULL key.</summary>
+    private async Task<decimal?> RangeKey(WindowClause window, Row row)
+    {
+        if (window.OrderBy is not { Count: 1 })
+            throw new ExecutionException("RANGE with an offset needs exactly one ORDER BY column.", null, window.Line, window.Column);
+        var value = await _context.EvaluateValue(window.OrderBy[0].Expression, row);
+        if (value is null or DBNull) return null;
+        try
+        {
+            return Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException)
+        {
+            // Before #367, the frame was the whole partition.
+            throw new ExecutionException("RANGE with an offset needs a numeric ORDER BY column. Use ROWS, or order by a number.", ex, null, window.Line, window.Column);
+        }
+    }
+
+    /// <summary>The rows whose key is between two distances from the key of the current row.</summary>
+    private async Task<(int Start, int End)> ResolveValueRange(List<Row> rows, WindowClause window, decimal current, Row currentRow)
+    {
+        var frame = window.Frame!;
+        // In descending order, a following row has a smaller key. With the sign, keys always go up.
+        var sign = window.OrderBy![0].Descending ? -1 : 1;
+        async Task<decimal> Bound(WindowFrameBoundType bound, Expression? value)
+        {
+            if (!IsOffset(bound)) return current * sign;
+            var offset = Convert.ToDecimal(await _context.EvaluateValue(value, currentRow), System.Globalization.CultureInfo.InvariantCulture);
+            return current * sign + (bound == WindowFrameBoundType.PRECEDING ? -offset : offset);
+        }
+
+        var from = await Bound(frame.StartBound, frame.StartValue);
+        var to = await Bound(frame.EndBound ?? WindowFrameBoundType.CURRENT_ROW, frame.EndValue);
+
+        // The rows with a NULL key are together at one end, and only an unbounded end reaches them.
+        int firstKey = -1, lastKey = -1, start = -1, end = -1;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (await RangeKey(window, rows[i]) is not { } key) continue;
+            if (firstKey < 0) firstKey = i;
+            lastKey = i;
+            if (start < 0 && key * sign >= from) start = i;
+            if (key * sign <= to) end = i;
+        }
+        if (start < 0) start = lastKey + 1;
+        if (end < 0) end = firstKey - 1;
+        return (frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING ? 0 : start,
+            frame.EndBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING ? rows.Count - 1 : end);
     }
 
     private async Task<int> ResolveGroupBound(WindowFrameBoundType bound, Expression? value, int currentGroup, int groupCount, bool startBound)

@@ -147,17 +147,17 @@ namespace ETL_SQL.Engine.Functions
 
         private static object? AddToList(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 2 && args[0] is List<object?> alp ? alp.Concat(new[] { args[1] }).ToList() : args.FirstOrDefault();
+            return args.Count >= 2 && args[0] is List<object?> alp ? new ListValue(alp.Concat(new[] { args[1] })) : args.FirstOrDefault();
         }
 
         private static object? RemoveFromList(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 2 && args[0] is List<object?> rfl ? rfl.Where(x => !EvaluationUtils.IsSoftEqual(x, args[1])).ToList() : args.FirstOrDefault();
+            return args.Count >= 2 && args[0] is List<object?> rfl ? new ListValue(rfl.Where(x => !EvaluationUtils.IsSoftEqual(x, args[1]))) : args.FirstOrDefault();
         }
 
         private static object? SortList(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 1 && args[0] is List<object?> sl ? sl.OrderBy(x => x).ToList() : args.FirstOrDefault();
+            return args.Count >= 1 && args[0] is List<object?> sl ? new ListValue(sl.OrderBy(x => x)) : args.FirstOrDefault();
         }
 
         private static object? Count(List<object?> args, IExecutionContext ctx)
@@ -240,7 +240,7 @@ namespace ETL_SQL.Engine.Functions
                 list.Add(i);
                 if (list.Count > 1000000) break;
             }
-            return list;
+            return new ListValue(list);
         }
 
         private static object? HashBytes(List<object?> args, IExecutionContext ctx)

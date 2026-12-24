@@ -66,6 +66,11 @@ public static class EvaluationUtils
             if (a is DateOnly doa && b is DateOnly dob)
                 return doa == dob;
 
+            var listA = ListValue.Of(a);
+            var listB = ListValue.Of(b);
+            if (listA != null || listB != null)
+                return listA != null && listB != null && ListsAreEqual(listA, listB, logger, caseSensitive);
+
             // Support ON/OFF boolean literals vs string equivalents
             if (a is bool ba && b is string sb1 && (sb1.Equals("ON", StringComparison.OrdinalIgnoreCase) || sb1.Equals("OFF", StringComparison.OrdinalIgnoreCase)))
                 return ba == sb1.Equals("ON", StringComparison.OrdinalIgnoreCase);
@@ -128,6 +133,12 @@ public static class EvaluationUtils
         if (a is DateOnly daOnly && b is DateOnly dbOnly) return daOnly.CompareTo(dbOnly);
         // COMPAT_BREAK: 0.24 — negative durations and those of 24 hours or more used to compare as text.
         if (a is TimeSpan spanA && b is TimeSpan spanB) return spanA.CompareTo(spanB);
+
+        // Lists order by their first different item, after all other values.
+        var listA = ListValue.Of(a);
+        var listB = ListValue.Of(b);
+        if (listA != null && listB != null) return CompareLists(listA, listB, caseSensitive);
+        if (listA != null || listB != null) return listA != null ? 1 : -1;
 
         // COMPAT_BREAK: 0.24 — BIT orders as the number 1 or 0. It used to order as the text True or False.
         if (a is bool flagA) a = flagA ? 1m : 0m;
@@ -493,4 +504,11 @@ public static class EvaluationUtils
             throw new ExecutionException($"Failed to cast value '{value}' to type '{type}': {ex.Message}", ex);
         }
     }
+
+    // These lambdas capture a parameter. Inside the methods above they would allocate for every value compared.
+    private static bool ListsAreEqual(ListValue left, ListValue right, ILogger? logger, bool caseSensitive) =>
+        ListValue.Compare(left, right, (x, y) => IsSoftEqual(x, y, logger, caseSensitive) ? 0 : 1) == 0;
+
+    private static int CompareLists(ListValue left, ListValue right, bool caseSensitive) =>
+        ListValue.Compare(left, right, (x, y) => CompareConstants(x, y, caseSensitive))!.Value;
 }
