@@ -17,7 +17,13 @@ public static class AstSerializer
 {
     // ── Public dispatch for AstNode-derived types ─────────────────────
 
-    public static string Format(AstNode node) => node switch
+    public static string Format(AstNode node)
+    {
+        ETL_SQL.Core.Common.StackGuard.Check();
+        return node is SetOperationStatement set ? FormatSetOperation(set) : FormatNode(node);
+    }
+
+    private static string FormatNode(AstNode node) => node switch
     {
         Script s => string.Join(Environment.NewLine, s.Statements.Select(stmt => stmt.ToSql())),
 
@@ -33,7 +39,6 @@ public static class AstSerializer
 
         // ── DML ──
         SelectStatement s => FormatSelect(s),
-        SetOperationStatement s => FormatSetOperation(s),
         InsertStatement s => FormatInsert(s),
         UpdateStatement s => FormatUpdate(s),
         DeleteStatement s => FormatDelete(s),
@@ -587,6 +592,17 @@ public static class AstSerializer
 
     private static string FormatSetOperation(SetOperationStatement s)
     {
+        // A run of UNIONs is as deep as it is long, so its left side is a loop, not a recursion (#361).
+        var run = new Stack<SetOperationStatement>();
+        Statement first = s;
+        for (; first is SetOperationStatement set; first = set.Left) run.Push(set);
+        var text = first.ToSql();
+        while (run.TryPop(out var set)) text = FormatSetOperation(set, text);
+        return text;
+    }
+
+    private static string FormatSetOperation(SetOperationStatement s, string left)
+    {
         var with = FormatWithClause(s.Ctes, s.IsRecursive);
         string op = s.Operation switch
         {
@@ -597,7 +613,7 @@ public static class AstSerializer
             _ => "UNION"
         };
         if (s.ByName) op += " BY NAME";
-        return $"{with}({s.Left.ToSql().TrimEnd(';')}) {op} ({s.Right.ToSql().TrimEnd(';')});";
+        return $"{with}({left.TrimEnd(';')}) {op} ({s.Right.ToSql().TrimEnd(';')});";
     }
 
     private static string FormatInsert(InsertStatement s)

@@ -155,6 +155,32 @@ FROM #orders o JOIN #customers c ON o.customer_id = c.id;
 
 ---
 
+## Grouped Queries
+
+With `GROUP BY` or an aggregate function, each select item needs one value for a group. It can use the `GROUP BY` columns, aggregate functions, variables and constants. Any other column is an error.
+
+```sql
+SELECT UPPER(region) AS region, SUM(amount) AS total
+FROM #sales
+GROUP BY region;
+```
+
+With `ROLLUP`, `CUBE` and `GROUPING SETS`, a column that a row leaves out is `NULL`. `GROUPING(column)` returns 1 for such a row and 0 for the others.
+
+## Size Limits
+
+| Part of a script | Limit |
+| :--- | :--- |
+| `UNION`, `AND`, `OR` parts | No fixed limit |
+| `EXCEPT` or `INTERSECT` parts in one query | 100 |
+| Arithmetic or `\|\|` operators in a row | 500 |
+| Nested expressions, or nested `BEGIN` and `IF` blocks | 100 |
+| Nested subqueries | At least 32 |
+
+A script over a limit stops with an error. Use a `#temp` table to split it.
+
+---
+
 ## Pushdown vs. Engine Execution
 
 - **Engine Context**: Queries against `#temp` tables, files, or multi-source cross-joins execute inside the ETL-SQL engine. Features like star modifiers (`* EXCLUDE`), `QUALIFY`, and `EXPECT` rules are evaluated in-engine.

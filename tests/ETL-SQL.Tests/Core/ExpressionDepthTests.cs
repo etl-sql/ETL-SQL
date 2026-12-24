@@ -195,6 +195,88 @@ namespace ETL_SQL.Tests.Core
             await Run(eval, $"EXPLAIN SELECT a FROM #t WHERE {predicate};");
         }
 
+        /// <summary>#361: about 100 parts ended the process.</summary>
+        [Theory]
+        [InlineData(" UNION ALL ", 3)]
+        [InlineData(" UNION ALL ", 1000)]
+        [InlineData(" UNION ", 1000)]
+        public async Task ALongUnionExecutesInOrder(string union, int parts)
+        {
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            var query = string.Join(union, Enumerable.Range(0, parts).Select(i => $"SELECT {i} AS n"));
+
+            await Run(eval, query + ";");
+            Assert.Equal(Enumerable.Range(0, parts), eval.LastResult!.Rows.Select(row => Convert.ToInt32(row[0])));
+
+            await Run(eval, $"CREATE VIEW v AS {query}; SELECT COUNT(*) AS c, SUM(n) AS s FROM v;");
+            Assert.Equal((parts, parts * (parts - 1) / 2),
+                (Convert.ToInt32(eval.LastResult!.Rows[0][0]), Convert.ToInt32(eval.LastResult.Rows[0][1])));
+        }
+
+        [Fact]
+        public async Task ALongRecursiveCteKeepsItsRecursivePart()
+        {
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            var starts = string.Join(" UNION ALL ", Enumerable.Range(0, 60).Select(i => $"SELECT {i * 10} AS n, 0 AS d"));
+
+            await Run(eval, $"WITH RECURSIVE r AS ({starts} UNION ALL SELECT n + 1, d + 1 FROM r WHERE d < 2) SELECT COUNT(*) AS c FROM r;");
+            Assert.Equal(180, Convert.ToInt32(eval.LastResult!.Rows[0][0]));
+        }
+
+        [Theory]
+        [InlineData(" OR ", "a = ", 1)]
+        [InlineData(" AND ", "a <> 5 + ", 1)]
+        public async Task ALongConditionGivesTheSameAnswer(string op, string term, int rows)
+        {
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            var condition = string.Join(op, Enumerable.Range(1, 3000).Select(i => term + i));
+
+            await Run(eval, $"CREATE TABLE #t (a INT); INSERT INTO #t VALUES ({(op == " OR " ? "3000), (-1)" : "5), (3005)")}; SELECT a FROM #t WHERE {condition};");
+            Assert.Equal(rows, eval.LastResult!.Rows.Count);
+        }
+
+        /// <summary>Each of these ended the process. The script that is too deep is refused, and the next one runs.</summary>
+        [Theory]
+        [InlineData("not")]
+        [InlineData("minus")]
+        [InlineData("plus")]
+        [InlineData("except")]
+        [InlineData("subquery")]
+        [InlineData("block")]
+        [InlineData("if")]
+        public async Task NestingThatIsTooDeepIsAnError(string kind)
+        {
+            const int depth = 3000;
+            string Repeat(string text) => string.Concat(Enumerable.Repeat(text, depth));
+            var sql = kind switch
+            {
+                "not" => $"SELECT 1 AS a WHERE {Repeat("NOT ")}1 = 1;",
+                "minus" => $"SELECT {Repeat("- ")}1 AS a;",
+                "plus" => $"SELECT 1{Repeat(" + 1")} AS a;",
+                "except" => $"SELECT 1 AS a{Repeat(" EXCEPT SELECT 2")};",
+                "subquery" => $"SELECT a FROM {Repeat("(SELECT a FROM ")}(SELECT 1 AS a) z{Repeat(") z")};",
+                "block" => $"{Repeat("BEGIN ")}SELECT 1 AS a; {Repeat("END; ")}",
+                _ => $"{Repeat("IF 1 = 1 BEGIN ")}SELECT 1 AS a; {Repeat("END; ")}",
+            };
+            Assert.Contains(Parse(sql).Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            await Run(eval, "SELECT 1 AS a;");
+            Assert.Single(eval.LastResult!.Rows);
+        }
+
+        /// <summary>The parser accepts this depth. The engine needs more stack for each level, and must refuse it safely.</summary>
+        [Fact]
+        public async Task SubqueriesTheEngineCannotReachAreAnError()
+        {
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            string Repeat(string text) => string.Concat(Enumerable.Repeat(text, 90));
+
+            var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+                Run(eval, $"SELECT a FROM {Repeat("(SELECT a FROM ")}(SELECT 1 AS a) z{Repeat(") z")};"));
+            Assert.Contains("nested too deeply", error.Message);
+        }
+
         private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 
         private static Task Run(Evaluator eval, string sql) =>

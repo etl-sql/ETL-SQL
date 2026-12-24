@@ -372,6 +372,7 @@ public class ExpressionEvaluator
         if (expr == null) return default;
 
         // Fast paths to avoid async state machine for primitives
+        if (expr is not LiteralExpression and not IdentifierExpression) ETL_SQL.Core.Common.StackGuard.Check();
         if (expr is LiteralExpression lit)
         {
             if (lit.Value is string s)

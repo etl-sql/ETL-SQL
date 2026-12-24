@@ -41,8 +41,11 @@ public partial class ExpressionParser
     /// Parses an expression starting from the lowest precedence operator (OR).
     /// </summary>
     /// <returns>The root <see cref="Expression"/> node.</returns>
-    public Expression ParseExpression()
+    public Expression ParseExpression() => Nested(ParseArrow);
+
+    private Expression Nested(Func<Expression> parse)
     {
+        ETL_SQL.Core.Common.StackGuard.Check(_parser.Current.Line, _parser.Current.Column);
         _expressionDepth++;
         try
         {
@@ -54,7 +57,7 @@ public partial class ExpressionParser
                     _parser.Current.Column);
             }
 
-            return ParseArrow();
+            return parse();
         }
         finally
         {
@@ -111,25 +114,72 @@ public partial class ExpressionParser
     private Expression ParseOr()
     {
         var left = ParseAnd();
-        while (_parser.Match(TokenType.OR))
+        var length = 0;
+        for (; _parser.Match(TokenType.OR); length++)
         {
             var op = TokenType.OR;
             var right = ParseAnd();
             left = new BinaryExpression(left, op, right) { Line = left.Line, Column = left.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
-        return left;
+        return Balance(left, length);
     }
 
     private Expression ParseAnd()
     {
         var left = ParseNot();
-        while (_parser.Match(TokenType.AND))
+        var length = 0;
+        for (; _parser.Match(TokenType.AND); length++)
         {
             var op = TokenType.AND;
             var right = ParseNot();
             left = new BinaryExpression(left, op, right) { Line = left.Line, Column = left.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
-        return left;
+        return Balance(left, length);
+    }
+
+    private const int MaxOperatorsInARow = 500;
+
+    /// <summary>a + b + c is as deep as it is long, and many parts of the product walk that depth.</summary>
+    private void RequireLength(int operators)
+    {
+        if (operators > MaxOperatorsInARow)
+            throw new SyntaxException(
+                $"The expression has more than {MaxOperatorsInARow} operators in a row. Split it into smaller expressions.",
+                _parser.Current.Line, _parser.Current.Column);
+    }
+
+    private const int LongestPlainCondition = 250;
+
+    /// <summary>
+    /// Makes a balanced tree of a long run of the same AND or OR. It reads the operands in the same order and gives the
+    /// same answer, but 1,000 operands are 10 deep, not 1,000 (#361). A short run keeps its shape, because the hash of a
+    /// script depends on it.
+    /// </summary>
+    /// <param name="run">The run as parsed: each operator has the operators before it on its left.</param>
+    /// <param name="length">The number of operators.</param>
+    private static Expression Balance(Expression run, int length)
+    {
+        if (length <= LongestPlainCondition) return run;
+        var op = ((BinaryExpression)run).Operator;
+        var operands = new Expression[length + 1];
+        var ends = new (int Line, int Column)[length + 1];
+        for (int i = length; i > 0; i--)
+        {
+            var node = (BinaryExpression)run;
+            operands[i] = node.Right;
+            ends[i] = (node.EndLine, node.EndColumn);
+            run = node.Left;
+        }
+        operands[0] = run;
+        return Join(0, operands.Length);
+
+        Expression Join(int start, int end)
+        {
+            if (end - start == 1) return operands[start];
+            var middle = (start + end) / 2;
+            return new BinaryExpression(Join(start, middle), op, Join(middle, end))
+            { Line = operands[start].Line, Column = operands[start].Column, EndLine = ends[end - 1].Line, EndColumn = ends[end - 1].Column };
+        }
     }
 
     private Expression ParseNot()
@@ -137,7 +187,7 @@ public partial class ExpressionParser
         if (_parser.Match(TokenType.NOT))
         {
             var notToken = _parser.Previous;
-            var expr = ParseNot();
+            var expr = Nested(ParseNot);
             // A bare NOT EXISTS (...) is the negated EXISTS node. The operand is parsed in full first,
             // so NOT EXISTS (...) = TRUE negates the comparison, as NOT does for any other operand.
             if (expr is ExistsExpression { IsNot: false } exists)
@@ -338,8 +388,9 @@ public partial class ExpressionParser
     private Expression ParseShift()
     {
         var left = ParseConcat();
-        while (_parser.Current.Type == TokenType.LSHIFT || _parser.Current.Type == TokenType.RSHIFT)
+        for (int length = 1; _parser.Current.Type == TokenType.LSHIFT || _parser.Current.Type == TokenType.RSHIFT; length++)
         {
+            RequireLength(length);
             var opToken = _parser.Advance();
             var op = opToken.Type;
             var right = ParseConcat();
@@ -356,8 +407,9 @@ public partial class ExpressionParser
     private Expression ParseConcat()
     {
         var left = ParseTerm();
-        while (_parser.Current.Type == TokenType.CONCAT && _parser.Current.Value == "||")
+        for (int length = 1; _parser.Current.Type == TokenType.CONCAT && _parser.Current.Value == "||"; length++)
         {
+            RequireLength(length);
             _parser.Advance();
             var right = ParseTerm();
             left = new BinaryExpression(left, TokenType.CONCAT, right)
@@ -374,8 +426,9 @@ public partial class ExpressionParser
     private Expression ParseTerm()
     {
         var left = ParseFactor();
-        while (_parser.Current.Type == TokenType.PLUS || _parser.Current.Type == TokenType.MINUS)
+        for (int length = 1; _parser.Current.Type == TokenType.PLUS || _parser.Current.Type == TokenType.MINUS; length++)
         {
+            RequireLength(length);
             var opToken = _parser.Advance();
             var op = opToken.Type;
             var right = ParseFactor();
@@ -387,8 +440,9 @@ public partial class ExpressionParser
     private Expression ParseFactor()
     {
         var left = ParseJsonAccess();
-        while (_parser.Current.Type == TokenType.STAR || _parser.Current.Type == TokenType.SLASH || _parser.Current.Type == TokenType.MODULO)
+        for (int length = 1; _parser.Current.Type == TokenType.STAR || _parser.Current.Type == TokenType.SLASH || _parser.Current.Type == TokenType.MODULO; length++)
         {
+            RequireLength(length);
             var opToken = _parser.Advance();
             var op = opToken.Type;
             var right = ParseJsonAccess();
@@ -421,6 +475,7 @@ public partial class ExpressionParser
 
     private Expression ParsePrimary()
     {
+        ETL_SQL.Core.Common.StackGuard.Check(_parser.Current.Line, _parser.Current.Column);
         var expr = ParsePrimaryBase();
 
         // Postfix: AT TIME ZONE
@@ -774,13 +829,13 @@ public partial class ExpressionParser
         if (_parser.Match(TokenType.MINUS))
         {
             var t = _parser.Previous;
-            var expr = ParsePrimary();
+            var expr = Nested(ParsePrimary);
             return new BinaryExpression(new LiteralExpression(0m, TokenType.NUMBER), TokenType.MINUS, expr) { Line = t.Line, Column = t.Column, EndLine = expr.EndLine, EndColumn = expr.EndColumn };
         }
 
         if (_parser.Match(TokenType.PLUS))
         {
-            return ParsePrimary();
+            return Nested(ParsePrimary);
         }
 
         // Fallback: keyword tokens that are used as identifiers in expression context.

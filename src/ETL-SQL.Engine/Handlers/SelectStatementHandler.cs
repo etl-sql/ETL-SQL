@@ -287,6 +287,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     /// <summary>Evaluates a query statement and returns a stream of row batches.</summary>
     public async IAsyncEnumerable<DataTable> EvaluateQuery(Statement query, IExecutionContext context)
     {
+        ETL_SQL.Core.Common.StackGuard.Check();
         using var pipelineCursorScope = PipelineCursorScope.EnterDeferred();
         // The CTEs live only while this query is read: the scope restores what their names meant before.
         CteScope? cteScope = null;

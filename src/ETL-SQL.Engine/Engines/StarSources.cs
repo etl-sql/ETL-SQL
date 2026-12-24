@@ -158,7 +158,16 @@ internal sealed class StarSources : IAsyncDisposable
     {
         var join = Statement.Joins![index];
         if (firstBatch is not { Rows.Count: > 0 }) return [];
+        // The probe runs every join up to this one, so none of them may have an effect.
         if (!CanRunAgain(join.Table)) throw Unknown(join.Table);
+        for (int i = 0; i <= index; i++)
+        {
+            var earlier = Statement.Joins[i];
+            if (earlier.Condition != null && !IsPlain(earlier.Condition)) throw Unknown(join.Table);
+            if (i == index || IsStoredTable(earlier.Table) || CanRunAgain(earlier.Table)) continue;
+            if (earlier.IsApply) throw Unknown(join.Table);
+            await ReadOnceAsync(i);
+        }
 
         var leftName = Statement.FromTable.Alias ?? Statement.FromTable.TableName;
         var prefix = (join.Table.Alias ?? join.Table.TableName) + ".";
@@ -179,23 +188,31 @@ internal sealed class StarSources : IAsyncDisposable
     /// Whether running the source once more has no effect. Only the engine's own functions qualify: a function of a
     /// database or of the script could change data, also from inside a subquery or an argument.
     /// </summary>
-    private bool CanRunAgain(TableReference table)
+    private bool CanRunAgain(TableReference table) =>
+        table is { FunctionCall: { } function, ConnectionName: null, SchemaName: null, TableOperators.Count: 0 } && IsBuiltIn(function);
+
+    /// <summary>A table, not a subquery, function or view, which could call a function of the script.</summary>
+    private bool IsStoredTable(TableReference table) =>
+        table is { FunctionCall: null, Subquery: null, TableOperators.Count: 0 }
+        && !(table.ConnectionName == null && table.TableName != null && _context is Evaluator evaluator && evaluator.TryGetView(table.TableName, out _));
+
+    // SET_JOB_STATE is the only function of the engine that stores something.
+    private bool IsBuiltIn(FunctionCallExpression call) =>
+        _context.FunctionRegistry.IsRegistered(call.FunctionName)
+        && !call.FunctionName.Equals("SET_JOB_STATE", StringComparison.OrdinalIgnoreCase)
+        && call.Arguments.All(IsPlain);
+
+    private bool IsPlain(Expression expression) => expression switch
     {
-        if (table.FunctionCall is not { } function || table.ConnectionName != null || table.SchemaName != null) return false;
-        return IsBuiltIn(function);
-
-        bool IsBuiltIn(FunctionCallExpression call) =>
-            _context.FunctionRegistry.IsRegistered(call.FunctionName) && call.Arguments.All(IsPlain);
-
-        bool IsPlain(Expression argument) => argument switch
-        {
-            LiteralExpression or IdentifierExpression or VariableExpression => true,
-            FunctionCallExpression { Window: null } call => IsBuiltIn(call),
-            BinaryExpression binary => IsPlain(binary.Left) && IsPlain(binary.Right),
-            UnaryExpression unary => IsPlain(unary.Expression),
-            _ => false,
-        };
-    }
+        LiteralExpression or IdentifierExpression or VariableExpression => true,
+        FunctionCallExpression { Window: null } call => IsBuiltIn(call),
+        BinaryExpression binary => IsPlain(binary.Left) && IsPlain(binary.Right),
+        UnaryExpression unary => IsPlain(unary.Expression),
+        IsNullExpression isNull => IsPlain(isNull.Expression),
+        BetweenExpression between => IsPlain(between.Left) && IsPlain(between.Start) && IsPlain(between.End),
+        LikeExpression like => IsPlain(like.Left) && IsPlain(like.Pattern) && (like.EscapeChar == null || IsPlain(like.EscapeChar)),
+        _ => false,
+    };
 
     private static ExecutionException Unknown(TableReference table) => new(
         $"SELECT * cannot find the columns of '{table.Alias ?? table.TableName}' without running it again. Name the columns instead of using *.",

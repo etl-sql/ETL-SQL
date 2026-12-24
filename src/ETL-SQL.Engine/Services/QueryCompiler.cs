@@ -132,6 +132,7 @@ public class QueryCompiler(Evaluator evaluator)
     /// </summary>
     private static void RequireSendable(SelectStatement sel)
     {
+        if (sel.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules)) throw CannotSend("EXPECT");
         if (sel.QualifyClause != null) throw CannotSend("QUALIFY");
         if (sel.WindowDefinitions is { Count: > 0 }) throw CannotSend("WINDOW");
         if (sel.GroupingSet != null) throw CannotSend("GROUPING SETS, ROLLUP or CUBE");

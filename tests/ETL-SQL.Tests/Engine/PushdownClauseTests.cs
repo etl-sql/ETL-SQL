@@ -86,6 +86,9 @@ public class PushdownClauseTests
     [InlineData("db.f(a.id) f")]
     [InlineData("(SELECT * FROM db.f(a.id) x) f")]
     [InlineData("STRING_SPLIT(TOUCH(a.id), ',') f")]
+    [InlineData("STRING_SPLIT(SET_JOB_STATE('k', 'v'), ',') f")]
+    [InlineData("(SELECT TOUCH(a.id) AS t) s CROSS APPLY STRING_SPLIT('x', ',') f")]
+    [InlineData("STRING_SPLIT('x', ',') s JOIN #a b ON TOUCH(b.id) = 'x' CROSS APPLY STRING_SPLIT('x', ',') f")]
     public async Task Star_never_runs_a_foreign_function_to_find_its_columns(string source)
     {
         var database = new RecordingDatabase("MSSQL");
@@ -95,6 +98,25 @@ public class PushdownClauseTests
             + $"SELECT * FROM #a a CROSS APPLY {source}", database));
         Assert.Contains("Name the columns instead of using *", error.Message);
         Assert.Equal(0, database.Reads);
+    }
+
+    [Fact]
+    public async Task Star_reads_an_earlier_subquery_only_once()
+        => Assert.Equal("n: 1", await RunAsync(
+            "CREATE TABLE #a (id INT); INSERT INTO #a VALUES (1); CREATE TABLE #touched (n INT); "
+            + "CREATE FUNCTION TOUCH(@n INT) RETURNS STRING AS BEGIN INSERT INTO #touched VALUES (@n); RETURN 'x'; END; "
+            + "SELECT * INTO #out FROM #a a JOIN (SELECT id AS i, TOUCH(id) AS t FROM #a) s ON s.i = a.id CROSS APPLY STRING_SPLIT('x', ',') f; "
+            + "SELECT COUNT(*) AS n FROM #touched", new RecordingDatabase("MSSQL")));
+
+    [Theory]
+    [InlineData("INSERT INTO db.u SELECT id EXPECT < 3 ON FAILURE THROW FROM db.t")]
+    [InlineData("FOREACH @r IN (SELECT id EXPECT < 3 ON FAILURE THROW FROM db.t) BEGIN PRINT @r.id; END")]
+    public async Task Expect_rules_hold_when_the_source_is_a_database(string script)
+    {
+        var database = new RecordingDatabase("MSSQL");
+        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(script, database));
+        Assert.Empty(database.Queries);
+        Assert.Empty(database.Written);
     }
 
     [Fact]

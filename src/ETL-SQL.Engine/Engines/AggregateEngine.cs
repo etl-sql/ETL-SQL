@@ -47,7 +47,7 @@ public class AggregateEngine
     /// rows per group (GenericState) grow beyond this per-group estimate; bounding those is tracked
     /// separately (TODO "Holistic aggregates buffer whole rows").
     /// </param>
-    public async Task<List<Row>> ApplyAggregation(IAsyncEnumerable<Row> inputStream, List<Expression>? groupBy, List<SelectColumn> finalColumns, List<string> colNames, Expression? havingClause = null, GroupingSetClause? groupingSet = null, long memoryCeilingBytes = 0)
+    public async Task<List<Row>> ApplyAggregation(IAsyncEnumerable<Row> inputStream, List<Expression>? groupBy, List<SelectColumn> finalColumns, List<string> colNames, Expression? havingClause = null, GroupingSetClause? groupingSet = null, long memoryCeilingBytes = 0, IReadOnlyList<Expression>? allKeys = null)
     {
         void ReserveOrThrow(IMemoryGrantLease lease, ref long trackedBytes, long nextBytes)
         {
@@ -91,7 +91,7 @@ public class AggregateEngine
                     ? Math.Max(1L, memoryCeilingBytes - trackedGroupingBytes)
                     : 0L;
                 // Pass the materialized list to avoid further materialization in recursive calls
-                var setRows = await ApplyAggregation(allBufferedRows.ToAsyncEnumerable(), activeGroupBy, finalColumns, colNames, havingClause, null, remainingCeiling);
+                var setRows = await ApplyAggregation(allBufferedRows.ToAsyncEnumerable(), activeGroupBy, finalColumns, colNames, havingClause, null, remainingCeiling, groupBy ?? expandedSets.SelectMany(set => set).ToList());
 
                 // Mark which columns were NULL-substituted (GROUPING() support)
                 var activeKeys = new HashSet<string>(activeGroupBy!.Select(e => NormalizedToSql(e)), StringComparer.OrdinalIgnoreCase);
@@ -194,8 +194,10 @@ public class AggregateEngine
         // run's token to the source and check it ourselves too, since not every source observes it.
         var cancellationToken = _context.CancellationToken;
         long rowsSeen = 0;
+        IReadOnlyList<string> sourceColumns = [];
         await foreach (var row in inputStream.WithCancellation(cancellationToken))
         {
+            if (rowsSeen == 0) sourceColumns = row.GetColumnNames().ToList();
             if ((++rowsSeen & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             CompoundKey key;
             if (groupBy != null && groupBy.Count > 0)
@@ -253,6 +255,8 @@ public class AggregateEngine
         var resultRows = new List<Row>();
         var schema = new TableSchema(colNames);
         long resultMaterializedBytes = 0;
+        GroupedItems? items = null;
+        var boundItems = new Expression?[finalColumns.Count];
         foreach (var kvp in groupStates)
         {
             var key = kvp.Key;
@@ -290,20 +294,23 @@ public class AggregateEngine
                     resRow[i] = key.Original(groupIdx);
                 }
                 else if (IsWindowFunction(finalColumns[i].Expression)) { /* Handled later */ }
-                else if (IsAggregate(finalColumns[i].Expression))
+                else if (finalColumns[i].Expression is LiteralExpression literal)
                 {
-                    resRow[i] = await _context.EvaluateValue(finalColumns[i].Expression, resRow);
+                    resRow[i] = await _context.EvaluateValue(literal, resRow);
                 }
                 else
                 {
-                    // For columns that are neither aggregate nor grouping, try to evaluate them (e.g. constant/literal expressions)
+                    items ??= new GroupedItems(groupBy, allKeys, finalColumns, sourceColumns, NormalizedToSql, IsAggregateFunction);
+                    var item = boundItems[i] ??= items.Bind(finalColumns[i].Expression);
                     try
                     {
-                        resRow[i] = await _context.EvaluateValue(finalColumns[i].Expression, resRow);
+                        resRow[i] = await _context.EvaluateValue(item, items.ContextOf(key.Original, resRow, colNames.Take(i).ToList()));
                     }
-                    catch
+                    catch (ExecutionException ex) when (sourceColumns.Count == 0 && ex.Message.StartsWith("Unknown ", StringComparison.Ordinal)
+                        && item.GetSourceColumns().FirstOrDefault() is { } column)
                     {
-                        resRow[i] = null;
+                        // Without rows, the columns of the source are not known here.
+                        throw GroupedItems.Ungrouped(column, finalColumns[i]);
                     }
                 }
             }
@@ -348,13 +355,14 @@ public class AggregateEngine
     }
 
     private async Task<object?> EvaluateGroupExpr(Expression expr, List<SelectColumn> finalColumns, Row row)
-    {
-        if (expr is IdentifierExpression id && finalColumns.FirstOrDefault(c => string.Equals(c.Alias, id.Name, StringComparison.OrdinalIgnoreCase)) is SelectColumn col)
-        {
-            return await _context.EvaluateValue(col.Expression, row);
-        }
-        return await _context.EvaluateValue(expr, row);
-    }
+        => await _context.EvaluateValue(ResolveAlias(expr, finalColumns), row);
+
+    /// <summary>GROUP BY can name the alias of a select item. The spill path reads its keys the same way (#360).</summary>
+    internal static Expression ResolveAlias(Expression key, List<SelectColumn> columns) =>
+        key is IdentifierExpression id
+        && columns.FirstOrDefault(column => string.Equals(column.Alias, id.Name, StringComparison.OrdinalIgnoreCase)) is { } named
+            ? named.Expression
+            : key;
 
     /// <summary>Expands a GroupingSetClause into a list of effective GROUP BY lists (one per pass).</summary>
     public List<List<Expression>> ExpandGroupingSets(GroupingSetClause clause)
@@ -642,6 +650,13 @@ public class AggregateEngine
                 case "ANY":
                 case "SOME":
                     return EvaluateBooleanAggregate(valsByArg[0], requireAll: false);
+                case "TOTAL":
+                case "LIST_AGG":
+                    {
+                        var state = CreateState(f);
+                        foreach (var row in rows) await state.Update(row, f, _context);
+                        return await state.Finalize(this);
+                    }
                 case "STRING_AGG":
                     {
                         var separator = f.Arguments.Count >= 2 ? (scope.Open(await _context.EvaluateValue(f.Arguments[1], new Row())))?.ToString() ?? "" : ",";
@@ -693,7 +708,10 @@ public class AggregateEngine
                 case "CORR":
                     return CalculateCorrelation(valsByArg[0], valsByArg[1]);
                 default:
-                    return null;
+                    throw new ExecutionException(
+                        _context.FunctionRegistry.IsRegistered(name)
+                            ? $"{name} is not an aggregate or window function, so it cannot have OVER."
+                            : $"Unknown aggregate or window function: {name}.", null, f.Line, f.Column);
             }
         }
         return null;

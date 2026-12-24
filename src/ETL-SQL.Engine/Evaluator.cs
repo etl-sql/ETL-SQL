@@ -1815,6 +1815,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     public async Task EvaluateStatement(Statement statement, CancellationToken cancellationToken = default)
     {
+        ETL_SQL.Core.Common.StackGuard.Check();
         // FND-024 D-6: one date for the whole statement, read when it starts, for every
         // date-relative comparison, hash key, parallel worker and spill pass it runs.
         if (_statementDateDepth > 0 || IsStatementContainer(statement))

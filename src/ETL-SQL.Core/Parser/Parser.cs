@@ -26,6 +26,8 @@ public class Parser : IParser
     // overflows the stack, which no catch can handle, and takes the whole host process down.
     private const int MaxQueryNestingDepth = 100;
     private int _queryNestingDepth;
+    private const int MaxStatementDepth = 100;
+    private int _statementDepth;
 
     private static readonly HashSet<TokenType> IdentifierTokens = new()
     {
@@ -290,12 +292,18 @@ public class Parser : IParser
     /// <summary>Parses a single statement from the current position.</summary>
     public Statement ParseStatement()
     {
+        ETL_SQL.Core.Common.StackGuard.Check(Current.Line, Current.Column);
+        if (_statementDepth >= MaxStatementDepth)
+            throw new SyntaxException($"Statement nesting exceeds the maximum supported depth of {MaxStatementDepth}.", Current.Line, Current.Column);
         var startToken = Current;
         var startOffset = startToken.Offset;
         var startLine = startToken.Line;
         var startColumn = startToken.Column;
 
-        var stmt = _statementParser.ParseStatement();
+        _statementDepth++;
+        Statement stmt;
+        try { stmt = _statementParser.ParseStatement(); }
+        finally { _statementDepth--; }
 
         var endOffset = LastTokenEndOffset > 0 ? LastTokenEndOffset : (Previous.EndOffset > 0 ? Previous.EndOffset : startOffset);
         var endLine = LastTokenEndLine > 0 ? LastTokenEndLine : (Previous.EndLine > 0 ? Previous.EndLine : startLine);
@@ -389,9 +397,29 @@ public class Parser : IParser
         return stmt;
     }
 
+    private const int LongestPlainUnion = 40;
+
+    /// <summary>
+    /// Makes a balanced tree of a long run of the same UNION, which gives the same rows in the same order. The tree of
+    /// 1,000 parts is then 10 deep, not 1,000 (#361). The last part stays on its own: a recursive CTE needs it there.
+    /// A short run keeps its shape, because the hash of a script depends on it.
+    /// </summary>
+    private static Statement Balance(Statement query, List<SetOperationStatement> run)
+    {
+        if (run.Count <= LongestPlainUnion) return query;
+        var parts = new List<Statement> { run[0].Left };
+        parts.AddRange(run.Take(run.Count - 1).Select(operation => operation.Right));
+        return new SetOperationStatement(Join(0, parts.Count), run[0].Operation, run[^1].Right);
+
+        Statement Join(int start, int end) => end - start == 1
+            ? parts[start]
+            : new SetOperationStatement(Join(start, (start + end) / 2), run[0].Operation, Join((start + end) / 2, end));
+    }
+
     /// <summary>Parses a query expression (optional WITH clause, SELECT/parenthesized terms, and set operations).</summary>
     public Statement ParseQuery()
     {
+        ETL_SQL.Core.Common.StackGuard.Check(Current.Line, Current.Column);
         bool isRecursive = false;
         List<CteDefinition>? ctes = null;
         if (Match(TokenType.WITH))
@@ -401,6 +429,8 @@ public class Parser : IParser
         }
 
         var left = ParseQueryTerm();
+        var run = new List<SetOperationStatement>();
+        var steps = 0;
 
         while (Current.Type == TokenType.UNION || Current.Type == TokenType.EXCEPT || Current.Type == TokenType.INTERSECT || IsMinusKeyword())
         {
@@ -426,8 +456,22 @@ public class Parser : IParser
             }
 
             var right = ParseQueryTerm();
-            left = new SetOperationStatement(left, op, right) { ByName = byName };
+            if (run.Count > 0 && (run[^1].Operation != op || byName))
+            {
+                left = Balance(left, run);
+                run.Clear();
+            }
+            var operation = new SetOperationStatement(left, op, right) { ByName = byName };
+            if (byName || op is SetOpType.EXCEPT or SetOpType.INTERSECT) steps++;
+            else if (run.Count == 0) steps++;
+            if (steps > MaxQueryNestingDepth)
+                throw new SyntaxException(
+                    $"The query has more than {MaxQueryNestingDepth} set operations that cannot be combined. Split it with #temp tables.",
+                    Current.Line, Current.Column);
+            if (!byName && op is SetOpType.UNION or SetOpType.UNION_ALL) run.Add(operation);
+            left = operation;
         }
+        left = Balance(left, run);
 
         if (ctes != null)
         {

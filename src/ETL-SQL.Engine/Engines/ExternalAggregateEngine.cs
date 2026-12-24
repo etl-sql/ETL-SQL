@@ -65,6 +65,11 @@ public class ExternalAggregateEngine
         long? knownInputBytes = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        groupBy = groupBy?.Select(key => AggregateEngine.ResolveAlias(key, finalColumns)).ToList();
+        if (groupingSet != null)
+            groupingSet = new GroupingSetClause(groupingSet.Type,
+                groupingSet.GroupSets.Select(set => set.Select(key => AggregateEngine.ResolveAlias(key, finalColumns)).ToList()).ToList());
+
         using var linkedCts = PipelineCursorScope.LinkCancellationTokens(_context.CancellationToken, cancellationToken, out var effectiveCancellationToken);
         PlanDecisionRecorder.Record(_context, "external-aggregate", "ExternalAggregate",
             PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
@@ -203,14 +208,14 @@ public class ExternalAggregateEngine
         if (ceiling <= 0)
         {
             partResults = await _inMemoryEngine.ApplyAggregation(
-                ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause);
+                ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, allKeys: fullGroupBy);
         }
         else
         {
             try
             {
                 partResults = await _inMemoryEngine.ApplyAggregation(
-                    ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, null, ceiling);
+                    ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, null, ceiling, fullGroupBy);
             }
             catch (AggregateMemoryPressureException)
             {
@@ -281,7 +286,7 @@ public class ExternalAggregateEngine
 
         _logger.Warning("[MEMORY_GOVERNOR] Grouping-set partition could not be reduced under the memory ceiling; churning to completion (MemoryGovernorPolicy=SpillOnly).");
         var churn = await _inMemoryEngine.ApplyAggregation(
-            ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause);
+            ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, allKeys: fullGroupBy);
         if (churn.Count == 0) yield break;
         _context.Telemetry.AggregateGroupsCount += churn.Count;
         ApplyGroupingSetNullSubstitution(churn, activeGroupBy, fullGroupBy, finalColumns, colNames);
