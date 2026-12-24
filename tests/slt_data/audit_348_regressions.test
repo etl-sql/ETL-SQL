@@ -1,0 +1,113 @@
+# Wrong answers found by running DuckDB's test files (#348). The queries here are our own.
+
+statement ok
+CREATE TABLE t(id INTEGER, s TEXT)
+
+statement ok
+INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c')
+
+statement ok
+CREATE TABLE u(k INTEGER, s TEXT, v INTEGER)
+
+statement ok
+INSERT INTO u VALUES (1,'a',5),(2,'b',1),(7,'c',4)
+
+# An expression over a group key without an aggregate (#360)
+query T rowsort
+SELECT UPPER(s) FROM t GROUP BY s
+----
+A
+B
+C
+
+# Positions in grouping sets (#360)
+query TI rowsort
+SELECT s, SUM(v) FROM u GROUP BY ROLLUP(1)
+----
+NULL
+10
+a
+5
+b
+1
+c
+4
+
+# A subquery that reads an outer column without a prefix (#362)
+query I rowsort
+SELECT id FROM t WHERE EXISTS (SELECT 1 FROM u WHERE k = id)
+----
+1
+2
+
+# HAVING without GROUP BY (#365, #366)
+query I
+SELECT COUNT(*) FROM t HAVING COUNT(*) > 5
+----
+
+# ORDER BY and LIMIT after a set operation apply to the whole result (#364)
+query I nosort
+SELECT id FROM t UNION ALL SELECT k FROM u ORDER BY 1 DESC LIMIT 2
+----
+7
+3
+
+query I nosort
+SELECT id FROM t UNION ALL SELECT k FROM u ORDER BY id LIMIT 3 OFFSET 1
+----
+1
+2
+2
+
+# Lists compare by their items (#371)
+query I rowsort
+SELECT id FROM t WHERE (id, s) = (2, 'b')
+----
+2
+
+query I rowsort
+SELECT id FROM t WHERE (id, s) IN ((1, 'a'), (3, 'x'))
+----
+1
+
+# Every value is computed from the row as it was (#370)
+statement ok
+CREATE TABLE p(id INTEGER, a INTEGER, b INTEGER)
+
+statement ok
+INSERT INTO p VALUES (1,10,100),(2,20,200)
+
+statement ok
+UPDATE p SET a = b, b = a WHERE id = 2
+
+query III rowsort
+SELECT id, a, b FROM p
+----
+1
+10
+100
+2
+200
+20
+
+# UPDATE with FROM is refused (#368), and so is a MERGE that changes a row twice (#377)
+statement error
+UPDATE p SET a = 0 FROM u WHERE p.id = u.k
+
+statement error
+MERGE INTO p AS x USING (SELECT 1 AS k, 7 AS v UNION ALL SELECT 1, 8) AS y ON x.id = y.k WHEN MATCHED THEN UPDATE SET a = y.v
+
+query I rowsort
+SELECT a FROM p
+----
+10
+200
+
+# A DELETE with a subquery removes only the matching rows (#362)
+statement ok
+DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE k = id)
+
+query I rowsort
+SELECT id FROM t
+----
+3

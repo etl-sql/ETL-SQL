@@ -113,6 +113,7 @@ history. Review coordinated file and manifest edits together. Run
 | aggregates.test | 10 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | alter_table.test | 14 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | asof_join.test | 21 | 12 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| audit_348_regressions.test | 10 | 11 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | basic.test | 3 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
 | binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
