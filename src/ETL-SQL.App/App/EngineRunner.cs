@@ -620,7 +620,7 @@ namespace ETL_SQL.App
                             }
                             else
                             {
-                                logger.WriteLine($"Error: --resume specified but no saved session found for '{ctx.SessionId}'. Run without --resume to start fresh.", ConsoleColor.Red);
+                                logger.WriteLine($"Error: --resume cannot open a saved session '{ctx.SessionId}'. Either there is none, or it could not be read; then a message above gives the reason. To start again from the beginning, run without --resume.", ConsoleColor.Red);
                                 return 1;
                             }
                         }
