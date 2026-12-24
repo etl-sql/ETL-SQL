@@ -17,6 +17,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: date functions refuse an unknown date part
+- **What changed**: `DATEPART`, `DATE_PART` and `DATEDIFF` returned 0 for a date part that they did not know, `DATEADD` returned the date without a change, `DATENAME` returned the whole date, and `DATE_TRUNC` and `TRUNC` cut to the day. Now it is an error. The documented parts `WEEK`, `WEEKDAY`, `DAYOFYEAR` and `MILLISECOND` also returned 0 and now work, and `DATENAME` works for every part.
+- **Who is affected**: Scripts with a wrong date part, such as `DATEADD(DAYS, 1, d)`, and scripts that use the parts that returned 0.
+- **Migration**: Use a date part from the reference, such as `DAY`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: JSON, XML and text functions follow their reference pages
+- **What changed**: `JSON_MODIFY` with `NULL` removes the key; it wrote `null`. `JSON_OBJECT`, `XMLATTRIBUTES` and `XMLFOREST` refuse a name without a value and a `NULL` name; they left it out or made up a name. `STRING_ESCAPE` escapes only quotes, backslashes and control characters, and refuses a type other than `'json'`. `REGEXP_INSTR` reads its fifth argument as the option and its sixth as the flags. `REGEXP_MATCHES` and `REGEXP_SPLIT_TO_TABLE` return no rows for `NULL`; it was an error.
+- **Who is affected**: Scripts that relied on the old results, such as flags in the fifth argument of `REGEXP_INSTR`.
+- **Migration**: To write a JSON `null`, build the object with `JSON_OBJECT`. Put the flags of `REGEXP_INSTR` in the sixth argument.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: CREATE FUNCTION refuses the name of a built-in function
 - **What changed**: `CREATE FUNCTION ABS(...)` was accepted, but every call used the built-in `ABS`. Now it is an error. This includes the functions that are new in this version, such as `CEIL`, `LN`, `POW`, `QUOTIENT`, `TRUNCATE`, `HOUR`, `MINUTE`, `SECOND` and `MEDIAN`.
 - **Who is affected**: Scripts that create a function with the name of a built-in function.

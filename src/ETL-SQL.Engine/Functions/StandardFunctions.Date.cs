@@ -43,7 +43,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("TO_TIMESTAMP", ToTimestamp, "TO_TIMESTAMP(seconds): Converts Unix epoch seconds to a DATETIME.");
             registry.RegisterWithHelp("DATE_TRUNC", DateTrunc, "DATE_TRUNC(datepart, date): Truncates a date to the specified date part boundary.");
             registry.RegisterAlias("DATETRUNC", "DATE_TRUNC", "DATETRUNC(datepart, date): Alias for DATE_TRUNC.");
-            registry.RegisterWithHelp("DATE_PART", DatePart, "DATE_PART(datepart, date): Returns an integer representing the specified date part.");
+            registry.RegisterWithHelp("DATE_PART", (args, ctx) => DatePartFor("DATE_PART", args), "DATE_PART(datepart, date): Returns an integer representing the specified date part.");
 
             registry.RegisterWithHelp("SAME_PERIOD_LAST_YEAR", SamePeriodLastYear, "SAME_PERIOD_LAST_YEAR(date): Returns the corresponding date exactly 1 year prior.");
             registry.RegisterWithHelp("START_OF_MONTH", StartOfMonth, "START_OF_MONTH(date): Returns the first day of the month for the given date.");
@@ -62,61 +62,95 @@ namespace ETL_SQL.Engine.Functions
             _ => EvaluationUtils.TryToDateTime(value, out var date) ? date.TimeOfDay : null,
         };
 
+        // COMPAT_BREAK: 0.24.0 — an unknown date part gave 0, or a date without a change (#406).
+        private static string DatePartOf(string function, object? part)
+        {
+            var name = part?.ToString()?.ToUpperInvariant();
+            return name switch
+            {
+                "YEAR" or "YY" or "YYYY" => "YEAR",
+                "QUARTER" or "QQ" or "Q" => "QUARTER",
+                "MONTH" or "MM" or "M" => "MONTH",
+                "WEEK" or "WK" or "WW" => "WEEK",
+                "DAYOFYEAR" or "DY" or "Y" or "DOY" => "DAYOFYEAR",
+                "DAY" or "DD" or "D" => "DAY",
+                "WEEKDAY" or "DW" => "WEEKDAY",
+                "DOW" when function == "DATE_PART" => "DOW",
+                "W" when function == "DATENAME" => "WEEKDAY",
+                "HOUR" or "HH" => "HOUR",
+                "MINUTE" or "MI" or "N" => "MINUTE",
+                "SECOND" or "SS" or "S" => "SECOND",
+                "MILLISECOND" or "MS" => "MILLISECOND",
+                _ => throw UnknownDatePart(function, name),
+            };
+        }
+
+        private static ExecutionException UnknownDatePart(string function, string? part) =>
+            new($"{function} does not know the date part '{part ?? "NULL"}'. See the date parts in the reference, such as YEAR, MONTH, DAY and HOUR.");
+
         private static object? DateName(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 2 || args[1] == null) return null;
-            string part = args[0]?.ToString()?.ToUpperInvariant() ?? "";
+            string part = DatePartOf("DATENAME", args[0]);
             if (!EvaluationUtils.TryToDateTime(args[1], out var dt)) throw new ExecutionException($"Invalid date format for DATENAME: {args[1]}");
             // English names on every host; FORMAT gives names in a chosen culture.
             var invariant = System.Globalization.CultureInfo.InvariantCulture;
             return part switch
             {
-                "MONTH" or "MM" or "M" => dt.ToString("MMMM", invariant),
-                "WEEKDAY" or "DW" or "W" => dt.ToString("dddd", invariant),
-                "YEAR" or "YY" or "YYYY" => dt.Year.ToString(invariant),
-                "QUARTER" or "QQ" or "Q" => "Q" + ((dt.Month - 1) / 3 + 1).ToString(invariant),
-                _ => TypeConverter.ToInvariantText(dt)
+                "MONTH" => dt.ToString("MMMM", invariant),
+                "WEEKDAY" => dt.ToString("dddd", invariant),
+                "QUARTER" => "Q" + ((dt.Month - 1) / 3 + 1).ToString(invariant),
+                _ => PartOf(dt, part).ToString(invariant)
             };
         }
 
-        private static object? DatePart(List<object?> args, IExecutionContext ctx)
+        private static object? DatePart(List<object?> args, IExecutionContext ctx) => DatePartFor("DATEPART", args);
+
+        private static object? DatePartFor(string function, List<object?> args)
         {
             if (args.Count < 2 || args[1] == null) return null;
-            string part = args[0]?.ToString()?.ToUpperInvariant() ?? "";
-            if (!EvaluationUtils.TryToDateTime(args[1], out var dt)) throw new ExecutionException($"Invalid date format for DATEPART: {args[1]}");
-            return part switch
-            {
-                "YEAR" or "YY" or "YYYY" => (decimal)dt.Year,
-                "QUARTER" or "QQ" or "Q" => (decimal)((dt.Month - 1) / 3 + 1),
-                "MONTH" or "MM" or "M" => (decimal)dt.Month,
-                "DAY" or "DD" or "D" => (decimal)dt.Day,
-                "HOUR" or "HH" => (decimal)dt.Hour,
-                "MINUTE" or "MI" or "N" => (decimal)dt.Minute,
-                "SECOND" or "SS" or "S" => (decimal)dt.Second,
-                _ => (decimal)0
-            };
+            string part = DatePartOf(function, args[0]);
+            if (!EvaluationUtils.TryToDateTime(args[1], out var dt)) throw new ExecutionException($"Invalid date format for {function}: {args[1]}");
+            return PartOf(dt, part);
         }
+
+        private static decimal PartOf(DateTime dt, string part) => part switch
+        {
+            "YEAR" => dt.Year,
+            "QUARTER" => (dt.Month - 1) / 3 + 1,
+            "MONTH" => dt.Month,
+            "WEEK" => System.Globalization.ISOWeek.GetWeekOfYear(dt),
+            "DAYOFYEAR" => dt.DayOfYear,
+            "DAY" => dt.Day,
+            "WEEKDAY" => (int)dt.DayOfWeek + 1,
+            "DOW" => (int)dt.DayOfWeek,
+            "HOUR" => dt.Hour,
+            "MINUTE" => dt.Minute,
+            "SECOND" => dt.Second,
+            "MILLISECOND" => dt.Millisecond,
+            _ => throw UnknownDatePart("DATEPART", part),
+        };
 
         private static object? DateDiff(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 3 || args[1] == null || args[2] == null) return null;
-            string part = args[0]?.ToString()?.ToUpperInvariant() ?? "";
+            string part = DatePartOf("DATEDIFF", args[0]);
             if (!EvaluationUtils.TryToDateTime(args[1], out var dt1)) return null;
             if (!EvaluationUtils.TryToDateTime(args[2], out var dt2)) return null;
 
             var diff = dt2 - dt1;
             return part switch
             {
-                "YEAR" or "YY" or "YYYY" => (decimal)(dt2.Year - dt1.Year),
-                "QUARTER" or "QQ" or "Q" => (decimal)((dt2.Year - dt1.Year) * 4 + ((dt2.Month - 1) / 3) - ((dt1.Month - 1) / 3)),
-                "MONTH" or "MM" or "M" => (decimal)((dt2.Year - dt1.Year) * 12 + dt2.Month - dt1.Month),
-                "WEEK" or "WK" or "WW" => (decimal)Math.Truncate((GetStartOfWeek(dt2) - GetStartOfWeek(dt1)).TotalDays / 7),
-                "DAY" or "DD" or "D" => (decimal)(dt2.Date - dt1.Date).TotalDays,
-                "HOUR" or "HH" => (decimal)(dt2.Date.AddHours(dt2.Hour) - dt1.Date.AddHours(dt1.Hour)).TotalHours,
-                "MINUTE" or "MI" or "N" => (decimal)(dt2.Date.AddHours(dt2.Hour).AddMinutes(dt2.Minute) - dt1.Date.AddHours(dt1.Hour).AddMinutes(dt1.Minute)).TotalMinutes,
-                "SECOND" or "SS" or "S" => (decimal)(new DateTime(dt2.Year, dt2.Month, dt2.Day, dt2.Hour, dt2.Minute, dt2.Second) - new DateTime(dt1.Year, dt1.Month, dt1.Day, dt1.Hour, dt1.Minute, dt1.Second)).TotalSeconds,
-                "MILLISECOND" or "MS" => (decimal)(new DateTime(dt2.Year, dt2.Month, dt2.Day, dt2.Hour, dt2.Minute, dt2.Second, dt2.Millisecond) - new DateTime(dt1.Year, dt1.Month, dt1.Day, dt1.Hour, dt1.Minute, dt1.Second, dt1.Millisecond)).TotalMilliseconds,
-                _ => (decimal)0
+                "YEAR" => (decimal)(dt2.Year - dt1.Year),
+                "QUARTER" => (decimal)((dt2.Year - dt1.Year) * 4 + ((dt2.Month - 1) / 3) - ((dt1.Month - 1) / 3)),
+                "MONTH" => (decimal)((dt2.Year - dt1.Year) * 12 + dt2.Month - dt1.Month),
+                "WEEK" => (decimal)Math.Truncate((GetStartOfWeek(dt2) - GetStartOfWeek(dt1)).TotalDays / 7),
+                "DAY" or "DAYOFYEAR" or "WEEKDAY" => (decimal)(dt2.Date - dt1.Date).TotalDays,
+                "HOUR" => (decimal)(dt2.Date.AddHours(dt2.Hour) - dt1.Date.AddHours(dt1.Hour)).TotalHours,
+                "MINUTE" => (decimal)(dt2.Date.AddHours(dt2.Hour).AddMinutes(dt2.Minute) - dt1.Date.AddHours(dt1.Hour).AddMinutes(dt1.Minute)).TotalMinutes,
+                "SECOND" => (decimal)(new DateTime(dt2.Year, dt2.Month, dt2.Day, dt2.Hour, dt2.Minute, dt2.Second) - new DateTime(dt1.Year, dt1.Month, dt1.Day, dt1.Hour, dt1.Minute, dt1.Second)).TotalSeconds,
+                "MILLISECOND" => (decimal)(new DateTime(dt2.Year, dt2.Month, dt2.Day, dt2.Hour, dt2.Minute, dt2.Second, dt2.Millisecond) - new DateTime(dt1.Year, dt1.Month, dt1.Day, dt1.Hour, dt1.Minute, dt1.Second, dt1.Millisecond)).TotalMilliseconds,
+                _ => throw UnknownDatePart("DATEDIFF", part)
             };
         }
 
@@ -184,8 +218,7 @@ namespace ETL_SQL.Engine.Functions
 
             if (EvaluationUtils.TryToDateTime(args[0], out var dt))
             {
-                string part = args.Count >= 2 ? args[1]?.ToString()?.ToUpperInvariant() ?? "DAY" : "DAY";
-                return TruncateDate(args[0], dt, part);
+                return TruncateDate("TRUNC", args[0], dt, args.Count >= 2 ? args[1] ?? "DAY" : "DAY");
             }
 
             return null;
@@ -194,29 +227,28 @@ namespace ETL_SQL.Engine.Functions
         private static object? DateAdd(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 3 || args[2] == null) return null;
-            string part = args[0]?.ToString()?.ToUpperInvariant() ?? "";
+            string part = DatePartOf("DATEADD", args[0]);
             if (!double.TryParse(args[1]?.ToString(), out var val)) return null;
             if (!EvaluationUtils.TryToDateTime(args[2], out var dt)) return null;
 
             DateTime result = part switch
             {
-                "YEAR" or "YY" or "YYYY" => dt.AddYears((int)val),
-                "QUARTER" or "QQ" or "Q" => dt.AddMonths((int)val * 3),
-                "MONTH" or "MM" or "M" => dt.AddMonths((int)val),
-                "WEEK" or "WK" or "WW" => dt.AddDays(val * 7),
-                "DAY" or "DD" or "D" => dt.AddDays(val),
-                "HOUR" or "HH" => dt.AddHours(val),
-                "MINUTE" or "MI" or "N" => dt.AddMinutes(val),
-                "SECOND" or "SS" or "S" => dt.AddSeconds(val),
-                "MILLISECOND" or "MS" => dt.AddMilliseconds(val),
-                _ => dt
+                "YEAR" => dt.AddYears((int)val),
+                "QUARTER" => dt.AddMonths((int)val * 3),
+                "MONTH" => dt.AddMonths((int)val),
+                "WEEK" => dt.AddDays(val * 7),
+                "DAY" or "DAYOFYEAR" or "WEEKDAY" => dt.AddDays(val),
+                "HOUR" => dt.AddHours(val),
+                "MINUTE" => dt.AddMinutes(val),
+                "SECOND" => dt.AddSeconds(val),
+                "MILLISECOND" => dt.AddMilliseconds(val),
+                _ => throw UnknownDatePart("DATEADD", part)
             };
             bool dateGranular = part switch
             {
-                "YEAR" or "YY" or "YYYY" or "QUARTER" or "QQ" or "Q" or "MONTH" or "MM" or "M" => true,
-                "WEEK" or "WK" or "WW" or "DAY" or "DD" or "D" => val == Math.Truncate(val),
-                "HOUR" or "HH" or "MINUTE" or "MI" or "N" or "SECOND" or "SS" or "S" or "MILLISECOND" or "MS" => false,
-                _ => true
+                "YEAR" or "QUARTER" or "MONTH" => true,
+                "WEEK" or "DAY" or "DAYOFYEAR" or "WEEKDAY" => val == Math.Truncate(val),
+                _ => false
             };
             return PreserveDateType(args[2], result, dateGranular);
         }
@@ -244,9 +276,8 @@ namespace ETL_SQL.Engine.Functions
         private static object? DateTrunc(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 2 || args[1] == null) return null;
-            string part = args[0]?.ToString()?.ToUpperInvariant() ?? "DAY";
             if (!EvaluationUtils.TryToDateTime(args[1], out var dt)) return null;
-            return TruncateDate(args[1], dt, part);
+            return TruncateDate("DATE_TRUNC", args[1], dt, args[0]);
         }
 
         private static object? SamePeriodLastYear(List<object?> args, IExecutionContext ctx)
@@ -301,21 +332,22 @@ namespace ETL_SQL.Engine.Functions
             return PreserveDateType(args[0], GetStartOfWeek(dt).AddDays(6), dateGranular: true);
         }
 
-        private static object TruncateDate(object? source, DateTime dt, string part)
+        private static object TruncateDate(string function, object? source, DateTime dt, object? datePart)
         {
+            string part = DatePartOf(function, datePart);
             DateTime truncated = part switch
             {
-                "YEAR" or "YYYY" or "YY" => new DateTime(dt.Year, 1, 1),
-                "QUARTER" or "QQ" or "Q" => new DateTime(dt.Year, ((dt.Month - 1) / 3) * 3 + 1, 1),
-                "MONTH" or "MM" or "M" => new DateTime(dt.Year, dt.Month, 1),
-                "WEEK" or "WW" or "WK" => GetStartOfWeek(dt),
-                "DAY" or "DD" or "D" => dt.Date,
-                "HOUR" or "HH" => new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, 0, 0),
-                "MINUTE" or "MI" or "N" => new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, 0),
-                "SECOND" or "SS" or "S" => new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second),
-                _ => dt.Date
+                "YEAR" => new DateTime(dt.Year, 1, 1),
+                "QUARTER" => new DateTime(dt.Year, ((dt.Month - 1) / 3) * 3 + 1, 1),
+                "MONTH" => new DateTime(dt.Year, dt.Month, 1),
+                "WEEK" => GetStartOfWeek(dt),
+                "DAY" => dt.Date,
+                "HOUR" => new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, 0, 0),
+                "MINUTE" => new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, 0),
+                "SECOND" => new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second),
+                _ => throw UnknownDatePart(function, part)
             };
-            bool dateGranular = part is not ("HOUR" or "HH" or "MINUTE" or "MI" or "N" or "SECOND" or "SS" or "S");
+            bool dateGranular = part is not ("HOUR" or "MINUTE" or "SECOND");
             return PreserveDateType(source, truncated, dateGranular);
         }
 

@@ -22,7 +22,7 @@ public sealed record FunctionSignature(string Text, int Least, int? Most)
         if (help[start] != '(') return null;
 
         var (parentheses, brackets, least, all) = (0, 0, 0, 0);
-        var (inArgument, open) = (false, false);
+        var (inArgument, open, repeated) = (false, false, 0);
         for (var i = start; i < help.Length; i++)
         {
             switch (help[i])
@@ -36,8 +36,9 @@ public sealed record FunctionSignature(string Text, int Least, int? Most)
                     parentheses--;
                     break;
                 case ')':
-                    // In GREATEST(v1, v2, ...) the second value only shows that there can be more.
-                    return new FunctionSignature(help[..(i + 1)], open && least > 1 ? least - 1 : least, open ? null : all);
+                    // In GREATEST(v1, v2, ...) the second value only shows that there can be more. In
+                    // JSON_OBJECT(k1, v1, k2, v2, ...) it is the second pair (#407).
+                    return new FunctionSignature(help[..(i + 1)], open && least > 1 ? least - Math.Max(1, repeated) : least, open ? null : all);
                 case '[':
                     brackets++;
                     break;
@@ -59,7 +60,13 @@ public sealed record FunctionSignature(string Text, int Least, int? Most)
                     inArgument = !isAs;
                     if (isAs) break;
                     all++;
-                    if (brackets == 0) least++;
+                    if (brackets == 0)
+                    {
+                        least++;
+                        var end = i;
+                        while (end + 1 < help.Length && (char.IsLetterOrDigit(help[end + 1]) || help[end + 1] == '_')) end++;
+                        if (help[end] is >= '2' and <= '9') repeated++;
+                    }
                     break;
             }
         }

@@ -195,11 +195,26 @@ namespace ETL_SQL.Engine.Functions
         private static object? StringEscape(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 2) return args.FirstOrDefault();
-            string s = Text(args[0]) ?? "";
-            string type = Text(args[1])?.ToLowerInvariant() ?? "";
+            if (Text(args[0]) is not { } s || Text(args[1]) is not { } type) return null;
+            if (!type.Equals("json", StringComparison.OrdinalIgnoreCase))
+                throw new ExecutionException($"STRING_ESCAPE does not know the type '{type}'. Use 'json'.");
 
-            if (type == "json") return System.Text.Json.JsonSerializer.Serialize(s).Trim('"');
-            return s;
+            // Only what JSON needs. The serializer also escapes letters such as é, and <, > and & (#409).
+            var escaped = new System.Text.StringBuilder(s.Length);
+            foreach (var c in s)
+                escaped.Append(c switch
+                {
+                    '"' => "\\\"",
+                    '\\' => "\\\\",
+                    '\b' => "\\b",
+                    '\f' => "\\f",
+                    '\n' => "\\n",
+                    '\r' => "\\r",
+                    '\t' => "\\t",
+                    < ' ' => $"\\u{(int)c:x4}",
+                    _ => c.ToString(),
+                });
+            return escaped.ToString();
         }
 
         private static async Task<object?> StringSplit(List<object?> args, IExecutionContext ctx)

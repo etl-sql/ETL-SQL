@@ -1,0 +1,865 @@
+# Bit, hash, JSON, XML, regular expression, masking and cleaning functions that no other suite reads (#348).
+# The expected values come from Python and the reference pages, not from the engine.
+statement ok
+CREATE TABLE b(id INT, v BIGINT);
+
+statement ok
+INSERT INTO b VALUES (0, 0), (1, 9), (2, 16), (3, 255), (4, 1024), (5, -1), (6, -16), (7, 4611686018427387904), (8, NULL);
+
+query II
+SELECT id, BIT_COUNT(v) FROM b ORDER BY id
+----
+0
+0
+1
+2
+2
+1
+3
+8
+4
+1
+5
+64
+6
+60
+7
+1
+8
+NULL
+
+query II
+SELECT id, BITNOT(v) FROM b ORDER BY id
+----
+0
+-1
+1
+-10
+2
+-17
+3
+-256
+4
+-1025
+5
+0
+6
+15
+7
+-4611686018427387905
+8
+NULL
+
+query II
+SELECT id, BITSHIFTRIGHT(v, 2) FROM b ORDER BY id
+----
+0
+0
+1
+2
+2
+4
+3
+63
+4
+256
+5
+-1
+6
+-4
+7
+1152921504606846976
+8
+NULL
+
+query II
+SELECT id, BITAND(v, BITNOT(9)) FROM b ORDER BY id
+----
+0
+0
+1
+0
+2
+16
+3
+246
+4
+1024
+5
+-10
+6
+-16
+7
+4611686018427387904
+8
+NULL
+
+query IT
+SELECT id, DECODE(v, 9, 'nine', 16, 'sixteen', 'other') FROM b ORDER BY id
+----
+0
+other
+1
+nine
+2
+sixteen
+3
+other
+4
+other
+5
+other
+6
+other
+7
+other
+8
+other
+
+query IT
+SELECT id, DECODE(v, 9, 'nine', 16, 'sixteen') FROM b ORDER BY id
+----
+0
+NULL
+1
+nine
+2
+sixteen
+3
+NULL
+4
+NULL
+5
+NULL
+6
+NULL
+7
+NULL
+8
+NULL
+
+query IT
+SELECT id, DECODE(v, 9, 'x', 9, 'y', 'z') FROM b WHERE id < 2 ORDER BY id
+----
+0
+z
+1
+x
+
+query III
+SELECT id, IS_NULL(v), IS_NOT_NULL(v) FROM b WHERE id > 6 ORDER BY id
+----
+7
+0
+1
+8
+1
+0
+
+statement ok
+CREATE TABLE w(id INT, v VARCHAR(50));
+
+statement ok
+INSERT INTO w VALUES (0, ''), (1, 'abc'), (2, 'Aé'), (3, 'x y'), (4, NULL);
+
+query IT
+SELECT id, LOWER(CONVERT(VARCHAR(200), HASHBYTES('MD5', v))) FROM w ORDER BY id
+----
+0
+0xd41d8cd98f00b204e9800998ecf8427e
+1
+0x900150983cd24fb0d6963f7d28e17f72
+2
+0x8cc1345540832a00d8e7da11eb50e444
+3
+0xc8d1ae9296335b1cfc3d0d1b47b664a7
+4
+NULL
+
+query IT
+SELECT id, LOWER(CONVERT(VARCHAR(200), HASHBYTES('SHA1', v))) FROM w ORDER BY id
+----
+0
+0xda39a3ee5e6b4b0d3255bfef95601890afd80709
+1
+0xa9993e364706816aba3e25717850c26c9cd0d89d
+2
+0xf0c85a7f2d22d56b7a4e1d62510efdb0951f10cd
+3
+0x73dec5934adc195963f7272933dfcc9b9cb93679
+4
+NULL
+
+query IT
+SELECT id, LOWER(CONVERT(VARCHAR(200), HASHBYTES('SHA256', v))) FROM w ORDER BY id
+----
+0
+0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+1
+0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+2
+0x1162d60a95858b11b94132d44085414d90ac1f0590cad158c67df79cae0dd9fb
+3
+0x887fcea6a80333c6c02ae7e79735f0edad8d811f0b61431495f796f4bf6a7c19
+4
+NULL
+
+query IT
+SELECT id, LOWER(CONVERT(VARCHAR(200), HASHBYTES('SHA2_256', v))) FROM w ORDER BY id
+----
+0
+0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+1
+0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+2
+0x1162d60a95858b11b94132d44085414d90ac1f0590cad158c67df79cae0dd9fb
+3
+0x887fcea6a80333c6c02ae7e79735f0edad8d811f0b61431495f796f4bf6a7c19
+4
+NULL
+
+query IT
+SELECT id, LOWER(CONVERT(VARCHAR(200), HASHBYTES('SHA512', v))) FROM w ORDER BY id
+----
+0
+0xcf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
+1
+0xddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+2
+0xe2560efe7295f2cb6e79ec5b2e1f2ad9adeef9ff3637d9142e12dc2f0554c4c0cbca572c8778954bffd9ab855c5a3f1ae01fa426d349dbd97153a3da660cbde2
+3
+0xbe363668d9fe92bc79801a4df32236ba6438b69e33fa89f8c7a73f4d57f286a8d3943aa2f74f5fca0a4e0872ab859975b68077c563cbbc73555fb097f586b8f5
+4
+NULL
+
+query IT
+SELECT id, LOWER(CONVERT(VARCHAR(200), HASHBYTES('SHA2_512', v))) FROM w ORDER BY id
+----
+0
+0xcf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
+1
+0xddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+2
+0xe2560efe7295f2cb6e79ec5b2e1f2ad9adeef9ff3637d9142e12dc2f0554c4c0cbca572c8778954bffd9ab855c5a3f1ae01fa426d349dbd97153a3da660cbde2
+3
+0xbe363668d9fe92bc79801a4df32236ba6438b69e33fa89f8c7a73f4d57f286a8d3943aa2f74f5fca0a4e0872ab859975b68077c563cbbc73555fb097f586b8f5
+4
+NULL
+
+query II
+SELECT id, DATALENGTH(v) FROM w ORDER BY id
+----
+0
+0
+1
+6
+2
+4
+3
+6
+4
+NULL
+
+query III
+SELECT COUNT(DISTINCT CHECKSUM(v, id)), COUNT(DISTINCT BINARY_CHECKSUM(v, id)), COUNT(*) FROM w
+----
+5
+5
+5
+
+query II
+SELECT COUNT(DISTINCT BINARY_CHECKSUM(v, 1)), COUNT(DISTINCT BINARY_CHECKSUM(UPPER(v), 1)) FROM w WHERE v IN ('abc', 'x y')
+----
+2
+2
+
+query I
+SELECT COUNT(*) FROM w WHERE CHECKSUM(v, 1) <> CHECKSUM(v, 1)
+----
+0
+
+query I
+SELECT COUNT(*) FROM w WHERE BINARY_CHECKSUM(v) = BINARY_CHECKSUM(UPPER(v)) AND v = 'abc'
+----
+0
+
+query T
+SELECT QUOTENAME(v) FROM w WHERE id > 0 ORDER BY id
+----
+[abc]
+[Aé]
+[x y]
+NULL
+
+query TTT
+SELECT QUOTENAME('a]b'), QUOTENAME('a"b', '"'), QUOTENAME('it''s', '''')
+----
+[a]]b]
+"a""b"
+'it''s'
+
+statement ok
+CREATE TABLE j(id INT, v VARCHAR(200));
+
+statement ok
+INSERT INTO j VALUES (0, '{"a":1,"b":"x y","c":{"d":[10,20,30]},"n":null,"t":true}'), (1, '{"a":2.5,"c":{"d":[]}}'), (2, '[1,"two",{"k":3}]'), (3, NULL);
+
+query II
+SELECT id, JSON_EXISTS(v, '$.c.d') FROM j ORDER BY id
+----
+0
+1
+1
+1
+2
+0
+3
+NULL
+
+query II
+SELECT id, JSON_EXISTS(v, '$.zz') FROM j ORDER BY id
+----
+0
+0
+1
+0
+2
+0
+3
+NULL
+
+query IT
+SELECT id, JSON_EXTRACT(v, '$.b') FROM j ORDER BY id
+----
+0
+x y
+1
+NULL
+2
+NULL
+3
+NULL
+
+query IT
+SELECT id, JSON_GET(v, 'b') FROM j ORDER BY id
+----
+0
+"x y"
+1
+NULL
+2
+NULL
+3
+NULL
+
+query IT
+SELECT id, v ->> 'b' FROM j ORDER BY id
+----
+0
+x y
+1
+NULL
+2
+NULL
+3
+NULL
+
+query T
+SELECT JSON_GET_TEXT(v, 'a') FROM j ORDER BY id
+----
+1
+2.5
+NULL
+NULL
+
+query T
+SELECT JSON_GET_TEXT(v, 't') FROM j ORDER BY id
+----
+true
+NULL
+NULL
+NULL
+
+query T
+SELECT JSON_GET_TEXT(v, 'n') FROM j ORDER BY id
+----
+NULL
+NULL
+NULL
+NULL
+
+query T
+SELECT JSON_GET(v, 1) FROM j ORDER BY id
+----
+NULL
+NULL
+"two"
+NULL
+
+query T
+SELECT JSON_GET_TEXT(v, 1) FROM j ORDER BY id
+----
+NULL
+NULL
+two
+NULL
+
+query T
+SELECT v -> -1 ->> 'k' FROM j ORDER BY id
+----
+NULL
+NULL
+3
+NULL
+
+query T
+SELECT v -> 'c' -> 'd' ->> 2 FROM j ORDER BY id
+----
+30
+NULL
+NULL
+NULL
+
+query T
+SELECT JSON_GET_TEXT('no json', 'a')
+----
+NULL
+
+query T
+SELECT JSON_VALUE(JSON_MODIFY(v, '$.b', 'new'), '$.b') FROM j WHERE id <> 2 ORDER BY id
+----
+new
+new
+NULL
+
+query I
+SELECT JSON_EXISTS(JSON_MODIFY(v, '$.b', NULL), '$.b') FROM j WHERE id <> 2 ORDER BY id
+----
+0
+0
+NULL
+
+query T
+SELECT JSON_VALUE(JSON_MODIFY(v, '$.b', 'new'), '$.a') FROM j WHERE id <> 2 ORDER BY id
+----
+1
+2.5
+NULL
+
+query T
+SELECT JSON_OBJECT('id', id) FROM w WHERE id < 2 ORDER BY id
+----
+{"id":0}
+{"id":1}
+
+query T
+SELECT XMLFOREST('a', id) FROM w WHERE id = 1
+----
+<a>1</a>
+
+statement error
+SELECT JSON_OBJECT('a');
+
+statement error
+SELECT JSON_OBJECT('a', 1, 'b');
+
+statement error
+SELECT JSON_OBJECT(NULL, 1);
+
+statement error
+SELECT XMLFOREST('a', 1, 'b');
+
+statement error
+SELECT XMLATTRIBUTES('a', 1, 'b');
+
+statement error
+SELECT STRING_ESCAPE('a', 'yaml');
+
+query T
+SELECT JSON_ARRAY(id, v, NULL) FROM w WHERE id IN (1, 4) ORDER BY id
+----
+[1,"abc",null]
+[4,null,null]
+
+query T
+SELECT JSON_ARRAY(10, 'sales', TRUE)
+----
+[10,"sales",true]
+
+query T
+SELECT JSON_OBJECT('id', id, 'v', v) FROM w WHERE id IN (1, 3, 4) ORDER BY id
+----
+{"id":1,"v":"abc"}
+{"id":3,"v":"x y"}
+{"id":4,"v":null}
+
+query T
+SELECT JSON_VALUE(JSON_OBJECT('q', 'a"b\c'), '$.q')
+----
+a"b\c
+
+statement ok
+CREATE TABLE x(id INT, v VARCHAR(200));
+
+statement ok
+INSERT INTO x VALUES (0, '<o id="7"><c>Ann</c><i>1</i><i>2</i></o>'), (1, '<o><c>A &amp; B</c></o>'), (2, NULL);
+
+query IT
+SELECT id, EXTRACTVALUE(v, '/o/c') FROM x ORDER BY id
+----
+0
+Ann
+1
+A & B
+2
+NULL
+
+query IT
+SELECT id, EXTRACTVALUE(v, '/o/@id') FROM x ORDER BY id
+----
+0
+7
+1
+NULL
+2
+NULL
+
+query II
+SELECT id, XMLEXISTS(v, '/o/i') FROM x ORDER BY id
+----
+0
+1
+1
+0
+2
+NULL
+
+query IT
+SELECT id, XMLQUERY(v, '/o/c') FROM x ORDER BY id
+----
+0
+<c>Ann</c>
+1
+<c>A &amp; B</c>
+2
+NULL
+
+query T
+SELECT XMLQUERY(v, '/o/zz') FROM x ORDER BY id
+----
+NULL
+NULL
+NULL
+
+query T
+SELECT XMLELEMENT('e', v) FROM w WHERE id IN (1, 3) ORDER BY id
+----
+<e>abc</e>
+<e>x y</e>
+
+query T
+SELECT EXTRACTVALUE(XMLELEMENT('e', 'a < b & c'), '/e')
+----
+a < b & c
+
+query T
+SELECT EXTRACTVALUE(XMLELEMENT('e', XMLATTRIBUTES('k', v), 'body'), '/e/@k') FROM w WHERE id = 1
+----
+abc
+
+query T
+SELECT XMLFOREST('a', v, 'b', id) FROM w WHERE id = 1
+----
+<a>abc</a><b>1</b>
+
+statement ok
+CREATE TABLE r(id INT, v VARCHAR(50));
+
+statement ok
+INSERT INTO r VALUES (0, 'hello world'), (1, 'A1 b22 C333'), (2, 'a.b.c'), (3, ''), (4, NULL);
+
+query II
+SELECT id, REGEXP_INSTR(v, 'o') FROM r ORDER BY id
+----
+0
+5
+1
+0
+2
+0
+3
+0
+4
+NULL
+
+query II
+SELECT id, REGEXP_INSTR(v, '\d+', 1, 2, 0) FROM r ORDER BY id
+----
+0
+0
+1
+5
+2
+0
+3
+0
+4
+NULL
+
+query II
+SELECT id, REGEXP_INSTR(v, '\d+', 1, 1, 1) FROM r ORDER BY id
+----
+0
+0
+1
+3
+2
+0
+3
+0
+4
+NULL
+
+query II
+SELECT id, REGEXP_INSTR(v, 'c', 1, 1, 0, 'i') FROM r ORDER BY id
+----
+0
+0
+1
+8
+2
+5
+3
+0
+4
+NULL
+
+query II
+SELECT id, REGEXP_INSTR(v, 'o', 6) FROM r ORDER BY id
+----
+0
+8
+1
+0
+2
+0
+3
+0
+4
+NULL
+
+query IT
+SELECT id, '[' || REGEXP_REPLACE(v, '\d', '#') || ']' FROM r ORDER BY id
+----
+0
+[hello world]
+1
+[A# b## C###]
+2
+[a.b.c]
+3
+[]
+4
+NULL
+
+query IT
+SELECT id, '[' || REGEXP_REPLACE(v, '([A-Za-z])(\d+)', '\2\1') || ']' FROM r ORDER BY id
+----
+0
+[hello world]
+1
+[1A 22b 333C]
+2
+[a.b.c]
+3
+[]
+4
+NULL
+
+query IT
+SELECT id, '[' || REGEXP_REPLACE(v, '[AB]', '', 1, 0, 'i') || ']' FROM r ORDER BY id
+----
+0
+[hello world]
+1
+[1 22 C333]
+2
+[..c]
+3
+[]
+4
+NULL
+
+query IT
+SELECT id, '[' || REGEXP_REPLACE(v, '\d+', '#', 1, 2) || ']' FROM r ORDER BY id
+----
+0
+[hello world]
+1
+[A1 b# C333]
+2
+[a.b.c]
+3
+[]
+4
+NULL
+
+query IT
+SELECT r.id, m.value FROM r CROSS APPLY REGEXP_MATCHES(r.v, '[A-Za-z]\d+') m ORDER BY r.id, m.value
+----
+1
+A1
+1
+b22
+1
+C333
+
+query IT
+SELECT r.id, p.value FROM r CROSS APPLY REGEXP_SPLIT_TO_TABLE(r.v, '[. ]') p WHERE r.id IN (0, 2) ORDER BY r.id, p.value
+----
+0
+hello
+0
+world
+2
+a
+2
+b
+2
+c
+
+query I
+SELECT COUNT(*) FROM REGEXP_SPLIT_TO_TABLE(NULL, ',')
+----
+0
+
+statement ok
+CREATE TABLE m(id INT, v VARCHAR(50));
+
+statement ok
+INSERT INTO m VALUES (0, 'jonathan@example.com'), (1, 'ab@example.com'), (2, 'not-an-email'), (3, NULL);
+
+query IT
+SELECT id, MASK_EMAIL(v) FROM m ORDER BY id
+----
+0
+j***n@example.com
+1
+*@example.com
+2
+***@***.com
+3
+NULL
+
+statement ok
+CREATE TABLE f(id INT, v VARCHAR(50));
+
+statement ok
+INSERT INTO f VALUES (0, '(555) 867-5309'), (1, '+1 555 867 5309'), (2, '123'), (3, '123-45-6789'), (4, '12'), (5, NULL);
+
+query IT
+SELECT id, MASK_PHONE(v) FROM f ORDER BY id
+----
+0
+***-***-5309
+1
+***-***-5309
+2
+***-***-****
+3
+***-***-6789
+4
+***-***-****
+5
+NULL
+
+query IT
+SELECT id, MASK_SSN(v) FROM f ORDER BY id
+----
+0
+***-**-5309
+1
+***-**-5309
+2
+***-**-****
+3
+***-**-6789
+4
+***-**-****
+5
+NULL
+
+query T
+SELECT '[' || CLEAN_STRING('  Acme ' || CHAR(9) || CHAR(10) || ' Trading  ') || ']'
+----
+[Acme Trading]
+
+query T
+SELECT '[' || REMOVE_HIDDEN_CHARACTERS('a' || CHAR(9) || CHAR(160) || 'b' || CHAR(8203) || 'c') || ']'
+----
+[a  bc]
+
+query T
+SELECT '[' || REMOVE_HIDDEN_CHARACTERS('a' || CHAR(9) || 'b' || CHAR(13) || 'c', CHAR(13)) || ']'
+----
+[a	b c]
+
+query T
+SELECT REMOVE_HTML_CHARACTERS('AT&amp;T it&#8217;s &mdash; done&hellip; &lt;b&gt;')
+----
+AT&T it's - done... <b>
+
+query T
+SELECT STRING_ESCAPE('a"b\c' || CHAR(10) || CHAR(9) || 'd', 'json')
+----
+a\"b\\c\n\td
+
+query TTT
+SELECT TO_STR(42), TO_STR(1.50), TO_STR(NULL)
+----
+42
+1.50
+NULL
+
+query T
+SELECT TO_STR(CAST('2026-05-17 14:30:00' AS DATETIME))
+----
+2026-05-17 14:30:00
+
+query III
+SELECT DIFFERENCE('Smith', 'Smythe'), DIFFERENCE('Robert', 'Rupert'), DIFFERENCE('Smith', NULL)
+----
+4
+4
+NULL
+
+query I
+SELECT DIFFERENCE('Ashcraft', 'Tymczak')
+----
+1
+
+query T
+SELECT DMETAPHONE_ALT('Schmidt')
+----
+SMT
+
+query T
+SELECT STRING_ESCAPE('é<&>''/' || CHAR(1) || CHAR(12) || CHAR(8) || CHAR(13), 'json')
+----
+é<&>'/\u0001\f\b\r
+
+query TT
+SELECT STRING_ESCAPE(NULL, 'json'), STRING_ESCAPE('a', NULL)
+----
+NULL
+NULL
+
+query I
+SELECT COUNT(*) FROM REGEXP_MATCHES(NULL, 'a')
+----
+0
+
+query I
+SELECT COUNT(*) FROM REGEXP_MATCHES('a', NULL)
+----
+0

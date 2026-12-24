@@ -180,7 +180,11 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count >= 3 && !int.TryParse(args[2]?.ToString(), out pos)) pos = 1;
             int occ = 1;
             if (args.Count >= 4 && !int.TryParse(args[3]?.ToString(), out occ)) occ = 1;
-            string? flags = args.Count >= 5 ? args[4]?.ToString() : null;
+            if (args.Count >= 5 && args[4] == null) return null;
+            int option = 0;
+            if (args.Count >= 5 && (!int.TryParse(args[4]!.ToString(), out option) || option is not (0 or 1)))
+                throw new ExecutionException($"REGEXP_INSTR: the option is '{args[4]}', but it must be 0 (start of the match) or 1 (the position after it).");
+            string? flags = args.Count >= 6 ? args[5]?.ToString() : null;
 
             if (pos < 1) pos = 1;
             if (occ < 1) occ = 1;
@@ -192,7 +196,7 @@ namespace ETL_SQL.Engine.Functions
                 var matches = Regex.Matches(input[Characters.IndexOf(input, pos - 1)..], pattern, GetOptions(flags), timeout);
                 if (matches.Count >= occ)
                 {
-                    return (decimal)Characters.Position(input, Characters.IndexOf(input, pos - 1) + matches[occ - 1].Index);
+                    return (decimal)Characters.Position(input, Characters.IndexOf(input, pos - 1) + matches[occ - 1].Index + (option == 1 ? matches[occ - 1].Length : 0));
                 }
                 return 0m;
             }
@@ -242,7 +246,8 @@ namespace ETL_SQL.Engine.Functions
         /// <summary>Returns a list of all matched substrings.</summary>
         private static object? RegexpMatches(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return null;
+            // A table without rows: one NULL must not stop a CROSS APPLY (#408).
+            if (args[0] is null or DBNull || args[1] is null or DBNull) return new List<object?>();
             string input = args[0]?.ToString() ?? "";
             string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
             string? flags = args.Count >= 3 ? args[2]?.ToString() : null;
@@ -269,7 +274,8 @@ namespace ETL_SQL.Engine.Functions
         /// <summary>Splits the input into a table based on the pattern.</summary>
         private static async Task<object?> RegexpSplitToTable(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 2 || args[0] == null || args[1] == null) return null;
+            // A table without rows: one NULL must not stop a CROSS APPLY (#408).
+            if (args[0] is null or DBNull || args[1] is null or DBNull) return new List<object?>();
             string input = args[0]?.ToString() ?? "";
             string pattern = RegexCharacters.For(args[1]?.ToString() ?? "", input);
 

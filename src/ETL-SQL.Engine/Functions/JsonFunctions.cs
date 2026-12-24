@@ -243,11 +243,20 @@ namespace ETL_SQL.Engine.Functions
         /// Constructs a JSON object from alternating key/value arguments.
         /// Example: JSON_OBJECT('name', 'Alice', 'age', 30) → '{"name":"Alice","age":30}'
         /// </summary>
+        /// <summary>Refuses a name without a value, and a value without a name (#407).</summary>
+        internal static void RequirePairs(string function, List<object?> args)
+        {
+            if (args.Count % 2 != 0) throw new ExecutionException($"{function} takes pairs of a name and a value, and the last name has no value.");
+            for (int i = 0; i < args.Count; i += 2)
+                if (args[i] is null or DBNull) throw new ExecutionException($"{function}: name {i / 2 + 1} is NULL.");
+        }
+
         private static object? JsonObject(List<object?> args, IExecutionContext ctx)
         {
+            RequirePairs("JSON_OBJECT", args);
             var dict = new Dictionary<string, object?>();
-            for (int i = 0; i + 1 < args.Count; i += 2)
-                dict[args[i]?.ToString() ?? $"key{i}"] = args[i + 1];
+            for (int i = 0; i < args.Count; i += 2)
+                dict[args[i]!.ToString()!] = args[i + 1];
             return SerializeToJson(dict);
         }
 
@@ -558,8 +567,10 @@ namespace ETL_SQL.Engine.Functions
             }
             else
             {
-                if (current is JObject obj)
-                    obj[last.Key] = jsonValue;
+                // NULL removes the key, as in SQL Server (#409).
+                if (current is not JObject obj) return;
+                if (value is null or DBNull) obj.Remove(last.Key);
+                else obj[last.Key] = jsonValue;
             }
         }
 

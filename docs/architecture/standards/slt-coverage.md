@@ -131,6 +131,7 @@ history. Review coordinated file and manifest edits together. Run
 | corpus/select5.test | 704 | 732 | T | Memory and spill | Arrow and JSON eligible | Mirror |
 | cte.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
+| date_function_coverage.test | 13 | 75 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct_from.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
@@ -391,6 +392,7 @@ history. Review coordinated file and manifest edits together. Run
 | subquery.test | 7 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | temp_table_window_regression.test | 2 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
 | temporal_same_type.test | 4 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| text_and_document_functions.test | 20 | 81 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |

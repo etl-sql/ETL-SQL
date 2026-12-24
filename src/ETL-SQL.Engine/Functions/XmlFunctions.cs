@@ -27,7 +27,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("XMLEXISTS", XmlExists, "XMLEXISTS(xml, xpath): Returns 1 if the XPath expression matches any node in the XML.");
             registry.RegisterWithHelp("XMLQUERY", XmlQuery, "XMLQUERY(xml, xpath): Returns an XML fragment from the string using XPath.");
             registry.RegisterWithHelp("XMLTABLE", XmlTable, "XMLTABLE(xml, xpath): Expands an XML document into a table based on the row-level XPath.");
-            registry.RegisterWithHelp("XMLELEMENT", XmlElement, "XMLELEMENT(name, contents): Constructs an XML element with the given name and child content.");
+            registry.RegisterWithHelp("XMLELEMENT", XmlElement, "XMLELEMENT(name[, attributes][, contents]): Constructs an XML element. With two arguments, the second is the content.");
             registry.RegisterWithHelp("XMLATTRIBUTES", XmlAttributes, "XMLATTRIBUTES(n1, v1, n2, v2, ...): Constructs XML attributes for an element.");
             registry.RegisterWithHelp("XMLFOREST", XmlForest, "XMLFOREST(n1, v1, n2, v2, ...): Constructs a forest of XML elements from name/value pairs.");
             registry.RegisterWithHelp("EXTRACTVALUE", XmlValue, "EXTRACTVALUE(xml, xpath): Alias for XMLVALUE.");
@@ -211,10 +211,21 @@ namespace ETL_SQL.Engine.Functions
         /// </summary>
         private static object? XmlElement(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 1) return null;
-            string name = args[0]?.ToString() ?? "element";
-            string content = args.Count >= 2 ? (args[1]?.ToString() ?? "") : "";
-            return new XElement(XmlConvert.EncodeLocalName(name), content).ToString(SaveOptions.DisableFormatting);
+            if (args[0] is null or DBNull) return null;
+            string content = args.Count >= 2 ? (args[^1]?.ToString() ?? "") : "";
+            var element = new XElement(XmlConvert.EncodeLocalName(args[0]!.ToString()!), content);
+            if (args.Count == 3 && args[1]?.ToString() is { Length: > 0 } attributes)
+            {
+                try
+                {
+                    element.Add(XElement.Parse($"<a {attributes}/>").Attributes());
+                }
+                catch (XmlException ex)
+                {
+                    throw new ExecutionException("XMLELEMENT: the second argument is not a list of attributes. Use XMLATTRIBUTES(name, value, ...).", ex);
+                }
+            }
+            return element.ToString(SaveOptions.DisableFormatting);
         }
 
         /// <summary>
@@ -224,6 +235,7 @@ namespace ETL_SQL.Engine.Functions
         /// </summary>
         private static object? XmlAttributes(List<object?> args, IExecutionContext ctx)
         {
+            JsonFunctions.RequirePairs("XMLATTRIBUTES", args);
             var sb = new StringBuilder();
             for (int i = 0; i + 1 < args.Count; i += 2)
             {
@@ -241,6 +253,7 @@ namespace ETL_SQL.Engine.Functions
         /// </summary>
         private static object? XmlForest(List<object?> args, IExecutionContext ctx)
         {
+            JsonFunctions.RequirePairs("XMLFOREST", args);
             var sb = new StringBuilder();
             for (int i = 0; i + 1 < args.Count; i += 2)
             {
