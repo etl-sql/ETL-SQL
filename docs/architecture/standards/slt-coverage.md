@@ -8,8 +8,7 @@ running `dotnet test tests/ETL-SQL.SqlLogicTests --filter FullyQualifiedName~Run
 
 Each row describes one retained file. Counts are column-one statement and query headers
 before filtering. One query may check many values. A matching skipif etlsql, any nonmatching
-onlyif or an applicable halt reduces execution. The runner omits empty files and the SQLite-only
-aggregate suite. The files in `index/` run in their own lane, described below.
+onlyif or an applicable halt reduces execution. The runner omits empty files. The files in `index/` run in their own lane, described below.
 
 Result codes indicate formatting exposure. They do not certify declared logical types.
 I truncates toward zero without converting integers or decimals to double.
@@ -38,6 +37,12 @@ from SltAssuranceTests against the runner from 6819220ef. Both values format as
 Run `dotnet test tests/ETL-SQL.SqlLogicTests --filter Category!=SLT` for controls.
 The [type map](../../../tests/slt_data/SLT-D-COVERAGE.md) covers
 binary, canonical UUID and same-type temporal suites.
+
+## What does not run
+
+`tests/ETL-SQL.SqlLogicTests/SltNotRun.cs` lists every record that no lane runs, with the number of records and the
+reason. `SltNotRunTests` counts them again in the default lane. It fails if a file or a record is left out and is not in
+the list, and also if the list has too many. To leave out a record, add `skipif etlsql` above it and a reason to the list.
 
 ## Strategy runs
 
@@ -133,7 +138,7 @@ history. Review coordinated file and manifest edits together. Run
 | dml_output_cte.test | 10 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
 | evidence/in1.test | 29 | 187 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/in2.test | 9 | 45 | I | Memory and spill | Arrow and JSON eligible | Mirror |
-| evidence/slt_lang_aggfunc.test | 13 | 67 | IRT | Excluded | — | Mirror |
+| evidence/slt_lang_aggfunc.test | 13 | 67 | IRT | Memory and spill | Arrow and JSON eligible | Adapted |
 | evidence/slt_lang_createview.test | 23 | 2 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/slt_lang_dropindex.test | 8 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/slt_lang_droptable.test | 12 | 0 | — | Memory and spill | Arrow and JSON eligible | Mirror |

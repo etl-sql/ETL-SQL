@@ -59,7 +59,8 @@
       "source": "test/evidence/slt_lang_aggfunc.test",
       "importCommit": "c2f78f7e8",
       "upstreamSha256": "2a9d602e33c76766cba21d2f9a0e6ffda286f76445950ab187b544276c37abc9",
-      "sha256": "2a9d602e33c76766cba21d2f9a0e6ffda286f76445950ab187b544276c37abc9"
+      "sha256": "196b1a9f5584d643d7a720793797991dfa3478d73e213d013764233dfb5fe0f2",
+      "adaptation": "Removed the halt for every database but SQLite, and added skipif etlsql to 17 records: text in sums, min and max of text as an integer, a separator with DISTINCT, and an INTEGER of 64 bits. Added WITHIN GROUP (ORDER BY ...) to 8 group_concat queries, which expected the row order of SQLite, and sorted their results."
     },
     {
       "path": "evidence/slt_lang_createview.test",

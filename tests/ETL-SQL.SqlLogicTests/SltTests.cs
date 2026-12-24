@@ -203,31 +203,10 @@ namespace ETL_SQL.SqlLogicTests
             var root = FindRoot();
             if (root == null) return Enumerable.Empty<object[]>();
 
-            // Exclusions (see docs/architecture/standards/slt-coverage.md for full rationale):
-            //
-            //   select4_debug.test — truncated artifact: same 1025 setup statements as select4.test
-            //     but only 1019 of its 2832 queries (cuts off before complex join tests). No unique
-            //     content; deleted from repo. Left here as a safety net in case it reappears.
-            //
-            //   slt_lang_aggfunc.test — SQLite-only by design. The file opens with "skipif sqlite; halt"
-            //     meaning every non-SQLite engine should skip it. It tests total() (returns 0.0 not NULL
-            //     for empty sets), group_concat() (not standard SQL), and non-numeric string coercion to 0
-            //     in avg()/sum() — all SQLite-specific behaviors ETL-SQL intentionally does not emulate.
-            var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "select4_debug.test",
-                "slt_lang_aggfunc.test",
-            };
-
-            // The index folder has 214 files with about 1.9 million queries, which is too much for the slt lane.
-            // ETL_SQL_SLT_INDEX=1 runs that folder instead of the rest of the corpus.
             bool indexFiles = Environment.GetEnvironmentVariable("ETL_SQL_SLT_INDEX") == "1";
             var fileFilter = Environment.GetEnvironmentVariable("ETL_SQL_SLT_FILE");
 
-            var files = Directory.GetFiles(root, "*.test", SearchOption.AllDirectories)
-                .Where(f => new FileInfo(f).Length > 0)
-                .Where(f => !excluded.Contains(Path.GetFileName(f)))
-                .Where(f => RelativePath(f).StartsWith("index/", StringComparison.OrdinalIgnoreCase) == indexFiles);
+            var files = FilesOfLane(root, indexFiles);
 
             var tier = Environment.GetEnvironmentVariable("ETL_SQL_SLT_TIER");
             if (tier is "PR" or "Certification")
@@ -245,13 +224,22 @@ namespace ETL_SQL.SqlLogicTests
             var pathFilter = Environment.GetEnvironmentVariable("ETL_SQL_SLT_PATH");
             if (!string.IsNullOrWhiteSpace(pathFilter))
             {
-                files = files.Where(f => RelativePath(f).Contains(pathFilter, StringComparison.OrdinalIgnoreCase));
+                files = files.Where(f => RelativePath(root, f).Contains(pathFilter, StringComparison.OrdinalIgnoreCase));
             }
 
             return TakePart(files.OrderBy(f => f, StringComparer.OrdinalIgnoreCase), Environment.GetEnvironmentVariable("ETL_SQL_SLT_PART"))
                 .Select(f => new object[] { f });
-
-            string RelativePath(string file) => Path.GetRelativePath(root, file).Replace('\\', '/');
         }
+
+        /// <summary>
+        /// The files of a lane. The index folder has 214 files with about 1.9 million queries, which is too much for the slt lane,
+        /// so ETL_SQL_SLT_INDEX=1 runs that folder instead of the rest of the corpus. <see cref="SltNotRun"/> says what no lane runs.
+        /// </summary>
+        internal static IEnumerable<string> FilesOfLane(string root, bool indexFiles) =>
+            Directory.GetFiles(root, "*.test", SearchOption.AllDirectories)
+                .Where(f => new FileInfo(f).Length > 0)
+                .Where(f => RelativePath(root, f).StartsWith("index/", StringComparison.OrdinalIgnoreCase) == indexFiles);
+
+        private static string RelativePath(string root, string file) => Path.GetRelativePath(root, file).Replace('\\', '/');
     }
 }

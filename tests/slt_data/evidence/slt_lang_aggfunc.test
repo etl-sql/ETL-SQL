@@ -15,9 +15,6 @@ INSERT INTO t1 VALUES(NULL,'NULL')
 statement ok
 CREATE INDEX t1i1 ON t1(x)
 
-skipif sqlite
-halt
-
 # count(x), avg(x), sum(x), total(x), min(x), max(x)
 # group_concat(x), group_concat(x,y)
 
@@ -56,9 +53,9 @@ SELECT max(DISTINCT x) FROM t1
 1
 
 query T nosort
-SELECT group_concat(DISTINCT x) FROM t1 NOT INDEXED
+SELECT group_concat(DISTINCT x) WITHIN GROUP (ORDER BY x) FROM t1 NOT INDEXED
 ----
-1,0
+0,1
 
 
 # EVIDENCE-OF: R-00171-59428 In such cases, duplicate elements are
@@ -97,35 +94,40 @@ SELECT count(y) FROM t1
 ----
 5
 
+skipif etlsql
 query I nosort
 SELECT avg(y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT sum(y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT total(y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT min(y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT max(y) FROM t1
 ----
 0
 
 query T nosort
-SELECT group_concat(y) FROM t1
+SELECT group_concat(y) WITHIN GROUP (ORDER BY y) FROM t1
 ----
-true,false,NULL,true,true
+false,NULL,true,true,true
 
 # repeat with DISTINCT
 
@@ -134,35 +136,40 @@ SELECT count(DISTINCT y) FROM t1
 ----
 3
 
+skipif etlsql
 query I nosort
 SELECT avg(DISTINCT y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT sum(DISTINCT y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT total(DISTINCT y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT min(DISTINCT y) FROM t1
 ----
 0
 
+skipif etlsql
 query I nosort
 SELECT max(DISTINCT y) FROM t1
 ----
 0
 
 query T nosort
-SELECT group_concat(DISTINCT y) FROM t1
+SELECT group_concat(DISTINCT y) WITHIN GROUP (ORDER BY y) FROM t1
 ----
-true,false,NULL
+false,NULL,true
 
 
 # EVIDENCE-OF: R-17177-10067 The result of avg() is always a floating
@@ -237,25 +244,26 @@ SELECT count(DISTINCT *) FROM t1 WHERE y='false'
 # string which is the concatenation of all non-NULL values of X.
 
 query T nosort
-SELECT group_concat(x) FROM t1 NOT INDEXED
+SELECT group_concat(x) WITHIN GROUP (ORDER BY x) FROM t1 NOT INDEXED
 ----
-1,0,2,2
+0,1,2,2
 
 query T nosort
-SELECT group_concat(DISTINCT x) FROM t1 NOT INDEXED
+SELECT group_concat(DISTINCT x) WITHIN GROUP (ORDER BY x) FROM t1 NOT INDEXED
 ----
-1,0,2
+0,1,2
 
 
 # EVIDENCE-OF: R-08600-21007 If parameter Y is present then it is used
 # as the separator between instances of X.
 
 query T nosort
-SELECT group_concat(x,':') FROM t1 NOT INDEXED
+SELECT group_concat(x,':') WITHIN GROUP (ORDER BY x) FROM t1 NOT INDEXED
 ----
-1:0:2:2
+0:1:2:2
 
 # TBD: DISTINCT can only be used with single parameters
+skipif etlsql
 statement error
 SELECT group_concat(DISTINCT x,':') FROM t1
 
@@ -264,14 +272,14 @@ SELECT group_concat(DISTINCT x,':') FROM t1
 # is omitted.
 
 query T nosort
-SELECT group_concat(x) FROM t1 NOT INDEXED
+SELECT group_concat(x) WITHIN GROUP (ORDER BY x) FROM t1 NOT INDEXED
 ----
-1,0,2,2
+0,1,2,2
 
 query T nosort
-SELECT group_concat(DISTINCT x) FROM t1 NOT INDEXED
+SELECT group_concat(DISTINCT x) WITHIN GROUP (ORDER BY x) FROM t1 NOT INDEXED
 ----
-1,0,2
+0,1,2
 
 
 # EVIDENCE-OF: R-52585-35928 The max() aggregate function returns the
@@ -467,9 +475,11 @@ SELECT sum(DISTINCT x) FROM t1
 # exception if all inputs are integers or NULL and an integer overflow
 # occurs at any point during the computation.
 
+skipif etlsql
 statement ok
 INSERT INTO t1 VALUES(1<<63,'true');
 
+skipif etlsql
 statement ok
 INSERT INTO t1 VALUES(1<<63,'true');
 
@@ -477,10 +487,12 @@ statement ok
 INSERT INTO t1 VALUES(-1,'true');
 DROP INDEX t1i1;
 
+skipif etlsql
 query R nosort
 SELECT sum(x) FROM t1
 ----
 
+skipif etlsql
 query R nosort
 SELECT sum(DISTINCT x) FROM t1
 ----
@@ -488,11 +500,13 @@ SELECT sum(DISTINCT x) FROM t1
 
 # TBD-EVIDENCE-OF: R-19553-64528 Total() never throws an integer overflow.
 
+skipif etlsql
 query R nosort
 SELECT total(x) FROM t1
 ----
 -18446744073709550000.000
 
+skipif etlsql
 query R nosort
 SELECT total(DISTINCT x) FROM t1
 ----
