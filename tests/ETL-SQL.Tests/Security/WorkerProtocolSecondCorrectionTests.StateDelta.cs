@@ -147,7 +147,7 @@ public sealed partial class WorkerProtocolSecondCorrectionTests
             Executable = Hold(WorkerExecutableSelection.Resolve(Bin)),
             Assignment = assignment
         }, gate).WaitAsync(Bound);
-        Assert.Equal(ColdWorkerObservation.Completed, outcome.Observation);
+        Assert.True(outcome.Observation == ColdWorkerObservation.Completed, outcome.ToString());
         Assert.Equal(succeeds, outcome.ResultExitCode == 0);
         if (!hasSnapshot)
         {
