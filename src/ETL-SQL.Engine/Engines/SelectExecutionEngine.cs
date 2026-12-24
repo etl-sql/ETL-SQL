@@ -1150,32 +1150,21 @@ public class SelectExecutionEngine
             }
             var resRow = projected.NewRow();
 
-            bool schemaMatches = hasPreEvaluatedColumns && row.Schema != null && row.Schema.ColumnCount == finalColumns.Count;
-            if (schemaMatches)
-            {
-                for (int k = 0; k < finalColumns.Count; k++)
-                {
-                    if (!string.Equals(row.Schema!.GetName(k), colNames[k], StringComparison.OrdinalIgnoreCase))
-                    {
-                        schemaMatches = false;
-                        break;
-                    }
-                }
-            }
+            bool isComputed = hasPreEvaluatedColumns && HasComputedLayout(row, colNames);
 
             for (int i = 0; i < finalColumns.Count; i++)
             {
                 var col = finalColumns[i];
                 // Window results are stored in the dynamic dict under WINDOW_ keys, not in the schema slot.
-                // Check before schemaMatches so GROUP BY + window queries resolve correctly.
+                // Check before isComputed so GROUP BY + window queries resolve correctly.
                 if (hasPreEvaluatedColumns && windowKeys[i] is { } winKey)
                 {
                     if (row.HasColumn(winKey)) { resRow[i] = row[winKey]; continue; }
                 }
 
-                if (schemaMatches)
+                if (isComputed)
                 {
-                    resRow[i] = row[i];
+                    resRow[i] = row.Schema != null ? row[i] : row[colNames[i]];
                 }
                 // If the column (by alias or exact expression match) is already in the row, use it.
                 // This is essential after Aggregation or Window functions.
@@ -1202,6 +1191,31 @@ public class SelectExecutionEngine
             resRow.DataQualityReplayProvenance = row.DataQualityReplayProvenance;
             yield return (keepInput ? row : null!, resRow);
         }
+    }
+
+    /// <summary>
+    /// Whether the columns of a row are the results of the query. A grouped row that was stored on disk also has its hidden
+    /// aggregates as columns after the results, and a row from a JSON spill has no schema (#404).
+    /// </summary>
+    private static bool HasComputedLayout(Row row, List<string> colNames)
+    {
+        if (row.Schema is { } schema)
+        {
+            if (schema.ColumnCount < colNames.Count) return false;
+            for (int i = 0; i < schema.ColumnCount; i++)
+                if (!Matches(schema.GetName(i), i)) return false;
+            return true;
+        }
+
+        if (row.ColumnCount < colNames.Count) return false;
+        int position = 0;
+        foreach (var name in row.GetColumnNames())
+            if (!Matches(name, position++)) return false;
+        return true;
+
+        bool Matches(string name, int index) => index < colNames.Count
+            ? string.Equals(name, colNames[index], StringComparison.OrdinalIgnoreCase)
+            : name.StartsWith("AGG_", StringComparison.Ordinal);
     }
 
     private async IAsyncEnumerable<Row> ApplyLimitsStream(
