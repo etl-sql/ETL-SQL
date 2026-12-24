@@ -45,6 +45,12 @@ public class PushdownClauseTests
     [InlineData("POSTGRES", "SELECT TOP 1 WITH TIES id FROM db.t ORDER BY id", "id: 1")]
     [InlineData("MSSQL", "SELECT id INTO #x FROM db.t QUALIFY ROW_NUMBER() OVER (ORDER BY id DESC) = 1; SELECT * FROM #x", "id: 3")]
     [InlineData("MSSQL", "CREATE TABLE #x (n INT); FOREACH @r IN (SELECT id FROM db.t QUALIFY ROW_NUMBER() OVER (ORDER BY id DESC) = 1) BEGIN INSERT INTO #x VALUES (@r.id); END; SELECT * FROM #x", "n: 3")]
+    [InlineData("MSSQL", "SELECT MEDIAN(id) AS m FROM db.t", "m: 2")]
+    [InlineData("POSTGRES", "SELECT LISTAGG(id, '-') AS s FROM db.t", "s: 1-2-3")]
+    [InlineData("POSTGRES", "SELECT TRUNCATE(id, 0) AS n FROM db.t", "n: 1 | 2 | 3")]
+    [InlineData("ORACLE", "SELECT POW(id, 2) AS n FROM db.t", "n: 1 | 4 | 9")]
+    [InlineData("MYSQL", "SELECT RANDOM_INT(id, id) AS n FROM db.t", "n: 1 | 2 | 3")]
+    [InlineData("MYSQL", "SELECT id FROM db.t WHERE RANDOM() < 2", "id: 1 | 2 | 3")]
     [InlineData("MSSQL", "INSERT INTO db.u SELECT id FROM db.t QUALIFY ROW_NUMBER() OVER (ORDER BY id DESC) = 1; SELECT 1 AS done", "done: 1")]
     public async Task The_engine_runs_what_the_database_is_not_sent(string dialect, string script, string expected)
     {
@@ -52,6 +58,17 @@ public class PushdownClauseTests
         Assert.Equal(expected, await RunAsync(script, database));
         Assert.Empty(database.Queries);
         if (script.StartsWith("INSERT", StringComparison.Ordinal)) Assert.Equal([3], database.Written);
+    }
+
+    [Theory]
+    [InlineData("ORACLE", "SELECT MEDIAN(id) AS m FROM db.t")]
+    [InlineData("MYSQL", "SELECT TRUNCATE(id, 0) AS n FROM db.t")]
+    [InlineData("MSSQL", "SELECT CEIL(id) AS n FROM db.t")]
+    public async Task A_function_that_the_database_has_is_sent(string dialect, string script)
+    {
+        var database = new RecordingDatabase(dialect);
+        await RunAsync(script, database);
+        Assert.Single(database.Queries);
     }
 
     [Fact]

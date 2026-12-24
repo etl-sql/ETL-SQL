@@ -51,5 +51,4 @@ WHERE TRY_CAST(raw_amount AS DECIMAL(18, 2)) IS NOT NULL;
 - [Functions](../README.md)
 - [CAST](cast.md)
 - [TRY_CONVERT](../conversion/try_convert.md)
-- [TRY_PARSE](../conversion/try_parse.md)
 - [ISDATE](../datetime/isdate.md)

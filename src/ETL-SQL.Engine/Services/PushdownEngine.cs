@@ -24,16 +24,20 @@ public class PushdownEngine(ILogger logger)
         "APPEND_TO_LIST", "ADD_TO_LIST", "REMOVE_FROM_LIST", "SORT_LIST",
         "GET_TAGS", "GET_TAG_VALUE", "HAS_TAG",
         "CLEAN_TEXT", "STANDARDIZE",
-        "CONVERT", "TRY_CONVERT"
+        "CONVERT", "TRY_CONVERT",
+        "QUOTIENT", "RANDOM", "RANDOM_INT", "RANDOM_DECIMAL"
     };
 
-    private static readonly HashSet<string> SqliteUnsupportedFunctions = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>Functions that one database does not have. The engine then runs the query (#403).</summary>
+    private static readonly Dictionary<string, HashSet<string>> UnsupportedFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "TRY_CAST", "CONVERT", "TRY_CONVERT"
+        ["SQLITE"] = new(StringComparer.OrdinalIgnoreCase) { "TRY_CAST", "CONVERT", "TRY_CONVERT" },
+        ["MSSQL"] = new(StringComparer.OrdinalIgnoreCase) { "MEDIAN", "TRUNCATE" },
+        ["POSTGRES"] = new(StringComparer.OrdinalIgnoreCase) { "MEDIAN", "TRUNCATE", "DATETRUNC", "LISTAGG" },
+        ["MYSQL"] = new(StringComparer.OrdinalIgnoreCase) { "MEDIAN", "DATETRUNC", "LISTAGG" },
+        ["ORACLE"] = new(StringComparer.OrdinalIgnoreCase) { "TRUNCATE", "DATETRUNC", "POW" },
+        ["SNOWFLAKE"] = new(StringComparer.OrdinalIgnoreCase) { "DATETRUNC" },
     };
-
-    private bool ContainsSqliteUnsupportedFunction(Statement? stmt) =>
-        ContainsLocalOnlyEngineFunctions(stmt, SqliteUnsupportedFunctions);
 
     private bool ContainsLocalOnlyEngineFunctions(Expression? expr, HashSet<string>? extra = null)
     {
@@ -175,7 +179,7 @@ public class PushdownEngine(ILogger logger)
         {
             if (context.Connections.TryGetValue(connectionName, out var ds) && ds is IDatabaseSource db)
             {
-                if (db.Dialect.Equals("SQLITE", StringComparison.OrdinalIgnoreCase) && ContainsSqliteUnsupportedFunction(stmt))
+                if (UnsupportedFunctions.TryGetValue(db.Dialect, out var unsupported) && ContainsLocalOnlyEngineFunctions(stmt, unsupported))
                     return false;
                 context.CompileQuery(stmt, db.Dialect);
             }

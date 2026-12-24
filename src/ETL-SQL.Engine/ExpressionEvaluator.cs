@@ -728,7 +728,7 @@ public class ExpressionEvaluator
         for (int i = 0; i < f.Arguments.Count; i++)
         {
             var arg = f.Arguments[i];
-            if (i == 0 && (fn == "DATEPART" || fn == "DATEDIFF" || fn == "DATENAME" || fn == "DATEADD" || fn == "DATE_TRUNC" || fn == "DATE_PART") && arg is IdentifierExpression idArg)
+            if (i == 0 && (fn == "DATEPART" || fn == "DATEDIFF" || fn == "DATENAME" || fn == "DATEADD" || fn == "DATE_TRUNC" || fn == "DATETRUNC" || fn == "DATE_PART") && arg is IdentifierExpression idArg)
             {
                 args.Add(idArg.Name);
                 carried.Add(idArg.Name);

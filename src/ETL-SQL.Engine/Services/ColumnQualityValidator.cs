@@ -824,7 +824,7 @@ public sealed class ColumnQualityValidator
         // DATEADD(DAY, ...), DATEDIFF(DAY, ...), etc. parse the date-part keyword as an
         // identifier-shaped expression. It names no row column, but only in this exact slot.
         return function.FunctionName.ToUpperInvariant() is
-            "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATE_PART" or "DATENAME";
+            "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATETRUNC" or "DATE_PART" or "DATENAME";
     }
 
     internal static bool IsDeterministicFunction(string functionName) => functionName.ToUpperInvariant() switch
@@ -832,7 +832,7 @@ public sealed class ColumnQualityValidator
         // Safe to hoist once per statement per the row-invariant design decision
         "GETDATE" or "SYSDATETIME" or "SYSUTCDATETIME" => true,
         // Common deterministic dates
-        "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATE_PART" or "DAYOFWEEK" or "DAYOFYEAR" or "DATENAME" or "EOMONTH" or "DATEFROMPARTS" => true,
+        "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATETRUNC" or "DATE_PART" or "DAYOFWEEK" or "DAYOFYEAR" or "DATENAME" or "EOMONTH" or "DATEFROMPARTS" => true,
         // Null checks
         "ISNULL" or "COALESCE" or "NULLIF" => true,
         // Casts

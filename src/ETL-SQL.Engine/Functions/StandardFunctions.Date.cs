@@ -21,6 +21,9 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("YEAR", (args, ctx) => args[0] == null ? null : (EvaluationUtils.TryToDateTime(args[0], out var dt) ? (decimal)dt.Year : null), "YEAR(date): Returns the year part of a date.");
             registry.RegisterWithHelp("MONTH", (args, ctx) => args[0] == null ? null : (EvaluationUtils.TryToDateTime(args[0], out var dt) ? (decimal)dt.Month : null), "MONTH(date): Returns the month part of a date.");
             registry.RegisterWithHelp("DAY", (args, ctx) => args[0] == null ? null : (EvaluationUtils.TryToDateTime(args[0], out var dt) ? (decimal)dt.Day : null), "DAY(date): Returns the day part of a date.");
+            registry.RegisterWithHelp("HOUR", (args, ctx) => TimeOf(args[0])?.Hours, "HOUR(date): Returns the hour of a date or time, from 0 to 23.");
+            registry.RegisterWithHelp("MINUTE", (args, ctx) => TimeOf(args[0])?.Minutes, "MINUTE(date): Returns the minute of a date or time.");
+            registry.RegisterWithHelp("SECOND", (args, ctx) => TimeOf(args[0])?.Seconds, "SECOND(date): Returns the second of a date or time.");
 
             registry.RegisterWithHelp("GETDATE", (args, ctx) => DateTime.Now, "GETDATE(): Returns the current system date and time.");
             registry.RegisterWithHelp("SYSDATE", (args, ctx) => DateTime.Now, "SYSDATE(): Returns the current system date and time (Oracle style).");
@@ -39,6 +42,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("DATEADD", DateAdd, "DATEADD(datepart, number, date): Adds a value to a date.");
             registry.RegisterWithHelp("TO_TIMESTAMP", ToTimestamp, "TO_TIMESTAMP(seconds): Converts Unix epoch seconds to a DATETIME.");
             registry.RegisterWithHelp("DATE_TRUNC", DateTrunc, "DATE_TRUNC(datepart, date): Truncates a date to the specified date part boundary.");
+            registry.RegisterAlias("DATETRUNC", "DATE_TRUNC", "DATETRUNC(datepart, date): Alias for DATE_TRUNC.");
             registry.RegisterWithHelp("DATE_PART", DatePart, "DATE_PART(datepart, date): Returns an integer representing the specified date part.");
 
             registry.RegisterWithHelp("SAME_PERIOD_LAST_YEAR", SamePeriodLastYear, "SAME_PERIOD_LAST_YEAR(date): Returns the corresponding date exactly 1 year prior.");
@@ -49,6 +53,14 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("START_OF_WEEK", StartOfWeekFn, "START_OF_WEEK(date): Returns the start of the week for the given date.");
             registry.RegisterWithHelp("END_OF_WEEK", EndOfWeekFn, "END_OF_WEEK(date): Returns the last day of the week for the given date.");
         }
+
+        private static TimeSpan? TimeOf(object? value) => value switch
+        {
+            null or DBNull => null,
+            TimeSpan time => time,
+            TimeOnly time => time.ToTimeSpan(),
+            _ => EvaluationUtils.TryToDateTime(value, out var date) ? date.TimeOfDay : null,
+        };
 
         private static object? DateName(List<object?> args, IExecutionContext ctx)
         {

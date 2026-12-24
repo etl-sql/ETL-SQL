@@ -151,6 +151,78 @@ SELECT VARP(x) FROM s WHERE id < 0
 NULL
 
 query TR
+SELECT g, MEDIAN(x) FROM s GROUP BY g ORDER BY g
+----
+a
+2.500
+b
+9.000
+c
+20.000
+d
+5.000
+e
+NULL
+
+query R
+SELECT MEDIAN(x) FROM s
+----
+5.000
+
+query R
+SELECT MEDIAN(x) FROM s WHERE id < 0
+----
+NULL
+
+query TR
+SELECT g, MEDIAN(DISTINCT x) FROM s GROUP BY g ORDER BY g
+----
+a
+2.000
+b
+9.000
+c
+20.000
+d
+5.000
+e
+NULL
+
+query R
+SELECT MEDIAN(DISTINCT x) FROM s
+----
+4.000
+
+query R
+SELECT MEDIAN(DISTINCT x) FROM s WHERE id < 0
+----
+NULL
+
+query TR
+SELECT g, MEDIAN(x) FILTER (WHERE x > 6) FROM s GROUP BY g ORDER BY g
+----
+a
+11.000
+b
+19.500
+c
+20.000
+d
+NULL
+e
+NULL
+
+query R
+SELECT MEDIAN(x) FILTER (WHERE x > 6) FROM s
+----
+13.000
+
+query R
+SELECT MEDIAN(x) FILTER (WHERE x > 6) FROM s WHERE id < 0
+----
+NULL
+
+query TR
 SELECT g, PERCENTILE_CONT(0) WITHIN GROUP (ORDER BY x) FROM s GROUP BY g ORDER BY g
 ----
 a
@@ -1090,6 +1162,42 @@ NULL
 16
 NULL
 
+query IR
+SELECT id, MEDIAN(x) OVER (PARTITION BY g ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM s ORDER BY id
+----
+1
+11.000
+2
+6.500
+3
+6.500
+4
+-1.000
+5
+-0.500
+6
+-4.000
+7
+3.000
+8
+13.000
+9
+19.500
+10
+13.000
+11
+5.000
+12
+20.000
+13
+5.000
+14
+5.000
+15
+NULL
+16
+NULL
+
 query TT
 SELECT g, STRING_AGG(x, '|') WITHIN GROUP (ORDER BY id DESC) FROM s GROUP BY g ORDER BY g
 ----
@@ -1102,4 +1210,28 @@ c
 d
 5|5
 e
+NULL
+
+query TT
+SELECT g, LISTAGG(x, '|') WITHIN GROUP (ORDER BY id DESC) FROM s GROUP BY g ORDER BY g
+----
+a
+11|-9|3|-4|2|11
+b
+5|-3|26|13
+c
+20
+d
+5|5
+e
+NULL
+
+query IT
+SELECT id, LISTAGG(x, '|') OVER (PARTITION BY g) FROM s WHERE g IN ('c', 'e') ORDER BY id
+----
+12
+20
+15
+NULL
+16
 NULL

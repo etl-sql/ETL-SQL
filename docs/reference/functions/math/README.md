@@ -17,6 +17,7 @@
 | [DEGREES](degrees.md) | Converts an angle value in radians to degrees. |
 | [EXP](exp.md) | Returns e (Euler's number) raised to the specified power. |
 | [FLOOR](floor.md) | Returns the largest integer less than or equal to a number. |
+| [LN](ln.md) | Returns the natural logarithm (base e) of a number. `LN` is an alias for `LOG`. |
 | [LOG](log.md) | Returns the natural logarithm (base e) of a number. |
 | [LOG10](log10.md) | Returns the base-10 logarithm of a number. |
 | [MOD](mod.md) | Returns the remainder of integer division. |

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Functions;
 
@@ -20,6 +21,7 @@ namespace ETL_SQL.Engine.Functions
 
             registry.RegisterWithHelp("ROUND", Round, "ROUND(numeric, decimals): Rounds a numeric value to a specified number of decimal places.");
             registry.RegisterWithHelp("CEILING", (args, ctx) => args[0] == null ? null : (decimal.TryParse(args[0]?.ToString(), out var n) ? Math.Ceiling(n) : null), "CEILING(n): Returns the smallest integer greater than or equal to the number.");
+            registry.RegisterAlias("CEIL", "CEILING", "CEIL(n): Alias for CEILING.");
             registry.RegisterWithHelp("FLOOR", (args, ctx) => args[0] == null ? null : (decimal.TryParse(args[0]?.ToString(), out var n) ? Math.Floor(n) : null), "FLOOR(n): Returns the largest integer less than or equal to the number.");
 
             registry.RegisterWithHelp("SQRT", (args, ctx) =>
@@ -39,12 +41,20 @@ namespace ETL_SQL.Engine.Functions
                 return (decimal)Math.Pow(b, p);
             }, "POWER(base, exp): Returns the result of a base raised to an exponent.");
 
+            registry.RegisterAlias("POW", "POWER", "POW(base, exp): Alias for POWER.");
+            registry.RegisterWithHelp("QUOTIENT", Quotient, "QUOTIENT(n, d): Returns the whole number of times that d goes into n.");
+            registry.RegisterWithHelp("TRUNCATE", TruncateNumber, "TRUNCATE(n, decimals): Cuts a number to a number of decimal places, without rounding.");
+
             registry.RegisterWithHelp("MOD", (args, ctx) => args.Count >= 2 && args[0] != null && args[1] != null ? (decimal.TryParse(args[0]?.ToString(), out var n1) && decimal.TryParse(args[1]?.ToString(), out var n2) && n2 != 0 ? n1 % n2 : null) : null, "MOD(n, d): Returns the remainder of a division.");
 
             registry.RegisterWithHelp("EXP", (args, ctx) => args[0] == null ? null : (decimal)Math.Exp(Convert.ToDouble(args[0])), "EXP(n): Returns e raised to the power of n.");
             registry.RegisterWithHelp("LOG", (args, ctx) => args.Count >= 2 ? (decimal)Math.Log(Convert.ToDouble(args[0]), Convert.ToDouble(args[1])) : (args[0] == null ? null : (decimal)Math.Log(Convert.ToDouble(args[0]))), "LOG(n[, base]): Returns the logarithm of n.");
+            registry.RegisterWithHelp("LN", (args, ctx) => (decimal)Math.Log(Convert.ToDouble(args[0])), "LN(n): Returns the natural logarithm of n.");
             registry.RegisterWithHelp("LOG10", (args, ctx) => args[0] == null ? null : (decimal)Math.Log10(Convert.ToDouble(args[0])), "LOG10(n): Returns the base-10 logarithm of n.");
             registry.RegisterWithHelp("RAND", Rand, "RAND([seed]): Returns a random number between 0 and 1. The same seed gives the same number.");
+            registry.RegisterWithHelp("RANDOM", (args, ctx) => (decimal)Random.Shared.NextDouble(), "RANDOM(): Returns a random number from 0 up to, but not including, 1.");
+            registry.RegisterWithHelp("RANDOM_INT", RandomInt, "RANDOM_INT(min, max): Returns a random whole number from min to max. Both can be returned.");
+            registry.RegisterWithHelp("RANDOM_DECIMAL", RandomDecimal, "RANDOM_DECIMAL(min, max): Returns a random decimal number from min to max.");
 
             registry.RegisterWithHelp("SAFE_DIVIDE", SafeDivide, "SAFE_DIVIDE(num, den[, fallback]): Returns num / den or fallback (default 0) if den is 0 or NULL.");
             registry.RegisterWithHelp("AGE_BUCKET", AgeBucket, "AGE_BUCKET(days): Buckets days into '0-30', '31-60', '61-90', '91-120', or '120+'.");
@@ -142,6 +152,33 @@ namespace ETL_SQL.Engine.Functions
             args.Count == 0 || args[0] is null or DBNull
                 ? (decimal)_random.NextDouble()
                 : (decimal)new Random(Convert.ToInt64(args[0], System.Globalization.CultureInfo.InvariantCulture).GetHashCode()).NextDouble();
+
+        private static object? RandomInt(List<object?> args, IExecutionContext ctx)
+        {
+            var (min, max) = (Convert.ToInt64(args[0], System.Globalization.CultureInfo.InvariantCulture), Convert.ToInt64(args[1], System.Globalization.CultureInfo.InvariantCulture));
+            if (min > max) throw new ExecutionException($"RANDOM_INT: the lower bound {min} is greater than the upper bound {max}.");
+            // The upper bound of NextInt64 is never returned.
+            return max == long.MaxValue ? Random.Shared.NextInt64(min, max) : Random.Shared.NextInt64(min, max + 1);
+        }
+
+        private static object? RandomDecimal(List<object?> args, IExecutionContext ctx)
+        {
+            var (min, max) = (Convert.ToDecimal(args[0], System.Globalization.CultureInfo.InvariantCulture), Convert.ToDecimal(args[1], System.Globalization.CultureInfo.InvariantCulture));
+            if (min > max) throw new ExecutionException($"RANDOM_DECIMAL: the lower bound {min} is greater than the upper bound {max}.");
+            return min + (decimal)Random.Shared.NextDouble() * (max - min);
+        }
+
+        private static object? Quotient(List<object?> args, IExecutionContext ctx)
+        {
+            var (number, divisor) = (Convert.ToDecimal(args[0], System.Globalization.CultureInfo.InvariantCulture), Convert.ToDecimal(args[1], System.Globalization.CultureInfo.InvariantCulture));
+            if (divisor == 0) throw new ExecutionException("QUOTIENT: division by zero.");
+            // Without the remainder first, a quotient just below a whole number would be rounded up to it.
+            return Math.Truncate((number - number % divisor) / divisor);
+        }
+
+        private static object? TruncateNumber(List<object?> args, IExecutionContext ctx) =>
+            decimal.TryParse(TypeConverter.ToInvariantText(args[0]), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _)
+                ? Trunc(args, ctx) : null;
 
         private static object? Round(List<object?> args, IExecutionContext ctx)
         {

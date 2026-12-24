@@ -33,6 +33,13 @@ public class OracleDialect : DefaultSqlDialect
         if ((funcName == "YEAR" || funcName == "MONTH" || funcName == "DAY") && arguments.Count == 1)
             return $"EXTRACT({funcName} FROM {compileArg(arguments[0])})";
 
+        if ((funcName == "HOUR" || funcName == "MINUTE") && arguments.Count == 1)
+            return $"EXTRACT({funcName} FROM {compileArg(arguments[0])})";
+
+        // EXTRACT gives the second with its fraction.
+        if (funcName == "SECOND" && arguments.Count == 1)
+            return $"FLOOR(EXTRACT(SECOND FROM {compileArg(arguments[0])}))";
+
         if (funcName == "SUBSTRING" && arguments.Count == 3)
             return $"SUBSTR({compileArg(arguments[0])}, {compileArg(arguments[1])}, {compileArg(arguments[2])})";
 

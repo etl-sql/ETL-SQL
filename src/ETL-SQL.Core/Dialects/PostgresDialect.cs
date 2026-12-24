@@ -32,6 +32,13 @@ public class PostgresDialect : DefaultSqlDialect
         if ((funcName == "YEAR" || funcName == "MONTH" || funcName == "DAY") && arguments.Count == 1)
             return $"EXTRACT({funcName} FROM {compileArg(arguments[0])})";
 
+        if ((funcName == "HOUR" || funcName == "MINUTE") && arguments.Count == 1)
+            return $"EXTRACT({funcName} FROM {compileArg(arguments[0])})";
+
+        // EXTRACT gives the second with its fraction.
+        if (funcName == "SECOND" && arguments.Count == 1)
+            return $"FLOOR(EXTRACT(SECOND FROM {compileArg(arguments[0])}))";
+
         if (funcName == "TRUNC" && arguments.Count == 1)
             return $"DATE_TRUNC('day', {compileArg(arguments[0])})";
 

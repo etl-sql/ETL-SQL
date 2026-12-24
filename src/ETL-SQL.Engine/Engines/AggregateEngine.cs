@@ -498,7 +498,7 @@ public class AggregateEngine
         return name == "COUNT" || name == "SUM" || name == "AVG" || name == "MIN" || name == "MAX"
             || name == "EVERY" || name == "ANY" || name == "SOME"
             || name == "APPROX_COUNT_DISTINCT"
-            || name == "STRING_AGG" || name == "LIST_AGG"
+            || name == "STRING_AGG" || name == "LIST_AGG" || name == "LISTAGG" || name == "MEDIAN"
             || name == "PERCENTILE_CONT" || name == "PERCENTILE_DISC"
             || name == "VAR" || name == "VARP" || name == "VAR_SAMP" || name == "VAR_POP"
             || name == "STDEV" || name == "STDEVP" || name == "STDDEV" || name == "STDDEV_SAMP" || name == "STDDEV_POP"
@@ -684,6 +684,8 @@ public class AggregateEngine
                     return EvaluateBooleanAggregate(valsByArg[0], requireAll: false);
                 case "TOTAL":
                 case "LIST_AGG":
+                case "LISTAGG":
+                case "MEDIAN":
                     {
                         var state = CreateState(f);
                         foreach (var row in rows) await state.Update(row, f, _context);
@@ -977,7 +979,7 @@ public class AggregateEngine
             foreach (var call in calls)
             {
                 if (call.Arguments.Count > 1 && AggregateName(call) is "SUM" or "TOTAL" or "COUNT" or "AVG" or "MIN" or "MAX" or "EVERY" or "ANY" or "SOME"
-                    or "APPROX_COUNT_DISTINCT" or "VAR" or "VAR_SAMP" or "VARP" or "VAR_POP" or "STDEV" or "STDDEV" or "STDDEV_SAMP" or "STDEVP" or "STDDEV_POP")
+                    or "APPROX_COUNT_DISTINCT" or "VAR" or "VAR_SAMP" or "VARP" or "VAR_POP" or "STDEV" or "STDDEV" or "STDDEV_SAMP" or "STDEVP" or "STDDEV_POP" or "MEDIAN")
                     throw new ExecutionException(
                         $"{call.FunctionName.ToUpperInvariant()} takes one argument, but it has {call.Arguments.Count}."
                         + (AggregateName(call) is "MIN" or "MAX" ? " Use LEAST or GREATEST to compare values in one row." : ""),
@@ -1004,7 +1006,8 @@ public class AggregateEngine
             "VAR" or "VAR_SAMP" or "VARP" or "VAR_POP"
                 or "STDEV" or "STDDEV" or "STDDEV_SAMP" or "STDEVP" or "STDDEV_POP" => new VarianceState(name),
             "COVAR_SAMP" or "COVAR_POP" or "CORR" => new CovarianceState(name),
-            "STRING_AGG" or "LIST_AGG" or "GROUP_CONCAT" => new StringCollectionState(),
+            "STRING_AGG" or "LIST_AGG" or "LISTAGG" or "GROUP_CONCAT" => new StringCollectionState(),
+            "MEDIAN" => new MedianState(f.IsDistinct),
             "PERCENTILE_CONT" or "PERCENTILE_DISC" => new PercentileState(name == "PERCENTILE_CONT"),
             _ => new GenericState(f)
         };
@@ -1459,6 +1462,29 @@ public class AggregateEngine
         private FunctionCallExpression? _function;
 
         private readonly record struct CollectedValue(object? Value, object?[]? OrderKeys, long Sequence);
+    }
+
+    /// <summary>The middle value, or the average of the two middle values (#403).</summary>
+    private sealed class MedianState(bool distinct) : AggregateState
+    {
+        private readonly List<decimal> _values = new();
+
+        protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
+        {
+            if (!await PassesFilter(row, f, context)) return 0;
+            var value = await Operand(context, f.Arguments[0], row);
+            if (value is null or DBNull) return 0;
+            _values.Add(SafeToDecimal(value, context));
+            return 16L;
+        }
+
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine)
+        {
+            if (_values.Count == 0) return new ValueTask<object?>((object?)null);
+            var sorted = (distinct ? _values.Distinct() : _values).Order().ToList();
+            var (lower, upper) = (sorted[(sorted.Count - 1) / 2], sorted[sorted.Count / 2]);
+            return new ValueTask<object?>(lower + (upper - lower) / 2);
+        }
     }
 
     private sealed class PercentileState(bool continuous) : AggregateState

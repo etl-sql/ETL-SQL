@@ -398,7 +398,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `CURRENT_DATE()` | Date | [CURRENT_DATE.md](reference/functions/datetime/current_date.md) | Current date (no time) |
 | `CURRENT_TIME()` | Date | [CURRENT_TIME.md](reference/functions/datetime/current_time.md) | Current time |
 | `CURRENT_TIMESTAMP()` | Date | [CURRENT_TIMESTAMP.md](reference/functions/datetime/current_timestamp.md) | Current datetime (UTC) |
-| `DATETRUNC(datepart, date)` | Date | [DATETRUNC.md](reference/functions/datetime/date_trunc.md) | Truncates date to unit boundary |
+| `DATETRUNC(datepart, date)` | Date | [DATETRUNC.md](reference/functions/datetime/datetrunc.md) | Truncates date to unit boundary |
 | `DATE_TRUNC(datepart, date)` | Date | [DATE_TRUNC.md](reference/functions/datetime/date_trunc.md) | Postgres-style datetrunc function |
 | `DAY(date)` | Date | [DAY.md](reference/functions/datetime/day.md) | Day-of-month component |
 | `MONTH(date)` | Date | [MONTH.md](reference/functions/datetime/month.md) | Month component |
@@ -427,7 +427,8 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `POW(base, exponent)` | Math | [POW.md](reference/functions/math/pow.md) | Alias for POWER |
 | `SQRT(number)` | Math | [SQRT.md](reference/functions/math/sqrt.md) | Square root |
 | `EXP(number)` | Math | [EXP.md](reference/functions/math/exp.md) | e raised to the power of number |
-| `LOG(number)` / `LN(number)` | Math | [LOG.md](reference/functions/math/log.md) | Natural logarithm |
+| `LOG(number)` | Math | [LOG.md](reference/functions/math/log.md) | Natural logarithm |
+| `LN(number)` | Math | [LN.md](reference/functions/math/ln.md) | Alias for LOG |
 | `LOG10(number)` | Math | [LOG10.md](reference/functions/math/log10.md) | Base-10 logarithm |
 | `LEAST(value1, value2, ...)` | Math | [LEAST.md](reference/functions/collections/least.md) | Smallest of arguments |
 | `GREATEST(value1, value2, ...)` | Math | [GREATEST.md](reference/functions/collections/greatest.md) | Largest of arguments |
@@ -447,7 +448,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `RADIANS(degrees)` | Math | [RADIANS.md](reference/functions/math/radians.md) | Converts degrees to radians |
 | `PI()` | Math | [PI.md](reference/functions/math/pi.md) | Mathematical constant Ï€ |
 | `QUOTIENT(number, divisor)` | Math | [QUOTIENT.md](reference/functions/math/quotient.md) | Integer quotient of division |
-| `TRUNCATE(number, decimals)` | Math | [TRUNCATE.md](reference/statements/dml/truncate.md) | Truncates number to N decimal places |
+| `TRUNCATE(number, decimals)` | Math | [TRUNCATE.md](reference/functions/math/truncate.md) | Truncates number to N decimal places |
 | `BITAND(a, b)` | Math | [BITAND.md](reference/functions/bitwise/bitand.md) | Bitwise AND |
 | `BITOR(a, b)` | Math | [BITOR.md](reference/functions/bitwise/bitor.md) | Bitwise OR |
 | `BITXOR(a, b)` | Math | [BITXOR.md](reference/functions/bitwise/bitxor.md) | Bitwise XOR |
@@ -469,8 +470,6 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `TRY_CAST(value AS type)` | System | [TRY_CAST.md](reference/functions/conversion/try_cast.md) | Converts value to type, NULL on fail |
 | `CONVERT(type, value)` | System | [CONVERT.md](reference/functions/conversion/convert.md) | Converts value to type |
 | `TRY_CONVERT(type, value)` | System | [TRY_CONVERT.md](reference/functions/conversion/try_convert.md) | CONVERT with NULL on failure |
-| `PARSE(string, type)` | System | [PARSE.md](reference/functions/conversion/parse.md) | Culture-aware string to type |
-| `TRY_PARSE(string, type)` | System | [TRY_PARSE.md](reference/functions/conversion/try_parse.md) | PARSE with NULL on failure |
 | `HASHBYTES(algorithm, string)` | System | [HASHBYTES.md](reference/functions/cryptography/hashbytes.md) | Returns hash of string |
 | `NEWID()` | System | [NEWID.md](reference/functions/random-guid/newid.md) | Generates a new GUID |
 | `NEWSEQUENTIALID()` | System | [NEWSEQUENTIALID.md](reference/functions/random-guid/newsequentialid.md) | Time-ordered GUID v7 |
@@ -2469,6 +2468,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `BITSHIFTRIGHT` | Function | Canonical built-in function |
 | `BITXOR` | Function | Canonical built-in function |
 | `CAST` | Function | Canonical built-in function |
+| `CEIL` | Function | Canonical built-in function |
 | `CEILING` | Function | Canonical built-in function |
 | `CHAR` | Function | Canonical built-in function |
 | `CHARINDEX` | Function | Canonical built-in function |
@@ -2493,6 +2493,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `DATEPART` | Function | Canonical built-in function |
 | `DATETIMEFROMPARTS` | Function | Canonical built-in function |
 | `DATETIMEOFFSETSFROMPARTS` | Function | Canonical built-in function |
+| `DATETRUNC` | Function | Canonical built-in function |
 | `DECODE` | Function | Canonical built-in function |
 | `DEGREES` | Function | Canonical built-in function |
 | `DENSE_RANK` | Function | Canonical built-in function |
@@ -2546,6 +2547,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `LEN` | Function | Canonical built-in function |
 | `LENGTH` | Function | Canonical built-in function |
 | `LEVENSHTEIN` | Function | Canonical built-in function |
+| `LISTAGG` | Function | Canonical built-in function |
 | `LN` | Function | Canonical built-in function |
 | `LOG` | Function | Canonical built-in function |
 | `LOWER` | Function | Canonical built-in function |
@@ -2555,6 +2557,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `MASK_PHONE` | Function | Canonical built-in function |
 | `MASK_SSN` | Function | Canonical built-in function |
 | `MAX` | Function | Canonical built-in function |
+| `MEDIAN` | Function | Canonical built-in function |
 | `METAPHONE` | Function | Canonical built-in function |
 | `MIN` | Function | Canonical built-in function |
 | `MOD` | Function | Canonical built-in function |
@@ -2583,8 +2586,10 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `PERCENTILE_DISC` | Function | Canonical built-in function |
 | `PI` | Function | Canonical built-in function |
 | `POSITION` | Function | Canonical built-in function |
+| `POW` | Function | Canonical built-in function |
 | `POWER` | Function | Canonical built-in function |
 | `QUOTENAME` | Function | Canonical built-in function |
+| `QUOTIENT` | Function | Canonical built-in function |
 | `RADIANS` | Function | Canonical built-in function |
 | `RANDOM` | Function | Canonical built-in function |
 | `RANDOM_DECIMAL` | Function | Canonical built-in function |
