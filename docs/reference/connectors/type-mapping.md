@@ -9,14 +9,12 @@ engine values are formatted when written back. Every entry below is verified aga
 Inside the engine (`#temp` tables, expressions, variables, `CAST`, and `TRANSFORM`), types follow
 these rules:
 
-- **Integers store as `decimal`**: `TINYINT`, `SMALLINT`, `INT`, `INTEGER`, and `BIGINT` all truncate
-  and store as CLR `decimal` (`System.Decimal`) when cast or coerced by engine expressions and
-  columnar operators. Database readers initially emit driver-native integer types (`byte`, `short`,
-  `int`, `long`), which the engine normalizes to `decimal` during arithmetic, comparisons, and casts.
+- **Integers**: `TINYINT` stores as `byte`, `SMALLINT` as `short`, `INT` and `INTEGER` as `int`, and
+  `BIGINT` as `long`. Arithmetic on them gives `decimal`.
 - **Exact numeric**: `DECIMAL`, `NUMERIC`, and `MONEY` store as `decimal`.
 - **Floating point**: `FLOAT` and `DOUBLE` store as `double`; `REAL` stores as `float`.
 - **Boolean**: `BIT`, `BOOLEAN`, and `BOOL` store as `bool`.
-- **Temporal**: `DATE` stores as `DateOnly`; `DATETIME` and `TIMESTAMP` store as `DateTime`;
+- **Temporal**: `DATE` stores as `DateOnly`; `DATETIME`, `DATETIME2`, `SMALLDATETIME`, and `TIMESTAMP` store as `DateTime`;
   `DATETIMEOFFSET` stores as `DateTimeOffset`; `TIME` stores as `TimeSpan`.
 - **Text and structured text**: `CHAR`, `NCHAR`, `VARCHAR`, `NVARCHAR`, `VARCHAR2`, `TEXT`, `NTEXT`,
   `STRING`, `JSON`, and `XML` store as `string`.
@@ -31,7 +29,7 @@ Reads pass directly through `Microsoft.Data.SqlClient` (`reader.GetValue(i)`).
 
 | Native Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `tinyint`, `smallint`, `int`, `bigint` | `byte`, `short`, `int`, `long` → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `tinyint`, `smallint`, `int`, `bigint` | `byte`, `short`, `int`, `long` | Arithmetic gives `decimal` |
 | `decimal`, `numeric`, `money`, `smallmoney` | `decimal` | Exact precision preserved |
 | `float`, `real` | `double`, `float` | IEEE 754 |
 | `bit` | `bool` | — |
@@ -50,7 +48,7 @@ Reads run through `MapPostgresValue(reader, i)` over `NpgsqlDataReader.GetValue(
 
 | Native Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `smallint`, `integer`, `bigint` | `short`, `int`, `long` → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `smallint`, `integer`, `bigint` | `short`, `int`, `long` | Arithmetic gives `decimal` |
 | `numeric`, `decimal`, `money` | `decimal` | Exact precision preserved |
 | `real`, `double precision` | `float`, `double` | — |
 | `boolean` | `bool` | — |
@@ -93,7 +91,7 @@ Reads pass directly through `MySqlConnector` (`reader.GetValue(i)`).
 | Native Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
 | `TINYINT(1)` | `bool` | `MySqlConnector` default (`TreatTinyAsBoolean=true`) |
-| `TINYINT`, `SMALLINT`, `INT`, `BIGINT` (signed/unsigned) | CLR integer → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `TINYINT`, `SMALLINT`, `INT`, `BIGINT` (signed/unsigned) | CLR integer | Arithmetic gives `decimal` |
 | `DECIMAL`, `NUMERIC` | `decimal` | — |
 | `FLOAT`, `DOUBLE` | `float`, `double` | — |
 | `DATE`, `DATETIME`, `TIMESTAMP` | `DateTime` | Engine `DateOnly` writes serialize as `yyyy-MM-dd` for both MySQL write paths |
@@ -109,7 +107,7 @@ Reads pass directly through `Snowflake.Data` (`reader.GetValue(i)`).
 
 | Native Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `NUMBER(p, 0)`, `INT`, `BIGINT` | `long` / `decimal` → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `NUMBER(p, 0)`, `INT`, `BIGINT` | `long` / `decimal` | Arithmetic gives `decimal` |
 | `NUMBER(p, s)`, `DECIMAL` | `decimal` | — |
 | `FLOAT`, `DOUBLE` | `double` | — |
 | `BOOLEAN` | `bool` | — |
@@ -128,7 +126,7 @@ Reads pass directly through `Google.Cloud.BigQuery.V2` (`row[fieldName]`).
 
 | Native Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `INT64` | `long` → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `INT64` | `long` | Arithmetic gives `decimal` |
 | `FLOAT64` | `double` | — |
 | `NUMERIC`, `BIGNUMERIC` | `BigQueryNumeric`, `BigQueryBigNumeric` | Cast to `STRING` or `FLOAT64` in pushdown when using engine arithmetic |
 | `BOOL` | `bool` | — |
@@ -151,7 +149,7 @@ their stored **storage class**, not declared column affinity.
 
 | Storage Class | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `INTEGER` | `long` → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `INTEGER` | `long` | Arithmetic gives `decimal` |
 | `REAL` | `double` | — |
 | `TEXT` | `string` | Dates, decimals, and GUIDs stored as ISO text arrive as `string` until cast |
 | `BLOB` | `byte[]` | — |
@@ -178,7 +176,7 @@ Reads run through `ConvertBsonValue(BsonValue)`.
 | BSON Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
 | `BsonDocument`, `BsonArray` | `string` (JSON) | Serialized via `val.ToJson()` |
-| `Int32`, `Int64` | `int`, `long` → `decimal` | Mapped via `BsonTypeMapper.MapToDotNetValue`; normalized to `decimal` on engine cast/arithmetic |
+| `Int32`, `Int64` | `int`, `long` | Mapped via `BsonTypeMapper.MapToDotNetValue`. Arithmetic gives `decimal` |
 | `Double`, `Decimal128` | `double`, `decimal` | — |
 | `Boolean`, `String`, `DateTime` | `bool`, `string`, `DateTime` | — |
 | `ObjectId`, other BSON types | `ObjectId` or `string` | Fallback calls `val.ToString()` |
@@ -195,7 +193,7 @@ passes values through `ConvertNeo4jValue`.
 
 | Cypher / Driver Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `Integer` | `long` → `decimal` | Normalized to `decimal` on engine cast/arithmetic |
+| `Integer` | `long` | Arithmetic gives `decimal` |
 | `Float` | `double` | — |
 | `Boolean`, `String`, `Bytes` | `bool`, `string`, `byte[]` | — |
 | `INode`, `IRelationship`, maps, lists (in `EXECUTE`) | `string` (JSON) | Serialized via `JsonSerializer.Serialize` |

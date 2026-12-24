@@ -72,9 +72,15 @@ public static class EvaluationUtils
             if (b is bool bb && a is string sa1 && (sa1.Equals("ON", StringComparison.OrdinalIgnoreCase) || sa1.Equals("OFF", StringComparison.OrdinalIgnoreCase)))
                 return bb == sa1.Equals("ON", StringComparison.OrdinalIgnoreCase);
 
+            // COMPAT_BREAK: 0.24 — BIT 1 used to differ from the number 1. Text such as 'true' still compares as text.
+            if (a is bool flagA && b is not bool) return IsSoftEqual(b, flagA ? 1m : 0m) || IsSameFlagText(b, flagA);
+            if (b is bool flagB && a is not bool) return IsSoftEqual(a, flagB ? 1m : 0m) || IsSameFlagText(a, flagB);
+
+            if (ValueComparison.TryCompareBeyondDecimal(a, b, out var beyondDecimal)) return beyondDecimal == 0;
+
             if (decimal.TryParse(Convert.ToString(a, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m1) && decimal.TryParse(Convert.ToString(b, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m2)) return m1 == m2;
 
-            if (TryToDateTime(a, out var dt1) && TryToDateTime(b, out var dt2)) return dt1.Ticks == dt2.Ticks;
+            if (ValueComparison.TryToInstant(a, out var dt1) && ValueComparison.TryToInstant(b, out var dt2)) return dt1.Ticks == dt2.Ticks;
         }
         catch (Exception ex)
         {
@@ -84,6 +90,9 @@ public static class EvaluationUtils
         var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         return a?.ToString()?.Equals(b?.ToString(), comparison) ?? false;
     }
+
+    private static bool IsSameFlagText(object? value, bool flag) =>
+        value is string text && text.Trim().Equals(flag ? bool.TrueString : bool.FalseString, StringComparison.OrdinalIgnoreCase);
 
     public static int CompareConstants(object? a, object? b, bool caseSensitive = false)
     {
@@ -120,6 +129,12 @@ public static class EvaluationUtils
         // COMPAT_BREAK: 0.24 — negative durations and those of 24 hours or more used to compare as text.
         if (a is TimeSpan spanA && b is TimeSpan spanB) return spanA.CompareTo(spanB);
 
+        // COMPAT_BREAK: 0.24 — BIT orders as the number 1 or 0. It used to order as the text True or False.
+        if (a is bool flagA) a = flagA ? 1m : 0m;
+        if (b is bool flagB) b = flagB ? 1m : 0m;
+        // COMPAT_BREAK: 0.24 — a very small FLOAT used to order as 0, and a very large one as text.
+        if (ValueComparison.TryCompareBeyondDecimal(a, b, out var beyondDecimal)) return beyondDecimal;
+
         // Numeric comparison via decimal (handles mixed numeric types and numeric-looking strings).
         // TryParse instead of Parse-in-try/catch avoids throwing and catching a FormatException on
         // every non-numeric comparison (e.g. a plain string sort) — an expensive per-call cost.
@@ -145,6 +160,8 @@ public static class EvaluationUtils
     {
         number = 0;
         if (value is string text && !HasDigit(text)) return false;
+        // Its place among numbers is settled by TryCompareBeyondDecimal. Here it only has to count as a number.
+        if (ValueComparison.IsBeyondDecimal(value)) return true;
         return decimal.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
             System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out number);
     }
@@ -169,7 +186,8 @@ public static class EvaluationUtils
 
         order = default;
         if (value is string text && !HasDigit(text)) return false;
-        if (!TryToDateTime(value, out var date)) return false;
+        // COMPAT_BREAK: 0.24 — values with an offset used to order by their local time.
+        if (!ValueComparison.TryToInstant(value, out var date)) return false;
         order = new TemporalOrder(TemporalBand.Calendar, date.Ticks);
         return true;
     }

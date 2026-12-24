@@ -18,11 +18,10 @@ namespace ETL_SQL.Tests.Hardening
     public class SpillStoreResilienceTests
     {
         [Theory]
-        [InlineData("Integer", 42L)]
         [InlineData("TINYINT", 256L)]
         [InlineData("SMALLINT", -32769L)]
         [InlineData("INT", 2147483648L)]
-        public async Task ArrowReader_PreservesUnspecifiedOrOutOfRangeIntegersAsDecimal(string logicalType, long value)
+        public async Task ArrowReader_KeepsAWholeNumberThatDoesNotFitItsRecordedType(string logicalType, long value)
         {
             await using var evaluator = NewEvaluator();
             using var store = new SpillStore(evaluator);
@@ -38,7 +37,7 @@ namespace ETL_SQL.Tests.Hardening
 
             await using var reader = await store.CreateReaderAsync("integer_fallback");
             var row = await reader.AsEnumerableAsync().SingleAsync();
-            Assert.Equal((decimal)value, Assert.IsType<decimal>(row["Id"]));
+            Assert.Equal(value, Assert.IsType<long>(row["Id"]));
         }
 
 
@@ -284,12 +283,12 @@ namespace ETL_SQL.Tests.Hardening
             try
             {
                 Assert.Equal(2, result.RowCount);
-                Assert.Equal("Integer", result.Schema.Fields[result.Schema.GetOrdinal("Id")].LogicalType);
+                Assert.Equal("INT", result.Schema.Fields[result.Schema.GetOrdinal("Id")].LogicalType);
                 Assert.Equal(7L, result.GetColumn<long>("Id").Values.Span[0]);
                 Assert.Equal(8L, result.GetColumn<long>("Id").Values.Span[1]);
                 Assert.Equal(12.5m, result.GetColumn<decimal>("Amount").Values.Span[0]);
                 Assert.True(result.GetColumn<decimal>("Amount").IsNull(1));
-                Assert.True(result.GetColumn<bool>("Enabled").Values.Span[0]);
+                Assert.Equal(1, result.GetColumn<byte>("Enabled").Values.Span[0]);
                 Assert.Equal(timestamp, result.GetColumn<DateTime>("At").Values.Span[0]);
                 Assert.Equal("00123", result.GetUtf8Column("Label").GetBoxedValue(0));
                 Assert.True(result.GetUtf8Column("Label").IsNull(1));
@@ -350,7 +349,7 @@ namespace ETL_SQL.Tests.Hardening
                 Assert.Equal(10L, result.GetColumn<long>("Id").Values.Span[0]);
                 Assert.Equal(4.25m, result.GetColumn<decimal>("Amount").Values.Span[0]);
                 Assert.True(result.GetColumn<decimal>("Amount").IsNull(1));
-                Assert.True(result.GetColumn<bool>("Flag").Values.Span[0]);
+                Assert.Equal(1, result.GetColumn<byte>("Flag").Values.Span[0]);
                 Assert.Equal("001", result.GetUtf8Column("Label").GetBoxedValue(0));
                 Assert.True(result.GetUtf8Column("Label").IsNull(1));
                 Assert.Equal(instant, result.GetColumn<DateTimeOffset>("OccurredAt").Values.Span[0]);
@@ -364,27 +363,34 @@ namespace ETL_SQL.Tests.Hardening
         }
 
         [Fact]
-        public async Task ArrowWriter_HeterogeneousColumnReportsTypedPersistenceBoundaryWithoutValue()
+        public async Task ArrowWriter_ColumnThatChangesItsTypeKeepsEveryValue()
         {
             var e = NewEvaluator();
-            e.SpillEncryptionEnabled = false;
-            e.SpillCompressionEnabled = false;
             using var store = new SpillStore(e);
-            var writer = await store.CreateWriterAsync("heterogeneous_prices");
+            object?[] values = [12.5m, "text", 3, null, 4.5d, "\x1Ev:text that looks stored"];
+            await using (var writer = await store.CreateWriterAsync("heterogeneous_prices", flushBatchRows: 1))
+                foreach (var value in values)
+                    await writer.WriteRowAsync(new Row { ["Price"] = value });
 
-            await writer.WriteRowAsync(new Row { ["Price"] = 12.5m });
-            await writer.WriteRowAsync(new Row { ["Price"] = "sensitive-HR-value" });
+            await using var reader = await store.CreateReaderAsync("heterogeneous_prices");
+            var rows = await reader.AsEnumerableAsync().ToListAsync();
+            Assert.Equal(values, rows.Select(row => row["Price"]));
+        }
 
-            var error = await Assert.ThrowsAsync<ExecutionException>(
-                () => writer.DisposeAsync().AsTask());
+        [Fact]
+        public async Task ArrowWriter_RefusesAValueItCannotStoreExactly()
+        {
+            var e = NewEvaluator();
+            using var store = new SpillStore(e);
+            var writer = await store.CreateWriterAsync("unusual_prices");
+            await writer.WriteRowAsync(new Row { ["Price"] = new Uri("https://sensitive-hr-value/") });
 
-            Assert.Contains("heterogeneous_prices", error.Message);
-            Assert.Contains("column 'Price'", error.Message);
-            Assert.Contains("row 2", error.Message);
-            Assert.Contains("decimal", error.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("String", error.Message);
-            Assert.Contains("heterogeneous", error.Message);
-            Assert.DoesNotContain("sensitive-HR-value", error.ToString());
+            var error = await Assert.ThrowsAsync<ExecutionException>(() => writer.DisposeAsync().AsTask());
+
+            Assert.Contains("SPILL_TYPE_NOT_SUPPORTED", error.Message);
+            Assert.Contains("Column: 'Price'", error.Message);
+            Assert.Contains("Uri", error.Message);
+            Assert.DoesNotContain("sensitive-hr-value", error.ToString());
         }
     }
 }

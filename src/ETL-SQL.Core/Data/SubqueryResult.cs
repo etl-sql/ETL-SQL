@@ -79,18 +79,22 @@ public class CanonicalEqualityComparer : IEqualityComparer<object?>
         if (obj is decimal d) return d.GetHashCode();
         if (obj is int i) return ((decimal)i).GetHashCode();
         if (obj is long l) return ((decimal)l).GetHashCode();
-        if (obj is double dbl) return ((decimal)dbl).GetHashCode();
-        if (obj is float f) return ((decimal)f).GetHashCode();
+        if (obj is double dbl) return ValueComparison.TryToDecimal(dbl, out var wide) ? wide.GetHashCode() : dbl.GetHashCode();
+        if (obj is float f) return ValueComparison.TryToDecimal(f, out var narrow) ? narrow.GetHashCode() : ((double)f).GetHashCode();
+        if (obj is bool b) return (b ? 1m : 0m).GetHashCode();
 
         if (decimal.TryParse(Convert.ToString(obj, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m)) return m.GetHashCode();
 
         if (obj is DateTime dt) return dt.GetHashCode();
-        if (EvaluationUtils.TryToDateTime(obj, out var dt2)) return dt2.GetHashCode();
+        if (ValueComparison.TryToInstant(obj, out var dt2)) return dt2.GetHashCode();
 
-        if (obj is bool b) return b.GetHashCode();
-        if (obj.ToString()?.Equals("ON", StringComparison.OrdinalIgnoreCase) == true) return true.GetHashCode();
-        if (obj.ToString()?.Equals("OFF", StringComparison.OrdinalIgnoreCase) == true) return false.GetHashCode();
-
-        return obj.ToString()?.ToLowerInvariant().GetHashCode() ?? 0;
+        // Text that equals a BIT must land where the BIT does.
+        return obj.ToString()?.ToLowerInvariant() switch
+        {
+            null => 0,
+            "on" or "true" => 1m.GetHashCode(),
+            "off" or "false" => 0m.GetHashCode(),
+            var text => text.GetHashCode()
+        };
     }
 }

@@ -863,7 +863,13 @@ For the streaming path, rows are buffered until either `JoinSpillThreshold` rows
 ### SpillStore — encrypted spill I/O
 
 External operators write and read spill data through `ISpillStore`, exposed on `IExecutionContext`
-and implemented by `SpillStore` in `ETL-SQL.Engine/Spill/SpillStore.cs`.
+and implemented by `SpillStore` in `ETL-SQL.Engine/Spill/SpillStore.cs`. The Arrow format is in `SpillStore.Arrow.cs`.
+
+A value comes back with the same type and value that was written. Column types come from `TypeCatalog`
+([design](decisions/type-catalog.md)). A column that holds values of several types is stored as text by `SpillCell`, with
+the type of each value. If the column types change during a write, the Arrow writer starts a new section in the same
+file. A value with no exact stored form stops the statement with `SPILL_TYPE_NOT_SUPPORTED`. The Arrow schema version is
+2. Files of version 1, from earlier saved sessions, can still be read.
 
 **Session key model**
 
@@ -896,7 +902,7 @@ Every frame's AAD binds the 64-byte file header, the length-prefixed UTF-8 chunk
 
 **Read path** (`ISpillReader`)
 
-JSON chunks start with `ETLSQL-JSON-1`, followed by rows with explicit cell type tags. `JsonRowCodec`
+JSON chunks start with `ETLSQL-JSON-1`, followed by rows with explicit cell type tags. `SpillCell`
 uses a fixed set of scalar types, preserving string contents, decimal scale, floating-point types,
 date/time kinds and offsets, GUIDs and binary values. Structured JSON remains `JsonElement` data;
 the decoder never resolves arbitrary CLR type names. Untyped rows from earlier saved sessions and

@@ -56,25 +56,11 @@ public static class ColumnBatchAdapter
         }
     }
 
-    public static Type GetPhysicalType(string logicalType) => BaseType(logicalType) switch
-    {
-        "TINYINT" => typeof(byte),
-        "SMALLINT" => typeof(short),
-        "INT" or "INTEGER" => typeof(int),
-        "BIGINT" => typeof(long),
-        "FLOAT" or "DOUBLE" or "REAL" => typeof(double),
-        "DECIMAL" or "NUMERIC" or "MONEY" => typeof(decimal),
-        "BIT" or "BOOL" or "BOOLEAN" => typeof(byte),
-        "DATE" => typeof(DateOnly),
-        "DATETIME" or "TIMESTAMP" => typeof(DateTime),
-        "DATETIMEOFFSET" => typeof(DateTimeOffset),
-        "TIME" => typeof(TimeSpan),
-        "GUID" or "UUID" or "UNIQUEIDENTIFIER" => typeof(Guid),
-        "STRING" or "VARCHAR" or "NVARCHAR" or "TEXT" or "NTEXT" or "CHAR" or "NCHAR" or
-            "VARCHAR2" or "JSON" or "XML" or "PATH" => typeof(string),
-        "BINARY" or "VARBINARY" or "BLOB" or "LOB" or "BYTEA" => typeof(byte[]),
-        _ => throw new NotSupportedException($"Logical type '{logicalType}' does not yet have a native column buffer.")
-    };
+    public static Type GetPhysicalType(string logicalType) =>
+        logicalType == TypeCatalog.Mixed ? typeof(string) : Known(logicalType).BufferType;
+
+    private static CatalogType Known(string logicalType) => TypeCatalog.Find(logicalType)
+        ?? throw new NotSupportedException($"Logical type '{logicalType}' does not yet have a native column buffer.");
 
     /// <summary>
     /// Captures a batch's logical schema so later batches of the same stream can be built against
@@ -116,6 +102,7 @@ public static class ColumnBatchAdapter
         {
             for (var ordinal = 0; ordinal < table.Schema.ColumnCount; ordinal++)
             {
+                var column = ordinal;
                 var name = table.Schema.GetName(ordinal);
                 string logicalType;
                 if (logicalSchema != null && logicalSchema.TryGetValue(name, out var definition))
@@ -124,7 +111,7 @@ public static class ColumnBatchAdapter
                 }
                 else
                 {
-                    logicalType = InferLogicalType(table.Rows, ordinal, out var hasEvidence);
+                    logicalType = InferLogicalType(table.Rows.Count, row => table.Rows[row][column], out var hasEvidence);
                     // No non-NULL value in this batch means no evidence, not "it is a string".
                     if (!hasEvidence
                         && noEvidenceFallback != null
@@ -133,9 +120,8 @@ public static class ColumnBatchAdapter
                         logicalType = established.DataType;
                     }
                 }
-                var column = BuildColumn(table.Rows, ordinal, logicalType, out var physicalType);
-                fields.Add(new ColumnBatchField(name, physicalType, logicalType, IsNullable(table.Rows, ordinal)));
-                columns.Add(column);
+                columns.Add(BuildColumn(table.Rows.Count, row => table.Rows[row][column], logicalType));
+                fields.Add(new ColumnBatchField(name, GetPhysicalType(logicalType), logicalType, IsNullable(table.Rows, ordinal)));
             }
 
             return new ColumnBatch(new ColumnBatchSchema(fields), columns, table.Rows.Count);
@@ -207,80 +193,50 @@ public static class ColumnBatchAdapter
         return table;
     }
 
-    private static IColumnBuffer BuildColumn(
-        IReadOnlyList<Row> rows,
-        int ordinal,
-        string logicalType,
-        out Type physicalType)
+    /// <summary>
+    /// Builds one typed column. Values must already have the type, except in a table that declares its columns, where
+    /// storing a value converts it.
+    /// </summary>
+    public static IColumnBuffer BuildColumn(int count, Func<int, object?> valueAt, string logicalType)
     {
-        physicalType = GetPhysicalType(logicalType);
         // A typed column has no room for protection: the value would lose it or turn into the mask.
-        for (var i = 0; i < rows.Count; i++) ProtectionBoundary.ForSpill(rows[i][ordinal]);
-        switch (BaseType(logicalType))
+        object? At(int row) => ProtectionBoundary.ForSpill(valueAt(row)) is { } value and not DBNull ? value : null;
+
+        if (logicalType == TypeCatalog.Mixed) return Text(Spill.SpillCell.ToText);
+        return Known(logicalType).Name switch
         {
-            case "TINYINT":
-                return BuildFixed(rows, ordinal, Convert.ToByte);
-            case "SMALLINT":
-                return BuildFixed(rows, ordinal, Convert.ToInt16);
-            case "INT":
-            case "INTEGER":
-                return BuildFixed(rows, ordinal, Convert.ToInt32);
-            case "BIGINT":
-                return BuildFixed(rows, ordinal, Convert.ToInt64);
-            case "FLOAT":
-            case "DOUBLE":
-            case "REAL":
-                return BuildFixed(rows, ordinal, Convert.ToDouble);
-            case "DECIMAL":
-            case "NUMERIC":
-            case "MONEY":
-                return BuildFixed(rows, ordinal, Convert.ToDecimal);
-            case "BIT":
-            case "BOOL":
-            case "BOOLEAN":
-                return BuildFixed(rows, ordinal, value => Convert.ToBoolean(value) ? (byte)1 : (byte)0);
-            case "DATE":
-                return BuildFixed(rows, ordinal, value => value is DateOnly d ? d : DateOnly.FromDateTime(CoerceDateTime(value)));
-            case "DATETIME":
-            case "TIMESTAMP":
-                return BuildFixed(rows, ordinal, CoerceDateTime);
-            case "DATETIMEOFFSET":
-                return BuildFixed(rows, ordinal, value => value is DateTimeOffset dto ? dto : (EvaluationUtils.TryToDateTimeOffset(value, out var parsedDto) ? parsedDto : DateTimeOffset.Parse(value.ToString()!, System.Globalization.CultureInfo.InvariantCulture)));
-            case "TIME":
-                return BuildFixed(rows, ordinal, value => value is TimeSpan time ? time : TimeSpan.Parse(value.ToString()!));
-            case "GUID":
-            case "UUID":
-            case "UNIQUEIDENTIFIER":
-                return BuildFixed(rows, ordinal, value => value is Guid guid ? guid : Guid.Parse(value.ToString()!));
-            case "STRING":
-            case "VARCHAR":
-            case "NVARCHAR":
-            case "TEXT":
-            case "NTEXT":
-            case "CHAR":
-            case "NCHAR":
-            case "VARCHAR2":
-            case "JSON":
-            case "XML":
-            case "PATH":
-                return Utf8ColumnBuffer.FromStrings(rows.Select(row =>
-                {
-                    var value = row[ordinal];
-                    return value == null || value == DBNull.Value ? null : (value is string s ? s : TypeConverter.ToInvariantText(value));
-                }).ToArray());
-            case "BINARY":
-            case "VARBINARY":
-            case "BLOB":
-            case "LOB":
-            case "BYTEA":
-                return BinaryColumnBuffer.FromByteArrays(rows.Select(row =>
-                {
-                    var value = row[ordinal];
-                    if (value == null || value == DBNull.Value) return null;
-                    return value is byte[] bytes ? bytes : TypeConverter.Cast(value, "VARBINARY") as byte[];
-                }).ToArray());
-            default:
-                throw new NotSupportedException($"Logical type '{logicalType}' does not yet have a native column buffer.");
+            "BIT" => BuildFixed(count, At, value => Convert.ToBoolean(value) ? (byte)1 : (byte)0),
+            "TINYINT" => BuildFixed(count, At, Convert.ToByte),
+            "SMALLINT" => BuildFixed(count, At, Convert.ToInt16),
+            "INT" => BuildFixed(count, At, Convert.ToInt32),
+            "BIGINT" => BuildFixed(count, At, Convert.ToInt64),
+            "DECIMAL" => BuildFixed(count, At, Convert.ToDecimal),
+            "REAL" or "FLOAT" => BuildFixed(count, At, Convert.ToDouble),
+            "DATE" => BuildFixed(count, At, value => value is DateOnly day ? day : DateOnly.FromDateTime(CoerceDateTime(value))),
+            "TIME" => BuildFixed(count, At, value => value is TimeSpan time ? time : TimeSpan.Parse(value.ToString()!)),
+            "DATETIME" => BuildFixed(count, At, CoerceDateTime),
+            "DATETIMEOFFSET" => BuildFixed(count, At, value => value is DateTimeOffset moment ? moment
+                : EvaluationUtils.TryToDateTimeOffset(value, out var parsed) ? parsed
+                : DateTimeOffset.Parse(value.ToString()!, System.Globalization.CultureInfo.InvariantCulture)),
+            "UNIQUEIDENTIFIER" => BuildFixed(count, At, value => value is Guid id ? id : Guid.Parse(value.ToString()!)),
+            "VARCHAR" => Text(TypeConverter.ToInvariantText),
+            "VARBINARY" => BuildBinary(),
+            var name => throw new NotSupportedException($"Logical type '{name}' does not yet have a native column buffer.")
+        };
+
+        Utf8ColumnBuffer Text(Func<object, string?> toText)
+        {
+            var texts = new string?[count];
+            for (var row = 0; row < count; row++) texts[row] = At(row) is { } value ? toText(value) : null;
+            return Utf8ColumnBuffer.FromStrings(texts);
+        }
+
+        BinaryColumnBuffer BuildBinary()
+        {
+            var values = new byte[]?[count];
+            for (var row = 0; row < count; row++)
+                values[row] = At(row) is { } value ? value as byte[] ?? TypeConverter.Cast(value, "VARBINARY") as byte[] : null;
+            return BinaryColumnBuffer.FromByteArrays(values);
         }
     }
 
@@ -409,24 +365,22 @@ public static class ColumnBatchAdapter
             ? row
             : throw new ArgumentOutOfRangeException(nameof(row), "Selection vector contains an invalid row ordinal.");
 
-    private static ColumnBuffer<T> BuildFixed<T>(
-        IReadOnlyList<Row> rows,
-        int ordinal,
-        Func<object, T> convert) where T : unmanaged
+    private static ColumnBuffer<T> BuildFixed<T>(int count, Func<int, object?> valueAt, Func<object, T> convert) where T : unmanaged
     {
-        var buffer = ColumnBuffer<T>.Rent(rows.Count);
+        var buffer = ColumnBuffer<T>.Rent(count);
         try
         {
             var values = buffer.Values.Span;
-            for (var i = 0; i < rows.Count; i++)
+            for (var row = 0; row < count; row++)
             {
-                var value = rows[i][ordinal];
-                if (value == null || value == DBNull.Value)
+                if (valueAt(row) is { } value)
                 {
-                    buffer.SetNull(i);
+                    values[row] = convert(value);
                     continue;
                 }
-                values[i] = convert(value);
+                // A rented buffer still holds old values, and a spill writes the whole buffer.
+                values[row] = default;
+                buffer.SetNull(row);
             }
             return buffer;
         }
@@ -437,50 +391,45 @@ public static class ColumnBatchAdapter
         }
     }
 
+    /// <summary>The value of a column in a table that declares its type.</summary>
     public static object? RestoreEngineValue(object? value, string logicalType)
     {
         if (value == null) return null;
-        return BaseType(logicalType) switch
-        {
-            "BIT" or "BOOL" or "BOOLEAN" => Convert.ToByte(value) != 0,
-            _ => TypeConverter.Cast(value, logicalType)
-        };
+        return TypeCatalog.Find(logicalType)?.Name == "BIT"
+            ? Convert.ToByte(value) != 0
+            : TypeConverter.Cast(value, logicalType);
     }
 
+    /// <summary>
+    /// The one type that all values of a column have. <see cref="TypeCatalog.Mixed"/> if they have several, or one that
+    /// the catalog doesn't know. Looking at the first value only used to convert the others to its type, so that 2.5
+    /// became 2 in a column that starts with a whole number.
+    /// </summary>
     /// <param name="hasEvidence">
-    /// False when every value in this batch is NULL. The returned type is then a default, not a
-    /// conclusion — callers that need a stable type across batches must supply their own.
+    /// False when every value is NULL. The returned type is then a default, not a conclusion.
     /// </param>
-    private static string InferLogicalType(IReadOnlyList<Row> rows, int ordinal, out bool hasEvidence)
+    public static string InferLogicalType(int count, Func<int, object?> valueAt, out bool hasEvidence)
     {
-        var value = rows.Select(row => row[ordinal]).FirstOrDefault(candidate => candidate != null && candidate != DBNull.Value);
-        hasEvidence = value != null;
-        return value switch
+        CatalogType? seen = null;
+        hasEvidence = false;
+        for (var row = 0; row < count; row++)
         {
-            byte => "TINYINT",
-            short => "SMALLINT",
-            int => "INT",
-            long => "BIGINT",
-            float or double => "DOUBLE",
-            decimal => "DECIMAL",
-            bool => "BOOLEAN",
-            DateOnly => "DATE",
-            DateTime => "DATETIME",
-            DateTimeOffset => "DATETIMEOFFSET",
-            TimeSpan => "TIME",
-            Guid => "UUID",
-            byte[] => "VARBINARY",
-            string => "VARCHAR",
-            null => "VARCHAR",
-            _ => throw new NotSupportedException($"CLR type '{value.GetType().Name}' does not yet have a native column buffer.")
-        };
+            var value = valueAt(row);
+            if (value is null or DBNull) continue;
+            var type = TypeCatalog.OfValue(value);
+            if (type is null || (hasEvidence && type != seen))
+            {
+                hasEvidence = true;
+                return TypeCatalog.Mixed;
+            }
+            hasEvidence = true;
+            seen = type;
+        }
+        return seen?.Name ?? TypeCatalog.Mixed;
     }
 
     private static bool IsNullable(IReadOnlyList<Row> rows, int ordinal)
         => rows.Any(row => row[ordinal] == null || row[ordinal] == DBNull.Value);
-
-    private static string BaseType(string logicalType)
-        => logicalType.Split('(', 2)[0].Trim().ToUpperInvariant();
 
     private static DateTime CoerceDateTime(object value) => value switch
     {

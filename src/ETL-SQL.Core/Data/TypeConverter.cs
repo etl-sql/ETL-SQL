@@ -27,6 +27,9 @@ public static class TypeConverter
         ["BIGINT"] = v => (long)ToInteger(v, "BIGINT", long.MinValue, long.MaxValue),
         ["REAL"] = v => Convert.ToSingle(v, CultureInfo.InvariantCulture),
         ["DATETIME"] = ConvertToDateTime,
+        // COMPAT_BREAK: 0.24 — these two names had no rule, so CAST returned the value unchanged.
+        ["DATETIME2"] = ConvertToDateTime,
+        ["SMALLDATETIME"] = ConvertToDateTime,
         ["DATE"] = ConvertToDateOnly,
         ["TIMESTAMP"] = ConvertToDateTime,
 
@@ -137,7 +140,7 @@ public static class TypeConverter
                 var converted = converter(value);
                 if (converted != null)
                 {
-                    if ((baseType == "DATETIME" || baseType == "DATETIMEOFFSET" || baseType == "TIMESTAMP") && typeName.Contains('('))
+                    if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" && typeName.Contains('('))
                     {
                         var idx = typeName.IndexOf('(');
                         var endIdx = typeName.IndexOf(')', idx);

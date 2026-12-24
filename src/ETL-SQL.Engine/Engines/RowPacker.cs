@@ -6,8 +6,8 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Spill;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Spill;
 
@@ -32,7 +32,8 @@ internal sealed class RowPacker : IDisposable
     private const byte TDouble = 3;
     private const byte TDateTime = 4;
     private const byte TString = 5;
-    private const byte TJson = 6;
+    // A value of an unusual type, such as a list, with its type (SpillCell).
+    private const byte TCell = 6;
     private const byte TDateOnly = 7;
     private const byte TBinary = 8;
     // FND-024 (#235): a TIME value used to fall through to JSON and come back as text, so a build
@@ -40,6 +41,13 @@ internal sealed class RowPacker : IDisposable
     private const byte TTimeSpan = 9;
     // A protected value: the packed inner value, sealed so the slab and its copies never hold it in the clear.
     private const byte TSealed = 10;
+    private const byte TLong = 11;
+    private const byte TInt = 12;
+    private const byte TShort = 13;
+    private const byte TByte = 14;
+    private const byte TFloat = 15;
+    private const byte TGuid = 16;
+    private const byte TDateTimeOffset = 17;
 
     private const int SealNonceBytes = 12;
     private const int SealTagBytes = 16;
@@ -129,16 +137,13 @@ internal sealed class RowPacker : IDisposable
             switch (kinds[col])
             {
                 case BatchColumnKind.Int64:
-                    WriteDecimal(((ColumnBuffer<long>)buffer).Values.Span[rowIndex]);
+                    WriteWhole(((ColumnBuffer<long>)buffer).Values.Span[rowIndex], plan.Types[col]);
                     break;
                 case BatchColumnKind.Int32:
-                    WriteDecimal(((ColumnBuffer<int>)buffer).Values.Span[rowIndex]);
+                    WriteWhole(((ColumnBuffer<int>)buffer).Values.Span[rowIndex], plan.Types[col]);
                     break;
                 case BatchColumnKind.Int16:
-                    WriteDecimal(((ColumnBuffer<short>)buffer).Values.Span[rowIndex]);
-                    break;
-                case BatchColumnKind.Byte:
-                    WriteDecimal(((ColumnBuffer<byte>)buffer).Values.Span[rowIndex]);
+                    WriteWhole(((ColumnBuffer<short>)buffer).Values.Span[rowIndex], plan.Types[col]);
                     break;
                 case BatchColumnKind.Decimal:
                     WriteDecimal(((ColumnBuffer<decimal>)buffer).Values.Span[rowIndex]);
@@ -156,19 +161,13 @@ internal sealed class RowPacker : IDisposable
                     WriteDateOnly(((ColumnBuffer<DateOnly>)buffer).Values.Span[rowIndex]);
                     break;
                 case BatchColumnKind.Utf8String:
-                    {
-                        var utf8Bytes = ((Utf8ColumnBuffer)buffer).GetUtf8Bytes(rowIndex);
-                        if (!utf8Bytes.IsEmpty && utf8Bytes[0] == 0x1E)
-                            WriteValue(ReadBatchValue(batch, col, rowIndex));
-                        else
-                            WriteUtf8String(utf8Bytes);
-                        break;
-                    }
+                    WriteUtf8String(((Utf8ColumnBuffer)buffer).GetUtf8Bytes(rowIndex));
+                    break;
                 case BatchColumnKind.Binary:
                     WriteBinary(((BinaryColumnBuffer)buffer).GetBytes(rowIndex));
                     break;
                 default:
-                    WriteValue(ReadBatchValue(batch, col, rowIndex));
+                    WriteValue(ColumnBatchValues.Read(buffer, plan.Types[col], rowIndex));
                     break;
             }
         }
@@ -337,17 +336,53 @@ internal sealed class RowPacker : IDisposable
         }
     }
 
-    private void WriteJson(string json)
+    private void WriteCell(object value)
     {
+        var json = SpillCell.ToJson(value);
         int byteCount = Encoding.UTF8.GetByteCount(json);
         EnsureCapacity(1 + 5 + byteCount);
-        _buffer[_position++] = TJson;
+        _buffer[_position++] = TCell;
         Write7BitEncodedInt(byteCount);
-        if (byteCount > 0)
-        {
-            Encoding.UTF8.GetBytes(json, _buffer.AsSpan(_position, byteCount));
-            _position += byteCount;
-        }
+        Encoding.UTF8.GetBytes(json, _buffer.AsSpan(_position, byteCount));
+        _position += byteCount;
+    }
+
+    // A spill holds every whole number as a long. The type of the column says what it was.
+    private void WriteWhole(long value, CatalogType? type)
+    {
+        if (type?.ValueType == typeof(int) && value is >= int.MinValue and <= int.MaxValue) WriteInt((int)value);
+        else if (type?.ValueType == typeof(short) && value is >= short.MinValue and <= short.MaxValue) WriteShort((short)value);
+        else if (type?.ValueType == typeof(byte) && value is >= byte.MinValue and <= byte.MaxValue) WriteByte((byte)value);
+        else WriteLong(value);
+    }
+
+    private void WriteLong(long value)
+    {
+        BinaryPrimitives.WriteInt64LittleEndian(Reserve(TLong, 8), value);
+    }
+
+    private void WriteInt(int value)
+    {
+        BinaryPrimitives.WriteInt32LittleEndian(Reserve(TInt, 4), value);
+    }
+
+    private void WriteShort(short value)
+    {
+        BinaryPrimitives.WriteInt16LittleEndian(Reserve(TShort, 2), value);
+    }
+
+    private void WriteByte(byte value)
+    {
+        Reserve(TByte, 1)[0] = value;
+    }
+
+    private Span<byte> Reserve(byte tag, int length)
+    {
+        EnsureCapacity(1 + length);
+        _buffer[_position++] = tag;
+        var target = _buffer.AsSpan(_position, length);
+        _position += length;
+        return target;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -362,67 +397,9 @@ internal sealed class RowPacker : IDisposable
         _buffer[_position++] = (byte)uValue;
     }
 
-    internal static object? ReadBatchValue(ColumnBatch batch, int columnIndex, int rowIndex)
-    {
-        var value = batch.Columns[columnIndex].GetBoxedValue(rowIndex);
-        if (value is not string text) return value;
-        var logicalType = batch.Schema.Fields[columnIndex].LogicalType;
-        const string jsonPrefix = "\x1Ejson:";
-        if (text.StartsWith(jsonPrefix, StringComparison.Ordinal))
-        {
-            try
-            {
-                var element = JsonSerializer.Deserialize<JsonElement>(text.AsSpan(jsonPrefix.Length));
-                return SpillSerializationHelper.UnwrapJsonElement(element);
-            }
-            catch { return text; }
-        }
-        const string dateOnlyPrefix = "\x1Edateonly:";
-        if (text.StartsWith(dateOnlyPrefix, StringComparison.Ordinal)
-            && DateOnly.TryParseExact(text.AsSpan(dateOnlyPrefix.Length), "yyyy-MM-dd",
-                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dateOnly))
-        {
-            return dateOnly;
-        }
-        // "String" and "Dynamic" (first spilled row NULL) both hold text unprefixed: the row
-        // writer prefixes every non-string value, so plain text stays text.
-        return text;
-    }
-
-    /// <summary>
-    /// Reads one cell from a native batch column as an engine runtime scalar (integral columns box
-    /// as <see cref="decimal"/> rather than <see cref="long"/>, matching <see cref="Unpack"/> and
-    /// Arrow row extraction).
-    /// </summary>
-    internal static object? ReadBatchScalar(ColumnBatch batch, BatchColumnPlan plan, int columnIndex, int rowIndex)
-    {
-        var buffer = plan.Buffers[columnIndex];
-        if (buffer.IsNull(rowIndex)) return null;
-
-        return plan.Kinds[columnIndex] switch
-        {
-            BatchColumnKind.Int64 => (decimal)((ColumnBuffer<long>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Int32 => (decimal)((ColumnBuffer<int>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Int16 => (decimal)((ColumnBuffer<short>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Byte => (decimal)((ColumnBuffer<byte>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Decimal => ((ColumnBuffer<decimal>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Double => ((ColumnBuffer<double>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Boolean => ((ColumnBuffer<bool>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.DateTime => ((ColumnBuffer<DateTime>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.DateOnly => ((ColumnBuffer<DateOnly>)buffer).Values.Span[rowIndex],
-            BatchColumnKind.Utf8String => ReadUtf8Scalar(batch, (Utf8ColumnBuffer)buffer, columnIndex, rowIndex),
-            BatchColumnKind.Binary => ((BinaryColumnBuffer)buffer).GetBytes(rowIndex).ToArray(),
-            _ => ReadBatchValue(batch, columnIndex, rowIndex),
-        };
-    }
-
-    private static object? ReadUtf8Scalar(ColumnBatch batch, Utf8ColumnBuffer buffer, int columnIndex, int rowIndex)
-    {
-        var bytes = buffer.GetUtf8Bytes(rowIndex);
-        if (!bytes.IsEmpty && bytes[0] == 0x1E)
-            return ReadBatchValue(batch, columnIndex, rowIndex);
-        return Encoding.UTF8.GetString(bytes);
-    }
+    /// <summary>Reads one cell of a native batch with the type it has in a row.</summary>
+    internal static object? ReadBatchScalar(BatchColumnPlan plan, int columnIndex, int rowIndex) =>
+        ColumnBatchValues.Read(plan.Buffers[columnIndex], plan.Types[columnIndex], rowIndex);
 
     internal enum BatchColumnKind : byte
     {
@@ -430,32 +407,33 @@ internal sealed class RowPacker : IDisposable
         Int64 = 1,
         Int32 = 2,
         Int16 = 3,
-        Byte = 4,
-        Decimal = 5,
-        Double = 6,
-        Boolean = 7,
-        DateTime = 8,
-        DateOnly = 9,
-        Utf8String = 10,
-        Binary = 11,
+        Decimal = 4,
+        Double = 5,
+        Boolean = 6,
+        DateTime = 7,
+        DateOnly = 8,
+        Utf8String = 9,
+        Binary = 10,
     }
 
     internal sealed class BatchColumnPlan
     {
         public IColumnBuffer[] Buffers { get; }
         public BatchColumnKind[] Kinds { get; }
+        public CatalogType?[] Types { get; }
 
         private BatchColumnPlan(ColumnBatch batch)
         {
             var count = batch.Schema.Count;
             Buffers = new IColumnBuffer[count];
             Kinds = new BatchColumnKind[count];
+            Types = new CatalogType?[count];
             for (var i = 0; i < count; i++)
             {
                 var buffer = batch.Columns[i];
-                var logicalType = batch.Schema.Fields[i].LogicalType;
                 Buffers[i] = buffer;
-                Kinds[i] = Classify(buffer, logicalType);
+                Types[i] = batch.Schema.TypeOf(i);
+                Kinds[i] = Classify(buffer, Types[i]);
             }
         }
 
@@ -465,18 +443,17 @@ internal sealed class RowPacker : IDisposable
             return new BatchColumnPlan(batch);
         }
 
-        private static BatchColumnKind Classify(IColumnBuffer buffer, string logicalType) => buffer switch
+        private static BatchColumnKind Classify(IColumnBuffer buffer, CatalogType? type) => buffer switch
         {
             ColumnBuffer<long> => BatchColumnKind.Int64,
             ColumnBuffer<int> => BatchColumnKind.Int32,
             ColumnBuffer<short> => BatchColumnKind.Int16,
-            ColumnBuffer<byte> => BatchColumnKind.Byte,
             ColumnBuffer<decimal> => BatchColumnKind.Decimal,
-            ColumnBuffer<double> => BatchColumnKind.Double,
+            ColumnBuffer<double> when type?.ValueType != typeof(float) => BatchColumnKind.Double,
             ColumnBuffer<bool> => BatchColumnKind.Boolean,
             ColumnBuffer<DateTime> => BatchColumnKind.DateTime,
             ColumnBuffer<DateOnly> => BatchColumnKind.DateOnly,
-            Utf8ColumnBuffer when logicalType == "String" => BatchColumnKind.Utf8String,
+            Utf8ColumnBuffer when type != ColumnBatchValues.MixedType => BatchColumnKind.Utf8String,
             BinaryColumnBuffer => BatchColumnKind.Binary,
             _ => BatchColumnKind.Fallback,
         };
@@ -566,16 +543,16 @@ internal sealed class RowPacker : IDisposable
         var layout = LayoutFor(batch.Schema);
         var values = new object?[layout.Schema.ColumnCount];
         for (var column = 0; column < fields.Count; column++)
-            values[layout.Slots[column]] = ReadBatchValue(batch, column, rowIndex);
+            values[layout.Slots[column]] = ColumnBatchValues.Read(batch, column, rowIndex);
         return new Row(layout.Schema, values);
     }
 
-    internal static Row MaterializeBatchScalarRow(ColumnBatch batch, BatchColumnPlan plan, NameLayout layout, int rowIndex)
+    internal static Row MaterializeBatchScalarRow(BatchColumnPlan plan, NameLayout layout, int rowIndex)
     {
         var values = new object?[layout.Schema.ColumnCount];
         var count = plan.Buffers.Length;
         for (var column = 0; column < count; column++)
-            values[layout.Slots[column]] = ReadBatchScalar(batch, plan, column, rowIndex);
+            values[layout.Slots[column]] = ReadBatchScalar(plan, column, rowIndex);
         return new Row(layout.Schema, values);
     }
 
@@ -625,7 +602,7 @@ internal sealed class RowPacker : IDisposable
                 WriteDouble(db);
                 break;
             case float f:
-                WriteDouble(f);
+                BinaryPrimitives.WriteSingleLittleEndian(Reserve(TFloat, 4), f);
                 break;
             case DateTime dt:
                 WriteDateTime(dt);
@@ -642,16 +619,33 @@ internal sealed class RowPacker : IDisposable
             case byte[] bin:
                 WriteBinary(bin);
                 break;
-            case sbyte or byte or short or ushort or int or uint or long or ulong:
-                // Integral types box as decimal on the common runtime path; store losslessly as decimal.
-                WriteDecimal(Convert.ToDecimal(value));
+            case int whole:
+                WriteInt(whole);
                 break;
+            case long whole:
+                WriteLong(whole);
+                break;
+            case short whole:
+                WriteShort(whole);
+                break;
+            case byte whole:
+                WriteByte(whole);
+                break;
+            case Guid id:
+                id.TryWriteBytes(Reserve(TGuid, 16));
+                break;
+            case DateTimeOffset moment:
+                {
+                    var target = Reserve(TDateTimeOffset, 10);
+                    BinaryPrimitives.WriteInt64LittleEndian(target, moment.Ticks);
+                    BinaryPrimitives.WriteInt16LittleEndian(target[8..], (short)moment.TotalOffsetMinutes);
+                    break;
+                }
             case ProtectedValue:
                 WriteSealed(value);
                 break;
             default:
-                // Arrays / nested JSON objects / anything unexpected: round-trip through JSON.
-                WriteJson(JsonSerializer.Serialize(value));
+                WriteCell(value);
                 break;
         }
     }
@@ -755,17 +749,34 @@ internal sealed class RowPacker : IDisposable
                     pos += len;
                     return value;
                 }
-            case TJson:
+            case TLong:
+                pos += 8;
+                return BinaryPrimitives.ReadInt64LittleEndian(data[(pos - 8)..]);
+            case TInt:
+                pos += 4;
+                return BinaryPrimitives.ReadInt32LittleEndian(data[(pos - 4)..]);
+            case TShort:
+                pos += 2;
+                return BinaryPrimitives.ReadInt16LittleEndian(data[(pos - 2)..]);
+            case TByte:
+                return data[pos++];
+            case TFloat:
+                pos += 4;
+                return BinaryPrimitives.ReadSingleLittleEndian(data[(pos - 4)..]);
+            case TGuid:
+                pos += 16;
+                return new Guid(data.Slice(pos - 16, 16));
+            case TDateTimeOffset:
+                pos += 10;
+                return new DateTimeOffset(
+                    BinaryPrimitives.ReadInt64LittleEndian(data[(pos - 10)..]),
+                    TimeSpan.FromMinutes(BinaryPrimitives.ReadInt16LittleEndian(data[(pos - 2)..])));
+            case TCell:
                 {
                     int len = Read7BitEncodedInt(data, ref pos);
-                    var json = len == 0 ? string.Empty : Encoding.UTF8.GetString(data.Slice(pos, len));
+                    var json = Encoding.UTF8.GetString(data.Slice(pos, len));
                     pos += len;
-                    try
-                    {
-                        var element = JsonSerializer.Deserialize<JsonElement>(json);
-                        return SpillSerializationHelper.UnwrapJsonElement(element);
-                    }
-                    catch { return json; }
+                    return SpillCell.FromJson(json);
                 }
             default:
                 throw new InvalidDataException($"Unknown packed-row type tag {tag}.");

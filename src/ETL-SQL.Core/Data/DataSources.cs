@@ -1519,7 +1519,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
                 if (extentWriter is IColumnarSpillWriter columnarWriter)
                 {
-                    using var columnBatch = ColumnBatchAdapter.FromDataTable(batch, spillColumnSchema);
+                    using var columnBatch = ColumnBatchAdapter.FromDataTable(batch, noEvidenceFallback: spillColumnSchema);
                     spillColumnSchema ??= ColumnBatchAdapter.LogicalSchemaOf(columnBatch);
                     await columnarWriter.WriteBatchAsync(columnBatch);
                 }
@@ -1634,7 +1634,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
                 if (writer is IColumnarSpillWriter columnarWriter)
                 {
-                    using var columnBatch = ColumnBatchAdapter.FromDataTable(batch, columnSchema);
+                    using var columnBatch = ColumnBatchAdapter.FromDataTable(batch, noEvidenceFallback: columnSchema);
                     columnSchema ??= ColumnBatchAdapter.LogicalSchemaOf(columnBatch);
                     await columnarWriter.WriteBatchAsync(columnBatch);
                 }

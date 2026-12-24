@@ -1058,6 +1058,9 @@ public class AggregateEngine
         {
             byte or sbyte or short or ushort or int or uint or long or ulong
                 => Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture),
+            bool flag => flag ? 1m : 0m,
+            double number => ValueComparison.TryToDecimal(number, out var wide) ? wide : number,
+            float number => ValueComparison.TryToDecimal(number, out var narrow) ? narrow : (double)number,
             _ => value
         };
     }

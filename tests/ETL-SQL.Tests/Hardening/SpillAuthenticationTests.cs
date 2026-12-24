@@ -295,7 +295,7 @@ public class SpillAuthenticationTests
             {
                 await using var writer = await store.CreateWriterAsync("faulted.tmp", flushBatchRows: 1);
                 await writer.WriteRowAsync(new Row { ["amount"] = 1m });
-                await writer.WriteRowAsync(new Row { ["amount"] = "incompatible-type-after-numeric-schema" });
+                await writer.WriteRowAsync(new Row { ["amount"] = new Uri("https://type-that-cannot-be-stored/") });
             });
         }
         else

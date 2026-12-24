@@ -196,12 +196,12 @@ public sealed class TimeSpanOrderingTests
         // as numbers order before dates and text after them; neither is ever equal to a duration.
         foreach (var duration in Durations)
         {
-            foreach (object number in new object[] { 0m, -2m, 5m, "7", 0L, 3 })
+            foreach (object number in new object[] { 0m, -2m, 5m, "7", 0L, 3, true })
             {
                 Assert.True(EvaluationUtils.CompareConstants(number, duration) < 0, $"{Show(number)} < {Show(duration)}");
                 Assert.False(EvaluationUtils.IsSoftEqual(number, duration));
             }
-            foreach (object text in new object[] { "abc", "", "ON", true })
+            foreach (object text in new object[] { "abc", "", "ON" })
             {
                 Assert.True(EvaluationUtils.CompareConstants(text, duration) > 0, $"{Show(text)} > {Show(duration)}");
                 Assert.False(EvaluationUtils.IsSoftEqual(text, duration));

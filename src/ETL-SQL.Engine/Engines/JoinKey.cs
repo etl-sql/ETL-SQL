@@ -13,10 +13,9 @@ internal enum JoinKeyKind : byte
     Null = 0,
     Decimal = 1,
     DateTime = 2,
-    Boolean = 3,
-    String = 4,
-    Bytes = 5,
-    Other = 6,
+    String = 3,
+    Bytes = 4,
+    Other = 5,
 }
 
 /// <summary>
@@ -31,19 +30,17 @@ internal readonly struct JoinKey
     private readonly DateTime _dateTime;
     private readonly object? _obj;
     private readonly JoinKeyKind _kind;
-    private readonly bool _bool;
 
     public static JoinKey Null => default;
 
     public JoinKeyKind Kind => _kind;
     public bool IsNull => _kind == JoinKeyKind.Null;
 
-    private JoinKey(JoinKeyKind kind, decimal dec = 0m, DateTime dt = default, bool b = false, object? obj = null)
+    private JoinKey(JoinKeyKind kind, decimal dec = 0m, DateTime dt = default, object? obj = null)
     {
         _kind = kind;
         _decimal = dec;
         _dateTime = dt;
-        _bool = b;
         _obj = obj;
     }
 
@@ -55,7 +52,10 @@ internal readonly struct JoinKey
     }
 
     public static JoinKey FromDateTime(DateTime value) => new(JoinKeyKind.DateTime, dt: value);
-    public static JoinKey FromBoolean(bool value) => new(JoinKeyKind.Boolean, b: value);
+    /// <summary>BIT 1 and 0 join the numbers 1 and 0.</summary>
+    public static JoinKey FromBoolean(bool value) => new(JoinKeyKind.Decimal, dec: value ? 1m : 0m);
+    private static JoinKey FromDouble(double value) =>
+        ValueComparison.TryToDecimal(value, out var number) ? FromDecimal(number) : FromOther(value);
     public static JoinKey FromString(string value) => new(JoinKeyKind.String, obj: value);
     public static JoinKey FromBytes(byte[] value) => new(JoinKeyKind.Bytes, obj: value);
     public static JoinKey FromOther(object value) => new(JoinKeyKind.Other, obj: value);
@@ -88,12 +88,12 @@ internal readonly struct JoinKey
         if (val is long l) return new(JoinKeyKind.Decimal, dec: l);
         if (val is ulong ul) return new(JoinKeyKind.Decimal, dec: ul);
         if (val is decimal dec) return FromDecimal(dec);
-        if (val is double d) return FromDecimal((decimal)d);
-        if (val is float f) return FromDecimal((decimal)f);
+        if (val is double d) return FromDouble(d);
+        if (val is float f) return ValueComparison.TryToDecimal(f, out var narrow) ? FromDecimal(narrow) : FromOther((double)f);
         if (val is bool b) return FromBoolean(b);
         if (val is DateTime dt) return FromDateTime(dt);
         if (val is DateOnly dateOnly) return FromDateTime(dateOnly.ToDateTime(TimeOnly.MinValue));
-        if (val is DateTimeOffset dto) return FromDateTime(dto.DateTime);
+        if (val is DateTimeOffset dto) return FromDateTime(dto.UtcDateTime);
         if (val is string s) return FromStringValue(s);
         if (val is byte[] bytes) return FromBytes(bytes);
         // A 0–24 h TIME keys as that time on the statement's date, as the comparator places it, so
@@ -116,45 +116,15 @@ internal readonly struct JoinKey
             ColumnBuffer<short> shorts => new(JoinKeyKind.Decimal, dec: shorts.Values.Span[rowIndex]),
             ColumnBuffer<byte> bytes => new(JoinKeyKind.Decimal, dec: bytes.Values.Span[rowIndex]),
             ColumnBuffer<decimal> decimals => FromDecimal(decimals.Values.Span[rowIndex]),
-            ColumnBuffer<double> doubles => FromDecimal((decimal)doubles.Values.Span[rowIndex]),
+            ColumnBuffer<double> doubles => FromDouble(doubles.Values.Span[rowIndex]),
             ColumnBuffer<bool> booleans => FromBoolean(booleans.Values.Span[rowIndex]),
             ColumnBuffer<DateTime> dates => FromDateTime(dates.Values.Span[rowIndex]),
             ColumnBuffer<DateOnly> dateOnlies => FromDateTime(dateOnlies.Values.Span[rowIndex].ToDateTime(TimeOnly.MinValue)),
-            ColumnBuffer<DateTimeOffset> offsets => FromDateTime(offsets.Values.Span[rowIndex].DateTime),
-            Utf8ColumnBuffer utf8 => FromUtf8Column(utf8, batch.Schema.Fields[columnIndex].LogicalType, rowIndex),
+            ColumnBuffer<DateTimeOffset> offsets => FromDateTime(offsets.Values.Span[rowIndex].UtcDateTime),
+            Utf8ColumnBuffer utf8 when batch.Schema.TypeOf(columnIndex) != ColumnBatchValues.MixedType => FromUtf8StringBytes(utf8.GetUtf8Bytes(rowIndex)),
             BinaryColumnBuffer binary => FromBytes(binary.GetBytes(rowIndex).ToArray()),
-            _ => FromValue(RowPacker.ReadBatchValue(batch, columnIndex, rowIndex)),
+            _ => FromValue(ColumnBatchValues.Read(batch, columnIndex, rowIndex)),
         };
-    }
-
-    private static JoinKey FromUtf8Column(Utf8ColumnBuffer utf8, string logicalType, int rowIndex)
-    {
-        var bytes = utf8.GetUtf8Bytes(rowIndex);
-        if (bytes.StartsWith("\x1Ejson:"u8))
-        {
-            var text = Encoding.UTF8.GetString(bytes);
-            try
-            {
-                var element = JsonSerializer.Deserialize<JsonElement>(text.AsSpan("\x1Ejson:".Length));
-                return FromValue(ETL_SQL.Engine.Spill.SpillSerializationHelper.UnwrapJsonElement(element));
-            }
-            catch
-            {
-                return FromStringValue(text);
-            }
-        }
-
-        if (bytes.StartsWith("\x1Edateonly:"u8))
-        {
-            var text = Encoding.UTF8.GetString(bytes.Slice("\x1Edateonly:".Length));
-            if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
-                return FromDateTime(dateOnly.ToDateTime(TimeOnly.MinValue));
-            return FromStringValue(text);
-        }
-
-        // "String" and "Dynamic" (first spilled row NULL) hold unprefixed text; key it exactly as
-        // CompoundKey.NormalizeValue keys the original string.
-        return FromUtf8StringBytes(bytes);
     }
 
     private static JoinKey FromUtf8StringBytes(ReadOnlySpan<byte> bytes)
@@ -184,6 +154,7 @@ internal readonly struct JoinKey
             return FromDecimal(parsedDec);
         }
 
+        if (ValueComparison.TryParseWithOffset(trimmed, out var withOffset)) return FromDateTime(withOffset.UtcDateTime);
         if (EvaluationUtils.SafeTryParseDate(trimmed, out var parsedDt))
             return FromDateTime(parsedDt);
 
@@ -202,9 +173,6 @@ internal readonly struct JoinKey
                 break;
             case JoinKeyKind.DateTime:
                 hash.Add(_dateTime);
-                break;
-            case JoinKeyKind.Boolean:
-                hash.Add(_bool);
                 break;
             case JoinKeyKind.String:
                 var s = (string)_obj!;
@@ -242,7 +210,6 @@ internal readonly struct JoinKey
             JoinKeyKind.Null => true,
             JoinKeyKind.Decimal => a._decimal == b._decimal,
             JoinKeyKind.DateTime => a._dateTime == b._dateTime,
-            JoinKeyKind.Boolean => a._bool == b._bool,
             JoinKeyKind.String => string.Equals(
                 (string)a._obj!,
                 (string)b._obj!,
@@ -256,7 +223,7 @@ internal readonly struct JoinKey
     {
         JoinKeyKind.Null => 0L,
         JoinKeyKind.Decimal => 32L,
-        JoinKeyKind.DateTime or JoinKeyKind.Boolean => 24L,
+        JoinKeyKind.DateTime => 24L,
         JoinKeyKind.String => _obj is string s ? 24L + 2L * s.Length : 0L,
         JoinKeyKind.Bytes => _obj is byte[] b ? 24L + b.LongLength : 0L,
         _ => Row.EstimateValueBytes(_obj),

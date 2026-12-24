@@ -760,10 +760,16 @@
         "filesystem": 6
       }
     },
+    "ETL-SQL.Engine/Spill/SpillStore.Arrow.cs": {
+      "route": "INFRASTRUCTURE",
+      "sites": {
+        "filesystem": 2
+      }
+    },
     "ETL-SQL.Engine/Spill/SpillStore.cs": {
       "route": "INFRASTRUCTURE",
       "sites": {
-        "filesystem": 7
+        "filesystem": 5
       }
     },
     "ETL-SQL.Engine/Storage/EngineCatalogDataSources.cs": {

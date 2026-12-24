@@ -163,7 +163,7 @@ public sealed class P0ReviewRegressionTests
                 {
                     var ord = batch.Schema.GetOrdinal("dur");
                     for (int r = 0; r < batch.RowCount; r++)
-                        batchValues.Add(RowPacker.ReadBatchValue(batch, ord, r));
+                        batchValues.Add(ETL_SQL.Core.Data.ColumnBatchValues.Read(batch, ord, r));
                 }
             }
         }

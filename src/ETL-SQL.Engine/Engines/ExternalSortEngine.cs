@@ -228,6 +228,13 @@ public class ExternalSortEngine
                 }
                 else
                 {
+                    // A run holds columns of one type each. The merge compares values of different types.
+                    if (!ColumnBatchRowBuilder.HasCompatibleSchema(schema, batch.Schema))
+                    {
+                        if (currentChunk.Count > 0) await SpillColumnarChunkAsync();
+                        schema = batch.Schema;
+                    }
+
                     int batchIdx = chunkBatches.Count;
                     chunkBatches.Add(batch);
                     memGuard.Add(batch.AllocatedBytes);
@@ -279,8 +286,7 @@ public class ExternalSortEngine
                     foreach (var entry in currentChunk)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
-                        yield return RowPacker.MaterializeBatchScalarRow(
-                            chunkBatches[entry.BatchIndex], plans[entry.BatchIndex], layout, entry.RowIndex);
+                        yield return RowPacker.MaterializeBatchScalarRow(plans[entry.BatchIndex], layout, entry.RowIndex);
                     }
                     yield break;
                 }
@@ -372,7 +378,7 @@ public class ExternalSortEngine
                 var layout = RowPacker.LayoutFor(current.Schema);
                 var plan = RowPacker.BatchColumnPlan.For(current);
                 for (int r = 0; r < current.RowCount; r++)
-                    yield return RowPacker.MaterializeBatchScalarRow(current, plan, layout, r);
+                    yield return RowPacker.MaterializeBatchScalarRow(plan, layout, r);
                 current.Dispose();
                 current = null;
                 if (await enumerator.MoveNextAsync())
@@ -444,7 +450,7 @@ public class ExternalSortEngine
         for (int b = 0; b < batches.Count; b++)
             plans[b] = RowPacker.BatchColumnPlan.For(batches[b]);
         foreach (var entry in sortedEntries)
-            await writer.WriteRowAsync(RowPacker.MaterializeBatchScalarRow(batches[entry.BatchIndex], plans[entry.BatchIndex], layout, entry.RowIndex));
+            await writer.WriteRowAsync(RowPacker.MaterializeBatchScalarRow(plans[entry.BatchIndex], layout, entry.RowIndex));
     }
 
     internal IAsyncEnumerable<Row> SortStreamWithPrefixAsync(
@@ -1132,6 +1138,9 @@ public class ExternalSortEngine
 
                 if (await cursor.AdvanceAsync())
                 {
+                    // The caller starts this run again, row by row.
+                    if (cursor.RowIndex == 0 && !ColumnBatchRowBuilder.HasCompatibleSchema(sharedSchema, cursor.CurrentBatch!.Schema))
+                        return false;
                     var nextEntry = ReadColumnarMergeKey(cursor.CurrentBatch!, cursor.RowIndex, cursorIdx, keyOrdinals, orderBy, caseSensitive, mergeExtraKeys, extraCount);
                     heap.Enqueue(cursorIdx, nextEntry);
                 }
@@ -1402,7 +1411,6 @@ public class ExternalSortEngine
             SortKeyKind.Decimal => PrefixFromDecimal(key0.DecimalValue),
             SortKeyKind.DateTime => PrefixFromDateTime(key0.DateTimeValue),
             SortKeyKind.String when !SortKey.HasDigit(key0.StringValue!) => PrefixFromText(key0.StringValue!, caseSensitive),
-            SortKeyKind.Boolean => PrefixFromText(key0.BooleanValue ? bool.TrueString : bool.FalseString, caseSensitive),
             _ => ComputeAscRankFromObject(key0.ToObject()!, caseSensitive),
         };
 
@@ -1413,6 +1421,10 @@ public class ExternalSortEngine
     {
         if (key0 is byte[] bytes)
             return PrefixFromBytes(bytes);
+        if (ValueComparison.IsBeyondDecimal(key0))
+            return PrefixFromDouble(Convert.ToDouble(key0));
+        if (key0 is bool flag)
+            return PrefixFromDecimal(flag ? 1m : 0m);
         if (TryOrderAsNumber(key0, out decimal dec))
             return PrefixFromDecimal(dec);
         if (TryOrderAsTemporal(key0, out var temporal))
@@ -1428,6 +1440,12 @@ public class ExternalSortEngine
             payload |= ((ulong)bytes[k] + 1UL) << ((5 - k) * 9);
         return (4UL << 60) | payload;
     }
+
+    // The same buckets as PrefixFromDecimal, for a FLOAT that decimal can't hold: a very large one lands in the outer
+    // bucket, and a very small one just above or below 0.
+    private static ulong PrefixFromDouble(double value) => Math.Abs(value) >= 1d
+        ? PrefixFromDecimal(value > 0 ? decimal.MaxValue : decimal.MinValue)
+        : PrefixFromDecimal(value > 0 ? 0.5m : -0.5m);
 
     private static ulong PrefixFromDecimal(decimal dec)
     {

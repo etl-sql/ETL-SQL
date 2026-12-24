@@ -697,7 +697,7 @@ public class ExternalWindowEngine
                     {
                         var function = aggregateFunctions[i];
                         var value = aggregateOrdinals[i] is { } ordinal
-                            ? RowPacker.ReadBatchScalar(batch, plan, ordinal, rowIndex)
+                            ? RowPacker.ReadBatchScalar(plan, ordinal, rowIndex)
                             : null;
                         state.Accumulators[i].Add(function.FunctionName, value, _context, IsCountStar(function));
                     }
@@ -706,7 +706,7 @@ public class ExternalWindowEngine
                     {
                         var function = valueFunctions[i];
                         var resultKey = WindowResultKey(function);
-                        var value = RowPacker.ReadBatchScalar(batch, plan, valueOrdinals[i], rowIndex);
+                        var value = RowPacker.ReadBatchScalar(plan, valueOrdinals[i], rowIndex);
                         if (function.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
                             || !state.Values.ContainsKey(resultKey))
                             state.Values[resultKey] = value;
@@ -730,7 +730,7 @@ public class ExternalWindowEngine
         if (ordinals.Length == 0) return EmptyPartitionReplayKey;
         var values = new object?[ordinals.Length];
         for (var i = 0; i < ordinals.Length; i++)
-            values[i] = NormalizePartitionReplayKeyPart(RowPacker.ReadBatchScalar(batch, plan, ordinals[i], rowIndex));
+            values[i] = NormalizePartitionReplayKeyPart(RowPacker.ReadBatchScalar(plan, ordinals[i], rowIndex));
         return CompoundKey.CreateJoinKey(caseSensitive, values);
     }
 

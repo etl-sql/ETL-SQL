@@ -51,6 +51,12 @@ public sealed class ColumnBatchSchema
         }
     }
 
+    private CatalogType?[]? _types;
+
+    /// <summary>The type of a column. Null when the catalog doesn't know it.</summary>
+    public CatalogType? TypeOf(int ordinal) =>
+        (_types ??= Fields.Select(field => ColumnBatchValues.TypeOf(field.LogicalType)).ToArray())[ordinal];
+
     public IReadOnlyList<ColumnBatchField> Fields { get; }
     public int Count => Fields.Count;
 

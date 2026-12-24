@@ -594,13 +594,13 @@ public class ExternalJoinEngine
                         if (leftOnly)
                         {
                             if (producedMatch == isSemi)
-                                yield return RowPacker.MaterializeBatchScalarRow(batch, packPlan, leftRowLayout!, rowIndex);
+                                yield return RowPacker.MaterializeBatchScalarRow(packPlan, leftRowLayout!, rowIndex);
                         }
                         else if (!producedMatch && isLeftJoin)
                         {
                             yield return batchCombinedLayout != null
                                 ? UnmatchedLeftFromBatch(batch, packPlan, rowIndex, batchCombinedLayout)
-                                : Shape.Unmatched(RowPacker.MaterializeBatchScalarRow(batch, packPlan, leftRowLayout!, rowIndex));
+                                : Shape.Unmatched(RowPacker.MaterializeBatchScalarRow(packPlan, leftRowLayout!, rowIndex));
                         }
                     }
                 }
@@ -681,7 +681,7 @@ public class ExternalJoinEngine
         for (int i = 0; i < leftSlots.Length; i++)
         {
             if (overwritten[i]) continue;
-            destination[leftSlots[i]] = RowPacker.ReadBatchScalar(batch, packPlan, i, rowIndex);
+            destination[leftSlots[i]] = RowPacker.ReadBatchScalar(packPlan, i, rowIndex);
         }
     }
 
@@ -1216,7 +1216,7 @@ public class ExternalJoinEngine
         var values = new object?[layout.Schema.ColumnCount];
         var leftSlots = layout.LeftSlots;
         for (int i = 0; i < leftSlots.Length; i++)
-            values[leftSlots[i]] = RowPacker.ReadBatchScalar(batch, packPlan, i, rowIndex);
+            values[leftSlots[i]] = RowPacker.ReadBatchScalar(packPlan, i, rowIndex);
         var row = new Row(layout.Schema, values);
         Shape.Complete(row);
         return row;

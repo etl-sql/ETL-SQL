@@ -16,7 +16,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
     private readonly int _hashCode;
     private readonly bool _caseInsensitive;
     private readonly bool _isJoinKey;
-    // The text a group key was built from, where normalizing changed it. Not part of equality.
+    // The values a group key was built from. Not part of equality.
     private readonly object?[]? _originals;
 
     public int Length => _values.Length;
@@ -70,13 +70,15 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         new(setIndex, caseSensitive, true, values);
 
     /// <summary>
-    /// Creates a group key that remembers the text it was built from. <c>'123'</c> and <c>123</c>
+    /// Creates a group key that remembers the values it was built from. <c>'123'</c> and <c>123</c>
     /// still fall in one group, and <see cref="Original"/> returns the first value the group saw.
+    /// The key keeps <paramref name="values"/>, so the caller must not change it afterwards.
     /// </summary>
     public static CompoundKey ForGroup(object?[] values) => new(0, true, false, values, keepOriginals: true);
 
-    /// <summary>The value to return for a grouping column: text stays text.</summary>
-    public object? Original(int index) => _originals != null ? _originals[index] : _values[index];
+    /// <summary>The value to return for a grouping column: it keeps its type.</summary>
+    public object? Original(int index) =>
+        _originals is null || _originals[index] is JsonElement ? _values[index] : _originals[index];
 
     private CompoundKey(int setIndex, bool caseSensitive, bool isJoinKey, object?[] values, bool keepOriginals = false)
     {
@@ -102,15 +104,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         }
         _hashCode = hash.ToHashCode();
 
-        if (!keepOriginals) return;
-        for (int i = 0; i < values.Length; i++)
-        {
-            var original = values[i];
-            if (original is null || (original is string s && ReferenceEquals(s, _values[i])) || (original is not string && original is not DateOnly && original is not ProtectedValue))
-                continue;
-            _originals ??= (object?[])_values.Clone();
-            _originals[i] = original;
-        }
+        if (keepOriginals) _originals = values;
     }
 
     public bool Equals(CompoundKey other)
@@ -208,13 +202,17 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
         if (val is ushort us) return (decimal)us / 1.00000000000000000000000000000m;
         if (val is uint ui) return (decimal)ui / 1.00000000000000000000000000000m;
         if (val is ulong ul) return (decimal)ul / 1.00000000000000000000000000000m;
-        if (val is double d) return (decimal)d / 1.00000000000000000000000000000m;
-        if (val is float f) return (decimal)f / 1.00000000000000000000000000000m;
+        // COMPAT_BREAK: 0.24 — a FLOAT that decimal can't hold used to key as 0, or fail.
+        if (val is double d) return ValueComparison.TryToDecimal(d, out var wide) ? wide / 1.00000000000000000000000000000m : d;
+        if (val is float f) return ValueComparison.TryToDecimal(f, out var narrow) ? narrow / 1.00000000000000000000000000000m : (double)f;
+        // COMPAT_BREAK: 0.24 — BIT 1 and 0 equal the numbers 1 and 0.
+        if (val is bool flag) return flag ? 1m : 0m;
         if (val is decimal dec) return dec / 1.00000000000000000000000000000m;
 
         if (val is DateTime dt) return dt;
         if (val is DateOnly dateOnly) return dateOnly.ToDateTime(TimeOnly.MinValue);
-        if (val is DateTimeOffset dto) return dto.DateTime;
+        // COMPAT_BREAK: 0.24 — the offset used to be ignored, so different moments were one key.
+        if (val is DateTimeOffset dto) return dto.UtcDateTime;
 
         // Ensure dates and numbers in strings are normalized
         if (val is string s)
@@ -226,6 +224,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
                 && decimal.TryParse(s.Trim(), System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var dec2))
                 return dec2 / 1.00000000000000000000000000000m;
 
+            if (ValueComparison.TryParseWithOffset(s, out var withOffset)) return withOffset.UtcDateTime;
             if (EvaluationUtils.SafeTryParseDate(s, out var dt2))
                 return dt2;
 

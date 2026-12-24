@@ -739,8 +739,8 @@ namespace ETL_SQL.Tests.Operations.Operations
             Assert.Null(charlie["amount"]);
 
             var unmatchedOrder = Assert.Single(rows, r => r["name"] == null);
-            Assert.Equal(13m, unmatchedOrder["id"]);
-            Assert.Equal(300m, unmatchedOrder["amount"]);
+            Assert.Equal(13, unmatchedOrder["id"]);
+            Assert.Equal(300, unmatchedOrder["amount"]);
         }
     }
 }

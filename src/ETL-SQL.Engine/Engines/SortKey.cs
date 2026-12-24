@@ -13,15 +13,14 @@ internal enum SortKeyKind : byte
     Null = 0,
     Decimal = 1,
     DateTime = 2,
-    Boolean = 3,
-    String = 4,
-    Bytes = 5,
-    Other = 6,
+    String = 3,
+    Bytes = 4,
+    Other = 5,
 }
 
 /// <summary>
-/// Unboxed tagged value container for normalized sort keys. Holds <see cref="decimal"/>,
-/// <see cref="DateTime"/>, and <see cref="bool"/> inline so external sort entries and
+/// Unboxed tagged value container for normalized sort keys. Holds <see cref="decimal"/>
+/// and <see cref="DateTime"/> inline (BIT is held as 1 or 0) so external sort entries and
 /// key comparisons avoid per-row boxing and key-array allocations.
 /// </summary>
 internal readonly struct SortKey
@@ -30,7 +29,6 @@ internal readonly struct SortKey
     private readonly DateTime _dateTime;
     private readonly object? _obj;
     private readonly SortKeyKind _kind;
-    private readonly bool _bool;
 
     public static SortKey Null => default;
 
@@ -38,23 +36,22 @@ internal readonly struct SortKey
     public bool IsNull => _kind == SortKeyKind.Null;
     public decimal DecimalValue => _decimal;
     public DateTime DateTimeValue => _dateTime;
-    public bool BooleanValue => _bool;
     public string? StringValue => _obj as string;
     public byte[]? BytesValue => _obj as byte[];
     public object? RawObject => _obj;
 
-    private SortKey(SortKeyKind kind, decimal dec = 0m, DateTime dt = default, bool b = false, object? obj = null)
+    private SortKey(SortKeyKind kind, decimal dec = 0m, DateTime dt = default, object? obj = null)
     {
         _kind = kind;
         _decimal = dec;
         _dateTime = dt;
-        _bool = b;
         _obj = obj;
     }
 
     public static SortKey FromDecimal(decimal value) => new(SortKeyKind.Decimal, dec: value);
     public static SortKey FromDateTime(DateTime value) => new(SortKeyKind.DateTime, dt: value);
-    public static SortKey FromBoolean(bool value) => new(SortKeyKind.Boolean, b: value);
+    /// <summary>BIT 1 and 0 order as the numbers 1 and 0.</summary>
+    public static SortKey FromBoolean(bool value) => FromDecimal(value ? 1m : 0m);
     public static SortKey FromString(string value) => new(SortKeyKind.String, obj: value);
     public static SortKey FromBytes(byte[] value) => new(SortKeyKind.Bytes, obj: value);
     public static SortKey FromOther(object value) => new(SortKeyKind.Other, obj: value);
@@ -73,9 +70,9 @@ internal readonly struct SortKey
         if (val is bool b) return FromBoolean(b);
         if (val is DateTime dt) return FromDateTime(dt);
         if (val is DateOnly dateOnly) return FromDateTime(dateOnly.ToDateTime(TimeOnly.MinValue));
-        if (val is DateTimeOffset dto) return FromDateTime(dto.DateTime);
-        if (val is double d) return FromDecimal((decimal)d);
-        if (val is float f) return FromDecimal((decimal)f);
+        if (val is DateTimeOffset dto) return FromDateTime(dto.UtcDateTime);
+        if (val is double d) return FromDoubleValue(d);
+        if (val is float f) return ValueComparison.TryToDecimal(f, out var narrow) ? FromDecimal(narrow) : FromOther((double)f);
         if (val is byte[] bytes) return FromBytes(bytes);
 
         if (val is string s)
@@ -92,9 +89,12 @@ internal readonly struct SortKey
     /// Extracts an unboxed <see cref="SortKey"/> directly from a <see cref="ColumnBatch"/> cell,
     /// avoiding boxing for numeric, date, and boolean columns.
     /// </summary>
-    public static SortKey FromBatchColumn(ColumnBatch batch, int columnIndex, int rowIndex)
+    public static SortKey FromBatchColumn(ColumnBatch batch, int columnIndex, int rowIndex) =>
+        FromColumn(batch.Columns[columnIndex], batch.Schema.TypeOf(columnIndex), rowIndex);
+
+    /// <inheritdoc cref="FromBatchColumn"/>
+    public static SortKey FromColumn(IColumnBuffer column, CatalogType? type, int rowIndex)
     {
-        var column = batch.Columns[columnIndex];
         if (column.IsNull(rowIndex)) return Null;
 
         return column switch
@@ -108,53 +108,14 @@ internal readonly struct SortKey
             ColumnBuffer<bool> booleans => FromBoolean(booleans.Values.Span[rowIndex]),
             ColumnBuffer<DateTime> dates => FromDateTime(dates.Values.Span[rowIndex]),
             ColumnBuffer<DateOnly> dateOnlies => FromDateTime(dateOnlies.Values.Span[rowIndex].ToDateTime(TimeOnly.MinValue)),
-            ColumnBuffer<DateTimeOffset> offsets => FromDateTime(offsets.Values.Span[rowIndex].DateTime),
-            Utf8ColumnBuffer utf8 => FromUtf8Column(utf8, rowIndex),
-            _ => FromValue(RowPacker.ReadBatchValue(batch, columnIndex, rowIndex)),
+            ColumnBuffer<DateTimeOffset> offsets => FromDateTime(offsets.Values.Span[rowIndex].UtcDateTime),
+            Utf8ColumnBuffer utf8 when type != ColumnBatchValues.MixedType => FromStringValue(Encoding.UTF8.GetString(utf8.GetUtf8Bytes(rowIndex))),
+            _ => FromValue(ColumnBatchValues.Read(column, type, rowIndex)),
         };
     }
 
-    private static SortKey FromDoubleValue(double value)
-    {
-        if (double.IsNaN(value) || double.IsInfinity(value))
-            return FromOther(value);
-        try
-        {
-            return FromDecimal((decimal)value);
-        }
-        catch (OverflowException)
-        {
-            return FromOther(value);
-        }
-    }
-
-    private static SortKey FromUtf8Column(Utf8ColumnBuffer utf8, int rowIndex)
-    {
-        var bytes = utf8.GetUtf8Bytes(rowIndex);
-        if (bytes.StartsWith("\x1Ejson:"u8))
-        {
-            var text = Encoding.UTF8.GetString(bytes);
-            try
-            {
-                var element = JsonSerializer.Deserialize<JsonElement>(text.AsSpan("\x1Ejson:".Length));
-                return FromValue(ETL_SQL.Engine.Spill.SpillSerializationHelper.UnwrapJsonElement(element));
-            }
-            catch
-            {
-                return FromStringValue(text);
-            }
-        }
-
-        if (bytes.StartsWith("\x1Edateonly:"u8))
-        {
-            var text = Encoding.UTF8.GetString(bytes.Slice("\x1Edateonly:".Length));
-            if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
-                return FromDateTime(dateOnly.ToDateTime(TimeOnly.MinValue));
-            return FromStringValue(text);
-        }
-
-        return FromStringValue(Encoding.UTF8.GetString(bytes));
-    }
+    private static SortKey FromDoubleValue(double value) =>
+        ValueComparison.TryToDecimal(value, out var number) ? FromDecimal(number) : FromOther(value);
 
     private static SortKey FromStringValue(string s)
     {
@@ -172,6 +133,7 @@ internal readonly struct SortKey
                 return FromDecimal(parsedDec);
             }
 
+            if (ValueComparison.TryParseWithOffset(trimmed, out var withOffset)) return FromDateTime(withOffset.UtcDateTime);
             if (EvaluationUtils.SafeTryParseDate(trimmed, out var parsedDt))
                 return FromDateTime(parsedDt);
         }
@@ -199,7 +161,6 @@ internal readonly struct SortKey
         SortKeyKind.Null => null,
         SortKeyKind.Decimal => _decimal,
         SortKeyKind.DateTime => _dateTime,
-        SortKeyKind.Boolean => _bool,
         SortKeyKind.String or SortKeyKind.Bytes or SortKeyKind.Other => _obj,
         _ => null,
     };
@@ -207,7 +168,7 @@ internal readonly struct SortKey
     /// <summary>Additional managed-heap bytes referenced beyond the inline struct payload.</summary>
     public long EstimateHeapBytes() => _kind switch
     {
-        SortKeyKind.Null or SortKeyKind.Decimal or SortKeyKind.DateTime or SortKeyKind.Boolean => 0L,
+        SortKeyKind.Null or SortKeyKind.Decimal or SortKeyKind.DateTime => 0L,
         SortKeyKind.String => _obj is string s ? 24L + 2L * s.Length : 0L,
         SortKeyKind.Bytes => _obj is byte[] b ? 24L + b.Length : 0L,
         _ => Row.EstimateValueBytes(_obj),
@@ -227,8 +188,6 @@ internal readonly struct SortKey
                     return a._decimal.CompareTo(b._decimal);
                 case SortKeyKind.DateTime:
                     return a._dateTime.CompareTo(b._dateTime);
-                case SortKeyKind.Boolean:
-                    return a._bool.CompareTo(b._bool);
                 case SortKeyKind.Bytes:
                     return CompareBytes((byte[])a._obj!, (byte[])b._obj!);
                 case SortKeyKind.String:
@@ -260,7 +219,7 @@ internal readonly struct SortKey
             return EvaluationUtils.CompareConstants(a.ToObject(), b.ToObject(), caseSensitive);
         }
 
-        // Numbers (Decimal) < Dates (DateTime) < Text/Boolean.
+        // Numbers (Decimal) < Dates (DateTime) < Text.
         if (a._kind == SortKeyKind.Decimal) return -1;
         if (b._kind == SortKeyKind.Decimal) return 1;
         if (a._kind == SortKeyKind.DateTime) return -1;

@@ -393,7 +393,7 @@ public class ExternalAggregateEngine
             var plain = await _inMemoryEngine.ApplyAggregation(
                 reader.AsEnumerableAsync(), groupBy, finalColumns, colNames, havingClause);
             _context.Telemetry.AggregateGroupsCount += plain.Count;
-            foreach (var r in plain) yield return r;
+            foreach (var r in SameColumnsAsNative(plain, groupBy, finalColumns, colNames, havingClause)) yield return r;
             yield break;
         }
 
@@ -415,7 +415,7 @@ public class ExternalAggregateEngine
         if (results != null)
         {
             _context.Telemetry.AggregateGroupsCount += results.Count;
-            foreach (var r in results) yield return r;
+            foreach (var r in SameColumnsAsNative(results, groupBy, finalColumns, colNames, havingClause)) yield return r;
             yield break;
         }
 
@@ -471,10 +471,38 @@ public class ExternalAggregateEngine
         var churn = await _inMemoryEngine.ApplyAggregation(
             churnReader.AsEnumerableAsync(), groupBy, finalColumns, colNames, havingClause);
         _context.Telemetry.AggregateGroupsCount += churn.Count;
-        foreach (var r in churn) yield return r;
+        foreach (var r in SameColumnsAsNative(churn, groupBy, finalColumns, colNames, havingClause)) yield return r;
     }
 
     private enum NativeAttemptStatus { NotApplicable, Succeeded, MemoryRejected }
+
+    /// <summary>
+    /// Leaves out the hidden AGG_ columns of the row plan when another partition of the statement can use the native plan,
+    /// which has none. A later spill takes its columns from the first row, so a native row would get a hidden column that
+    /// is NULL, and the projection reads the hidden column first.
+    /// </summary>
+    private IEnumerable<Row> SameColumnsAsNative(
+        List<Row> rows, List<Expression>? groupBy, List<SelectColumn> finalColumns, List<string> colNames, Expression? havingClause)
+    {
+        using var plan = CreateNativePlan(groupBy, finalColumns, havingClause);
+        if (plan == null) return rows;
+
+        var schema = new TableSchema(colNames);
+        return rows.Select(row => new Row(schema, Enumerable.Range(0, schema.ColumnCount).Select(i => row[i]).ToArray()));
+    }
+
+    private IColumnarGroupedAggregatePlan? CreateNativePlan(
+        List<Expression>? groupBy, List<SelectColumn> finalColumns, Expression? havingClause)
+    {
+        // A JSON spill has no native batches, and its rows are read back by name. They need the hidden columns.
+        if (_context.SpillFormat == "Json") return null;
+
+        var statement = new SelectStatement(
+            finalColumns, null, new TableReference("#spill"), new List<JoinClause>(), null,
+            groupBy, havingClause);
+        if (ColumnarGroupedAggregatePlan.TryCreate(_context, statement, out var singlePlan)) return singlePlan;
+        return ColumnarCompositeGroupedAggregatePlan.TryCreate(_context, statement, out var compositePlan) ? compositePlan : null;
+    }
 
     private async Task<(NativeAttemptStatus Status, List<Row>? Rows)> TryAggregatePartitionColumnar(
         string name,
@@ -483,16 +511,10 @@ public class ExternalAggregateEngine
         List<string> colNames,
         Expression? havingClause)
     {
-        var statement = new SelectStatement(
-            finalColumns, null, new TableReference("#spill"), new List<JoinClause>(), null,
-            groupBy, havingClause);
-        IColumnarGroupedAggregatePlan? plan = null;
-        if (ColumnarGroupedAggregatePlan.TryCreate(_context, statement, out var singlePlan))
-            plan = singlePlan;
-        else if (ColumnarCompositeGroupedAggregatePlan.TryCreate(_context, statement, out var compositePlan))
-            plan = compositePlan;
+        var plan = CreateNativePlan(groupBy, finalColumns, havingClause);
         if (plan == null)
             return (NativeAttemptStatus.NotApplicable, null);
+        plan.ReadsSpill = true;
         try
         {
             using (plan)
@@ -519,6 +541,11 @@ public class ExternalAggregateEngine
         catch (ExecutionException ex) when (MemoryGovernor.IsNativeAggregateMemoryRejection(ex))
         {
             return (NativeAttemptStatus.MemoryRejected, null);
+        }
+        catch (OverflowException)
+        {
+            // The native plan adds in DECIMAL, which can't hold a very large FLOAT, even for MIN. The row plan adds only for SUM.
+            return (NativeAttemptStatus.NotApplicable, null);
         }
     }
 
@@ -692,7 +719,7 @@ public class ExternalAggregateEngine
                     {
                         var values = new object?[keyOrdinals.Length];
                         for (var key = 0; key < values.Length; key++)
-                            values[key] = CompoundKey.NormalizeValue(RowPacker.ReadBatchValue(batch, keyOrdinals[key], rowIndex));
+                            values[key] = CompoundKey.NormalizeValue(ColumnBatchValues.Read(batch, keyOrdinals[key], rowIndex));
                         routes[ComputeDeterministicPartitionIndex(depth, values, PartitionCount)].Add(rowIndex);
                     }
                     var columns = batch.Schema.Fields.Select(field => field.Name).ToArray();
@@ -933,7 +960,7 @@ public class ExternalAggregateEngine
                     for (var rowIndex = 0; rowIndex < batch.RowCount; rowIndex++)
                     {
                         ColumnarFilterInputRows++;
-                        var value = RowPacker.ReadBatchValue(batch, setColumn, rowIndex);
+                        var value = ColumnBatchValues.Read(batch, setColumn, rowIndex);
                         if (Convert.ToInt32(value ?? 0) != setIdx) continue;
                         ColumnarFilterOutputRows++;
                         yield return RowPacker.MaterializeBatchRow(batch, rowIndex);

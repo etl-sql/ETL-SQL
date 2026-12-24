@@ -1502,7 +1502,7 @@ namespace ETL_SQL.Tests.Engine
 
             // Plain UNIQUE keeps nothing from a duplicated group — both Id=1 rows are diverted.
             var clean = await ReadRows(eval, "#clean");
-            Assert.Equal(2m, Assert.Single(clean)["Id"]);
+            Assert.Equal(2, Assert.Single(clean)["Id"]);
             Assert.Equal(2, await CountRows(eval, "#q"));
             Assert.Equal(2, eval.DataQuality.RowsQuarantined);
         }

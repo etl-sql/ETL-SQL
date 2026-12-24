@@ -183,7 +183,7 @@ public static class ColumnBatchPartitionKernels
         if (keyColumnNames == null || keyColumnNames.Count == 0)
             throw new ArgumentException("At least one partition key is required.", nameof(keyColumnNames));
         if (partitionCount <= 0) throw new ArgumentOutOfRangeException(nameof(partitionCount));
-        var columns = keyColumnNames.Select(batch.GetColumn).ToArray();
+        var columns = keyColumnNames.Select(batch.Schema.GetOrdinal).ToArray();
         var candidateCount = selection?.Count ?? batch.RowCount;
         int[]? counts = null;
         int[]? offsets = null;
@@ -204,14 +204,7 @@ public static class ColumnBatchPartitionKernels
                 hash.Add(hashSalt);
                 foreach (var column in columns)
                 {
-                    object? value = null;
-                    if (!column.IsNull(row))
-                    {
-                        value = column is Utf8ColumnBuffer utf8
-                            ? Encoding.UTF8.GetString(utf8.GetUtf8Bytes(row))
-                            : column.GetBoxedValue(row);
-                        value = CompoundKey.NormalizeValue(value);
-                    }
+                    var value = CompoundKey.NormalizeValue(ColumnBatchValues.Read(batch, column, row));
                     if (!caseSensitive && value is string text)
                         hash.Add(text, StringComparer.OrdinalIgnoreCase);
                     else

@@ -99,6 +99,23 @@ Casts to string yield Base64 or hex (e.g. `0x48656C6C6F`).
 | `ANY` | Default when no type is declared; inferred from the assigned value |
 
 
+## How Values Compare
+
+The same rules apply to `=`, `<`, `IN`, `BETWEEN`, `ORDER BY`, `GROUP BY`, `DISTINCT`, `JOIN` and set operations.
+
+- **`BIT` and numbers:** `TRUE` equals `1` and `FALSE` equals `0`.
+- **`DATETIMEOFFSET`:** two values are equal when they are the same moment, whatever their offsets. `10:00 -06:00` equals
+  `16:00 +00:00`, and does not equal `10:00 +01:00`. A value without an offset, such as a `DATETIME`, is compared as if
+  its offset were `+00:00`. `GROUP BY` returns one of the original values, with its offset.
+- **`FLOAT`:** values that `DECIMAL` can't hold, such as `1e-40` or `1e300`, are compared as `FLOAT`. They are not
+  rounded to 0.
+
+## Statements That Need More Memory
+
+A statement that needs more memory than it may use stores part of its data on disk. This never changes a value or its
+type. If a value has a type that can't be stored without changing it, the statement stops with
+`SPILL_TYPE_NOT_SUPPORTED` and names the column. Use `CAST` to give that column a type from this page.
+
 ## References
 
 - [Data Type Conversion](functions/conversion/data-conversion.md)

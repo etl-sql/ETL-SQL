@@ -119,7 +119,7 @@ namespace ETL_SQL.Tests.Statements
 
             TestHelpers.AssertRowsMatch(res,
                 new object[] { 0m, 40m },
-                new object[] { 1m, 10m }
+                new object[] { 1, 10m }
             );
         }
 
