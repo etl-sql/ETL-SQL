@@ -1449,6 +1449,7 @@ public static class AstSerializer
             parts.Add($"MEASURES {string.Join(", ", n.Measures.Select(c => c.Expression.ToSql() + (c.Alias != null ? $" AS {c.Alias}" : "")))}");
         }
         parts.Add(n.AllRowsPerMatch ? "ALL ROWS PER MATCH" : "ONE ROW PER MATCH");
+        if (n.SkipToNextRow) parts.Add("AFTER MATCH SKIP TO NEXT ROW");
         parts.Add($"PATTERN ({n.Pattern})");
         if (n.Definitions.Count > 0)
         {

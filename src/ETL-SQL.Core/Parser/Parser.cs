@@ -137,17 +137,41 @@ public class Parser : IParser
             var t = Advance();
             return t;
         }
-        throw new SyntaxException(message, Current.Line, Current.Column);
+        throw Unexpected(message);
     }
 
     public Token ConsumeIdentifier(string message)
     {
         if (IsIdentifier(Current)) return Advance();
-        throw new SyntaxException(message, Current.Line, Current.Column);
+        throw Unexpected(message);
+    }
+
+    /// <summary>The error for the current token. A character that is not part of the language gets its own message (#416).</summary>
+    public SyntaxException Unexpected(string message)
+    {
+        var text = message.Length == 0 ? "&" : Current.Value;
+        if (message.Length == 0 || Current.Type == TokenType.UNKNOWN || Current.Type == TokenType.REGEX_MATCH && text == "~")
+        {
+            var advice = text switch
+            {
+                "|" => " Use BITOR(a, b), or || to join text.",
+                "&" => " Use BITAND(a, b).",
+                "^" => " Use BITXOR(a, b), or POWER(a, b).",
+                "~" => " Use BITNOT(a).",
+                "`" => " Write a quoted name as [name] or \"name\".",
+                "‘" or "’" or "“" or "”" => " Use a straight single quote for text.",
+                "«" or "»" => " Replace the snippet placeholder «...» with your own name or value.",
+                _ => "",
+            };
+            message = $"'{text}' is not part of the language.{advice}";
+        }
+        return new SyntaxException(message, Current.Line, Current.Column);
     }
 
     public bool IsIdentifier(Token token)
     {
+        if (token.Type == TokenType.UNKNOWN) return false;
+
         // Context-aware keyword handling for common join/set keywords used as identifiers/aliases.
         // This allows patterns like "FROM #SmallTable inner" while preserving "INNER JOIN".
         if ((token.Type >= TokenType.JOIN && token.Type <= TokenType.INTERSECT) || IsJoinOrSetWord(token.Value))
@@ -2016,10 +2040,15 @@ public class Parser : IParser
             {
                 ConsumeWord("MATCH", "Expected MATCH after AFTER in MATCH_RECOGNIZE");
                 ConsumeWord("SKIP", "Expected SKIP after AFTER MATCH in MATCH_RECOGNIZE");
-                while (!Current.Value.Equals("PATTERN", StringComparison.OrdinalIgnoreCase) && !Current.Value.Equals("DEFINE", StringComparison.OrdinalIgnoreCase) && Current.Type != TokenType.RPAREN && Current.Type != TokenType.EOF)
+                // COMPAT_BREAK: 0.24 — every other option was accepted and ignored (#414).
+                var rest = new List<string>();
+                while (rest.Count < 3 && Current.Type is not (TokenType.RPAREN or TokenType.EOF)) rest.Add(Advance().Value.ToUpperInvariant());
+                clause.SkipToNextRow = string.Join(" ", rest) switch
                 {
-                    Advance();
-                }
+                    "TO NEXT ROW" => true,
+                    "PAST LAST ROW" => false,
+                    var other => throw new SyntaxException($"AFTER MATCH SKIP {other} is not supported. Use PAST LAST ROW or TO NEXT ROW", Current.Line, Current.Column),
+                };
             }
             else if (MatchWord("PATTERN"))
             {
@@ -2230,6 +2259,8 @@ public class Parser : IParser
             // permissive by design (it lets most keywords be aliases), so the clause keyword has to
             // be excluded here explicitly — otherwise `SELECT c EXPECT NOT NULL` would silently
             // alias the column "EXPECT" and drop the rule. `SELECT c AS EXPECT` still works.
+            // `x &y` is meant as BITAND, not as x with the name of the dataset &y (#416).
+            if (Current.Value.StartsWith('&') && Current.Offset < _source.Length && _source[Current.Offset] == '&') throw Unexpected("");
             alias = Advance().Value;
         }
 

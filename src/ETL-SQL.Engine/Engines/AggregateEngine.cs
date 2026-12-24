@@ -495,7 +495,7 @@ public class AggregateEngine
             or "STDEV" or "STDEVP" or "STDDEV" or "STDDEV_SAMP" or "STDDEV_POP"
             or "CORR" or "COVAR_SAMP" or "COVAR_POP";
 
-    private static bool IsAggregateFunction(FunctionCallExpression f)
+    internal static bool IsAggregateFunction(FunctionCallExpression f)
     {
         return f.Window == null && IsAggregateFunctionName(f.FunctionName);
     }

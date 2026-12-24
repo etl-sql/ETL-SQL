@@ -1,3 +1,4 @@
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 
@@ -20,6 +21,8 @@ public interface IParser
     bool? ParseNullsPlacement();
     Token Consume(TokenType type, string message);
     Token ConsumeIdentifier(string message);
+    /// <summary>The error for the current token, with its own message for a character that is not part of the language.</summary>
+    SyntaxException Unexpected(string message);
     Statement ParseStatement();
     Statement ParseQuery();
     bool IsQueryStart();

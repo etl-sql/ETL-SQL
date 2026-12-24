@@ -293,6 +293,8 @@ public sealed record MatchRecognizeClause : AstNode
     public string Pattern { get; set; } = "";
     public Dictionary<string, Expression> Definitions { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool AllRowsPerMatch { get; set; }
+    /// <summary>AFTER MATCH SKIP TO NEXT ROW, so matches can overlap. The default is PAST LAST ROW.</summary>
+    public bool SkipToNextRow { get; set; }
     public string? Alias { get; set; }
 }
 

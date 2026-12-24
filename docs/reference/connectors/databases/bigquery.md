@@ -50,7 +50,7 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY region ORDER BY total DESC) = 1
 LIMIT  100;
 
 -- Three-part table name (project.dataset.table)
-SELECT * FROM bq.`myproject.staging.raw_events` LIMIT 1000;
+SELECT * FROM bq.myproject.staging.raw_events LIMIT 1000;
 
 -- Stage rows in an engine temp table
 SELECT * INTO #events FROM bq.events WHERE event_date >= '2024-01-01';
@@ -60,7 +60,7 @@ SELECT * INTO #events FROM bq.events WHERE event_date >= '2024-01-01';
 
 | Feature | Notes |
 | :--- | :--- |
-| Identifiers | Backtick-quoted: `` `project.dataset.table` `` |
+| Identifiers | Backtick-quoted in a native block (`EXECUTE bq BEGIN ... END`): `` `project.dataset.table` ``. In ETL-SQL, write `[name]` or `"name"`. |
 | `QUALIFY` | Filter on window functions without a sub-query |
 | `SAFE_CAST` | Type cast returning `NULL` on failure (instead of error) |
 | `COUNTIF(cond)` | Conditional aggregate — equivalent to `COUNT(CASE WHEN cond THEN 1 END)` |

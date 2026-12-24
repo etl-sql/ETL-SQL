@@ -357,7 +357,7 @@ public class StatementParser
             return new NoOpStatement();
         }
 
-        throw new SyntaxException($"Unexpected token type {_parser.Current.Type} ('{_parser.Current.Value}') at start of statement", _parser.Current.Line, _parser.Current.Column);
+        throw _parser.Unexpected($"Unexpected token type {_parser.Current.Type} ('{_parser.Current.Value}') at start of statement");
     }
 
     private Statement ParseSetDispatch()

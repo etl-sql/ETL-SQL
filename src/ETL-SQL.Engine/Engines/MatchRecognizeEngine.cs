@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Functions;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Engines
@@ -35,33 +39,36 @@ namespace ETL_SQL.Engine.Engines
             var partitions = await PartitionRows(rows, clause.PartitionBy);
             var output = new List<Row>();
             int matchNumber = 1;
+            var variables = patternVariables.ToList();
 
             foreach (var partition in partitions)
             {
                 var ordered = await OrderRows(partition, clause.OrderBy);
+                var matcher = new Matcher(this, ordered, pattern, clause.Definitions);
                 for (int i = 0; i < ordered.Count;)
                 {
-                    var match = await TryMatch(ordered, i, pattern, clause.Definitions);
+                    var match = await matcher.TryMatch(i);
                     if (match == null)
                     {
                         i++;
                         continue;
                     }
 
+                    var totals = await MatchTotals(clause, ordered, match, patternVariables);
                     if (clause.AllRowsPerMatch)
                     {
-                        foreach (var rowIndex in match.Captures.Values.SelectMany(v => v).Distinct().OrderBy(v => v))
+                        for (var rowIndex = match.Start; rowIndex < match.EndExclusive; rowIndex++)
                         {
-                            output.Add(await BuildOutputRow(clause, ordered, match, matchNumber, rowIndex));
+                            output.Add(await BuildOutputRow(clause, ordered, match, matchNumber, rowIndex, totals, variables));
                         }
                     }
                     else
                     {
-                        output.Add(await BuildOutputRow(clause, ordered, match, matchNumber, null));
+                        output.Add(await BuildOutputRow(clause, ordered, match, matchNumber, null, totals, variables));
                     }
 
                     matchNumber++;
-                    i = Math.Max(i + 1, match.EndExclusive);
+                    i = clause.SkipToNextRow ? i + 1 : match.EndExclusive;
                 }
             }
 
@@ -118,31 +125,51 @@ namespace ETL_SQL.Engine.Engines
             return keyed.Select(k => k.Row).ToList();
         }
 
-        private async Task<PatternMatch?> TryMatch(List<Row> rows, int start, List<PatternPart> pattern, Dictionary<string, Expression> definitions)
+        /// <summary>
+        /// Finds matches in one partition as a greedy regular expression does: each variable takes as many rows as it can
+        /// and gives some back when the rest does not fit (#414).
+        /// </summary>
+        private sealed class Matcher(MatchRecognizeEngine engine, List<Row> rows, List<PatternPart> pattern, Dictionary<string, Expression> definitions)
         {
-            var captures = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
-            int index = start;
+            // Whether a row fits a variable, and whether the rest of the pattern fits from a row, do not depend on the start.
+            private readonly Dictionary<(string Variable, int Row), bool> _fits = [];
+            private readonly HashSet<(int Part, int Row)> _failed = [];
 
-            foreach (var part in pattern)
+            public async Task<PatternMatch?> TryMatch(int start)
             {
-                int count = 0;
-                while (index < rows.Count && await IsDefined(rows, index, part.Variable, definitions))
-                {
-                    if (!captures.TryGetValue(part.Variable, out var list))
-                    {
-                        list = new List<int>();
-                        captures[part.Variable] = list;
-                    }
-                    list.Add(index);
-                    index++;
-                    count++;
-                    if (part.Quantifier is '\0' or '?') break;
-                }
+                var counts = new int[pattern.Count];
+                if (!await Match(0, start, counts)) return null;
 
-                if ((part.Quantifier == '\0' || part.Quantifier == '+') && count == 0) return null;
+                var variables = new List<string>();
+                for (var part = 0; part < pattern.Count; part++)
+                    variables.AddRange(Enumerable.Repeat(pattern[part].Variable, counts[part]));
+                return variables.Count > 0 ? new PatternMatch(start, variables) : null;
             }
 
-            return index > start ? new PatternMatch(captures, index) : null;
+            private async Task<bool> Match(int part, int index, int[] counts)
+            {
+                if (part == pattern.Count) return true;
+                if (_failed.Contains((part, index))) return false;
+
+                var (variable, min, max) = pattern[part];
+                var count = 0;
+                while (count < max && index + count < rows.Count && await Fits(variable, index + count)) count++;
+                for (; count >= min; count--)
+                {
+                    if (!await Match(part + 1, index + count, counts)) continue;
+                    counts[part] = count;
+                    return true;
+                }
+                _failed.Add((part, index));
+                return false;
+            }
+
+            private async Task<bool> Fits(string variable, int index)
+            {
+                if (_fits.TryGetValue((variable, index), out var fits)) return fits;
+                engine._context.CancellationToken.ThrowIfCancellationRequested();
+                return _fits[(variable, index)] = await engine.IsDefined(rows, index, variable, definitions);
+            }
         }
 
         private async Task<bool> IsDefined(List<Row> rows, int index, string variable, Dictionary<string, Expression> definitions)
@@ -179,7 +206,8 @@ namespace ETL_SQL.Engine.Engines
             return names;
         }
 
-        private async Task<Row> BuildOutputRow(MatchRecognizeClause clause, List<Row> rows, PatternMatch match, int matchNumber, int? currentRowIndex)
+        private async Task<Row> BuildOutputRow(MatchRecognizeClause clause, List<Row> rows, PatternMatch match, int matchNumber, int? currentRowIndex,
+            Dictionary<string, object?> totals, List<string> variables)
         {
             var output = new Row();
 
@@ -194,12 +222,7 @@ namespace ETL_SQL.Engine.Engines
                         output[col] = val;
                 }
 
-                string? classifier = null;
-                foreach (var (variable, indices) in match.Captures)
-                {
-                    if (indices.Contains(currentRowIndex.Value)) { classifier = variable; break; }
-                }
-                output["CLASSIFIER"] = classifier;
+                output["CLASSIFIER"] = match.VariableAt(currentRowIndex.Value);
             }
 
             if (rows.Count > 0)
@@ -211,92 +234,114 @@ namespace ETL_SQL.Engine.Engines
                 }
             }
 
+            var context = MeasureContext(rows, match, currentRowIndex ?? match.EndExclusive - 1, variables, totals);
             foreach (var measure in clause.Measures)
-            {
-                string name = measure.Alias ?? measure.Expression.ToSql();
-                output[name] = await EvaluateMeasure(measure.Expression, rows, match, currentRowIndex);
-            }
+                output[measure.Alias ?? measure.Expression.ToSql()] = await _context.EvaluateValue(measure.Expression, context);
             return output;
         }
 
-        private async Task<object?> EvaluateMeasure(Expression expression, List<Row> rows, PatternMatch match, int? currentRowIndex)
+        /// <summary>
+        /// The row that a measure reads: the current row, or the last one of the match. <c>A.price</c> is the value of the
+        /// last row of <c>A</c> up to there, and NULL when <c>A</c> has no row.
+        /// </summary>
+        private static MatchRecognizeRow MeasureContext(List<Row> rows, PatternMatch match, int index, List<string> variables, Dictionary<string, object?> totals)
         {
-            if (expression is FunctionCallExpression f &&
-                f.Arguments.Count == 1 &&
-                (f.FunctionName.Equals("FIRST", StringComparison.OrdinalIgnoreCase) || f.FunctionName.Equals("LAST", StringComparison.OrdinalIgnoreCase)))
+            var context = new MatchRecognizeRow(rows, index, match.VariableAt(index));
+            foreach (var variable in variables)
             {
-                return EvaluateFirstLast(f, rows, match);
+                var last = index;
+                while (last >= match.Start && !match.VariableAt(last).Equals(variable, StringComparison.OrdinalIgnoreCase)) last--;
+                foreach (var (column, value) in rows[Math.Max(last, match.Start)].Columns)
+                    context[$"{variable}.{column.Split('.').Last()}"] = last >= match.Start ? value : null;
             }
-
-            if (currentRowIndex != null)
-            {
-                return await _context.EvaluateValue(expression, rows[currentRowIndex.Value]);
-            }
-
-            var context = BuildMatchContext(rows, match);
-            return await _context.EvaluateValue(expression, context);
-        }
-
-        private static object? EvaluateFirstLast(FunctionCallExpression f, List<Row> rows, PatternMatch match)
-        {
-            if (f.Arguments[0] is not IdentifierExpression id) return null;
-            var (variable, column) = SplitPatternColumn(id.Name);
-            if (!match.Captures.TryGetValue(variable, out var indices) || indices.Count == 0) return null;
-            int rowIndex = f.FunctionName.Equals("FIRST", StringComparison.OrdinalIgnoreCase) ? indices[0] : indices[^1];
-            return FindValue(rows[rowIndex], column);
-        }
-
-        private static Row BuildMatchContext(List<Row> rows, PatternMatch match)
-        {
-            var context = new Row();
-            foreach (var (variable, indices) in match.Captures)
-            {
-                if (indices.Count == 0) continue;
-                var row = rows[indices[0]];
-                foreach (var (column, value) in row.Columns)
-                {
-                    context[$"{variable}.{column.Split('.').Last()}"] = value;
-                }
-            }
+            foreach (var (key, value) in totals) context[key] = value;
             return context;
         }
 
-        private static List<PatternPart> ParsePattern(string pattern)
+        /// <summary>
+        /// The aggregates, FIRST and LAST in the measures. They read every row of the match, or the rows of the variable that
+        /// they name. The keys are those with which the evaluator finds a finished aggregate.
+        /// </summary>
+        private async Task<Dictionary<string, object?>> MatchTotals(MatchRecognizeClause clause, List<Row> rows, PatternMatch match, HashSet<string> variables)
         {
-            var raw = pattern.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            var result = new List<PatternPart>();
-            foreach (var token in raw)
+            var totals = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var call in clause.Measures.SelectMany(measure => new FunctionCalls(new SelectColumn(measure.Expression, null)).Calls))
             {
-                if ((token == "+" || token == "*" || token == "?") && result.Count > 0)
+                var key = $"AGG_{call.ToSql().ToUpperInvariant()}";
+                var isFirst = call.FunctionName.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
+                var isEdge = isFirst || call.FunctionName.Equals("LAST", StringComparison.OrdinalIgnoreCase);
+                if (call.Window != null || totals.ContainsKey(key) || !isEdge && !AggregateEngine.IsAggregateFunction(call)) continue;
+                if (isEdge && call.Arguments.Count != 1)
+                    throw new ExecutionException($"MATCH_RECOGNIZE: {call.FunctionName.ToUpperInvariant()} takes one column or expression.");
+
+                var named = new FunctionCalls(new SelectColumn(call, null)).Identifiers
+                    .Select(id => id.Name.Split('.')[0]).Where(variables.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (named.Count > 1)
+                    throw new ExecutionException($"MATCH_RECOGNIZE: {call.ToSql()} names more than one pattern variable: {string.Join(", ", named)}.");
+
+                var scope = Enumerable.Range(match.Start, match.EndExclusive - match.Start)
+                    .Where(i => named.Count == 0 || match.VariableAt(i).Equals(named[0], StringComparison.OrdinalIgnoreCase))
+                    .Select(i => new MatchRecognizeRow(rows, i, match.VariableAt(i))).ToList();
+                if (isEdge)
                 {
-                    var last = result[^1];
-                    result[^1] = last with { Quantifier = token[0] };
+                    totals[key] = scope.Count == 0 ? null : await _context.EvaluateValue(call.Arguments[0], isFirst ? scope[0] : scope[^1]);
                     continue;
                 }
 
-                char quantifier = token[^1] is '+' or '*' or '?' ? token[^1] : '\0';
-                string variable = quantifier == '\0' ? token : token[..^1];
-                if (!string.IsNullOrWhiteSpace(variable)) result.Add(new PatternPart(variable, quantifier));
+                // COUNT(A.*) counts the rows of A.
+                var aggregate = call.Arguments is [IdentifierExpression { Name: var name }] && name.EndsWith(".*", StringComparison.Ordinal)
+                    ? new FunctionCallExpression(call.FunctionName, [new IdentifierExpression("*")]) { Filter = call.Filter } : call;
+                var result = await new AggregateEngine(_context, _context.Logger).ApplyAggregation(
+                    scope.Cast<Row>().ToAsyncEnumerable(), null, [new SelectColumn(aggregate, "value")], ["value"]);
+                totals[key] = result[0]["value"];
+            }
+            return totals;
+        }
+
+        private static readonly Regex s_patternPart = new(
+            @"\G\s*(?<name>[\p{L}_][\w$]*)\s*(?:(?<mark>[+*?])|\{\s*(?<min>\d*)\s*(?<comma>,?)\s*(?<max>\d*)\s*\})?\s*", RegexOptions.CultureInvariant);
+
+        private static List<PatternPart> ParsePattern(string pattern)
+        {
+            var result = new List<PatternPart>();
+            for (var index = 0; index < pattern.Length;)
+            {
+                // COMPAT_BREAK: 0.24 — other symbols used to be read as variables that every row fits (#414).
+                var part = s_patternPart.Match(pattern, index);
+                if (!part.Success) throw Unsupported(pattern);
+                index = part.Index + part.Length;
+
+                var min = 1;
+                var max = 1;
+                if (part.Groups["mark"].Success)
+                {
+                    min = part.Groups["mark"].Value == "+" ? 1 : 0;
+                    max = part.Groups["mark"].Value == "?" ? 1 : int.MaxValue;
+                }
+                else if (part.Groups["comma"].Success)
+                {
+                    var (low, high, hasComma) = (part.Groups["min"].Value, part.Groups["max"].Value, part.Groups["comma"].Value != "");
+                    if (low == "" && high == "" || !hasComma && high != "") throw Unsupported(pattern);
+                    if (!int.TryParse(low == "" ? "0" : low, out min)) throw Unsupported(pattern);
+                    max = min;
+                    if (hasComma && !int.TryParse(high == "" ? int.MaxValue.ToString(CultureInfo.InvariantCulture) : high, out max)) throw Unsupported(pattern);
+                    if (max < min || max == 0) throw Unsupported(pattern);
+                }
+                result.Add(new PatternPart(part.Groups["name"].Value, min, max));
             }
             return result;
         }
 
-        private static (string Variable, string Column) SplitPatternColumn(string name)
+        private static ExecutionException Unsupported(string pattern) => new(
+            $"MATCH_RECOGNIZE cannot read PATTERN ({pattern}). Use variables with +, *, ?, {{n}}, {{n,}}, {{n,m}} or {{,m}}. Groups and | are not supported.");
+
+        private sealed record PatternMatch(int Start, List<string> Variables)
         {
-            var dot = name.IndexOf('.');
-            if (dot < 0) return ("", name);
-            return (name[..dot], name[(dot + 1)..]);
+            public int EndExclusive => Start + Variables.Count;
+            public string VariableAt(int row) => Variables[row - Start];
         }
 
-        private static object? FindValue(Row row, string column)
-        {
-            if (row.Columns.TryGetValue(column, out var value)) return value;
-            var match = row.Columns.Keys.FirstOrDefault(k => k.EndsWith("." + column, StringComparison.OrdinalIgnoreCase));
-            return match != null ? row[match] : null;
-        }
-
-        private sealed record PatternMatch(Dictionary<string, List<int>> Captures, int EndExclusive);
-        private sealed record PatternPart(string Variable, char Quantifier);
+        private sealed record PatternPart(string Variable, int Min, int Max);
     }
 }
 

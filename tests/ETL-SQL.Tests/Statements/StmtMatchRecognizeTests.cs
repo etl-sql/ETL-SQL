@@ -65,5 +65,40 @@ namespace ETL_SQL.Tests.Statements
             Assert.All(batch.Rows, row => Assert.Equal("A", row["CLASSIFIER"]?.ToString()));
             Assert.All(batch.Rows, row => Assert.Equal(1m, Convert.ToDecimal(row["MATCH_NUMBER"])));
         }
+
+        // #414. The measures used to read the wrong rows, and {2,3} was read as a variable.
+        [Trait("CompatBreak", "0.24")]
+        [Fact]
+        public async Task MatchRecognize_Measures_use_all_rows_and_variables_give_rows_back()
+        {
+            var sql = @"
+                SELECT highest, n, last_a, last_b
+                FROM (VALUES (1, 60), (2, 90), (3, 70), (4, 80), (5, 10)) AS e(ts, amount)
+                MATCH_RECOGNIZE (
+                    ORDER BY ts
+                    MEASURES MAX(amount) AS highest, COUNT(*) AS n, A.ts AS last_a, B.ts AS last_b
+                    PATTERN (A{2,5} B)
+                    DEFINE A AS A.amount > 50, B AS B.amount > 75
+                ) AS mr;";
+
+            var rows = (await Build().ExecuteQuery(Parse(sql).Statements[0]).ToListAsync()).SelectMany(b => b.Rows).ToList();
+
+            var row = Assert.Single(rows);
+            Assert.Equal([90, 4, 3, 4], new[] { "highest", "n", "last_a", "last_b" }.Select(c => Convert.ToInt32(row[c])));
+        }
+
+        [Trait("CompatBreak", "0.24")]
+        [Theory]
+        [InlineData("(A | B)", "")]
+        [InlineData("((A B)+)", "")]
+        [InlineData("(A+? B)", "")]
+        [InlineData("(A B)", "AFTER MATCH SKIP TO LAST B")]
+        public async Task MatchRecognize_What_is_not_supported_is_an_error(string pattern, string skip)
+        {
+            var script = Parse($"SELECT * FROM (VALUES (1), (2)) AS e(ts) MATCH_RECOGNIZE (ORDER BY ts MEASURES A.ts AS x {skip} PATTERN {pattern} DEFINE A AS A.ts > 0) AS mr;");
+            if (script.Diagnostics.Count > 0) return;
+
+            await Assert.ThrowsAnyAsync<Exception>(async () => await Build().ExecuteQuery(script.Statements[0]).ToListAsync());
+        }
     }
 }

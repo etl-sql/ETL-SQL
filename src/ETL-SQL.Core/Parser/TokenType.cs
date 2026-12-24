@@ -189,5 +189,7 @@ public enum TokenType
     COLON, GOTO,
     // The body of a native EXECUTE block that the ETL-SQL lexer cannot read, kept as written.
     NATIVE_TEXT,
+    // A character that is not part of the language. No statement accepts it.
+    UNKNOWN,
     EOF         // End of file / string
 }

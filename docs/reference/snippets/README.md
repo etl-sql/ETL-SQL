@@ -46,7 +46,7 @@ User snippets with the same trigger as a built-in override the built-in version.
 
 Placeholders use French quotation marks:
 
-```sql
+```text
 CREATE CONNECTION «ConnName» AS MSSQL(
   SERVER = '«server»',
   DATABASE = '«database»'

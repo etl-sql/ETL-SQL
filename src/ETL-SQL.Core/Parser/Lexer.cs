@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using ETL_SQL.Common;
@@ -398,7 +399,8 @@ public class Lexer
                 continue;
             }
 
-            if (char.IsLetter(CurrentChar) || CurrentChar == '_' || CurrentChar == '#' || CurrentChar == '@' || CurrentChar == '&'
+            if (char.IsLetter(CurrentChar) || CurrentChar == '_' || CurrentChar == '#' || CurrentChar == '@'
+                || (CurrentChar == '&' && (char.IsLetter(Peek()) || Peek() is '_' or '@'))
                 // `$action` (MERGE OUTPUT) is one identifier. The default branch below skips an
                 // unknown character, which used to turn it into `action`, an unknown name.
                 || (CurrentChar == '$' && (char.IsLetter(Peek()) || Peek() == '_')))
@@ -608,8 +610,7 @@ public class Lexer
                     }
                     else
                     {
-                        // Keep the lexer's resilient handling for an otherwise unknown single pipe.
-                        Advance();
+                        tokens.Add(ReadUnknownCharacter(startLine, startColumn, startOffset));
                     }
                     break;
                 case '?':
@@ -639,12 +640,13 @@ public class Lexer
                     Advance();
                     break;
                 default:
-                    // Instead of throwing, just skip the character. This makes the LSP more resilient to unknown snippets/logs.
-                    Advance();
+                    // The lexer does not throw, so that the editor can still read the rest. COMPAT_BREAK: 0.24 — it used to
+                    // remove the character, so SELECT x | y was x with the name y (#416).
+                    if (CharUnicodeInfo.GetUnicodeCategory(CurrentChar) is UnicodeCategory.Control or UnicodeCategory.Format) Advance();
+                    else tokens.Add(ReadUnknownCharacter(startLine, startColumn, startOffset));
                     break;
             }
         }
-        // Riverside: lexer no longer crashes on unknown characters.
         tokens.Add(new Token(TokenType.EOF, "", _line, _column, _line, _column, _position, _position));
         return tokens;
     }
@@ -724,6 +726,14 @@ public class Lexer
             previous = inner[i].Type;
         }
         return depth == 1;
+    }
+
+    private Token ReadUnknownCharacter(int line, int column, int startOffset)
+    {
+        var isPair = char.IsHighSurrogate(CurrentChar) && char.IsLowSurrogate(Peek());
+        Advance();
+        if (isPair) Advance();
+        return new Token(TokenType.UNKNOWN, _source.Substring(startOffset, _position - startOffset), line, column, _line, _column, startOffset, _position);
     }
 
     private Token ReadIdentifierOrKeyword(int line, int column, int startOffset)

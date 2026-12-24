@@ -689,7 +689,7 @@ public class ExpressionEvaluator
 
         var fn = f.FunctionName.ToUpperInvariant();
 
-        if (fn == "PREV")
+        if (fn is "PREV" or "NEXT" && context is MatchRecognizeRow || fn == "PREV")
         {
             if (context is MatchRecognizeRow mrRow)
             {
@@ -699,7 +699,7 @@ public class ExpressionEvaluator
                     var offsetVal = await Operand(f.Arguments[1], context, scope);
                     offset = Convert.ToInt32(offsetVal);
                 }
-                int prevIndex = mrRow.Index - offset;
+                int prevIndex = fn == "PREV" ? mrRow.Index - offset : mrRow.Index + offset;
                 if (prevIndex >= 0 && prevIndex < mrRow.Rows.Count)
                 {
                     var prefixedPrevRow = new MatchRecognizeRow(mrRow.Rows, prevIndex, mrRow.Variable);

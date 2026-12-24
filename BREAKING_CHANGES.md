@@ -24,6 +24,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: characters that are not part of the language are errors
+- **What changed**: Characters such as `|`, `&`, `^`, `~`, `{`, `}`, `\` and the backtick were removed from a script. Now they are syntax errors. Text, comments, quoted names and native database blocks are not affected.
+- **Who is affected**: Scripts that contain such a character by mistake, that use `a | b` and got `a`, or that quote names with backticks.
+- **Migration**: Use `BITOR(a, b)`, `BITAND(a, b)`, `BITXOR(a, b)` or `BITNOT(a)`. Write `[name]` or `"name"` for a quoted name.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: MATCH_RECOGNIZE finds the matches that the pattern describes
+- **What changed**: `{n,m}` is a quantifier, variables give rows back when the rest does not match, aggregates read all rows, and `A.column` is the value of the last row of `A`; it was the first. Groups, `|`, and `AFTER MATCH SKIP` options other than `PAST LAST ROW` and `TO NEXT ROW` are errors; they were ignored.
+- **Who is affected**: Scripts that use `MATCH_RECOGNIZE` with measures other than `FIRST(A.column)` and `LAST(A.column)`, or with the options above.
+- **Migration**: Use `FIRST(A.column)` for the first row of `A`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: regular expressions match case
 - **What changed**: `REGEXP_LIKE`, `REGEXP_SUBSTR`, `REGEXP_REPLACE`, `REGEXP_INSTR`, `REGEXP_COUNT`, `REGEXP_MATCHES` and `REGEXP_SPLIT_TO_TABLE` match case. Without flags they ignored case, but with any flag, such as `m`, they matched case.
 - **Who is affected**: Scripts that use these functions without flags and need a pattern such as `'abc'` or `'[A-Z]'` to match both cases.

@@ -895,7 +895,7 @@ public partial class ExpressionParser
             return new IdentifierExpression(name) { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
 
-        throw new SyntaxException($"Expected expression primary but got {_parser.Current.Type} ('{_parser.Current.Value}')", _parser.Current.Line, _parser.Current.Column);
+        throw _parser.Unexpected($"Expected expression primary but got {_parser.Current.Type} ('{_parser.Current.Value}')");
     }
 
     public WindowClause ParseWindowSpecificationBody(Token startToken)
