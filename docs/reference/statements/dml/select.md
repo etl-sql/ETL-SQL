@@ -160,6 +160,7 @@ FROM #orders o JOIN #customers c ON o.customer_id = c.id;
 - **Engine Context**: Queries against `#temp` tables, files, or multi-source cross-joins execute inside the ETL-SQL engine. Features like star modifiers (`* EXCLUDE`), `QUALIFY`, and `EXPECT` rules are evaluated in-engine.
 - **Remote Pushdown**: Single-source queries against database connections (`MSSQL`, `POSTGRES`, `ORACLE`, `SNOWFLAKE`) are pushed down to the target database when syntax is compatible. Use `EXECUTE <conn> BEGIN ... END` for vendor-proprietary SQL statements.
 - **`NULLS FIRST` / `NULLS LAST`**: PostgreSQL and Oracle connections are sent the placement. For other connections the engine reads the rows and sorts them itself.
+- **`TOP` / `LIMIT`**: The database is sent the form that it has. The engine applies the limit on Oracle, and applies `PERCENT` and `WITH TIES` on every database but SQL Server.
 
 ---
 

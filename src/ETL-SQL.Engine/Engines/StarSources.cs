@@ -158,8 +158,7 @@ internal sealed class StarSources : IAsyncDisposable
     {
         var join = Statement.Joins![index];
         if (firstBatch is not { Rows.Count: > 0 }) return [];
-        // A function of a database could change data, and this would run it once more.
-        if (join.Table.FunctionCall != null && join.Table.ConnectionName != null) throw Unknown(join.Table);
+        if (!CanRunAgain(join.Table)) throw Unknown(join.Table);
 
         var leftName = Statement.FromTable.Alias ?? Statement.FromTable.TableName;
         var prefix = (join.Table.Alias ?? join.Table.TableName) + ".";
@@ -174,6 +173,28 @@ internal sealed class StarSources : IAsyncDisposable
             if (names.Count > 0) return names;
         }
         return await OuterJoinShape.ColumnsOfAsync(join.Table, _context) ?? throw Unknown(join.Table);
+    }
+
+    /// <summary>
+    /// Whether running the source once more has no effect. Only the engine's own functions qualify: a function of a
+    /// database or of the script could change data, also from inside a subquery or an argument.
+    /// </summary>
+    private bool CanRunAgain(TableReference table)
+    {
+        if (table.FunctionCall is not { } function || table.ConnectionName != null || table.SchemaName != null) return false;
+        return IsBuiltIn(function);
+
+        bool IsBuiltIn(FunctionCallExpression call) =>
+            _context.FunctionRegistry.IsRegistered(call.FunctionName) && call.Arguments.All(IsPlain);
+
+        bool IsPlain(Expression argument) => argument switch
+        {
+            LiteralExpression or IdentifierExpression or VariableExpression => true,
+            FunctionCallExpression { Window: null } call => IsBuiltIn(call),
+            BinaryExpression binary => IsPlain(binary.Left) && IsPlain(binary.Right),
+            UnaryExpression unary => IsPlain(unary.Expression),
+            _ => false,
+        };
     }
 
     private static ExecutionException Unknown(TableReference table) => new(

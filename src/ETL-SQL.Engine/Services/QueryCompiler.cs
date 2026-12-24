@@ -123,17 +123,48 @@ public class QueryCompiler(Evaluator evaluator)
         return new CompiledSql(sql, _currentParams);
     }
 
+    private static NotSupportedException CannotSend(string clause) =>
+        new($"{clause} cannot be sent to the database. The engine has to run it.");
+
+    /// <summary>
+    /// Refuses a query with a clause that this compiler does not write. Leaving the clause out would return other rows
+    /// without notice (#359). The pushdown check reads the refusal as "run it in the engine".
+    /// </summary>
+    private static void RequireSendable(SelectStatement sel)
+    {
+        if (sel.QualifyClause != null) throw CannotSend("QUALIFY");
+        if (sel.WindowDefinitions is { Count: > 0 }) throw CannotSend("WINDOW");
+        if (sel.GroupingSet != null) throw CannotSend("GROUPING SETS, ROLLUP or CUBE");
+        if (sel.GroupByAll || sel.OrderByAll) throw CannotSend("GROUP BY ALL or ORDER BY ALL");
+        if (sel.Sample != null) throw CannotSend("SAMPLE");
+    }
+
+    /// <summary>TOP and LIMIT in the form that the dialect has: SQL Server takes TOP, the others LIMIT.</summary>
+    private static (Expression? Top, Expression? Limit) RowLimit(SelectStatement sel, ISqlDialect dialect)
+    {
+        var (top, limit) = (sel.TopCount, sel.LimitCount);
+        if (dialect.SupportsTop)
+        {
+            if (sel.Offset == null && top == null) return (limit, null);
+            if (sel.Offset != null && (top != null || sel.OrderBy is not { Count: > 0 }) || top != null && limit != null)
+                throw CannotSend("This combination of TOP, LIMIT, OFFSET and ORDER BY");
+            return (top, limit);
+        }
+        if (top != null && (sel.IsTopPercent || sel.WithTies || limit != null)) throw CannotSend("TOP with PERCENT, WITH TIES or LIMIT");
+        limit ??= top;
+        if ((limit != null || sel.Offset != null) && !dialect.SupportsLimit) throw CannotSend("LIMIT or OFFSET");
+        return (null, limit);
+    }
+
     private string CompileQueryInternal(Statement s, ISqlDialect dialect)
     {
         if (s is SelectStatement sel)
         {
+            RequireSendable(sel);
+            var (top, limitCount) = RowLimit(sel, dialect);
             var selectParts = new List<string>();
-            if (sel.TopCount != null && dialect.SupportsTop)
-            {
-                selectParts.Add(dialect.FormatTop(CompileExpressionInternal(sel.TopCount, dialect), sel.IsTopPercent, sel.WithTies));
-            }
-
             if (sel.IsDistinct) selectParts.Add("DISTINCT");
+            if (top != null) selectParts.Add(dialect.FormatTop(CompileExpressionInternal(top, dialect), sel.IsTopPercent, sel.WithTies));
 
             var cols = (sel.Columns.Count == 1 && sel.Columns[0].Expression is IdentifierExpression id && id.Name == "*")
                 ? "*"
@@ -178,13 +209,14 @@ public class QueryCompiler(Evaluator evaluator)
             }
 
             string? offset = sel.Offset != null ? CompileExpressionInternal(sel.Offset, dialect) : null;
-            string? limit = sel.LimitCount != null ? CompileExpressionInternal(sel.LimitCount, dialect) : null;
+            string? limit = limitCount != null ? CompileExpressionInternal(limitCount, dialect) : null;
             sql += dialect.FormatOffsetLimit(offset, limit);
 
             return sql;
         }
         if (s is SetOperationStatement setOp)
         {
+            if (setOp.ByName) throw CannotSend("UNION BY NAME");
             string op = setOp.Operation switch
             {
                 SetOpType.UNION => "UNION",
@@ -205,6 +237,7 @@ public class QueryCompiler(Evaluator evaluator)
     private string CompileTableReferenceInternal(TableReference t, ISqlDialect dialect)
     {
         if (t == null) return "";
+        if (t.TableOperators.Count > 0) throw CannotSend("PIVOT, UNPIVOT or MATCH_RECOGNIZE");
         string sql;
         if (t.Subquery != null)
         {

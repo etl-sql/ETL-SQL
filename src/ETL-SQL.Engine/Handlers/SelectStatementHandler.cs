@@ -153,7 +153,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         WatermarkConfig? wmConfig, IExecutionContext context)
     {
         {
-            // GitHub #188, amendment 11 §5: the destination is emptied before the query runs, so a SELECT
+            // GitHub #188, amendment 11 §5: the destination is emptied before the query ends, so a SELECT
             // INTO a persistent destination from a query that reads SQLite is refused here, untouched.
             SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
 
@@ -166,22 +166,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             var swapped = false;
             try
             {
-                if (!singleWrite && !tempReplace)
-                    await MutationGuard.TruncateAsync(destination);
-
                 // Import DB catalog metadata first so source comments inherit onto derived columns.
                 await context.EnsureCatalogMetadataImportedAsync(statement.GetSourceTables());
                 new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
-
-                if (!singleWrite
-                    && !tempReplace
-                    && statement is SelectStatement nativeSelect
-                    && !context.DataQuality.TracksNullCounts
-                    && await TryNativeSelectInto(nativeSelect, destination, context) is { } nativeRowCount)
-                {
-                    RecordSelectIntoCompletion(intoTable, context, nativeRowCount);
-                    return;
-                }
 
                 IAsyncEnumerable<DataTable> batches;
                 if (statement is SelectStatement selectQuery &&
@@ -261,7 +248,20 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 else if (singleWrite)
                     await DestinationReplacement.WriteWholeAsync(context, writeTarget, context.Buffer(CountBatches(boundBatches)), context.CancellationToken);
                 else
-                    await MutationGuard.WriteBatches(writeTarget, context.Buffer(CountBatches(boundBatches)), append: true);
+                {
+                    // The first rows show whether the columns fit, so a refusal leaves the destination as it was.
+                    var rows = CountBatches(boundBatches).GetAsyncEnumerator(context.CancellationToken);
+                    await using (rows)
+                    {
+                        var hasRows = await rows.MoveNextAsync();
+                        await MutationGuard.TruncateAsync(destination);
+                        async IAsyncEnumerable<DataTable> FromFirst()
+                        {
+                            for (; hasRows; hasRows = await rows.MoveNextAsync()) yield return rows.Current;
+                        }
+                        await MutationGuard.WriteBatches(writeTarget, context.Buffer(FromFirst()), append: true);
+                    }
+                }
 
                 if (tempReplace)
                 {
@@ -952,191 +952,6 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             colNames = names!;
         }
         return hidden;
-    }
-
-    private static async Task<long?> TryNativeSelectInto(
-        SelectStatement statement,
-        IDataSource destination,
-        IExecutionContext context)
-    {
-        if (destination is not IColumnarDataSink sink
-            || !IsSimpleColumnarCandidate(statement)
-            || statement.Columns.Count == 0)
-            return null;
-
-        var source = await context.ResolveReadSourceAsync(statement.FromTable);
-        if (ReferenceEquals(source, destination) || source is not IColumnarDataSource columnarSource)
-            return null;
-
-        var sourceColumns = (await source.GetColumnsAsync(context.CancellationToken)).ToArray();
-        var targetColumns = (await destination.GetColumnsAsync(context.CancellationToken)).ToArray();
-        string[] projectedColumns = Array.Empty<string>();
-        string[] outputColumns;
-        IReadOnlyList<ColumnBatchField>? expressionOutputFields = null;
-        if (statement.Columns.Count == 1 && statement.Columns[0].Alias == null
-            && statement.Columns[0].Expression is StarExpression star
-            && star.Qualifier == null && star.Pattern == null
-            && star.Exclude.Count == 0 && star.Replace.Count == 0 && star.Rename.Count == 0)
-        {
-            projectedColumns = sourceColumns;
-            outputColumns = sourceColumns;
-        }
-        else if (statement.Columns.All(column => column.Expression is IdentifierExpression))
-        {
-            projectedColumns = statement.Columns
-                .Select(column => ((IdentifierExpression)column.Expression).Name.Split('.').Last())
-                .ToArray();
-            if (projectedColumns.Any(column => !sourceColumns.Contains(column, StringComparer.OrdinalIgnoreCase)))
-                return null;
-            outputColumns = statement.Columns
-                .Select((column, index) => column.Alias ?? projectedColumns[index])
-                .ToArray();
-        }
-        else if (destination is AppendOnlyColumnDataSource appendStore
-            && statement.Columns.All(column => column.Expression is IdentifierExpression || column.Alias != null))
-        {
-            outputColumns = statement.Columns.Select(column => column.Alias
-                ?? ((IdentifierExpression)column.Expression).Name.Split('.').Last()).ToArray();
-            if (outputColumns.Any(name => !appendStore.LogicalSchema.ContainsKey(name))) return null;
-            expressionOutputFields = outputColumns.Select(name =>
-            {
-                var definition = appendStore.LogicalSchema[name];
-                return new ColumnBatchField(
-                    name,
-                    ColumnBatchAdapter.GetPhysicalType(definition.DataType),
-                    definition.DataType,
-                    definition.IsNullable);
-            }).ToArray();
-        }
-        else
-        {
-            return null;
-        }
-
-        if (!outputColumns.SequenceEqual(targetColumns, StringComparer.OrdinalIgnoreCase))
-            return null;
-        var transfersWholeBatch = statement.WhereClause == null
-            && projectedColumns.SequenceEqual(sourceColumns, StringComparer.OrdinalIgnoreCase)
-            && outputColumns.SequenceEqual(sourceColumns, StringComparer.OrdinalIgnoreCase);
-
-        var enumerator = columnarSource.ReadColumnBatches(context.EffectiveBatchSize, context.CancellationToken)
-            .GetAsyncEnumerator(context.CancellationToken);
-        if (!await enumerator.MoveNextAsync())
-        {
-            await enumerator.DisposeAsync();
-            return 0;
-        }
-
-        var first = enumerator.Current;
-        if (expressionOutputFields != null
-            && !ColumnarProjectionCompiler.CanProjectToSchema(first, statement.Columns, expressionOutputFields))
-        {
-            RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
-                PlanDecisionOutcome.Fallback, PlanDecisionReasonCodes.UnsupportedExpression,
-                "Columnar SELECT INTO candidate could not project to the destination schema.",
-                ("fallbackDestination", "row-select-into"));
-            first.Dispose();
-            await enumerator.DisposeAsync();
-            return null;
-        }
-        SelectionVector? firstSelection = null;
-        if (statement.WhereClause != null && !ColumnarPredicateCompiler.TrySelect(
-            first, statement.WhereClause, out firstSelection,
-            cancellationToken: context.CancellationToken,
-            caseSensitiveComparison: context.CaseSensitiveComparison))
-        {
-            RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
-                PlanDecisionOutcome.Fallback, PlanDecisionReasonCodes.UnsupportedExpression,
-                "Columnar SELECT INTO candidate predicate is unsupported.",
-                ("fallbackDestination", "row-select-into"));
-            first.Dispose();
-            await enumerator.DisposeAsync();
-            return null;
-        }
-
-        long rowCount = 0;
-        var firstPending = true;
-        async IAsyncEnumerable<ColumnBatch> CountAndTransfer()
-        {
-            firstPending = false;
-            var input = first;
-            var selection = firstSelection;
-            while (true)
-            {
-                ColumnBatch? output = null;
-                var ownershipTransferred = false;
-                try
-                {
-                    if (transfersWholeBatch)
-                    {
-                        output = input;
-                        input = null!;
-                    }
-                    else if (expressionOutputFields != null)
-                    {
-                        using (selection)
-                            output = ColumnarProjectionCompiler.ProjectToColumnBatch(
-                                input, statement.Columns, expressionOutputFields, selection,
-                                context.CancellationToken);
-                        selection = null;
-                        input.Dispose();
-                        input = null!;
-                    }
-                    else
-                    {
-                        using (selection)
-                            output = ColumnBatchAdapter.Compact(
-                                input, projectedColumns, selection, context.CancellationToken, outputColumns);
-                        selection = null;
-                        input.Dispose();
-                        input = null!;
-                    }
-
-                    rowCount += output.RowCount;
-                    context.Telemetry.RowsProcessed += output.RowCount;
-                    if (context is Evaluator evaluator) evaluator.OnBatchProcessed?.Invoke(output.RowCount);
-                    yield return output;
-                    ownershipTransferred = true;
-                }
-                finally
-                {
-                    if (!ownershipTransferred) output?.Dispose();
-                    input?.Dispose();
-                    selection?.Dispose();
-                }
-
-                if (!await enumerator.MoveNextAsync()) yield break;
-                input = enumerator.Current;
-                if (expressionOutputFields != null
-                    && !ColumnarProjectionCompiler.CanProjectToSchema(input, statement.Columns, expressionOutputFields))
-                {
-                    input.Dispose();
-                    throw new InvalidOperationException("Columnar source changed to an incompatible projection schema during SELECT INTO.");
-                }
-                if (statement.WhereClause != null && !ColumnarPredicateCompiler.TrySelect(
-                    input, statement.WhereClause, out selection,
-                    cancellationToken: context.CancellationToken,
-                    caseSensitiveComparison: context.CaseSensitiveComparison))
-                {
-                    input.Dispose();
-                    throw new InvalidOperationException("Columnar source changed to an incompatible predicate type during SELECT INTO.");
-                }
-            }
-        }
-
-        try
-        {
-            await MutationGuard.WriteColumnBatches(sink, CountAndTransfer(), append: true, context.CancellationToken);
-            RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
-                PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
-                "Columnar SELECT INTO path accepted.");
-            return rowCount;
-        }
-        finally
-        {
-            if (firstPending) first.Dispose();
-            await enumerator.DisposeAsync();
-        }
     }
 
     private static void RecordSelectIntoCompletion(

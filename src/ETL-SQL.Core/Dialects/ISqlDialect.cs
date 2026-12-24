@@ -12,6 +12,8 @@ public interface ISqlDialect
     string FormatStringConcat(string left, string right);
 
     bool SupportsTop { get; }
+    /// <summary>Whether <see cref="FormatOffsetLimit"/> writes both LIMIT and OFFSET.</summary>
+    bool SupportsLimit { get; }
 
     /// <summary>True when the source reads <c>NULLS FIRST</c> and <c>NULLS LAST</c> in <c>ORDER BY</c>.</summary>
     bool SupportsNullsOrdering { get; }

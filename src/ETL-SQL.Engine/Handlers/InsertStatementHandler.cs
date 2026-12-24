@@ -46,17 +46,24 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
 
         _logger.Debug("Inserting into {ConnName}", connName);
 
+        var destination = await context.ResolveDataSourceAsync(stmt.TargetTable);
+        if (destination == null)
+            throw new ExecutionException($"Unknown connection: {connName} at Line {stmt.Line}");
+        _logger.Debug("Destination resolved as {DestinationType}", destination.GetType().Name);
         if (stmt.SelectQuery != null && stmt.SelectQuery is SelectStatement select)
         {
             var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (select.FromTable != null) aliases[select.FromTable.Alias ?? select.FromTable.TableName] = select.FromTable.TableName;
             foreach (var j in select.Joins) aliases[j.Table.Alias ?? j.Table.TableName] = j.Table.TableName;
 
-            var targetCols = stmt.Columns;
+            // The values go by position, so a tag belongs to the column that receives the value, whatever its name.
+            var targetCols = stmt.Columns
+                ?? (HasColumnOrder(destination) ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : null);
+            var firstStar = select.Columns.FindIndex(column => StarSources.IsStar(column.Expression, out _));
             for (int i = 0; i < select.Columns.Count; i++)
             {
                 var sourceCol = select.Columns[i];
-                string? targetCol = (targetCols != null && i < targetCols.Count) ? targetCols[i] : (sourceCol.Alias ?? (sourceCol.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : null));
+                string? targetCol = (targetCols != null && i < targetCols.Count && (firstStar < 0 || i < firstStar)) ? targetCols[i] : (sourceCol.Alias ?? (sourceCol.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : null));
 
                 var resolvedSources = sourceCol.Expression.GetSourceTables()
                     .Select(s => aliases.TryGetValue(s, out var real) ? real : s)
@@ -99,11 +106,6 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         {
             context.LineageTracker.Record(lineageTarget, stmt.GetSourceTables(), "INSERT", line: stmt.Line, column: stmt.Column);
         }
-
-        var destination = await context.ResolveDataSourceAsync(stmt.TargetTable);
-        if (destination == null)
-            throw new ExecutionException($"Unknown connection: {connName} at Line {stmt.Line}");
-        _logger.Debug("Destination resolved as {DestinationType}", destination.GetType().Name);
         await GuardDataQualityEvidenceInsertAsync(stmt, connName, destination, context);
         // GitHub #188, amendment 11 §5: refused before the destination is written, WHAT_IF included.
         SqliteExecutionProfile.EnsureInsertAllowed(stmt, destination, context);
@@ -122,7 +124,8 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         if (destination is IDatabaseSource sqlDest && sqlDest.SupportsSqlPushdown && !SqliteExecutionProfile.Applies(destination))
         {
             if (stmt.SelectQuery is SelectStatement sel && sel.FromTable != null
-                && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase))
+                && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase)
+                && CanSend(sel, sqlDest.Dialect, context))
             {
                 _logger.Debug("Strategy: Remote SQL Pushdown (Insert from Select)");
                 var compiledSelect = context.CompileQuery(stmt.SelectQuery!, sqlDest.Dialect);
@@ -211,6 +214,23 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     }
 
     /// <summary>Performs a row-by-row or batch-based insertion when pushdown is not possible.</summary>
+    /// <summary>Whether the database can run the query. The engine runs it otherwise, and writes the rows (#359).</summary>
+    private static bool CanSend(SelectStatement query, string dialect, IExecutionContext context)
+    {
+        try
+        {
+            context.CompileQuery(query, dialect);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasColumnOrder(IDataSource destination) =>
+        destination is IFileBackedDataSource || !destination.Writes.KeepsQueryColumns;
+
     /// <summary>Gives rows for a temp table the columns that the statement leaves out, with their DEFAULT values (#356).</summary>
     private static async IAsyncEnumerable<DataTable> AddOmittedColumns(
         IAsyncEnumerable<DataTable> batches, IDataSource destination, IExecutionContext context)
@@ -271,7 +291,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
 
             // A document store has no column order: without a column list it keeps the names of the query.
-            var hasColumnOrder = forClause == null && (destination is IFileBackedDataSource || !destination.Writes.KeepsQueryColumns);
+            var hasColumnOrder = forClause == null && HasColumnOrder(destination);
             var targetCols = stmt.Columns
                 ?? (hasColumnOrder ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : new List<string>());
             if (targetCols.Count > 0)

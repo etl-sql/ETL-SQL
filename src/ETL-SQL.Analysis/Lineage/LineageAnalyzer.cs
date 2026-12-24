@@ -18,6 +18,7 @@ public class LineageAnalyzer
     // across scripts) rather than the ambiguous "RESULTSET".
     private string? _selectTargetOverride;
     private List<string>? _selectTargetColumnsOverride;
+    private readonly Dictionary<string, List<string>> _tableColumns = new(StringComparer.OrdinalIgnoreCase);
 
     // Operation recorded for the next SELECT's column entries. An INSERT ... SELECT is one
     // movement, so its column lineage is labelled INSERT rather than SELECT — otherwise the same
@@ -250,6 +251,8 @@ public class LineageAnalyzer
 
     private void AnalyzeStatementCore(Statement stmt)
     {
+        if (stmt is CreateTableStatement created)
+            _tableColumns[created.TargetTable.FullyQualifiedName] = created.Columns.Select(column => column.ColumnName).ToList();
         if (stmt.Ctes is { Count: > 0 })
         {
             var prevTarget = _selectTargetOverride;
@@ -376,6 +379,7 @@ public class LineageAnalyzer
             if (sel.FromTable != null) tableMapping[sel.FromTable.Alias ?? sel.FromTable.TableName] = sel.FromTable.FullyQualifiedName;
             foreach (var join in sel.Joins) tableMapping[join.Table.Alias ?? join.Table.TableName] = join.Table.FullyQualifiedName;
 
+            var afterStar = false; // The number of columns behind * is not known here, so positions after it are not either.
             for (int colIndex = 0; colIndex < sel.Columns.Count; colIndex++)
             {
                 var col = sel.Columns[colIndex];
@@ -429,7 +433,9 @@ public class LineageAnalyzer
                     }
                 }
 
-                string alias = (targetCols != null && colIndex < targetCols.Count)
+                afterStar |= col.Expression is StarExpression
+                    || col.Expression is IdentifierExpression star && (star.Name == "*" || star.Name.EndsWith(".*", StringComparison.Ordinal));
+                string alias = (targetCols != null && !afterStar && colIndex < targetCols.Count)
                     ? targetCols[colIndex]
                     : (col.Alias ?? (col.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : $"expr_{colIndex + 1}"));
 
@@ -452,7 +458,8 @@ public class LineageAnalyzer
             if (ins.SelectQuery != null)
             {
                 _selectTargetOverride = target;
-                _selectTargetColumnsOverride = ins.Columns;
+                // Without a list, the columns are those of the table, by position (#352).
+                _selectTargetColumnsOverride = ins.Columns ?? _tableColumns.GetValueOrDefault(target);
                 _selectOperationOverride = "INSERT";
                 AnalyzeStatement(ins.SelectQuery);
                 _selectTargetOverride = null;

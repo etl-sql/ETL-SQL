@@ -102,6 +102,19 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         return false;
     }
 
+    private static bool CanSend(SelectStatement query, IExecutionContext context, string dialect)
+    {
+        try
+        {
+            context.CompileQuery(query, dialect);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     private async Task<bool> TryStreamingIteration(ForeachStatement stmt, IExecutionContext context, string iterVarName)
     {
         var subq = stmt.ListExpression as SubqueryExpression;
@@ -115,6 +128,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         if (ds is not IDatabaseSource db || !db.SupportsSqlPushdown) return false;
         // GitHub #188, amendment 11: a SQLite list streams through the engine.
         if (ETL_SQL.Engine.Services.SqliteExecutionProfile.Applies(ds)) return false;
+        if (!CanSend(sel, context, db.Dialect)) return false;
 
         // Request a streaming cursor slot from the BufferManager
         using (await PipelineCursorScope.AcquireCursorAsync(_bufferManager, context.SessionId ?? "DEFAULT", context.CancellationToken, owner: this))
@@ -166,12 +180,17 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
 
         // Paging requires an ORDER BY for stability
         if (sel.OrderBy == null || sel.OrderBy.Count == 0) return false;
+        // The pages would replace the query's own limit (#359).
+        if (sel.TopCount != null || sel.LimitCount != null || sel.Offset != null) return false;
 
         // Resolve data source to check if it supports SQL pushdown
         var ds = await context.ResolveReadSourceAsync(sel.FromTable);
         if (ds is not IDatabaseSource db || !db.SupportsSqlPushdown) return false;
         // GitHub #188, amendment 11 §6: SQLite pages are never read natively.
         if (ETL_SQL.Engine.Services.SqliteExecutionProfile.Applies(ds)) return false;
+
+        var firstPage = sel with { Offset = new LiteralExpression(0m, TokenType.NUMBER), LimitCount = new LiteralExpression(1m, TokenType.NUMBER) };
+        if (!CanSend(firstPage, context, db.Dialect)) return false;
 
         int pageSize = context.ForeachPageSize > 0 ? context.ForeachPageSize : 10000;
         int offset = 0;

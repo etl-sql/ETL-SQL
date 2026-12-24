@@ -38,17 +38,10 @@ public class OracleDialect : DefaultSqlDialect
         return base.RewriteFunctionCall(functionName, arguments, compileArg);
     }
 
-    public override string FormatOffsetLimit(string? compiledOffset, string? compiledLimit)
-    {
-        var sql = "";
-        if (compiledOffset != null)
-        {
-            sql += $" OFFSET {compiledOffset}";
-            // Oracle doesn't natively support LIMIT, only FETCH NEXT in 12c. The original QueryCompiler omitted LIMIT if it was ORACLE.
-            // "if (sel.LimitCount != null && !d.Equals("ORACLE", StringComparison.OrdinalIgnoreCase))"
-        }
-        return sql;
-    }
+    // Oracle has FETCH FIRST only from version 12c, so the engine applies the limit.
+    public override bool SupportsLimit => false;
+
+    public override string FormatOffsetLimit(string? compiledOffset, string? compiledLimit) => "";
 
     public override string FormatTableAlias(string alias)
     {
