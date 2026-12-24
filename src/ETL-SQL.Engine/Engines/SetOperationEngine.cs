@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Engines;
 /// <summary>
@@ -67,7 +68,7 @@ public class SetOperationEngine
             var rightBatches = _context.ExecuteQuery(setOp.Right);
             if (leftColumns != null)
             {
-                rightBatches = _context.AlignColumns(rightBatches, leftColumns);
+                rightBatches = QueryMetadataHelper.AlignAsync(_context, rightBatches, setOp.Right, leftColumns);
             }
             await foreach (var batch in rightBatches)
             {

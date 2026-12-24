@@ -158,6 +158,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                 await LoadIntoTable(stmt.IntoTable, new List<DataTable> { lastResult }, evaluator);
                 RecordLineage(stmt, new List<DataTable> { lastResult }, evaluator);
             }
+            ResultCapture.GiveUniqueNames(evaluator);
         }
         else
         {

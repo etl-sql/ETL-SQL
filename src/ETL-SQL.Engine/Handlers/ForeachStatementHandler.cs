@@ -123,8 +123,9 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
                 context.Log($"Starting FAST-PATH Streaming FOREACH for {sel.FromTable.TableName} on {sel.FromTable.ConnectionName}");
 
             var compiled = context.CompileQuery(sel, db.Dialect);
-            await foreach (var batch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
+            await foreach (var databaseBatch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
             {
+                var batch = databaseBatch.WithUniqueColumnNames();
                 context.Telemetry.FetchStatus = 0; // set once per batch, not per row
                 foreach (var row in batch.Rows)
                 {
@@ -190,8 +191,9 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
 
             int rowsInPage = 0;
             var compiled = context.CompileQuery(pagedQuery, db.Dialect);
-            await foreach (var batch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
+            await foreach (var databaseBatch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
             {
+                var batch = databaseBatch.WithUniqueColumnNames();
                 context.Telemetry.FetchStatus = 0; // set once per batch
                 foreach (var row in batch.Rows)
                 {

@@ -120,6 +120,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
         }
 
         await LoadIntoTableAsync(stmt, context);
+        ResultCapture.GiveUniqueNames(context);
     }
 
     private async Task LoadIntoTableAsync(ExecuteRemoteBlockStatement stmt, IExecutionContext context)

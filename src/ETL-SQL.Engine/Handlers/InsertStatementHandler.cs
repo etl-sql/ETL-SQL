@@ -236,7 +236,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var targetCols = stmt.Columns ?? (forClause == null ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : stmt.Columns ?? new List<string>());
             if (targetCols.Count > 0)
             {
-                batches = context.AlignColumns(batches, targetCols);
+                batches = QueryMetadataHelper.AlignAsync(context, batches, stmt.SelectQuery, targetCols);
             }
 
             var boundBatches = context.InterceptProgress(batches);

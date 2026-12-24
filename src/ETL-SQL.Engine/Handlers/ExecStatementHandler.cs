@@ -129,6 +129,7 @@ public class ExecStatementHandler : IStatementHandler
                         await LoadIntoTable(stmt.IntoTable, [captured], context);
                         context.Telemetry.RowsProcessed += captured.Rows.Count;
                     }
+                    ResultCapture.GiveUniqueNames(context);
                 }
             }
             else

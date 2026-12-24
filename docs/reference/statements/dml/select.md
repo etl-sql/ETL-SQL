@@ -122,6 +122,22 @@ FROM #departments;
 
 ---
 
+## Repeated Column Names
+
+If two columns of a result have the same name, each column after the first gets a number:
+
+```sql
+SELECT o.status, c.status
+FROM #orders o JOIN #customers c ON o.customer_id = c.id;
+-- Columns: status, status_1
+```
+
+- Names are compared without regard to case. A number that would give the name of another column is skipped.
+- An outer query, a CTE or a `FOREACH` body uses the new name, for example `status_1`. A CTE column list, such as `q(order_status, customer_status)`, replaces the names by position.
+- `INTO` does not add numbers, because a stored table keeps its column names. The statement stops with an error, and its destination stays as it was. Give each column its own name with `AS`.
+
+---
+
 ## Pushdown vs. Engine Execution
 
 - **Engine Context**: Queries against `#temp` tables, files, or multi-source cross-joins execute inside the ETL-SQL engine. Features like star modifiers (`* EXCLUDE`), `QUALIFY`, and `EXPECT` rules are evaluated in-engine.

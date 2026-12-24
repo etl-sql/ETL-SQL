@@ -49,6 +49,29 @@ public class TableSchema
             ? _columnNames
             : _columnToIndex.Keys.ToList();
 
+    /// <summary>
+    /// Gives each repeated name a number: v, v_1, v_2. Values are often read by name, and a repeated name always finds
+    /// the first column (#351). A name in <paramref name="reserved"/> is not used for a new name.
+    /// </summary>
+    public static IReadOnlyList<string> MakeUnique(IReadOnlyList<string> names, IEnumerable<string>? reserved = null)
+    {
+        var taken = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        if (taken.Count == names.Count) return names;
+
+        if (reserved != null) taken.UnionWith(reserved);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new string[names.Count];
+        for (int i = 0; i < names.Count; i++)
+        {
+            result[i] = names[i];
+            if (seen.Add(names[i])) continue;
+            int number = 1;
+            while (!taken.Add($"{names[i]}_{number}")) number++;
+            result[i] = $"{names[i]}_{number}";
+        }
+        return result;
+    }
+
     public int AddColumn(string name)
     {
         int index = _columnNames.Count;
@@ -611,6 +634,53 @@ public class DataTable
     public IDataValidator? Validator { get; set; }
 
     private readonly Dictionary<TableConstraintInfo, HashSet<object>> _constraintCaches = new();
+
+    /// <summary>
+    /// Returns this table with other column names, in the same order. Values keep their position. The rows are not copied
+    /// when the names stay the same.
+    /// </summary>
+    public DataTable WithColumnNames(IReadOnlyList<string> names)
+    {
+        if (names.Count != Schema.ColumnCount)
+            throw new ArgumentException($"The table has {Schema.ColumnCount} columns, not {names.Count}.", nameof(names));
+        if (names.SequenceEqual(Schema.ColumnNames, StringComparer.Ordinal)) return this;
+
+        var renamed = new DataTable
+        {
+            Schema = new TableSchema(names),
+            ExecutionTimeMs = ExecutionTimeMs,
+            RowsAffected = RowsAffected,
+            TotalRowsMatched = TotalRowsMatched,
+            ResultSetIndex = ResultSetIndex,
+            IsRowCount = IsRowCount,
+            IsCapped = IsCapped
+        };
+        foreach (var row in Rows)
+        {
+            var values = new object?[names.Count];
+            for (int i = 0; i < values.Length; i++) values[i] = row[i];
+            renamed.Rows.Add(new Row(renamed.Schema, values)
+            {
+                MayLackColumns = row.MayLackColumns,
+                DataQualityReplayProvenance = row.DataQualityReplayProvenance
+            });
+        }
+        return renamed;
+    }
+
+    /// <summary>Returns this table with a number added to each repeated column name. See <see cref="TableSchema.MakeUnique"/>.</summary>
+    public DataTable WithUniqueColumnNames()
+    {
+        var table = WithColumnNames(TableSchema.MakeUnique(Schema.ColumnNames));
+        if (!ReferenceEquals(table, this)) table.HadRepeatedNames = true;
+        return table;
+    }
+
+    /// <summary>
+    /// True if <see cref="WithUniqueColumnNames"/> gave this table new names. Its columns can then be matched to another
+    /// table only by position.
+    /// </summary>
+    public bool HadRepeatedNames { get; private set; }
 
     public void SetColumns(IEnumerable<string> columns, IEnumerable<TableConstraintInfo>? constraints = null)
     {

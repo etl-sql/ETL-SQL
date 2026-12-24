@@ -111,7 +111,7 @@ public sealed record CreatePgpKeyPairStatement(Expression path, Expression? bits
 public sealed record SelectColumn(Expression expression, string? alias = null, Dictionary<string, string>? metadata = null) : AstNode
 {
     public Expression Expression { get; } = expression;
-    public string? Alias { get; } = alias;
+    public string? Alias { get; init; } = alias;
 
     /// <summary>
     /// Data-quality expectations declared on this column as

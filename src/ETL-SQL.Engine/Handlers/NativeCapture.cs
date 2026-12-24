@@ -62,6 +62,7 @@ internal static class NativeCapture
             {
                 if (slots[i].Table is not { } table) continue;
                 var name = table.TableName;
+                QueryMetadataHelper.RequireUnique(rows[i].ColumnNames, name, statement);
                 context.Connections.TryGetValue(name, out var original);
                 var copy = original == null ? CreateTable(context, rows[i]) : DestinationReplacement.CreateEmptyCopy(original);
                 pending.Add((name, original, copy, rows[i]));

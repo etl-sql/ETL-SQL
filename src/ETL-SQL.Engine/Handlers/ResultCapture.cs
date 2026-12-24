@@ -5,6 +5,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 
@@ -22,7 +23,23 @@ internal static class ResultCapture
     /// </summary>
     public static DataTable Select(IReadOnlyList<DataTable> resultSets, string target, Action<string> warn)
     {
-        return Map(resultSets, 1, target, warn)[0];
+        var result = Map(resultSets, 1, target, warn)[0];
+        QueryMetadataHelper.RequireUnique(result.ColumnNames, target);
+        return result;
+    }
+
+    /// <summary>
+    /// Replaces the result sets that the hosts show with ones whose column names are unique. Call it after INTO, which
+    /// refuses repeated names.
+    /// </summary>
+    internal static void GiveUniqueNames(IExecutionContext context)
+    {
+        for (int i = 0; i < context.LastResultSets.Count; i++)
+        {
+            var named = context.LastResultSets[i].WithUniqueColumnNames();
+            if (ReferenceEquals(context.LastResult, context.LastResultSets[i])) context.LastResult = named;
+            context.LastResultSets[i] = named;
+        }
     }
 
     /// <summary>

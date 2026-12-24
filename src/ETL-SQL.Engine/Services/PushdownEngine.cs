@@ -220,8 +220,9 @@ public class PushdownEngine(ILogger logger)
         long totalRows = 0;
         bool capped = false;
 
-        await foreach (var batch in pushdownBatches.WithCancellation(context.CancellationToken))
+        await foreach (var databaseBatch in pushdownBatches.WithCancellation(context.CancellationToken))
         {
+            var batch = databaseBatch.WithUniqueColumnNames();
             if (result.ColumnNames.Count == 0) result.SetColumns(batch.ColumnNames);
 
             DataTable? displayBatch = null;
@@ -278,7 +279,9 @@ public class PushdownEngine(ILogger logger)
         return result;
     }
 
-    public async IAsyncEnumerable<DataTable> ExecuteStreamingPushdown(SelectStatement stmt, string connectionName, IExecutionContext context)
+    /// <param name="intoTarget">The table that the rows are written to. Repeated column names are then refused.</param>
+    public async IAsyncEnumerable<DataTable> ExecuteStreamingPushdown(
+        SelectStatement stmt, string connectionName, IExecutionContext context, string? intoTarget = null)
     {
         _logger.Debug("[SELECT] Pushing down query (possibly paged) to remote: {ConnName}", connectionName);
         var conn = (IDatabaseSource)context.Connections[connectionName];
@@ -286,7 +289,8 @@ public class PushdownEngine(ILogger logger)
         await foreach (var batch in conn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken)
             .WithCancellation(context.CancellationToken))
         {
-            yield return batch;
+            if (intoTarget != null) QueryMetadataHelper.RequireUnique(batch.ColumnNames, intoTarget, stmt);
+            yield return batch.WithUniqueColumnNames();
         }
     }
 }

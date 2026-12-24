@@ -85,6 +85,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             var intoName = intoTable.ConnectionName ?? intoTable.TableName;
             if (context.VarContext.TryGetView(intoName, out _))
                 throw new ExecutionException($"View {intoName} is read-only and cannot be used as a SELECT INTO target.");
+            QueryMetadataHelper.RequireUniqueWrittenNames(statement, intoTable.TableName);
 
             // #181: every file the query reads is acquired before the destination is created or
             // emptied, so a missing, directory or locked source fails with the destination untouched.
@@ -188,7 +189,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName))
                 {
                     RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
-                    batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context);
+                    batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context, intoTable.TableName);
                     if (wmConfig != null)
                         batches = WatermarkManager.TrackWatermarkStream(batches, wmConfig, context, _logger);
                 }

@@ -58,14 +58,15 @@ public class CteManager(ILogger logger)
         try
         {
             // 1. Evaluate Anchor Member
-            await foreach (var batch in context.ExecuteQuery(anchor))
+            await foreach (var anchorBatch in context.ExecuteQuery(anchor))
             {
+                var batch = anchorBatch;
                 if (cte.ColumnNames != null && cte.ColumnNames.Count > 0)
                 {
                     var oldNames = batch.ColumnNames.ToList();
                     if (oldNames.Count != cte.ColumnNames.Count)
                         throw new ExecutionException($"CTE '{cte.Name}' has {cte.ColumnNames.Count} columns specified, but the anchor query returns {oldNames.Count} columns.", null, cte.Line, cte.Column);
-                    for (int i = 0; i < oldNames.Count; i++) batch.RenameColumn(oldNames[i], cte.ColumnNames[i]);
+                    batch = batch.WithColumnNames(cte.ColumnNames);
                 }
 
                 if (finalResult.ColumnNames.Count == 0) finalResult.SetColumns(batch.ColumnNames);
@@ -186,14 +187,15 @@ public class CteManager(ILogger logger)
     private async Task EvaluateStandardCte(CteDefinition cte, IExecutionContext context, CteScope scope)
     {
         var cteResult = new DataTable();
-        await foreach (var batch in context.ExecuteQuery(cte.Query))
+        await foreach (var queryBatch in context.ExecuteQuery(cte.Query))
         {
+            var batch = queryBatch;
             if (cte.ColumnNames != null && cte.ColumnNames.Count > 0)
             {
                 var oldNames = batch.ColumnNames.ToList();
                 if (oldNames.Count != cte.ColumnNames.Count)
                     throw new ExecutionException($"CTE '{cte.Name}' has {cte.ColumnNames.Count} columns specified, but the query returns {oldNames.Count} columns.", null, cte.Line, cte.Column);
-                for (int i = 0; i < oldNames.Count; i++) batch.RenameColumn(oldNames[i], cte.ColumnNames[i]);
+                batch = batch.WithColumnNames(cte.ColumnNames);
             }
 
             if (cteResult.Schema.ColumnCount == 0) cteResult.SetColumns(batch.ColumnNames);
