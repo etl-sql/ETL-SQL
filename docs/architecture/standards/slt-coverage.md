@@ -100,8 +100,8 @@ becomes text is still found.
 The [manifest](../../../tests/slt_data/upstream/PROVENANCE.json) lists 229 imports.
 Both Git import revisions were compared with recorded hashes for the pinned SQLite mirror.
 All imports matched after CRLF normalization. The canonical Fossil revision remains unverified.
-226 files still match. Two edits adapted three files, widening one VARCHAR and skipping
-division by zero in two index suites. The local mini_select1 excerpt is counted separately.
+225 files still match. Four are adapted, and the manifest says how: a wider VARCHAR, two index
+suites without division by zero, and `slt_lang_aggfunc.test`. The local mini_select1 excerpt is counted separately.
 
 CI and pre-release run `node scripts/generate-third-party-inventory.js --check` to
 check current paths, normalized import hashes and the table below. They do not refetch
@@ -118,7 +118,7 @@ history. Review coordinated file and manifest edits together. Run
 | aggregates.test | 10 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | alter_table.test | 14 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | asof_join.test | 21 | 12 | IRT | Memory and spill | Arrow and JSON eligible | Local |
-| audit_348_regressions.test | 10 | 11 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| audit_348_regressions.test | 10 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | basic.test | 3 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
 | binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
@@ -381,7 +381,7 @@ history. Review coordinated file and manifest edits together. Run
 | nulls.test | 2 | 8 | I | Memory and spill | Arrow and JSON eligible | Local |
 | obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| qualify.test | 2 | 7 | I | Memory and spill | Arrow and JSON eligible | Local |
+| qualify.test | 4 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
 | set_operations.test | 14 | 16 | I | Memory and spill | Arrow and JSON eligible | Local |
 | standard_library_boundaries.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | star_join.test | 7 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |
