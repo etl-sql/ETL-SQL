@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: INSERT into a missing temp table is an error
+- **What changed**: `INSERT INTO #x` created `#x` when nothing had created it, so a misspelt name took the rows without a message. Now it is an error, and no table is created. The same applies to `&x`. With `WHAT_IF ON` it is a warning, because a dry run does not create the tables of `INTO`.
+- **Who is affected**: Scripts that use `INSERT INTO` to create a temp table.
+- **Migration**: Create the table first with `CREATE TABLE`, or write `SELECT ... INTO #x`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: protection follows the value
 - **What changed**: A value declared `SECRET`, `ENCRYPTED`, `SENSITIVE` or `PASSWORD` was masked only where the engine showed that variable. A copy, an expression or a `SELECT` returned the real value. Now everything computed from it is protected: it is shown as `********`, and refused in tables (`#temp` included), files, messages, native SQL, database procedures, external programs, `EXEC` text, and connection options that don't hold a credential (path, host, database, user name).
 - **Who is affected**: Scripts that write, send, select or bind a protected value, or anything built from one.

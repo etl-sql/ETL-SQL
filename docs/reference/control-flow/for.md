@@ -14,6 +14,7 @@ The query form binds each result row to @row; column values are accessed via @ro
 
 ```sql
 -- Numeric: build a date series
+CREATE TABLE #week (day_num INT);
 FOR @i = 1 TO 7 BEGIN
   INSERT INTO #week (day_num) VALUES (@i);
 END;
@@ -25,6 +26,7 @@ FOR @row IN (SELECT id, name FROM #batch WHERE status = 'pending') BEGIN
 END;
 
 -- With STEP
+CREATE TABLE #buckets (bucket INT);
 FOR @i = 0 TO 100 STEP 10 BEGIN
   INSERT INTO #buckets (bucket) VALUES (@i);
 END;

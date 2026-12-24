@@ -438,8 +438,14 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     // Only guarded preview checks may resolve these. Live reads, writes and session saves use Connections.
     internal Dictionary<string, IDataSource> PreviewConnections { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Tables that a dry run made so that an INSERT could be checked. The real run must not find them (#397).</summary>
+    internal HashSet<string> PreviewTempTables { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     internal async Task ClearPreviewConnectionsAsync()
     {
+        foreach (var name in PreviewTempTables)
+            if (_connections.Remove(name, out var table)) await table.DisposeAsync();
+        PreviewTempTables.Clear();
         foreach (var source in PreviewConnections.Values)
         {
             try { await source.DisposeAsync(); }

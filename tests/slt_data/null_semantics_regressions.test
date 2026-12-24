@@ -152,6 +152,13 @@ SELECT @never_declared;
 statement error Unknown source
 SELECT * FROM #never_created;
 
+# Neither does an INSERT create it; the rows went to a table with the misspelt name (#397).
+statement error Unknown INSERT target
+INSERT INTO #never_created VALUES (1);
+
+statement error Unknown INSERT target
+INSERT INTO #never_created SELECT 1 AS a;
+
 # GENERATE_SERIES with a zero step fails; it returned a million rows.
 statement error
 SELECT * FROM GENERATE_SERIES(1, 3, 0);

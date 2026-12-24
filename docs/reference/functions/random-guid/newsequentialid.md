@@ -33,6 +33,7 @@ SELECT NEWSEQUENTIALID() AS batch_id;
 ```
 
 ```sql
+CREATE TABLE #audit_events (event_id UNIQUEIDENTIFIER, event_name VARCHAR(50));
 INSERT INTO #audit_events(event_id, event_name)
 SELECT NEWSEQUENTIALID(), 'load-started';
 ```

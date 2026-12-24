@@ -46,6 +46,41 @@ public sealed class UnknownSourceTests
         Assert.Matches("Unknown.*#mistyped", failure.ToString());
     }
 
+    // #397. Before v0.24.0 each of these created the table, so a misspelt name took the rows without a message.
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("INSERT INTO #mistyped VALUES (1);")]
+    [InlineData("INSERT INTO #mistyped (a, b) VALUES (1, 2);")]
+    [InlineData("INSERT INTO #mistyped SELECT 1 AS a;")]
+    [InlineData("INSERT INTO &mistyped SELECT 1 AS a;")]
+    public async Task InsertingIntoATableNothingCreatedFailsAndCreatesNothing(string sql)
+    {
+        await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(new Lexer(sql).TokenizeToScript()));
+        Assert.Matches("Unknown INSERT target '[#&]mistyped'.*CREATE TABLE.*SELECT ... INTO", failure.ToString());
+        Assert.DoesNotContain(evaluator.Connections.Keys, name => name.EndsWith("mistyped", StringComparison.Ordinal));
+    }
+
+    // A dry run does not create the table of INTO, so a correct script must not fail in it.
+    [Theory]
+    [InlineData("SELECT 1 AS a INTO #made;")]
+    [InlineData("EXEC ('SELECT 1 AS a') INTO #made;")]
+    public async Task ADryRunWarnsAboutATableNothingCreated(string create)
+    {
+        await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        await evaluator.Evaluate(new Lexer($"SET WHAT_IF ON; {create} INSERT INTO #made VALUES (2);").TokenizeToScript());
+        Assert.Contains(evaluator.Messages, message => message.Message.Contains("WHAT IF: nothing has created '#made'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ADryRunDoesNotMakeTheTableKnownToTheRealRun()
+    {
+        await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(
+            new Lexer("SET WHAT_IF ON; SELECT 1 AS a INTO #made; INSERT INTO #made VALUES (2); SET WHAT_IF OFF; INSERT INTO #made VALUES (2);").TokenizeToScript()));
+        Assert.Contains("Unknown INSERT target '#made'", failure.ToString());
+    }
+
     [Fact]
     public async Task AFailedReadDoesNotCreateTheTable()
     {
@@ -57,7 +92,6 @@ public sealed class UnknownSourceTests
     [Theory]
     [InlineData("SELECT 7 AS a INTO #made; SELECT a AS v FROM #made;")]
     [InlineData("CREATE TABLE #made (a INT); INSERT INTO #made VALUES (7); SELECT a AS v FROM #made;")]
-    [InlineData("INSERT INTO #made SELECT 7 AS a; SELECT a AS v FROM #made;")]
     [InlineData("SELECT 7 AS a INTO &made; SELECT a AS v FROM &made;")]
     [InlineData("WITH made AS (SELECT 7 AS a) SELECT a AS v FROM made;")]
     [InlineData("EXEC ('SELECT 7 AS a') INTO #made; SELECT a AS v FROM #made;")]

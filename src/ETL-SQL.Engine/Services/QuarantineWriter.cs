@@ -165,7 +165,7 @@ internal sealed class QuarantineWriter(
 
     private async Task<IDataSource> ResolveTargetAsync()
     {
-        // #temp targets auto-create on first write, matching INSERT INTO #name behavior.
+        // #temp targets auto-create on first write, as with SELECT ... INTO.
         var table = clause.TargetTable ?? new TableReference(target);
         if (table.ConnectionName == null && !target.StartsWith('#') && !context.Connections.ContainsKey(target))
             throw new ExecutionException($"Unknown data-quality target '{target}'. Create it first or use connection.table or #temp.", line: clause.Line, column: clause.Column);

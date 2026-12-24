@@ -377,7 +377,7 @@ history. Review coordinated file and manifest edits together. Run
 | multi_pass_sort.test | 0 | 1 | I | Memory and spill | Arrow and JSON eligible | Local |
 | named_window.test | 4 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | null_edge_cases.test | 4 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| null_semantics_regressions.test | 10 | 16 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| null_semantics_regressions.test | 12 | 16 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | nulls.test | 2 | 8 | I | Memory and spill | Arrow and JSON eligible | Local |
 | obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |

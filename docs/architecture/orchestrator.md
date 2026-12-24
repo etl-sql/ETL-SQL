@@ -855,7 +855,7 @@ All Orchestrator configuration is bound from `appsettings.json` in the host appl
 
 **Cause:** Two branches are writing to the same `#temp` table concurrently. The `Fork()` mechanism shares `#temp` table references, not copies.
 
-**Fix:** Give each parallel branch its own uniquely-named `#temp` table. Merge results after the `PARALLEL` block using a `SELECT ... UNION ALL ...` or `INSERT INTO #merged SELECT * FROM #branch1; INSERT INTO #merged SELECT * FROM #branch2;` pattern.
+**Fix:** Give each parallel branch its own uniquely-named `#temp` table. Merge results after the `PARALLEL` block using a `SELECT ... UNION ALL ...` or `SELECT * INTO #merged FROM #branch1; INSERT INTO #merged SELECT * FROM #branch2;` pattern.
 
 ---
 

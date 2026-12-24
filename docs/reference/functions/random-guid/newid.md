@@ -29,6 +29,7 @@ SELECT NEWID() AS run_id;
 ```
 
 ```sql
+CREATE TABLE #audit (run_id UNIQUEIDENTIFIER, ts DATETIME);
 INSERT INTO #audit (run_id, ts) VALUES (NEWID(), GETDATE());
 ```
 

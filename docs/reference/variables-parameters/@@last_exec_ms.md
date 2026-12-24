@@ -5,6 +5,8 @@ Set by: every statement execution.
 Scope:  updated after each statement — read it immediately after the statement you want to time.
 
 ```sql
+CREATE TABLE #slow_log (stmt VARCHAR(100), duration_ms INT);
+
 SELECT * INTO #data FROM dbo.LargeTable;
 PRINT 'Load time: ' + @@LAST_EXEC_MS + ' ms';
 

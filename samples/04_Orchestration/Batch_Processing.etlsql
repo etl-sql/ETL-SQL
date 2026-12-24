@@ -3,9 +3,9 @@ CREATE CONNECTION my_oracle AS ORACLE('Server=OracleDemo;');
 CREATE CONNECTION my_mssql AS MSSQL('Server=SqlDemo;Database=DemoDb;');
 CREATE CONNECTION my_csv AS FLATFILE('../../testdata/test_source.csv');
 
--- Create Temporary Table via INSERT INTO
-INSERT INTO #hr
-SELECT ID, UPPER(first_name) AS first_name, CONCAT(first_name, last_name) AS full_name 
+-- Create a temporary table from a query
+SELECT ID, UPPER(first_name) AS first_name, CONCAT(first_name, last_name) AS full_name
+INTO #hr
 FROM my_csv;
 
 -- Test pushing temp table back to MSSQL
