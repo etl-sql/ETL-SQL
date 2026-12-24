@@ -211,6 +211,43 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     }
 
     /// <summary>Performs a row-by-row or batch-based insertion when pushdown is not possible.</summary>
+    /// <summary>Gives rows for a temp table the columns that the statement leaves out, with their DEFAULT values (#356).</summary>
+    private static async IAsyncEnumerable<DataTable> AddOmittedColumns(
+        IAsyncEnumerable<DataTable> batches, IDataSource destination, IExecutionContext context)
+    {
+        List<ColumnDefinition> definitions = destination switch
+        {
+            AppendOnlyColumnDataSource byColumn => byColumn.LogicalSchema.Values.ToList(),
+            InMemoryDataSource byRow => byRow.Schema.Values.ToList(),
+            _ => [],
+        };
+        var names = definitions.Count == 0 ? [] : (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
+        var defaults = names.Select(name =>
+            definitions.Find(definition => definition.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase))?.DefaultExpression).ToArray();
+        await foreach (var batch in batches)
+        {
+            var given = batch.ColumnNames.ToList();
+            if (given.SequenceEqual(names, StringComparer.OrdinalIgnoreCase) || !given.All(name => names.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            {
+                yield return batch;
+                continue;
+            }
+
+            var positions = names.Select(name => given.FindIndex(g => g.Equals(name, StringComparison.OrdinalIgnoreCase))).ToArray();
+            var complete = new DataTable();
+            complete.SetColumns(names);
+            foreach (var row in batch.Rows)
+            {
+                var values = new object?[names.Count];
+                for (int i = 0; i < values.Length; i++)
+                    values[i] = positions[i] >= 0 ? row[positions[i]]
+                        : defaults[i] is { } expression ? await context.EvaluateOperand(expression, new Row()) : null;
+                complete.Rows.Add(new Row(complete.Schema, values));
+            }
+            yield return complete;
+        }
+    }
+
     private async Task PerformBatchTransfer(InsertStatement stmt, IDataSource destination, IExecutionContext context)
     {
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
@@ -233,10 +270,14 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var forClause = context.GetForClause(stmt.SelectQuery);
             if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
 
-            var targetCols = stmt.Columns ?? (forClause == null ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : stmt.Columns ?? new List<string>());
+            // A document store has no column order: without a column list it keeps the names of the query.
+            var hasColumnOrder = forClause == null && (destination is IFileBackedDataSource || !destination.Writes.KeepsQueryColumns);
+            var targetCols = stmt.Columns
+                ?? (hasColumnOrder ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : new List<string>());
             if (targetCols.Count > 0)
             {
-                batches = QueryMetadataHelper.AlignAsync(context, batches, stmt.SelectQuery, targetCols);
+                batches = QueryMetadataHelper.AlignByPosition(context, batches, targetCols, $"INSERT INTO {stmt.TargetTable.TableName}", stmt);
+                if (stmt.Columns != null) batches = AddOmittedColumns(batches, destination, context);
             }
 
             var boundBatches = context.InterceptProgress(batches);

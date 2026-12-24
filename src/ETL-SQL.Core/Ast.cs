@@ -301,7 +301,7 @@ public enum JoinHint { None, Hash, Loop, Merge }
 public sealed record JoinClause : AstNode
 {
     public string JoinType { get; }
-    public TableReference Table { get; }
+    public TableReference Table { get; init; }
     public Expression Condition { get; }
     public JoinHint Hint { get; set; } = JoinHint.None;
     public int? KeepBest { get; init; }  // FUZZY JOIN: KEEP BEST n; null = keep all above threshold

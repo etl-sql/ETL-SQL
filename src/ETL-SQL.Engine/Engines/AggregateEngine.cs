@@ -156,7 +156,7 @@ public class AggregateEngine
             {
                 aggregateSpecs.Add((i, f, CreateState(f)));
             }
-            else if (IsAggregate(finalColumns[i].Expression))
+            else if (IsAggregate(finalColumns[i].Expression) || IsWindowFunction(finalColumns[i].Expression))
             {
                 var nestedAggs = new List<FunctionCallExpression>();
                 CollectAggregates(finalColumns[i].Expression, nestedAggs);
@@ -505,6 +505,10 @@ public class AggregateEngine
             else
             {
                 foreach (var arg in f.Arguments) CollectAggregates(arg, aggs);
+                // ROW_NUMBER() OVER (ORDER BY SUM(v)) needs the sum of each group.
+                if (f.Window == null) return;
+                foreach (var key in f.Window.PartitionBy ?? []) CollectAggregates(key, aggs);
+                foreach (var order in f.Window.OrderBy ?? []) CollectAggregates(order.Expression, aggs);
             }
         }
         else if (expr is BinaryExpression b)

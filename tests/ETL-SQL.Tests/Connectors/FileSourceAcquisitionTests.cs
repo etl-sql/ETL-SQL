@@ -595,16 +595,31 @@ public sealed class FileSourceAcquisitionTests : IDisposable
         Assert.Equal(["x", "y"], rows.Select(r => r.GetProperty("b").ToString()).ToArray());
     }
 
-    [Fact]
-    public async Task InsertIntoAnExistingCsvStillFollowsTheFileColumns()
+    [Theory]
+    [InlineData("INSERT INTO d (a, b) SELECT a, b FROM s", "x,1\ny,2\n")]
+    [InlineData("INSERT INTO d SELECT b, a FROM s", "x,1\ny,2\n")]
+    [InlineData("INSERT INTO d SELECT a, b FROM s", "1,x\n2,y\n")] // By position (#352), with a warning.
+    [InlineData("INSERT INTO d (a) SELECT a FROM s", ",1\n,2\n")]
+    public async Task InsertIntoAnExistingCsvStillFollowsTheFileColumns(string insert, string added)
     {
         // Appending is not replacing: the rows still take the existing file's column order.
         File.WriteAllText(P("dest.csv"), "b,a\nkeep,7\n");
 
-        var (_, error) = await Run(Sources + $"CREATE CONNECTION d AS FLATFILE(PATH='{P("dest.csv")}'); INSERT INTO d SELECT a, b FROM s;");
+        var (_, error) = await Run(Sources + $"CREATE CONNECTION d AS FLATFILE(PATH='{P("dest.csv")}'); {insert};");
 
         Assert.Null(error);
-        Assert.Equal("b,a\nkeep,7\nx,1\ny,2\n", File.ReadAllText(P("dest.csv")).Replace("\r", ""));
+        Assert.Equal("b,a\nkeep,7\n" + added, File.ReadAllText(P("dest.csv")).Replace("\r", ""));
+    }
+
+    [Fact]
+    public async Task InsertIntoAnExistingCsvRefusesAColumnThatItsHeaderDoesNotHave()
+    {
+        File.WriteAllText(P("dest.csv"), "b,a\nkeep,7\n");
+
+        var (_, error) = await Run(Sources + $"CREATE CONNECTION d AS FLATFILE(PATH='{P("dest.csv")}'); INSERT INTO d (a, other) SELECT a, b FROM s;");
+
+        Assert.Contains("no column 'other'", error!.Message);
+        Assert.Equal("b,a\nkeep,7\n", File.ReadAllText(P("dest.csv")).Replace("\r", ""));
     }
 
     [Fact]

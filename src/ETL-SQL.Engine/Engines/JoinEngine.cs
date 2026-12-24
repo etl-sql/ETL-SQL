@@ -693,7 +693,7 @@ public class JoinEngine
     /// name kept as a schema alias (SP07) was dropped and the other side's bare column of the same
     /// name took its place (<c>d.name</c> was unknown after <c>CROSS JOIN LATERAL (...) e</c>).
     /// </summary>
-    private static Row QualifyForApply(Row row, string? alias)
+    internal static Row QualifyForApply(Row row, string? alias)
     {
         var qualified = new Row
         {

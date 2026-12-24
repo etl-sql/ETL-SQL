@@ -82,6 +82,7 @@ FROM #deduplicated_staging;
 ## Remarks & Best Practices
 
 - **Alias vs. Inline Function**: You can filter against the projected column alias (e.g. `QUALIFY row_num = 1`) or declare the window expression directly inside the clause (e.g. `QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY event_timestamp DESC) = 1`).
+- **Grouped queries**: The window function can use an aggregate that is not in the `SELECT` list, for example `GROUP BY region QUALIFY ROW_NUMBER() OVER (ORDER BY SUM(amount) DESC) = 1`.
 - **Simpler Plans**: `QUALIFY` produces cleaner execution plans in the engine compared to wrapping statements in temporary subquery views.
 
 ---

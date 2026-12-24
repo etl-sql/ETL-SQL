@@ -669,18 +669,7 @@ public class DataTable
     }
 
     /// <summary>Returns this table with a number added to each repeated column name. See <see cref="TableSchema.MakeUnique"/>.</summary>
-    public DataTable WithUniqueColumnNames()
-    {
-        var table = WithColumnNames(TableSchema.MakeUnique(Schema.ColumnNames));
-        if (!ReferenceEquals(table, this)) table.HadRepeatedNames = true;
-        return table;
-    }
-
-    /// <summary>
-    /// True if <see cref="WithUniqueColumnNames"/> gave this table new names. Its columns can then be matched to another
-    /// table only by position.
-    /// </summary>
-    public bool HadRepeatedNames { get; private set; }
+    public DataTable WithUniqueColumnNames() => WithColumnNames(TableSchema.MakeUnique(Schema.ColumnNames));
 
     public void SetColumns(IEnumerable<string> columns, IEnumerable<TableConstraintInfo>? constraints = null)
     {

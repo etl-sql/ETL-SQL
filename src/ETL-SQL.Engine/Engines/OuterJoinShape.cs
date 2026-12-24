@@ -52,13 +52,17 @@ internal sealed class OuterJoinShape
     {
         var list = columns as IReadOnlyCollection<string> ?? columns.ToList();
         var names = Qualified(list, table.Alias ?? table.TableName);
-        foreach (var alias in table.TableOperators.Select(OperatorAlias))
+        foreach (var alias in OperatorAliases(table))
         {
-            if (string.IsNullOrEmpty(alias) || alias.Equals(table.Alias ?? table.TableName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (alias.Equals(table.Alias ?? table.TableName, StringComparison.OrdinalIgnoreCase)) continue;
             names.AddRange(list.Where(c => !c.Contains('.')).Select(c => $"{alias}.{c}"));
         }
         return names;
     }
+
+    /// <summary>The names that the table's operators give it, as in <c>PIVOT (...) AS p</c>.</summary>
+    public static IEnumerable<string> OperatorAliases(TableReference table) =>
+        table.TableOperators.Select(OperatorAlias).Where(alias => !string.IsNullOrEmpty(alias)).Select(alias => alias!);
 
     private static string? OperatorAlias(AstNode tableOperator) => tableOperator switch
     {
@@ -112,7 +116,8 @@ internal sealed class OuterJoinShape
             if (!row.HasColumn(name)) row[name] = null;
     }
 
-    private static List<string> NamesOf(Row row)
+    /// <summary>Every name the row answers to, its aliases included.</summary>
+    public static List<string> NamesOf(Row row)
     {
         var names = new List<string>();
         row.ForEachColumn((name, _) => names.Add(name));
@@ -146,6 +151,10 @@ internal sealed class OuterJoinShape
         return names;
     }
 
+    /// <summary>The bare column names of one table, or null when it has to run to name them.</summary>
+    public static Task<List<string>?> ColumnsOfAsync(TableReference table, IExecutionContext context) =>
+        DeclaredColumnsAsync(table, context, depth: 0, askSources: true);
+
     private static async Task<List<string>?> DeclaredColumnsAsync(TableReference table, IExecutionContext context, int depth, bool askSources)
     {
         if (depth > 8) return null;
@@ -174,8 +183,9 @@ internal sealed class OuterJoinShape
             return askSources && table.TableOperators.Count == 0 && context.ReturnedColumns(table) is { Count: > 0 } returned
                 ? returned.ToList()
                 : null;
-        if (table.ValuesRows != null) return null;
         if (table.ColumnAliases is { Count: > 0 }) return table.ColumnAliases;
+        if (table.ValuesRows != null)
+            return table.ValuesRows.Count == 0 ? null : Enumerable.Range(1, table.ValuesRows[0].Count).Select(i => $"column{i}").ToList();
 
         if (table.Subquery != null) return await SelectListAsync(table.Subquery, context, depth, askSources);
 
@@ -199,15 +209,20 @@ internal sealed class OuterJoinShape
 
     private static async Task<List<string>?> SelectListAsync(Statement query, IExecutionContext context, int depth, bool askSources)
     {
-        // A UNION takes its names from its first query.
-        while (query is SetOperationStatement set) query = set.Left;
+        // A UNION takes its names from its first query. BY NAME adds those of the second.
+        while (query is SetOperationStatement set)
+        {
+            if (set.ByName) return null;
+            query = set.Left;
+        }
         if (query is not SelectStatement select || select.Columns == null) return null;
 
         var names = new List<string>();
         foreach (var column in select.Columns)
         {
             if (!string.IsNullOrEmpty(column.Alias)) { names.Add(column.Alias!); continue; }
-            if (column.Expression is not IdentifierExpression id) return null;
+            if (column.Expression is StarExpression) return null;
+            if (column.Expression is not IdentifierExpression id) { names.Add($"column{names.Count + 1}"); continue; }
             if (id.Name == "*" || id.Name.EndsWith(".*", StringComparison.Ordinal))
             {
                 // `SELECT *`: the names of every table the query reads. `t.*`: the names of t.
@@ -218,7 +233,7 @@ internal sealed class OuterJoinShape
                     if (only != null && !only.Equals(inner.Alias ?? inner.TableName, StringComparison.OrdinalIgnoreCase)) continue;
                     var innerNames = await DeclaredColumnsAsync(inner, context, depth + 1, askSources);
                     if (innerNames == null) return null;
-                    names.AddRange(innerNames.Where(name => !names.Contains(name, StringComparer.OrdinalIgnoreCase)));
+                    names.AddRange(innerNames);
                     found = true;
                 }
                 if (!found) return null;
@@ -226,7 +241,12 @@ internal sealed class OuterJoinShape
             }
             names.Add(id.Name[(id.Name.LastIndexOf('.') + 1)..]);
         }
-        return names;
+        if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == names.Count || select.FromTable == null)
+            return TableSchema.MakeUnique(names).ToList();
+
+        // The same numbers as QueryMetadataHelper.ExpandColumns gives.
+        var reserved = await DeclaredColumnsAsync(select.FromTable, context, depth + 1, askSources);
+        return reserved == null ? null : TableSchema.MakeUnique(names, reserved).ToList();
     }
 
     /// <summary>The tables whose columns <c>SELECT *</c> returns: a SEMI or ANTI join adds none.</summary>
@@ -235,11 +255,11 @@ internal sealed class OuterJoinShape
         if (select.FromTable != null) yield return select.FromTable;
         if (select.Joins == null) yield break;
         foreach (var join in select.Joins)
-        {
-            if (join.JoinType.Contains("SEMI", StringComparison.OrdinalIgnoreCase)
-                || join.JoinType.Contains("ANTI", StringComparison.OrdinalIgnoreCase))
-                continue;
-            yield return join.Table;
-        }
+            if (AddsColumns(join)) yield return join.Table;
     }
+
+    /// <summary>A SEMI or ANTI join only filters rows.</summary>
+    public static bool AddsColumns(JoinClause join) =>
+        !join.JoinType.Contains("SEMI", StringComparison.OrdinalIgnoreCase)
+        && !join.JoinType.Contains("ANTI", StringComparison.OrdinalIgnoreCase);
 }

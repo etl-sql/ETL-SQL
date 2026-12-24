@@ -7,6 +7,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Engines;
 
 namespace ETL_SQL.Engine.Services;
 /// <summary>
@@ -14,11 +15,19 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 public class QueryMetadataHelper
 {
-    public async Task<(List<SelectColumn> Columns, List<string> Names)> ExpandColumns(SelectStatement stmt, List<string> sourceColumns)
+    public Task<(List<SelectColumn> Columns, List<string> Names)> ExpandColumns(SelectStatement stmt, List<string> sourceColumns) =>
+        Task.FromResult(ExpandColumns(stmt, sourceColumns, null));
+
+    /// <param name="tables">The joined tables in order. Null if the query reads one table.</param>
+    internal (List<SelectColumn> Columns, List<string> Names) ExpandColumns(
+        SelectStatement stmt, List<string> sourceColumns, IReadOnlyList<StarSource>? tables)
     {
         var final = new List<SelectColumn>();
         foreach (var col in stmt.Columns)
         {
+            if (!StarSources.IsStar(col.Expression, out var qualifier)) { final.Add(col); continue; }
+
+            var starColumns = ColumnsOf(stmt, col, qualifier, sourceColumns, tables);
             if (col.Expression is StarExpression star)
             {
                 var excl = new HashSet<string>(star.Exclude, StringComparer.OrdinalIgnoreCase);
@@ -27,27 +36,25 @@ public class QueryMetadataHelper
                 System.Text.RegularExpressions.Regex? patternRegex = star.Pattern != null
                     ? new System.Text.RegularExpressions.Regex(star.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
                     : null;
-                foreach (var sc in sourceColumns)
+                foreach (var (sc, reference) in starColumns)
                 {
                     var baseName = sc.Contains('.') ? sc.Split('.').Last() : sc;
                     if (excl.Contains(sc) || excl.Contains(baseName)) continue;
                     if (patternRegex != null && !patternRegex.IsMatch(baseName)) continue;
                     Expression colExpr = replaceMap.TryGetValue(baseName, out var rv) ? rv
                                        : replaceMap.TryGetValue(sc, out var rv2) ? rv2
-                                       : new IdentifierExpression(sc);
+                                       : new IdentifierExpression(reference);
                     string alias = renameMap.TryGetValue(baseName, out var nn) ? nn
                                  : renameMap.TryGetValue(sc, out var nn2) ? nn2
                                  : sc;
                     final.Add(new SelectColumn(colExpr, alias));
                 }
             }
-            else if (col.Expression is IdentifierExpression id && (id.Name == "*" || id.Name.EndsWith(".*")))
+            else
             {
-                foreach (var sc in sourceColumns) final.Add(new SelectColumn(new IdentifierExpression(sc), sc));
+                foreach (var (sc, reference) in starColumns) final.Add(new SelectColumn(new IdentifierExpression(reference), sc));
             }
-            else final.Add(col);
         }
-
 
         var names = new List<string>();
         for (int i = 0; i < final.Count; i++)
@@ -58,6 +65,21 @@ public class QueryMetadataHelper
         return stmt.IntoTable != null
             ? (final, RequireUnique(names, stmt.IntoTable.TableName, stmt))
             : GiveUniqueNames(final, names, sourceColumns);
+    }
+
+    /// <summary>
+    /// The columns that one <c>*</c> stands for. In a join each one is read as <c>table.column</c>: a bare name finds the
+    /// first table that has it, or the other table on a row without a match.
+    /// </summary>
+    private static List<(string Name, string Reference)> ColumnsOf(
+        SelectStatement stmt, SelectColumn star, string? qualifier, List<string> sourceColumns, IReadOnlyList<StarSource>? tables)
+    {
+        tables ??= stmt.FromTable == null ? [] : [StarSource.Of(stmt.FromTable, sourceColumns, joined: false)];
+        var chosen = qualifier == null ? tables : tables.Where(table => table.Answers(qualifier)).ToList();
+        if (qualifier != null && chosen.Count == 0)
+            throw new ExecutionException($"{qualifier}.*: the query reads no table named '{qualifier}'.", null, star.Line, star.Column);
+        return chosen.SelectMany(table => table.Columns.Select(column =>
+            (column, table.Qualifier == null || column.Contains('.') ? column : $"{table.Qualifier}.{column}"))).ToList();
     }
 
     /// <summary>
@@ -79,7 +101,7 @@ public class QueryMetadataHelper
         var repeated = names.GroupBy(name => name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1);
         if (repeated == null) return names;
         throw new ExecutionException(
-            $"INTO {target}: the query returns more than one column named '{repeated.Key}'. Give each column its own name with AS.",
+            $"INTO {target}: the query returns more than one column named '{repeated.Key}'. Give each column its own name with AS, or leave one out with * EXCLUDE ({repeated.Key}).",
             null, statement?.Line ?? 0, statement?.Column ?? 0);
     }
 
@@ -97,41 +119,76 @@ public class QueryMetadataHelper
         .Select(column => column.Alias ?? (column.Expression as IdentifierExpression)?.Name.Split('.').Last())
         .Where(name => name != null && name != "*").Select(name => name!).ToList();
 
-    private static bool WritesRepeatedNames(Statement? query) => query switch
-    {
-        SetOperationStatement setOperation => WritesRepeatedNames(setOperation.Left),
-        SelectStatement select => WrittenNames(select) is var names
-            && names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count,
-        _ => false
-    };
-
     /// <summary>
-    /// Gives the rows of <paramref name="query"/> the columns of the table that receives them. That normally matches by
-    /// name first, which would load the first of two columns with the same name and lose the other (#351). A query with
-    /// repeated names is therefore matched by position.
+    /// Gives the rows of a query the columns of the table or query that receives them, by position (#352). A different
+    /// number of columns is an error. Names that also exist at the other side, but at another position, give a warning:
+    /// before v0.24.0 such columns were matched by name.
     /// </summary>
-    internal static async IAsyncEnumerable<DataTable> AlignAsync(
-        IExecutionContext context, IAsyncEnumerable<DataTable> batches, Statement? query, List<string> targetColumns)
+    /// <param name="receiver">What receives the rows, for messages: <c>INSERT INTO #t</c>.</param>
+    // COMPAT_BREAK: 0.24.0 — INSERT ... SELECT, UNION ALL and recursive CTEs used to match by name first.
+    internal static async IAsyncEnumerable<DataTable> AlignByPosition(
+        IExecutionContext context, IAsyncEnumerable<DataTable> batches, IReadOnlyList<string> targetColumns, string receiver, AstNode at)
     {
-        var writesRepeatedNames = WritesRepeatedNames(query);
+        IReadOnlyList<string>? checkedNames = null;
         await foreach (var batch in batches)
         {
-            if (batch.ColumnNames.Count > 0 && (writesRepeatedNames || batch.HadRepeatedNames))
+            var names = batch.ColumnNames;
+            if (names.Count == 0) { yield return batch; continue; }
+            RequireSameCount(names.Count, targetColumns.Count, receiver, at);
+            if (checkedNames == null)
             {
-                if (batch.ColumnNames.Count != targetColumns.Count)
-                    throw new ExecutionException(
-                        $"The query returns {batch.ColumnNames.Count} columns for {targetColumns.Count} target columns, and more than one has the same name. Give each column its own name with AS.",
-                        null, query?.Line ?? 0, query?.Column ?? 0);
-                yield return batch.WithColumnNames(targetColumns);
-                continue;
+                checkedNames = names;
+                WarnAboutOrder(context, names, targetColumns, receiver, at);
             }
-            await foreach (var aligned in context.AlignColumns(One(batch), targetColumns)) yield return aligned;
+            yield return batch.WithColumnNames(targetColumns);
         }
     }
 
-    private static async IAsyncEnumerable<DataTable> One(DataTable batch)
+    internal static void RequireSameCount(int queryColumns, int targetColumns, string receiver, AstNode at)
     {
-        yield return batch;
-        await Task.CompletedTask;
+        if (queryColumns != targetColumns)
+            throw new ExecutionException(
+                $"{receiver}: the query returns {queryColumns} column(s), but {targetColumns} are needed. Columns are matched by position."
+                + (receiver.StartsWith("INSERT", StringComparison.Ordinal) ? " To fill only some of them, list the target columns." : ""),
+                null, at.Line, at.Column);
+    }
+
+    private static void WarnAboutOrder(
+        IExecutionContext context, IReadOnlyList<string> names, IReadOnlyList<string> targetColumns, string receiver, AstNode at)
+    {
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (names[i].Equals(targetColumns[i], StringComparison.OrdinalIgnoreCase)
+                || !targetColumns.Contains(names[i], StringComparer.OrdinalIgnoreCase)) continue;
+            context.Log(
+                $"{receiver} at line {at.Line}: columns are matched by position, so '{names[i]}' goes into '{targetColumns[i]}'. "
+                + "If that is not intended, list the columns in the same order on both sides.",
+                ConsoleColor.Yellow);
+            return;
+        }
+    }
+
+    /// <summary>
+    /// SELECT INTO an existing table replaces its rows and matches by name. Stops if the table has no place for a column,
+    /// which was dropped without notice before.
+    /// </summary>
+    internal static async IAsyncEnumerable<DataTable> RequirePlaceForEachColumn(
+        IAsyncEnumerable<DataTable> batches, IReadOnlyList<string> targetColumns, string target, AstNode at)
+    {
+        await foreach (var batch in batches)
+        {
+            var names = batch.ColumnNames;
+            for (int i = 0; i < names.Count; i++)
+            {
+                // BatchPipelineHelper.MapRow uses the position if neither side knows the other's name.
+                var hasPlace = targetColumns.Contains(names[i], StringComparer.OrdinalIgnoreCase)
+                    || i < targetColumns.Count && !names.Contains(targetColumns[i], StringComparer.OrdinalIgnoreCase);
+                if (!hasPlace)
+                    throw new ExecutionException(
+                        $"INTO {target}: the table exists and has no column '{names[i]}'. Drop the table first, or leave out the column.",
+                        null, at.Line, at.Column);
+            }
+            yield return batch;
+        }
     }
 }

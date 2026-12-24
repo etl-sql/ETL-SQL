@@ -20,7 +20,10 @@ SELECT * REPLACE (LOWER(email) AS email, HASHBYTES('SHA256', ssn) AS ssn) FROM u
 -- 3. RENAME: Preserves all columns while assigning new column aliases
 SELECT * RENAME (id AS user_id, created_at AS signup_date) FROM users;
 
--- 4. Combined: Drop, replace, and rename in a single declarative projection
+-- 4. One table of a join
+SELECT o.*, c.* EXCLUDE (id) FROM orders o JOIN customers c ON o.customer_id = c.id;
+
+-- 5. Combined: Drop, replace, and rename in a single declarative projection
 SELECT * 
   EXCLUDE (internal_notes)
   REPLACE (TRIM(full_name) AS full_name)

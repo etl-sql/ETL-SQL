@@ -205,7 +205,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 if (!keepsQueryColumns)
                 {
                     var targetCols = (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
-                    if (targetCols.Count > 0) batches = context.AlignColumns(batches, targetCols);
+                    if (targetCols.Count > 0)
+                        batches = context.AlignColumns(
+                            QueryMetadataHelper.RequirePlaceForEachColumn(batches, targetCols, intoTable.TableName, statement), targetCols);
                 }
                 if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
 
@@ -836,7 +838,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var batchColumns = firstBatch is { ColumnNames.Count: > 0 }
             ? firstBatch.ColumnNames
             : await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
-        var (finalColumns, colNames) = await metadataHelper.ExpandColumns(stmt, batchColumns);
+        await using var starSources = await StarSources.ResolveAsync(stmt, batchColumns, firstBatch, context, _logger);
+        stmt = starSources.Statement;
+        var (finalColumns, colNames) = metadataHelper.ExpandColumns(stmt, batchColumns, starSources.Tables);
 
         // Lateral column aliases: let a SELECT item reference an alias defined earlier in the same
         // list (e.g. SELECT a+b AS total, total*2 AS dt). Resolved by inlining the earlier alias's

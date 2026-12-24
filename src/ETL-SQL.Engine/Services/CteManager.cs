@@ -132,7 +132,8 @@ public class CteManager(ILogger logger)
                     await foreach (var batch in context.ExecuteQuery(recursive))
                     {
                         // Aligned by index to anchor schema
-                        var alignedBatch = context.AlignColumns(new[] { batch }.ToAsyncEnumerable(), currentStep.ColumnNames.ToList());
+                        var alignedBatch = QueryMetadataHelper.AlignByPosition(
+                            context, new[] { batch }.ToAsyncEnumerable(), currentStep.ColumnNames, $"WITH {cte.Name}", cte);
                         await foreach (var aligned in alignedBatch)
                         {
                             foreach (var r in aligned.Rows)

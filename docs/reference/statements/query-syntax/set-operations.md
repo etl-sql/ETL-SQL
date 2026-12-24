@@ -35,6 +35,9 @@ UNION ALL BY NAME
 SELECT 3 AS a;                    -- (1,2), (3, NULL)
 ```
 
+`UNION`, `UNION ALL`, `EXCEPT` and `INTERSECT` match columns by position, and the result has the names of the first
+query. Each query must return the same number of columns. `BY NAME` matches by name instead.
+
 ## References
 
 - [Statement Reference](../README.md)

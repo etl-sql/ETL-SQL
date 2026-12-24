@@ -108,9 +108,18 @@ public class SelectExecutionEngine
             ? stmt.FromTable.GetSourceTables().FirstOrDefault() ?? stmt.FromTable.ToSql()
             : null;
         bool hasAggInColumns = stmt.Columns.Any(c => _aggregateEngine.IsAggregate(c.Expression));
-        bool hasWindowInColumns = stmt.Columns.Any(c => _windowEngine.IsWindowFunction(c.Expression));
+        // A window function can also stand only in QUALIFY (#354).
+        bool hasWindow = stmt.Columns.Any(c => _windowEngine.IsWindowFunction(c.Expression))
+            || WindowEngine.ContainsWindowFunction(stmt.QualifyClause);
         bool hasGroupBy = stmt.GroupBy != null || stmt.GroupingSet != null;
-        bool hasPreEvaluatedColumns = hasAggInColumns || hasWindowInColumns || hasGroupBy;
+
+        // Aggregation calculates only what its columns need, so it also gets the window functions in QUALIFY (#354).
+        var qualifyWindows = WindowEngine.CollectWindowCalls(stmt.QualifyClause);
+        List<SelectColumn> aggregateColumns = qualifyWindows.Count == 0
+            ? finalColumns : [.. finalColumns, .. qualifyWindows.Select(window => new SelectColumn(window))];
+        List<string> aggregateNames = qualifyWindows.Count == 0
+            ? colNames : [.. colNames, .. qualifyWindows.Select((_, i) => $"__qualify_{i}")];
+        bool hasPreEvaluatedColumns = hasAggInColumns || hasWindow || hasGroupBy;
         // A quarantined row is the row validation saw. Without joins, aggregation or windows that is
         // the source row, so the source's columns are its columns. For INNER and LEFT joins (#253) the
         // FROM-side source row is always the driving capture schema, so with no input rows we pass
@@ -179,7 +188,7 @@ public class SelectExecutionEngine
 
         // Optimization for streaming aggregates
         bool streamAggregate = (stmt.Joins == null || stmt.Joins.Count == 0)
-            && !hasWindowInColumns
+            && !hasWindow
             && (stmt.GroupBy != null || stmt.GroupingSet != null || hasAggInColumns);
 
         if (stmt.Joins != null && stmt.Joins.Count > 0)
@@ -241,7 +250,7 @@ public class SelectExecutionEngine
                 "Join output requires a blocking downstream stage.",
                 PlanDecisionReasonCodes.SemanticGuard,
                 ("executionMode", "blocking"),
-                ("stage", hasGroupBy || hasAggInColumns ? "join-aggregate" : hasWindowInColumns ? "join-window" : "join-materialize"),
+                ("stage", hasGroupBy || hasAggInColumns ? "join-aggregate" : hasWindow ? "join-window" : "join-materialize"),
                 ("fallbackDestination", "blocking-row-pipeline"));
             IAsyncEnumerable<Row> blockingJoinStream = _joinEngine.ApplyJoinsStreaming(joinInput, stmt.Joins, stmt, logicalPlan.RequiredColumns);
             if (!whereApplied && stmt.WhereClause != null)
@@ -285,7 +294,7 @@ public class SelectExecutionEngine
                         var aggregateInput = PrependRows(bufferedJoinRows, ContinueStreamAndDispose(joinEnumerator));
                         joinEnumeratorHandedOff = true;
                         externalEngineStream = externalAggregate.ApplyAggregationExternal(
-                            aggregateInput, stmt.GroupBy, finalColumns, colNames, stmt.HavingClause, stmt.GroupingSet);
+                            aggregateInput, stmt.GroupBy, aggregateColumns, aggregateNames, stmt.HavingClause, stmt.GroupingSet);
                         allRows = [];
                         ResetProbeMemoryLease();
                     }
@@ -294,7 +303,7 @@ public class SelectExecutionEngine
                         try
                         {
                             allRows = await _aggregateEngine.ApplyAggregation(
-                                bufferedJoinRows.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                                bufferedJoinRows.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                                 stmt.HavingClause, stmt.GroupingSet, MemoryGovernor.Ceiling(_context));
                         }
                         catch (AggregateMemoryPressureException)
@@ -307,7 +316,7 @@ public class SelectExecutionEngine
                                 ("fallbackDestination", "ExternalAggregate"));
                             var externalAggregate = new ExternalAggregateEngine(_context, _logger);
                             externalEngineStream = externalAggregate.ApplyAggregationExternal(
-                                bufferedJoinRows.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                                bufferedJoinRows.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                                 stmt.HavingClause, stmt.GroupingSet,
                                 knownRowCount: bufferedJoinRows.Count,
                                 knownInputBytes: bufferedBytes);
@@ -322,7 +331,7 @@ public class SelectExecutionEngine
                         await joinEnumerator.DisposeAsync();
                 }
             }
-            else if (hasWindowInColumns)
+            else if (hasWindow)
             {
                 var bufferedJoinRows = new List<Row>();
                 var joinEnumerator = blockingJoinStream.GetAsyncEnumerator();
@@ -403,7 +412,7 @@ public class SelectExecutionEngine
                 try
                 {
                     allRows = await _aggregateEngine.ApplyAggregation(
-                        aggInput, stmt.GroupBy, finalColumns, colNames, stmt.HavingClause, stmt.GroupingSet,
+                        aggInput, stmt.GroupBy, aggregateColumns, aggregateNames, stmt.HavingClause, stmt.GroupingSet,
                         MemoryGovernor.Ceiling(_context));
                 }
                 catch (AggregateMemoryPressureException)
@@ -412,7 +421,7 @@ public class SelectExecutionEngine
                         _context,
                         "Scalar aggregation exceeded the memory governor ceiling (Engine:TotalMemoryGrantMB / OperatorMemoryGrantMB).");
                     allRows = await _aggregateEngine.ApplyAggregation(
-                        aggInput, stmt.GroupBy, finalColumns, colNames, stmt.HavingClause, stmt.GroupingSet);
+                        aggInput, stmt.GroupBy, aggregateColumns, aggregateNames, stmt.HavingClause, stmt.GroupingSet);
                 }
             }
             else
@@ -453,7 +462,7 @@ public class SelectExecutionEngine
                         var externalAgg = new ExternalAggregateEngine(_context, _logger);
                         var combinedStream = PrependRows(bufferedForSpill, ContinueStreamAndDispose(enumerator));
                         enumeratorHandedOff = true;
-                        externalEngineStream = externalAgg.ApplyAggregationExternal(combinedStream, stmt.GroupBy, finalColumns, colNames, stmt.HavingClause, stmt.GroupingSet);
+                        externalEngineStream = externalAgg.ApplyAggregationExternal(combinedStream, stmt.GroupBy, aggregateColumns, aggregateNames, stmt.HavingClause, stmt.GroupingSet);
                         allRows = [];
                         ResetProbeMemoryLease();
                     }
@@ -462,7 +471,7 @@ public class SelectExecutionEngine
                         try
                         {
                             allRows = await _aggregateEngine.ApplyAggregation(
-                                bufferedForSpill.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                                bufferedForSpill.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                                 stmt.HavingClause, stmt.GroupingSet, MemoryGovernor.Ceiling(_context));
                         }
                         catch (AggregateMemoryPressureException)
@@ -475,7 +484,7 @@ public class SelectExecutionEngine
                                 ("fallbackDestination", "ExternalAggregate"));
                             var externalAgg = new ExternalAggregateEngine(_context, _logger);
                             externalEngineStream = externalAgg.ApplyAggregationExternal(
-                                bufferedForSpill.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                                bufferedForSpill.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                                 stmt.HavingClause, stmt.GroupingSet,
                                 knownRowCount: bufferedForSpill.Count,
                                 knownInputBytes: aggBufferedBytes);
@@ -497,7 +506,7 @@ public class SelectExecutionEngine
             // instead of materializing then full-sorting. O(n log N) time, O(N) space.
             bool canTopN = stmt.OrderBy != null && stmt.OrderBy.Count > 0
                 && !stmt.IsTopPercent && !stmt.WithTies && !stmt.IsDistinct
-                && stmt.QualifyClause == null && !hasAggInColumns && !hasWindowInColumns
+                && stmt.QualifyClause == null && !hasAggInColumns && !hasWindow
                 && (stmt.LimitCount != null || stmt.TopCount != null);
 
             if (canTopN)
@@ -533,7 +542,7 @@ public class SelectExecutionEngine
             {
                 var canHybridFullSort = stmt.OrderBy is { Count: > 0 }
                     && !stmt.IsDistinct
-                    && stmt.QualifyClause == null && !hasAggInColumns && !hasWindowInColumns
+                    && stmt.QualifyClause == null && !hasAggInColumns && !hasWindow
                     && (stmt.LimitCount == null && stmt.TopCount == null || stmt.IsTopPercent || stmt.WithTies);
                 if (canHybridFullSort)
                 {
@@ -582,14 +591,15 @@ public class SelectExecutionEngine
                 else
                 {
                     var canStreamDistinctSource = stmt.IsDistinct
-                        && stmt.QualifyClause == null && !hasAggInColumns && !hasWindowInColumns;
+                        && stmt.QualifyClause == null && !hasAggInColumns && !hasWindow;
                     // Window queries: prefix-buffer hybrid (mirrors the sort hybrid above). Small inputs
                     // stay in-memory (the in-memory window engine normalizes partition values); large
                     // inputs stream through the external window engine, which partitions/spills internally
                     // (ProcessBucketDeepSpill streams ranking funcs). This avoids materializing the whole
                     // input into allRows — the dominant memory cost at scale (ROW_NUMBER over one huge
                     // partition was OOMing).
-                    bool canHybridWindow = hasWindowInColumns && !hasAggInColumns && stmt.QualifyClause == null;
+                    // Grouping comes first, so a grouped query must not take this path (#355).
+                    bool canHybridWindow = hasWindow && !hasGroupBy && !hasAggInColumns && stmt.QualifyClause == null;
                     if (canStreamDistinctSource)
                     {
                         externalEngineStream = !whereApplied && stmt.WhereClause != null
@@ -680,7 +690,7 @@ public class SelectExecutionEngine
         // allocating a second List<Row> copy of the join output.
         bool canDeferWhere = !whereApplied && stmt.WhereClause != null
             && !(stmt.GroupBy != null || stmt.GroupingSet != null || hasAggInColumns)
-            && !hasWindowInColumns
+            && !hasWindow
             && stmt.QualifyClause == null
             && (stmt.OrderBy == null || stmt.OrderBy.Count == 0)
             && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
@@ -710,7 +720,7 @@ public class SelectExecutionEngine
                 var externalAgg = new ExternalAggregateEngine(_context, _logger);
                 // Phase 7: Keep as lazy stream; WINDOW can chain directly; QUALIFY or full ORDER BY forces materialization.
                 externalEngineStream = externalAgg.ApplyAggregationExternal(
-                    allRows.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                    allRows.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                     stmt.HavingClause, stmt.GroupingSet,
                     knownRowCount: allRows.Count,
                     knownInputBytes: RowWidthEstimator.EstimateTotalBytes(allRows));
@@ -722,14 +732,14 @@ public class SelectExecutionEngine
                 try
                 {
                     allRows = await _aggregateEngine.ApplyAggregation(
-                        allRows.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                        allRows.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                         stmt.HavingClause, stmt.GroupingSet, MemoryGovernor.Ceiling(_context));
                 }
                 catch (AggregateMemoryPressureException)
                 {
                     var externalAgg = new ExternalAggregateEngine(_context, _logger);
                     externalEngineStream = externalAgg.ApplyAggregationExternal(
-                        allRows.ToAsyncEnumerable(), stmt.GroupBy, finalColumns, colNames,
+                        allRows.ToAsyncEnumerable(), stmt.GroupBy, aggregateColumns, aggregateNames,
                         stmt.HavingClause, stmt.GroupingSet,
                         knownRowCount: allRows.Count,
                         knownInputBytes: RowWidthEstimator.EstimateTotalBytes(allRows));
@@ -752,7 +762,7 @@ public class SelectExecutionEngine
         // strips aggregated output columns.
         bool canPruneBeforeWindow = canPrunePostWhere && !hasGroupBy && !hasAggInColumns;
 
-        if (hasWindowInColumns && !windowApplied)
+        if (hasWindow && !windowApplied)
         {
             if (externalEngineStream != null)
             {

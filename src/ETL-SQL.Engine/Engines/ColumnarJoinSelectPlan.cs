@@ -55,7 +55,7 @@ internal sealed class ColumnarJoinSelectPlan
         for (var index = 0; index < statement.Columns.Count; index++)
         {
             var column = statement.Columns[index];
-            if (column.Expression is not IdentifierExpression identifier || !identifier.Name.Contains('.')) return false;
+            if (column.Expression is not IdentifierExpression identifier || identifier.Name.EndsWith(".*", StringComparison.Ordinal) || !identifier.Name.Contains('.')) return false;
             var parts = identifier.Name.Split('.');
             if (parts.Length != 2) return false;
             var side = parts[0].Equals(leftAlias, StringComparison.OrdinalIgnoreCase)

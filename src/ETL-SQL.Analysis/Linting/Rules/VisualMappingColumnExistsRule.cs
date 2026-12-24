@@ -37,7 +37,8 @@ public class VisualMappingColumnExistsRule : ILintRule
             }
 
             // Skip validation if SELECT * is used (columns are not statically enumerable)
-            if (select.Columns.Any(c => c.Expression is IdentifierExpression id2 && id2.Name == "*"))
+            if (select.Columns.Any(c => c.Expression is StarExpression
+                    || c.Expression is IdentifierExpression id2 && (id2.Name == "*" || id2.Name.EndsWith(".*", System.StringComparison.Ordinal))))
                 continue;
 
             foreach (var mapping in visual.Mappings)

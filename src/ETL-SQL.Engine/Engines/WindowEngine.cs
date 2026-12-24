@@ -284,6 +284,7 @@ public class WindowEngine
         if (expr is IsDistinctFromExpression idf) return ContainsWindowFunction(idf.Left) || ContainsWindowFunction(idf.Right);
         if (expr is InExpression inx) return ContainsWindowFunction(inx.Left) || ContainsWindowFunction(inx.Right);
         if (expr is LikeExpression lk) return ContainsWindowFunction(lk.Left) || ContainsWindowFunction(lk.Pattern);
+        if (expr is BetweenExpression bt) return ContainsWindowFunction(bt.Left) || ContainsWindowFunction(bt.Start) || ContainsWindowFunction(bt.End);
         return false;
     }
 
@@ -316,6 +317,12 @@ public class WindowEngine
         if (expr is IsDistinctFromExpression idf) { CollectWindowCallsInner(idf.Left, result); CollectWindowCallsInner(idf.Right, result); return; }
         if (expr is InExpression inx) { CollectWindowCallsInner(inx.Left, result); CollectWindowCallsInner(inx.Right, result); return; }
         if (expr is LikeExpression lk) { CollectWindowCallsInner(lk.Left, result); CollectWindowCallsInner(lk.Pattern, result); return; }
+        if (expr is BetweenExpression bt)
+        {
+            CollectWindowCallsInner(bt.Left, result);
+            CollectWindowCallsInner(bt.Start, result);
+            CollectWindowCallsInner(bt.End, result);
+        }
     }
 
     private async Task<List<Row>> ResolveFrameRows(int currentIndex, List<Row> partitionRows, WindowClause window)

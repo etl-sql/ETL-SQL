@@ -100,7 +100,7 @@ public class RepeatedColumnNameTests
     {
         var error = await Assert.ThrowsAnyAsync<Exception>(() =>
             RunAsync(Setup + "INSERT INTO #t SELECT 1 AS c, 2 AS c, 3 AS c", sorted: false));
-        Assert.Contains("returns 3 columns for 2 target columns", error.Message);
+        Assert.Contains("returns 3 column(s), but 2 are needed", error.Message);
     }
 
     [Fact]

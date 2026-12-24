@@ -965,6 +965,9 @@ namespace ETL_SQL.Connectors.FlatFile
             try
             {
                 bool appendToExisting = append && System.IO.File.Exists(_filePath);
+                // Rows for a file with a header go under its own columns, whatever order they arrive in (#358).
+                var header = appendToExisting && _fixedColumns == null && (_hasHeader || _headerFile != null)
+                    ? (await GetColumnsAsync(effectiveCancellationToken)).ToList() : [];
                 if (appendToExisting)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -1023,6 +1026,13 @@ namespace ETL_SQL.Connectors.FlatFile
                             }
                             headersWritten = true;
                         }
+
+                        var unknown = header.Count == 0 ? null
+                            : batch.ColumnNames.FirstOrDefault(name => !header.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase));
+                        if (unknown != null)
+                            throw new ExecutionException($"Cannot append to this file: its header has no column '{unknown}'.");
+                        IReadOnlyList<string?> fields = header.Count == 0 ? (IReadOnlyList<string?>)batch.ColumnNames
+                            : header.Select(column => batch.ColumnNames.FirstOrDefault(name => name.Trim().Equals(column, StringComparison.OrdinalIgnoreCase))).ToList();
 
                         var truncateEnabled = IsTruncateStringEnabled();
                         var skipErrorEnabled = IsSkipErrorEnabled();
@@ -1108,9 +1118,9 @@ namespace ETL_SQL.Connectors.FlatFile
                             else
                             {
                                 var values = new List<string>();
-                                foreach (var col in batch.ColumnNames)
+                                foreach (var col in fields)
                                 {
-                                    var cellVal = row[col];
+                                    var cellVal = col == null ? null : row[col];
                                     string fieldStr;
                                     if ((cellVal == null || cellVal == DBNull.Value) && _nullAsWriteValue != null)
                                         fieldStr = _nullAsWriteValue;

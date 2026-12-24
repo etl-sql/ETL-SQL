@@ -68,7 +68,7 @@ public class SetOperationEngine
             var rightBatches = _context.ExecuteQuery(setOp.Right);
             if (leftColumns != null)
             {
-                rightBatches = QueryMetadataHelper.AlignAsync(_context, rightBatches, setOp.Right, leftColumns);
+                rightBatches = QueryMetadataHelper.AlignByPosition(_context, rightBatches, leftColumns, "UNION ALL", setOp.Right);
             }
             await foreach (var batch in rightBatches)
             {
@@ -88,6 +88,9 @@ public class SetOperationEngine
             ? leftRows[0].Schema?.ColumnNames.ToList() ?? leftRows[0].Columns.Keys.ToList()
             : rightRows[0].Schema?.ColumnNames.ToList() ?? rightRows[0].Columns.Keys.ToList();
         resultBatch.SetColumns(targetColumns);
+        if (leftRows.Count > 0 && rightRows.Count > 0)
+            QueryMetadataHelper.RequireSameCount(
+                rightRows[0].Schema?.ColumnCount ?? rightRows[0].Columns.Count, targetColumns.Count, setOp.Operation.ToString(), setOp.Right);
 
         // case SetOpType.UNION:
         // case SetOpType.EXCEPT:

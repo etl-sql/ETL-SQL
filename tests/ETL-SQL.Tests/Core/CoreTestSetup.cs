@@ -25,6 +25,13 @@ namespace ETL_SQL.Tests.Core
                     "ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB",
                     Environment.GetEnvironmentVariable("ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB") ?? "1");
 
+                // Each service setup lists the log folder and adds a file. In one shared folder that grew to 122,000 files
+                // and cost 1.6 seconds for each setup.
+                Environment.SetEnvironmentVariable(
+                    "Logging__AppLog__Directory",
+                    Environment.GetEnvironmentVariable("Logging__AppLog__Directory")
+                    ?? System.IO.Path.Combine(AppContext.BaseDirectory, "logs", "app-runs", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Environment.ProcessId}"));
+
                 // Every service provider watches appsettings.json, and the suite builds hundreds it
                 // never disposes. On Linux each watcher holds an inotify instance, and the Docker
                 // integration lane ran out (limit 128). Polling watchers hold none.

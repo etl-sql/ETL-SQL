@@ -2109,7 +2109,12 @@ public class Parser : IParser
         }
         else
         {
+            var start = Current;
             expr = ParseExpression();
+            // b.* EXCLUDE (id). The parenthesis tells it from an alias with that name.
+            if (expr is IdentifierExpression { Name: var name } && name.EndsWith(".*", StringComparison.Ordinal)
+                && Current.Type is TokenType.EXCLUDE or TokenType.REPLACE or TokenType.RENAME && Peek.Type == TokenType.LPAREN)
+                expr = ParseStarModifiers(name[..^2], start);
         }
 
         // A tag comment may sit on either side of the alias — `expr /* @d: ... */ AS name` reads

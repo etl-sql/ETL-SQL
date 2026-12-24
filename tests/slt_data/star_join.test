@@ -1,0 +1,79 @@
+# * over a join, and columns matched by position (#352, #353)
+
+statement ok
+CREATE TABLE sa(id INT, v INT);
+
+statement ok
+INSERT INTO sa VALUES (1, 5), (2, 6);
+
+statement ok
+CREATE TABLE sb(id INT, q INT);
+
+statement ok
+INSERT INTO sb VALUES (1, 50), (3, 70);
+
+query IIII
+SELECT * FROM sa a JOIN sb b ON a.id = b.id;
+----
+1
+5
+1
+50
+
+query II
+SELECT b.* FROM sa a JOIN sb b ON a.id = b.id;
+----
+1
+50
+
+query IIII rowsort
+SELECT * FROM sa a FULL JOIN sb b ON a.id = b.id;
+----
+1
+5
+1
+50
+2
+6
+NULL
+NULL
+NULL
+NULL
+3
+70
+
+query III
+SELECT a.*, b.* EXCLUDE (id) FROM sa a JOIN sb b ON a.id = b.id;
+----
+1
+5
+50
+
+query II rowsort
+SELECT id, v FROM sa UNION ALL SELECT v, id FROM sa;
+----
+1
+5
+2
+6
+5
+1
+6
+2
+
+statement ok
+CREATE TABLE sc(id INT, v INT);
+
+statement ok
+INSERT INTO sc (id, v) SELECT v, id FROM sa;
+
+query II rowsort
+SELECT * FROM sc;
+----
+5
+1
+6
+2
+
+statement error
+INSERT INTO sc SELECT id FROM sa;

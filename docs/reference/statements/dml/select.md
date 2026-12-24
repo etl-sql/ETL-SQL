@@ -134,7 +134,24 @@ FROM #orders o JOIN #customers c ON o.customer_id = c.id;
 
 - Names are compared without regard to case. A number that would give the name of another column is skipped.
 - An outer query, a CTE or a `FOREACH` body uses the new name, for example `status_1`. A CTE column list, such as `q(order_status, customer_status)`, replaces the names by position.
-- `INTO` does not add numbers, because a stored table keeps its column names. The statement stops with an error, and its destination stays as it was. Give each column its own name with `AS`.
+- `INTO` does not add numbers, because a stored table keeps its column names. The statement stops with an error, and its destination stays as it was. Give each column its own name with `AS`, or leave one out with `* EXCLUDE`.
+
+## `*` Over a Join
+
+`*` returns every column of every table in `FROM`, in the order in which the tables are listed. `c.*` returns the columns of one table. Both can have [modifiers](../query-syntax/select-modifiers.md):
+
+```sql
+SELECT o.*, c.* EXCLUDE (id)
+INTO #order_details
+FROM #orders o JOIN #customers c ON o.customer_id = c.id;
+```
+
+- A name that two tables have is numbered as described above.
+- If the engine cannot find the columns of a table, the query stops with an error. Name the columns instead.
+
+## `INTO` an Existing Table
+
+`SELECT ... INTO` a table that exists replaces its rows and keeps its columns. It matches by name, unlike `INSERT ... SELECT`, which uses the position. A column of the query that the table does not have is an error.
 
 ---
 

@@ -1,0 +1,54 @@
+# QUALIFY - window functions that stand only in QUALIFY, and grouped queries (#354, #355)
+
+statement ok
+CREATE TABLE q(id INT, g INT, v INT);
+
+statement ok
+INSERT INTO q VALUES (1, 1, 5), (2, 1, 6), (3, 2, 7), (4, 2, 8);
+
+query II rowsort
+SELECT id, v FROM q QUALIFY ROW_NUMBER() OVER (ORDER BY v DESC) <= 2;
+----
+3
+7
+4
+8
+
+query I rowsort
+SELECT id FROM q QUALIFY ROW_NUMBER() OVER (PARTITION BY g ORDER BY v DESC) = 1;
+----
+2
+4
+
+query I rowsort
+SELECT id FROM q QUALIFY v = MAX(v) OVER (PARTITION BY g);
+----
+2
+4
+
+query I rowsort
+SELECT id FROM q QUALIFY ROW_NUMBER() OVER (ORDER BY v) BETWEEN 2 AND 3;
+----
+2
+3
+
+query II rowsort
+SELECT id, SUM(v) OVER (PARTITION BY g) AS s FROM q QUALIFY ROW_NUMBER() OVER (ORDER BY v DESC) <= 2;
+----
+3
+15
+4
+15
+
+query I
+SELECT g FROM q GROUP BY g QUALIFY ROW_NUMBER() OVER (ORDER BY SUM(v) DESC) = 1;
+----
+2
+
+query II rowsort
+SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS rn FROM q GROUP BY g;
+----
+1
+1
+2
+2
