@@ -131,6 +131,7 @@ history. Review coordinated file and manifest edits together. Run
 | corpus/select5.test | 704 | 732 | T | Memory and spill | Arrow and JSON eligible | Mirror |
 | cte.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
+| data_statement_coverage.test | 85 | 52 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | date_function_coverage.test | 13 | 75 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |

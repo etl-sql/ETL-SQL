@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.App;
@@ -438,4 +440,83 @@ USING ROLLING_AGGREGATE (
         DateOnly date => date.ToDateTime(TimeOnly.MinValue),
         _ => Convert.ToDateTime(value).Date
     };
+
+    private static async Task<List<Row>> RunAsync(string script, string table)
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        await evaluator.Evaluate(new Parser(new Lexer(script).Tokenize(), script).Parse());
+        return (await evaluator.Connections[table].ReadBatches().ToListAsync()).SelectMany(b => b.Rows).ToList();
+    }
+
+    // #417. The page describes 16 August 2026, a Sunday. Each example on it must be the value that the engine returns.
+    [Trait("CompatBreak", "0.24")]
+    [Fact]
+    public async Task Generate_calendar_returns_what_its_page_shows()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root!.FullName, "AGENTS.md"))) root = root.Parent;
+        var page = await File.ReadAllLinesAsync(Path.Combine(root.FullName, "docs", "reference", "statements", "data-prep.md"));
+        var documented = page.SkipWhile(l => !l.StartsWith("### Generated Table Schema")).TakeWhile(l => !l.StartsWith("### Example"))
+            .Where(l => l.StartsWith("| `")).Select(l => l.Split('|').Select(c => c.Trim().Trim('`')).ToArray()).ToList();
+
+        var row = Assert.Single(await RunAsync("GENERATE CALENDAR FROM '2026-08-16' TO '2026-08-16' INTO #c;", "#c"));
+
+        Assert.Equal(row.Columns.Keys.Order(), documented.Select(d => d[1]).Order());
+        foreach (var d in documented.Where(d => d[1] != "RelativeDays"))
+        {
+            var actual = row[d[1]] switch
+            {
+                string text => ("VARCHAR", $"'{text}'"),
+                bool bit => ("BIT", bit ? "1" : "0"),
+                DateTime date => ("DATE", date.ToString("yyyy-MM-dd")),
+                var number => ("INT", number?.ToString()),
+            };
+            Assert.Equal((d[1], d[2], d[3]), (d[1], actual.Item1, actual.Item2));
+        }
+    }
+
+    // #415
+    [Trait("CompatBreak", "0.24")]
+    [Fact]
+    public async Task Compare_datasets_reports_a_change_of_case()
+    {
+        var row = Assert.Single(await RunAsync(@"
+            CREATE TABLE #a (id INT, s VARCHAR(5)); INSERT INTO #a VALUES (1, 'b');
+            CREATE TABLE #b (id INT, s VARCHAR(5)); INSERT INTO #b VALUES (1, 'B');
+            COMPARE DATASETS #a WITH #b KEY (id) INTO #diff;", "#diff"));
+
+        Assert.Equal(("UPDATE", "s", "B", "b"), (row["_change_type"], row["_changed_columns"], row["s_old"], row["s_new"]));
+    }
+
+    [Trait("CompatBreak", "0.24")]
+    [Theory]
+    [InlineData("#a WITH #b")]
+    [InlineData("#b WITH #a")]
+    public async Task Compare_datasets_refuses_a_key_that_is_there_twice(string datasets)
+    {
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync($@"
+            CREATE TABLE #a (id INT, s VARCHAR(5)); INSERT INTO #a VALUES (1, 'x'), (7, 'y'), (7, 'z');
+            CREATE TABLE #b (id INT, s VARCHAR(5)); INSERT INTO #b VALUES (1, 'x'), (7, 'y');
+            COMPARE DATASETS {datasets} KEY (id) INTO #diff;", "#diff"));
+
+        Assert.Contains("#a has more than one row with the key id = 7", error.Message);
+    }
+
+    // The keys of the source stay in memory to find a duplicate, so they count against the limit too.
+    [Fact]
+    public async Task Compare_datasets_counts_the_keys_of_the_source_against_its_memory_limit()
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        const string setup = @"
+            SET MAX_GENERATE_ROWS = 40000;
+            GENERATE 40000 ROWS INTO #a AS (id = 'SEQUENCE(1,1)');
+            CREATE TABLE #b (id INT); INSERT INTO #b VALUES (1);";
+        const string script = "COMPARE DATASETS #a WITH #b KEY (id) INTO #diff;";
+        await evaluator.Evaluate(new Parser(new Lexer(setup).Tokenize(), setup).Parse());
+        evaluator.OperatorMemoryGrantMB = 1;
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(new Parser(new Lexer(script).Tokenize(), script).Parse()));
+
+        Assert.Contains("while indexing the source dataset", error.Message);
+    }
 }

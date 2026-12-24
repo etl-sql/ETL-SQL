@@ -105,7 +105,8 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
                 row["MonthShortName"] = dt.ToString("MMM");
                 row["YearMonth"] = dt.Year * 100 + dt.Month;
                 row["Day"] = dt.Day;
-                row["DayOfWeek"] = (int)dt.DayOfWeek;
+                // COMPAT_BREAK: 0.24 — Sunday was 0 (#417).
+                row["DayOfWeek"] = dt.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)dt.DayOfWeek;
                 row["DayName"] = dt.ToString("dddd");
                 row["DayShortName"] = dt.ToString("ddd");
                 row["DayOfYear"] = dt.DayOfYear;

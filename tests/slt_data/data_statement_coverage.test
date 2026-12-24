@@ -1,0 +1,2389 @@
+# Statements that change data: SELECT INTO, INSERT, UPDATE, DELETE, MERGE, TRUNCATE, and the data preparation
+# statements (#348). The expected rows come from Python, not from the engine.
+statement ok
+CREATE TABLE t(id INT, g VARCHAR(1), x INT);
+
+statement ok
+INSERT INTO t VALUES (1, 'c', 5), (2, 'c', 3), (3, 'c', 2), (4, 'a', 4), (5, 'b', NULL), (6, NULL, 3), (7, 'b', 3), (8, 'b', 2), (9, 'a', NULL), (10, 'a', 1), (11, 'b', 1), (12, NULL, 4), (13, 'b', 3), (14, 'a', NULL), (15, 'a', NULL), (16, 'b', 4), (17, 'a', 1), (18, NULL, 5), (19, 'c', 5), (20, 'a', 4), (21, 'c', 1), (22, 'a', 4), (23, 'c', 4), (24, NULL, 1), (25, 'b', 3), (26, 'c', 2), (27, 'b', 5), (28, 'b', 1), (29, 'c', 3), (30, NULL, NULL);
+
+statement ok
+SELECT id, g, x INTO #c FROM t;
+
+query ITI
+SELECT id, g, x FROM #c ORDER BY id
+----
+1
+c
+5
+2
+c
+3
+3
+c
+2
+4
+a
+4
+5
+b
+NULL
+6
+NULL
+3
+7
+b
+3
+8
+b
+2
+9
+a
+NULL
+10
+a
+1
+11
+b
+1
+12
+NULL
+4
+13
+b
+3
+14
+a
+NULL
+15
+a
+NULL
+16
+b
+4
+17
+a
+1
+18
+NULL
+5
+19
+c
+5
+20
+a
+4
+21
+c
+1
+22
+a
+4
+23
+c
+4
+24
+NULL
+1
+25
+b
+3
+26
+c
+2
+27
+b
+5
+28
+b
+1
+29
+c
+3
+30
+NULL
+NULL
+
+statement ok
+SELECT id, x * 2 AS y INTO #d FROM t WHERE x > 2;
+
+query II
+SELECT * FROM #d ORDER BY id
+----
+1
+10
+2
+6
+4
+8
+6
+6
+7
+6
+12
+8
+13
+6
+16
+8
+18
+10
+19
+10
+20
+8
+22
+8
+23
+8
+25
+6
+27
+10
+29
+6
+
+statement ok
+SELECT id, x AS y INTO #d FROM t WHERE g = 'a';
+
+query II
+SELECT * FROM #d ORDER BY id
+----
+4
+4
+9
+NULL
+10
+1
+14
+NULL
+15
+NULL
+17
+1
+20
+4
+22
+4
+
+statement ok
+SELECT id, y INTO #d FROM #d WHERE y IS NOT NULL;
+
+query II
+SELECT * FROM #d ORDER BY id
+----
+4
+4
+10
+1
+17
+1
+20
+4
+22
+4
+
+statement ok
+SELECT id, g INTO #e FROM t WHERE id < 0;
+
+query I
+SELECT COUNT(*) FROM #e
+----
+0
+
+statement ok
+INSERT INTO #e VALUES (1, 'z');
+
+query IT
+SELECT id, g FROM #e
+----
+1
+z
+
+statement error
+SELECT id / (id - 30) AS z INTO #d FROM t;
+
+query II
+SELECT * FROM #d ORDER BY id
+----
+4
+4
+10
+1
+17
+1
+20
+4
+22
+4
+
+statement ok
+INSERT INTO #c SELECT id + 100, g, x FROM #c WHERE id <= 3;
+
+query ITI
+SELECT id, g, x FROM #c ORDER BY id
+----
+1
+c
+5
+2
+c
+3
+3
+c
+2
+4
+a
+4
+5
+b
+NULL
+6
+NULL
+3
+7
+b
+3
+8
+b
+2
+9
+a
+NULL
+10
+a
+1
+11
+b
+1
+12
+NULL
+4
+13
+b
+3
+14
+a
+NULL
+15
+a
+NULL
+16
+b
+4
+17
+a
+1
+18
+NULL
+5
+19
+c
+5
+20
+a
+4
+21
+c
+1
+22
+a
+4
+23
+c
+4
+24
+NULL
+1
+25
+b
+3
+26
+c
+2
+27
+b
+5
+28
+b
+1
+29
+c
+3
+30
+NULL
+NULL
+101
+c
+5
+102
+c
+3
+103
+c
+2
+
+statement ok
+INSERT INTO #c (x, id) SELECT 9, 200;
+
+query ITI
+SELECT id, g, x FROM #c ORDER BY id
+----
+1
+c
+5
+2
+c
+3
+3
+c
+2
+4
+a
+4
+5
+b
+NULL
+6
+NULL
+3
+7
+b
+3
+8
+b
+2
+9
+a
+NULL
+10
+a
+1
+11
+b
+1
+12
+NULL
+4
+13
+b
+3
+14
+a
+NULL
+15
+a
+NULL
+16
+b
+4
+17
+a
+1
+18
+NULL
+5
+19
+c
+5
+20
+a
+4
+21
+c
+1
+22
+a
+4
+23
+c
+4
+24
+NULL
+1
+25
+b
+3
+26
+c
+2
+27
+b
+5
+28
+b
+1
+29
+c
+3
+30
+NULL
+NULL
+101
+c
+5
+102
+c
+3
+103
+c
+2
+200
+NULL
+9
+
+statement error
+INSERT INTO #c SELECT 1, 2;
+
+statement error
+INSERT INTO #nothere SELECT 1;
+
+statement ok
+CREATE TABLE #df(id INT, s VARCHAR(5) DEFAULT 'new', n INT);
+
+statement ok
+INSERT INTO #df VALUES (1, 'old', 5);
+
+statement ok
+INSERT INTO #df (id) VALUES (2);
+
+query ITI
+SELECT id, s, n FROM #df ORDER BY id
+----
+1
+old
+5
+2
+new
+NULL
+
+statement ok
+UPDATE #c SET x = x + 10 WHERE x > 3;
+
+query I
+SELECT @@ROWCOUNT
+----
+12
+
+query ITI
+SELECT id, g, x FROM #c ORDER BY id
+----
+1
+c
+15
+2
+c
+3
+3
+c
+2
+4
+a
+14
+5
+b
+NULL
+6
+NULL
+3
+7
+b
+3
+8
+b
+2
+9
+a
+NULL
+10
+a
+1
+11
+b
+1
+12
+NULL
+14
+13
+b
+3
+14
+a
+NULL
+15
+a
+NULL
+16
+b
+14
+17
+a
+1
+18
+NULL
+15
+19
+c
+15
+20
+a
+14
+21
+c
+1
+22
+a
+14
+23
+c
+14
+24
+NULL
+1
+25
+b
+3
+26
+c
+2
+27
+b
+15
+28
+b
+1
+29
+c
+3
+30
+NULL
+NULL
+101
+c
+15
+102
+c
+3
+103
+c
+2
+200
+NULL
+19
+
+statement ok
+UPDATE #c SET x = id, id = x + 1000 WHERE x = 3;
+
+query ITI
+SELECT id, g, x FROM #c ORDER BY id, x
+----
+1
+c
+15
+3
+c
+2
+4
+a
+14
+5
+b
+NULL
+8
+b
+2
+9
+a
+NULL
+10
+a
+1
+11
+b
+1
+12
+NULL
+14
+14
+a
+NULL
+15
+a
+NULL
+16
+b
+14
+17
+a
+1
+18
+NULL
+15
+19
+c
+15
+20
+a
+14
+21
+c
+1
+22
+a
+14
+23
+c
+14
+24
+NULL
+1
+26
+c
+2
+27
+b
+15
+28
+b
+1
+30
+NULL
+NULL
+101
+c
+15
+103
+c
+2
+200
+NULL
+19
+1003
+c
+2
+1003
+NULL
+6
+1003
+b
+7
+1003
+b
+13
+1003
+b
+25
+1003
+c
+29
+1003
+c
+102
+
+statement ok
+UPDATE #c SET g = NULL WHERE g IS NULL OR x < 0;
+
+query I
+SELECT @@ROWCOUNT
+----
+6
+
+statement ok
+UPDATE #c SET x = (SELECT MAX(id) FROM t) WHERE x IS NULL;
+
+query II
+SELECT COUNT(*), SUM(x) FROM #c
+----
+34
+526
+
+statement ok
+UPDATE #c SET x = CASE WHEN g = 'a' THEN 1 ELSE 0 END;
+
+query I
+SELECT SUM(x) FROM #c
+----
+8
+
+statement error
+UPDATE #c SET x = 1 / (id - 1);
+
+query I
+SELECT SUM(x) FROM #c
+----
+8
+
+statement ok
+DELETE FROM #c WHERE g <> 'a';
+
+query I
+SELECT @@ROWCOUNT
+----
+20
+
+query II
+SELECT COUNT(*), COUNT(g) FROM #c
+----
+14
+8
+
+statement ok
+DELETE FROM #c WHERE id IN (SELECT id FROM t WHERE x = 2);
+
+query I
+SELECT COUNT(*) FROM #c
+----
+14
+
+statement ok
+DELETE FROM #c WHERE id NOT IN (SELECT x FROM t);
+
+query I
+SELECT COUNT(*) FROM #c
+----
+14
+
+statement ok
+DELETE FROM #c;
+
+query I
+SELECT COUNT(*) FROM #c
+----
+0
+
+statement ok
+TRUNCATE TABLE #d;
+
+query I
+SELECT COUNT(*) FROM #d
+----
+0
+
+statement ok
+CREATE TABLE b(k INT, v VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO b VALUES (2, 'TWO', 25), (3, 'three', 30), (4, 'four', 40), (NULL, 'null', 1);
+
+statement ok
+DROP TABLE IF EXISTS a;
+
+statement ok
+CREATE TABLE a(k INT, v VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO a VALUES (1, 'one', 10), (2, 'two', 20), (3, 'three', 30), (NULL, 'nokey', 0);
+
+statement ok
+MERGE INTO a AS t USING b AS s ON t.k = s.k WHEN MATCHED THEN UPDATE SET v = s.v, n = s.n WHEN NOT MATCHED THEN INSERT (k, v, n) VALUES (s.k, s.v, s.n);
+
+query ITI
+SELECT k, v, n FROM a ORDER BY k NULLS FIRST, n
+----
+NULL
+nokey
+0
+NULL
+null
+1
+1
+one
+10
+2
+TWO
+25
+3
+three
+30
+4
+four
+40
+
+statement ok
+DROP TABLE IF EXISTS a;
+
+statement ok
+CREATE TABLE a(k INT, v VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO a VALUES (1, 'one', 10), (2, 'two', 20), (3, 'three', 30), (NULL, 'nokey', 0);
+
+statement ok
+MERGE INTO a AS t USING b AS s ON t.k = s.k WHEN MATCHED AND s.n <> t.n THEN UPDATE SET n = s.n + t.n WHEN NOT MATCHED BY SOURCE THEN DELETE;
+
+query ITI
+SELECT k, v, n FROM a ORDER BY k NULLS FIRST, n
+----
+2
+two
+45
+3
+three
+30
+
+statement ok
+DROP TABLE IF EXISTS a;
+
+statement ok
+CREATE TABLE a(k INT, v VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO a VALUES (1, 'one', 10), (2, 'two', 20), (3, 'three', 30), (NULL, 'nokey', 0);
+
+statement ok
+MERGE INTO a AS t USING (SELECT k, SUM(n) AS n FROM b GROUP BY k) AS s ON t.k = s.k WHEN MATCHED THEN DELETE;
+
+query ITI
+SELECT k, v, n FROM a ORDER BY k NULLS FIRST, n
+----
+NULL
+nokey
+0
+1
+one
+10
+
+statement ok
+DROP TABLE IF EXISTS a;
+
+statement ok
+CREATE TABLE a(k INT, v VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO a VALUES (1, 'one', 10), (2, 'two', 20), (3, 'three', 30), (NULL, 'nokey', 0);
+
+statement ok
+MERGE INTO a AS t USING b AS s ON t.k = s.k WHEN NOT MATCHED BY SOURCE AND t.n < 5 THEN DELETE;
+
+query ITI
+SELECT k, v, n FROM a ORDER BY k NULLS FIRST, n
+----
+1
+one
+10
+2
+two
+20
+3
+three
+30
+
+statement ok
+DROP TABLE IF EXISTS a;
+
+statement ok
+CREATE TABLE a(k INT, v VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO a VALUES (1, 'one', 10), (2, 'two', 20), (3, 'three', 30), (NULL, 'nokey', 0);
+
+statement ok
+INSERT INTO b VALUES (2, 'dup', 7);
+
+statement error
+MERGE INTO a AS t USING b AS s ON t.k = s.k WHEN MATCHED THEN UPDATE SET n = s.n;
+
+query ITI
+SELECT k, v, n FROM a ORDER BY k NULLS FIRST, n
+----
+NULL
+nokey
+0
+1
+one
+10
+2
+two
+20
+3
+three
+30
+
+statement ok
+GENERATE CALENDAR FROM '2023-12-25' TO '2024-03-05' INTO #cal;
+
+query IIIITITTTIIII
+SELECT DateKey, Year, Quarter, Month, YearQuarter, YearMonth, MonthName, DayName, DayShortName, Day, DayOfWeek, DayOfYear, ISOWeek FROM #cal ORDER BY DateKey
+----
+20231225
+2023
+4
+12
+2023-Q4
+202312
+December
+Monday
+Mon
+25
+1
+359
+52
+20231226
+2023
+4
+12
+2023-Q4
+202312
+December
+Tuesday
+Tue
+26
+2
+360
+52
+20231227
+2023
+4
+12
+2023-Q4
+202312
+December
+Wednesday
+Wed
+27
+3
+361
+52
+20231228
+2023
+4
+12
+2023-Q4
+202312
+December
+Thursday
+Thu
+28
+4
+362
+52
+20231229
+2023
+4
+12
+2023-Q4
+202312
+December
+Friday
+Fri
+29
+5
+363
+52
+20231230
+2023
+4
+12
+2023-Q4
+202312
+December
+Saturday
+Sat
+30
+6
+364
+52
+20231231
+2023
+4
+12
+2023-Q4
+202312
+December
+Sunday
+Sun
+31
+7
+365
+52
+20240101
+2024
+1
+1
+2024-Q1
+202401
+January
+Monday
+Mon
+1
+1
+1
+1
+20240102
+2024
+1
+1
+2024-Q1
+202401
+January
+Tuesday
+Tue
+2
+2
+2
+1
+20240103
+2024
+1
+1
+2024-Q1
+202401
+January
+Wednesday
+Wed
+3
+3
+3
+1
+20240104
+2024
+1
+1
+2024-Q1
+202401
+January
+Thursday
+Thu
+4
+4
+4
+1
+20240105
+2024
+1
+1
+2024-Q1
+202401
+January
+Friday
+Fri
+5
+5
+5
+1
+20240106
+2024
+1
+1
+2024-Q1
+202401
+January
+Saturday
+Sat
+6
+6
+6
+1
+20240107
+2024
+1
+1
+2024-Q1
+202401
+January
+Sunday
+Sun
+7
+7
+7
+1
+20240108
+2024
+1
+1
+2024-Q1
+202401
+January
+Monday
+Mon
+8
+1
+8
+2
+20240109
+2024
+1
+1
+2024-Q1
+202401
+January
+Tuesday
+Tue
+9
+2
+9
+2
+20240110
+2024
+1
+1
+2024-Q1
+202401
+January
+Wednesday
+Wed
+10
+3
+10
+2
+20240111
+2024
+1
+1
+2024-Q1
+202401
+January
+Thursday
+Thu
+11
+4
+11
+2
+20240112
+2024
+1
+1
+2024-Q1
+202401
+January
+Friday
+Fri
+12
+5
+12
+2
+20240113
+2024
+1
+1
+2024-Q1
+202401
+January
+Saturday
+Sat
+13
+6
+13
+2
+20240114
+2024
+1
+1
+2024-Q1
+202401
+January
+Sunday
+Sun
+14
+7
+14
+2
+20240115
+2024
+1
+1
+2024-Q1
+202401
+January
+Monday
+Mon
+15
+1
+15
+3
+20240116
+2024
+1
+1
+2024-Q1
+202401
+January
+Tuesday
+Tue
+16
+2
+16
+3
+20240117
+2024
+1
+1
+2024-Q1
+202401
+January
+Wednesday
+Wed
+17
+3
+17
+3
+20240118
+2024
+1
+1
+2024-Q1
+202401
+January
+Thursday
+Thu
+18
+4
+18
+3
+20240119
+2024
+1
+1
+2024-Q1
+202401
+January
+Friday
+Fri
+19
+5
+19
+3
+20240120
+2024
+1
+1
+2024-Q1
+202401
+January
+Saturday
+Sat
+20
+6
+20
+3
+20240121
+2024
+1
+1
+2024-Q1
+202401
+January
+Sunday
+Sun
+21
+7
+21
+3
+20240122
+2024
+1
+1
+2024-Q1
+202401
+January
+Monday
+Mon
+22
+1
+22
+4
+20240123
+2024
+1
+1
+2024-Q1
+202401
+January
+Tuesday
+Tue
+23
+2
+23
+4
+20240124
+2024
+1
+1
+2024-Q1
+202401
+January
+Wednesday
+Wed
+24
+3
+24
+4
+20240125
+2024
+1
+1
+2024-Q1
+202401
+January
+Thursday
+Thu
+25
+4
+25
+4
+20240126
+2024
+1
+1
+2024-Q1
+202401
+January
+Friday
+Fri
+26
+5
+26
+4
+20240127
+2024
+1
+1
+2024-Q1
+202401
+January
+Saturday
+Sat
+27
+6
+27
+4
+20240128
+2024
+1
+1
+2024-Q1
+202401
+January
+Sunday
+Sun
+28
+7
+28
+4
+20240129
+2024
+1
+1
+2024-Q1
+202401
+January
+Monday
+Mon
+29
+1
+29
+5
+20240130
+2024
+1
+1
+2024-Q1
+202401
+January
+Tuesday
+Tue
+30
+2
+30
+5
+20240131
+2024
+1
+1
+2024-Q1
+202401
+January
+Wednesday
+Wed
+31
+3
+31
+5
+20240201
+2024
+1
+2
+2024-Q1
+202402
+February
+Thursday
+Thu
+1
+4
+32
+5
+20240202
+2024
+1
+2
+2024-Q1
+202402
+February
+Friday
+Fri
+2
+5
+33
+5
+20240203
+2024
+1
+2
+2024-Q1
+202402
+February
+Saturday
+Sat
+3
+6
+34
+5
+20240204
+2024
+1
+2
+2024-Q1
+202402
+February
+Sunday
+Sun
+4
+7
+35
+5
+20240205
+2024
+1
+2
+2024-Q1
+202402
+February
+Monday
+Mon
+5
+1
+36
+6
+20240206
+2024
+1
+2
+2024-Q1
+202402
+February
+Tuesday
+Tue
+6
+2
+37
+6
+20240207
+2024
+1
+2
+2024-Q1
+202402
+February
+Wednesday
+Wed
+7
+3
+38
+6
+20240208
+2024
+1
+2
+2024-Q1
+202402
+February
+Thursday
+Thu
+8
+4
+39
+6
+20240209
+2024
+1
+2
+2024-Q1
+202402
+February
+Friday
+Fri
+9
+5
+40
+6
+20240210
+2024
+1
+2
+2024-Q1
+202402
+February
+Saturday
+Sat
+10
+6
+41
+6
+20240211
+2024
+1
+2
+2024-Q1
+202402
+February
+Sunday
+Sun
+11
+7
+42
+6
+20240212
+2024
+1
+2
+2024-Q1
+202402
+February
+Monday
+Mon
+12
+1
+43
+7
+20240213
+2024
+1
+2
+2024-Q1
+202402
+February
+Tuesday
+Tue
+13
+2
+44
+7
+20240214
+2024
+1
+2
+2024-Q1
+202402
+February
+Wednesday
+Wed
+14
+3
+45
+7
+20240215
+2024
+1
+2
+2024-Q1
+202402
+February
+Thursday
+Thu
+15
+4
+46
+7
+20240216
+2024
+1
+2
+2024-Q1
+202402
+February
+Friday
+Fri
+16
+5
+47
+7
+20240217
+2024
+1
+2
+2024-Q1
+202402
+February
+Saturday
+Sat
+17
+6
+48
+7
+20240218
+2024
+1
+2
+2024-Q1
+202402
+February
+Sunday
+Sun
+18
+7
+49
+7
+20240219
+2024
+1
+2
+2024-Q1
+202402
+February
+Monday
+Mon
+19
+1
+50
+8
+20240220
+2024
+1
+2
+2024-Q1
+202402
+February
+Tuesday
+Tue
+20
+2
+51
+8
+20240221
+2024
+1
+2
+2024-Q1
+202402
+February
+Wednesday
+Wed
+21
+3
+52
+8
+20240222
+2024
+1
+2
+2024-Q1
+202402
+February
+Thursday
+Thu
+22
+4
+53
+8
+20240223
+2024
+1
+2
+2024-Q1
+202402
+February
+Friday
+Fri
+23
+5
+54
+8
+20240224
+2024
+1
+2
+2024-Q1
+202402
+February
+Saturday
+Sat
+24
+6
+55
+8
+20240225
+2024
+1
+2
+2024-Q1
+202402
+February
+Sunday
+Sun
+25
+7
+56
+8
+20240226
+2024
+1
+2
+2024-Q1
+202402
+February
+Monday
+Mon
+26
+1
+57
+9
+20240227
+2024
+1
+2
+2024-Q1
+202402
+February
+Tuesday
+Tue
+27
+2
+58
+9
+20240228
+2024
+1
+2
+2024-Q1
+202402
+February
+Wednesday
+Wed
+28
+3
+59
+9
+20240229
+2024
+1
+2
+2024-Q1
+202402
+February
+Thursday
+Thu
+29
+4
+60
+9
+20240301
+2024
+1
+3
+2024-Q1
+202403
+March
+Friday
+Fri
+1
+5
+61
+9
+20240302
+2024
+1
+3
+2024-Q1
+202403
+March
+Saturday
+Sat
+2
+6
+62
+9
+20240303
+2024
+1
+3
+2024-Q1
+202403
+March
+Sunday
+Sun
+3
+7
+63
+9
+20240304
+2024
+1
+3
+2024-Q1
+202403
+March
+Monday
+Mon
+4
+1
+64
+10
+20240305
+2024
+1
+3
+2024-Q1
+202403
+March
+Tuesday
+Tue
+5
+2
+65
+10
+
+query IIIII
+SELECT COUNT(*), SUM(CAST(IsWeekend AS INT)), SUM(CAST(IsWeekday AS INT)), SUM(CAST(IsMonthStart AS INT)), SUM(CAST(IsMonthEnd AS INT)) FROM #cal
+----
+72
+20
+52
+3
+3
+
+statement ok
+CREATE TABLE #s(r VARCHAR(1), d DATE, n INT);
+
+statement ok
+INSERT INTO #s VALUES ('e', '2024-02-27', 5), ('e', '2024-03-02', 7), ('w', '2024-02-28', 1), ('w', '2024-03-01', 2);
+
+statement ok
+TRANSFORM #f FROM #s USING FILL_DATES (DATE_COL = 'd', GAPS_FILL = 0, BY_GROUP = 'r');
+
+query TTI
+SELECT r, FORMAT(d, 'yyyy-MM-dd'), n FROM #f ORDER BY r, d
+----
+e
+2024-02-27
+5
+e
+2024-02-28
+0
+e
+2024-02-29
+0
+e
+2024-03-01
+0
+e
+2024-03-02
+7
+w
+2024-02-28
+1
+w
+2024-02-29
+0
+w
+2024-03-01
+2
+
+statement ok
+CREATE TABLE #new(k INT, v VARCHAR(5), n INT, t INT);
+
+statement ok
+INSERT INTO #new VALUES (1, 'a', 1, 1), (2, 'b', 2, 2), (3, NULL, 3, 3), (5, 'e', 5, 5), (6, NULL, 6, 6);
+
+statement ok
+CREATE TABLE #old(k INT, v VARCHAR(5), n INT, t INT);
+
+statement ok
+INSERT INTO #old VALUES (1, 'a', 1, 9), (2, 'B', 2, 2), (3, 'c', 4, 3), (4, 'd', 4, 4), (6, NULL, 6, 0);
+
+statement ok
+COMPARE DATASETS #new WITH #old KEY (k) EXCLUDE (t) INTO #diff;
+
+query ITTTTII
+SELECT k, _change_type, REPLACE(_changed_columns, ' ', ''), v_old, v_new, n_old, n_new FROM #diff WHERE _change_type = 'UPDATE' ORDER BY k
+----
+2
+UPDATE
+v
+B
+b
+2
+2
+3
+UPDATE
+v,n
+c
+NULL
+4
+3
+
+query ITTTII
+SELECT k, _change_type, v_old, v_new, n_old, n_new FROM #diff WHERE _change_type <> 'UPDATE' ORDER BY k
+----
+4
+DELETE
+d
+NULL
+4
+NULL
+5
+INSERT
+NULL
+e
+NULL
+5
+
+statement ok
+CREATE TABLE k1(a VARCHAR(5), b VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO k1 VALUES ('a||b', 'c', 1), (NULL, 'z', 2), ('', 'z', 3), ('q', 'A', 4);
+
+statement ok
+CREATE TABLE k2(a VARCHAR(5), b VARCHAR(5), n INT);
+
+statement ok
+INSERT INTO k2 VALUES ('a', 'b||c', 1), (NULL, 'z', 9), ('', 'z', 3);
+
+statement ok
+COMPARE DATASETS k1 WITH k2 KEY (a, b) INTO #diff2;
+
+query TTTII
+SELECT a, b, _change_type, n_old, n_new FROM #diff2 ORDER BY _change_type, a
+----
+a
+b||c
+DELETE
+1
+NULL
+a||b
+c
+INSERT
+NULL
+1
+q
+A
+INSERT
+NULL
+4
+NULL
+z
+UPDATE
+9
+2
+
+statement ok
+CREATE TABLE m1(k INT, v INT);
+
+statement ok
+INSERT INTO m1 VALUES (1, 5), (2, 6);
+
+statement ok
+CREATE TABLE m2(k DECIMAL(9, 2), v INT);
+
+statement ok
+INSERT INTO m2 VALUES ('1.00', 5), ('2.00', 7);
+
+statement error
+COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff2;
+
+statement ok
+DROP TABLE #diff;
+
+statement ok
+COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff;
+
+query TII
+SELECT _change_type, v_old, v_new FROM #diff
+----
+UPDATE
+7
+6
+
+statement ok
+INSERT INTO m1 VALUES (2, 8);
+
+statement error
+COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff;
+
+statement error
+COMPARE DATASETS m2 WITH m1 KEY (k) INTO #diff;
+
+query TII
+SELECT _change_type, v_old, v_new FROM #diff
+----
+UPDATE
+7
+6
+
+statement ok
+INSERT INTO m1 VALUES (9, 1), (9, 1);
+
+statement ok
+DELETE FROM m1 WHERE k = 2;
+
+statement error
+COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff;
+
+query I
+SELECT u.Value FROM UNNEST([30, 10, 20]) AS u ORDER BY u.Value
+----
+10
+20
+30
+
+query I
+SELECT u.Value FROM FLATTEN([[1, 2], [3, 4]]) AS u ORDER BY 1
+----
+1
+2
+3
+4
+
+query I
+SELECT COUNT(*) FROM UNNEST(NULL) AS u
+----
+0
+
+query I
+SELECT u.Value FROM UNNEST(7) AS u
+----
+7
+
+query II
+SELECT t.id, u.Value FROM t t CROSS APPLY UNNEST([t.id, t.id + 10]) AS u WHERE t.id < 3 ORDER BY t.id, u.Value
+----
+1
+1
+1
+11
+2
+2
+2
+12
+
+statement ok
+CREATE TABLE #p(s VARCHAR(1), d INT, p INT);
+
+statement ok
+INSERT INTO #p VALUES ('a', 1, 5), ('a', 2, 6), ('a', 3, 7), ('a', 4, 8), ('a', 5, 4), ('a', 6, 5), ('a', 7, 3), ('a', 8, 2), ('b', 1, 1), ('b', 2, 2), ('b', 3, 1), ('b', 4, 2), ('b', 5, 3), ('b', 6, 4), ('b', 7, 1), ('b', 8, 1);
+
+query TIIIIII
+SELECT s, m0, m1, m2, m3, m4, m5 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, MAX(p) AS m2, COUNT(*) AS m3, SUM(UP.p) AS m4, COUNT(UP.*) AS m5 PATTERN (UP{3,} DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, m0
+----
+a
+2
+5
+8
+4
+21
+3
+b
+4
+7
+4
+4
+9
+3
+
+query TIIIIII
+SELECT s, m0, m1, m2, m3, m4, m5 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, MAX(p) AS m2, COUNT(*) AS m3, SUM(UP.p) AS m4, COUNT(UP.*) AS m5 PATTERN (UP+ DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, m0
+----
+a
+2
+5
+8
+4
+21
+3
+a
+6
+7
+5
+2
+5
+1
+b
+2
+3
+2
+2
+2
+1
+b
+4
+7
+4
+4
+9
+3
+
+query TIIIIII
+SELECT s, m0, m1, m2, m3, m4, m5 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, MAX(p) AS m2, COUNT(*) AS m3, SUM(UP.p) AS m4, COUNT(UP.*) AS m5 PATTERN (UP{2} DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, m0
+----
+a
+3
+5
+8
+3
+15
+2
+b
+5
+7
+4
+3
+7
+2
+
+query TIIIIII
+SELECT s, m0, m1, m2, m3, m4, m5 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, MAX(p) AS m2, COUNT(*) AS m3, SUM(UP.p) AS m4, COUNT(UP.*) AS m5 PATTERN (UP{1,2} DOWN+) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, m0
+----
+a
+3
+5
+8
+3
+15
+2
+a
+6
+8
+5
+3
+5
+1
+b
+2
+3
+2
+2
+2
+1
+b
+5
+7
+4
+3
+7
+2
+
+query TIIIIII
+SELECT s, m0, m1, m2, m3, m4, m5 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, MAX(p) AS m2, COUNT(*) AS m3, SUM(UP.p) AS m4, COUNT(UP.*) AS m5 PATTERN (UP{,1} DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, m0
+----
+a
+4
+5
+8
+2
+8
+1
+a
+6
+7
+5
+2
+5
+1
+a
+8
+8
+2
+1
+NULL
+0
+b
+2
+3
+2
+2
+2
+1
+b
+6
+7
+4
+2
+4
+1
+
+query TIIIIII
+SELECT s, m0, m1, m2, m3, m4, m5 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, MAX(p) AS m2, COUNT(*) AS m3, SUM(UP.p) AS m4, COUNT(UP.*) AS m5 PATTERN (S UP* DOWN?) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, m0
+----
+a
+1
+5
+8
+5
+21
+3
+a
+6
+7
+5
+2
+NULL
+0
+a
+8
+8
+2
+1
+NULL
+0
+b
+1
+3
+2
+3
+2
+1
+b
+4
+7
+4
+4
+7
+2
+b
+8
+8
+1
+1
+NULL
+0
+
+query TIIIII
+SELECT s, m0, m1, m2, m3, m4 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, BIG.d AS m1, HI.p AS m2, FIRST(HI.p) AS m3, AVG(HI.p) * 0 + MIN(p) AS m4 PATTERN (HI+ BIG) DEFINE HI AS p >= 2, BIG AS p >= 4) AS m ORDER BY s, m0
+----
+a
+1
+6
+4
+5
+4
+b
+4
+6
+3
+2
+2
+
+query TIII
+SELECT s, m0, m1, m2 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1, LAST(p) - FIRST(p) AS m2 AFTER MATCH SKIP TO NEXT ROW PATTERN (UP UP) DEFINE UP AS p > PREV(p)) AS m ORDER BY s, m0
+----
+a
+2
+3
+1
+a
+3
+4
+1
+b
+4
+5
+1
+b
+5
+6
+1
+
+query TII
+SELECT s, m0, m1 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES FIRST(d) AS m0, LAST(d) AS m1 AFTER MATCH SKIP PAST LAST ROW PATTERN (UP UP) DEFINE UP AS p > PREV(p)) AS m ORDER BY s, m0
+----
+a
+2
+3
+b
+4
+5
+
+query TII
+SELECT s, m0, m1 FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES TOP.d AS m0, p AS m1 PATTERN (TOP) DEFINE TOP AS p > PREV(p) AND p > NEXT(p)) AS m ORDER BY s, m0
+----
+a
+4
+8
+a
+6
+5
+b
+2
+2
+b
+6
+4
+
+query TITI
+SELECT s, d, CLASSIFIER, n FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES COUNT(*) AS n ALL ROWS PER MATCH PATTERN (UP+ DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, d
+----
+a
+2
+UP
+4
+a
+3
+UP
+4
+a
+4
+UP
+4
+a
+5
+DOWN
+4
+a
+6
+UP
+2
+a
+7
+DOWN
+2
+b
+2
+UP
+2
+b
+3
+DOWN
+2
+b
+4
+UP
+4
+b
+5
+UP
+4
+b
+6
+UP
+4
+b
+7
+DOWN
+4
+
+statement error
+SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN ((UP DOWN)+) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
+
+statement error
+SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP | DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
+
+statement error
+SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP+? DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
+
+statement error
+SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP{3,2} DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
+
+statement error
+SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP DOWN {) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
+
+statement error
+SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n AFTER MATCH SKIP TO LAST UP PATTERN (UP DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;

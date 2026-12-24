@@ -53,31 +53,36 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
             outputColumns.Add($"{col}_new");
         }
 
+        using var memoryLease = context.MemoryArbiter.AcquireLease();
         long retainedBytes = 0;
         long operatorBudget = context.OperatorMemoryGrantMB > 0
             ? (long)context.OperatorMemoryGrantMB * 1024L * 1024L
             : 0L;
 
+        void Retain(long bytes, string dataset)
+        {
+            retainedBytes = checked(retainedBytes + bytes);
+            if ((operatorBudget > 0 && retainedBytes > operatorBudget) || memoryLease.RegisterAndCheckSpill(retainedBytes))
+            {
+                throw new ExecutionException(
+                    $"COMPARE DATASETS exceeded its bounded memory grant while indexing the {dataset} dataset. " +
+                    "Increase Engine:OperatorMemoryGrantMB, reduce the comparison scope, or compare smaller partitions.");
+            }
+        }
+
         // Load baseline data into a bounded key map. A future external merge path can replace this,
         // but this guard prevents a large CDC request from growing until the process OOMs.
-        var baselineMap = new Dictionary<string, Row>(StringComparer.Ordinal);
-        using var baselineLease = context.MemoryArbiter.AcquireLease();
+        var baselineMap = new Dictionary<CompoundKey, Row>();
         await foreach (var batch in baselineDs.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
         {
             foreach (var row in batch.Rows)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                string key = GetCompositeKey(row, stmt.KeyColumns);
+                var key = KeyOf(row, stmt.KeyColumns);
                 var retained = row.Clone();
-                retainedBytes = checked(retainedBytes + EstimateRetainedBaselineBytes(key, retained));
-                if ((operatorBudget > 0 && retainedBytes > operatorBudget) || baselineLease.RegisterAndCheckSpill(retainedBytes))
-                {
-                    throw new ExecutionException(
-                        "COMPARE DATASETS exceeded its bounded memory grant while indexing the baseline dataset. " +
-                        "Increase Engine:OperatorMemoryGrantMB, reduce the comparison scope, or compare smaller partitions.");
-                }
+                Retain(EstimateRetainedBaselineBytes(retained), "baseline");
 
-                baselineMap[key] = retained;
+                if (!baselineMap.TryAdd(key, retained)) throw Duplicate(stmt.BaselineTable, stmt.KeyColumns, row);
             }
         }
 
@@ -106,7 +111,14 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
             return;
         }
 
-        var matchedBaselineKeys = new HashSet<string>(StringComparer.Ordinal);
+        // The names of the columns depend on the statement. A temp table from another comparison would lose values.
+        // A file is written again as a whole, with the new column names.
+        var targetColumns = createdHere || !DestinationReplacement.IsTempTable(targetDs) ? [] : (await targetDs.GetColumnsAsync(context.CancellationToken)).ToList();
+        var missing = targetColumns.Count == 0 ? null : outputColumns.FirstOrDefault(c => !targetColumns.Contains(c, StringComparer.OrdinalIgnoreCase));
+        if (missing != null)
+            throw new ExecutionException($"INTO {stmt.TargetTable.TableName}: the table exists and has no column '{missing}'. Drop the table first.");
+
+        var sourceKeys = new HashSet<CompoundKey>();
         int totalDiffs = 0;
 
         // #234 C-1, #259: staged file targets and temp tables keep their old contents until every diff row is written.
@@ -127,7 +139,9 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
                 foreach (var sRow in sourceBatch.Rows)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
-                    string key = GetCompositeKey(sRow, stmt.KeyColumns);
+                    var key = KeyOf(sRow, stmt.KeyColumns);
+                    if (!sourceKeys.Add(key)) throw Duplicate(stmt.SourceTable, stmt.KeyColumns, sRow);
+                    Retain(64L + stmt.KeyColumns.Sum(c => Row.EstimateValueBytes(sRow[c])), "source");
 
                     if (!baselineMap.TryGetValue(key, out var bRow))
                     {
@@ -137,7 +151,6 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
                     }
                     else
                     {
-                        matchedBaselineKeys.Add(key);
                         var changedCols = GetChangedColumns(sRow, bRow, compareColumns);
 
                         if (changedCols.Count > 0)
@@ -165,7 +178,7 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
             // Process DELETES (Keys in baseline but missing in source)
             foreach (var kvp in baselineMap)
             {
-                if (!matchedBaselineKeys.Contains(kvp.Key))
+                if (!sourceKeys.Contains(kvp.Key))
                 {
                     await AddDiffRowAsync(diffBatch, stmt.KeyColumns, compareColumns, kvp.Value, null, "DELETE", "");
                     totalDiffs++;
@@ -185,10 +198,14 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         }
     }
 
-    private static string GetCompositeKey(Row row, List<string> keyCols)
-    {
-        return string.Join("||", keyCols.Select(c => row[c]?.ToString() ?? "\0"));
-    }
+    /// <summary>1 and 1.00 are the same key. Text is compared exactly, and NULL is a key of its own.</summary>
+    private static CompoundKey KeyOf(Row row, List<string> keyCols) =>
+        new(keyCols.Select(c => row[c]).ToArray());
+
+    // COMPAT_BREAK: 0.24 — one of the rows used to be left out, or compared twice, without notice (#415).
+    private static ExecutionException Duplicate(TableReference table, List<string> keyCols, Row row) =>
+        new($"COMPARE DATASETS: {table.TableName} has more than one row with the key "
+            + string.Join(", ", keyCols.Select(c => $"{c} = {(row[c] is null or DBNull ? "NULL" : row[c])}")) + ". Each key must be there only once.");
 
     private static void ValidateColumns(CompareDatasetsStatement stmt, IReadOnlyCollection<string> sourceColumns, IReadOnlyCollection<string> baselineColumns)
     {
@@ -206,7 +223,8 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         var changed = new List<string>();
         foreach (var col in compareColumns)
         {
-            if (!EvaluationUtils.IsSoftEqual(sRow[col], bRow[col]))
+            // COMPAT_BREAK: 0.24 — a change of only upper or lower case was not reported (#415).
+            if (!EvaluationUtils.IsSoftEqual(sRow[col], bRow[col], caseSensitive: true))
                 changed.Add(col);
         }
 
@@ -240,6 +258,6 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         await diffBatch.AddRowAsync(row);
     }
 
-    private static long EstimateRetainedBaselineBytes(string key, Row row) =>
-        checked(128L + Row.EstimateValueBytes(key) + row.EstimateHeapBytes());
+    private static long EstimateRetainedBaselineBytes(Row row) =>
+        checked(192L + row.EstimateHeapBytes());
 }

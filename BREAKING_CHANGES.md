@@ -38,6 +38,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: COMPARE DATASETS is exact
+- **What changed**: A change of only upper or lower case is an `UPDATE`. A key that is in a dataset more than once is an error. An existing diff table with other columns is an error.
+- **Who is affected**: Scripts that compare data with duplicate keys, or that ignore changes of case.
+- **Migration**: Remove duplicate keys first, for example with `QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) = 1`. To ignore case, compare `UPPER(column)`. Drop the old diff table.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: GENERATE CALENDAR numbers Sunday as 7
+- **What changed**: `DayOfWeek` is 7 for Sunday; it was 0.
+- **Who is affected**: Scripts that test `DayOfWeek = 0`.
+- **Migration**: Use `DayOfWeek = 7`, or `IsWeekend`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: regular expressions match case
 - **What changed**: `REGEXP_LIKE`, `REGEXP_SUBSTR`, `REGEXP_REPLACE`, `REGEXP_INSTR`, `REGEXP_COUNT`, `REGEXP_MATCHES` and `REGEXP_SPLIT_TO_TABLE` match case. Without flags they ignored case, but with any flag, such as `m`, they matched case.
 - **Who is affected**: Scripts that use these functions without flags and need a pattern such as `'abc'` or `'[A-Z]'` to match both cases.
