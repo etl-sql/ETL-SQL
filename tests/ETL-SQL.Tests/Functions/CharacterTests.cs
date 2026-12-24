@@ -1,3 +1,4 @@
+using System.Linq;
 using ETL_SQL.Tests.Engine;
 
 namespace ETL_SQL.Tests.Functions;
@@ -37,8 +38,23 @@ public class CharacterTests
     [InlineData("CHAR(128512)", "😀")]
     [InlineData("MASK_EMAIL('😀ab😁@x.com')", "😀***😁@x.com")]
     [InlineData("CAST('😀😁a' AS VARCHAR(2))", "😀😁")]
+    [InlineData("LEVENSHTEIN('a😀b', 'a😁b')", "1")]
+    [InlineData("LEVENSHTEIN('a😀b', 'ab')", "1")]
+    [InlineData("LEVENSHTEIN('', '😀')", "1")]
+    [InlineData("LEVENSHTEIN('kitten', 'sitting')", "3")]
+    [InlineData("ROUND(SIMILARITY('a😀', 'a😁', 'LEVENSHTEIN'), 2)", "0.5")]
     public async Task An_emoji_is_one_character(string call, string expected) =>
         Assert.Equal("r: " + expected, await QueryResultText.RunAsync($"SELECT {call} AS r;"));
+
+    [Theory]
+    [InlineData("NGRAMS('a😀bc', 2)", "a😀 | 😀b | bc")]
+    [InlineData("NGRAMS('😀', 1)", "😀")]
+    [InlineData("NGRAMS('ab', 3)", "")]
+    [InlineData("NGRAMS('', 1)", "")]
+    [InlineData("NGRAMS('abcd', 3)", "abc | bcd")]
+    [InlineData("NGRAM_TOKENS('😀b')", " 😀b | 😀b ")]
+    public async Task Runs_of_characters_are_whole(string call, string expected) =>
+        Assert.Equal("Value: " + expected, await QueryResultText.RunAsync($"SELECT Value FROM {call} AS n;", sorted: false));
 
     [Theory]
     [InlineData("REGEXP_SUBSTR('a😀b', '.', 2)", "😀")]
@@ -52,11 +68,80 @@ public class CharacterTests
     [InlineData("REGEXP_REPLACE('😀.]', '[].]', '-')", "😀--")]
     [InlineData("REGEXP_REPLACE('a.😀', '\\.', '-')", "a-😀")]
     [InlineData("REGEXP_REPLACE('😀😀b', '😀+', 'x')", "xb")]
+    [InlineData("REGEXP_REPLACE('b^a😀', '[😀^a]', '-')", "b---")]
+    [InlineData("REGEXP_REPLACE('b^😀', '[😀^]', '-')", "b--")]
+    [InlineData("REGEXP_REPLACE('ab]😀', '[😀\\]]', '-')", "ab--")]
+    [InlineData("REGEXP_REPLACE('am-😀', '[a\\-😀]', '-')", "-m--")]
+    [InlineData("REGEXP_REPLACE('Aaz😀🚀', '[a-😀]', '-', 1, 0, 's')", "A---🚀")]
+    [InlineData("REGEXP_REPLACE('abc😀', '[a-z-[b]]', '-')", "-b-😀")]
+    [InlineData("REGEXP_REPLACE('ab😀😁', '[\\W-[😀]]', '-')", "ab😀-")]
+    [InlineData("REGEXP_REPLACE('a😀', '[\\x20-\\uFFFF]', '-')", "-😀")]
+    [InlineData("REGEXP_REPLACE('a1😀', '\\P{L}', '-')", "a--")]
+    [InlineData("REGEXP_REPLACE('a1😀', '[\\d😀]', '-')", "a--")]
     [InlineData("REGEXP_COUNT('😀😁', '.')", "2")]
     [InlineData("REGEXP_INSTR('😀ab', 'b')", "3")]
     [InlineData("REGEXP_INSTR('😀bab', 'b', 3)", "4")]
     public async Task A_pattern_never_takes_half_an_emoji(string call, string expected) =>
         Assert.Equal("r: " + expected, await QueryResultText.RunAsync($"SELECT {call} AS r;"));
+
+    /// <summary>These gave a set with another meaning, because the emoji was taken out of it.</summary>
+    [Theory]
+    [InlineData("[a😀-z]")]
+    [InlineData("[😎-😀]")]
+    [InlineData("[😀")]
+    public async Task A_set_without_order_or_end_is_refused(string set) =>
+        await QueryResultText.ErrorAsync($"SELECT REGEXP_REPLACE('a😀', '{set}', '-') AS r;");
+
+    /// <summary>A set without emoji must mean the same after the rewrite as .NET gives it, or be refused by both.</summary>
+    [Fact]
+    public void A_rewritten_set_means_the_same()
+    {
+        string[] parts = ["a", "b", "z", "5", "-", "-", "^", "[", "]", "\\d", "\\W", "\\-", "\\]", "\\x41", "\\u0062", "\\101", "\\p{Lu}", "\\P{L}", "\\t", "."];
+        const string characters = "abcyz159-^[]\\A.\t ";
+        var random = new System.Random(388);
+        var valid = 0;
+        for (var n = 0; n < 20_000; n++)
+        {
+            var set = "[" + string.Concat(System.Linq.Enumerable.Range(0, random.Next(1, 8)).Select(_ => parts[random.Next(parts.Length)])) + "]";
+            var expected = Matches(set);
+            Assert.True(expected == Matches(ETL_SQL.Engine.Functions.RegexCharacters.For(set, "😀")), set);
+            if (expected != null) valid++;
+        }
+        Assert.True(valid > 5_000, $"{valid} sets");
+
+        static string? Matches(string pattern)
+        {
+            try { return string.Join(",", System.Text.RegularExpressions.Regex.Matches(characters, pattern).Select(m => m.Index + ":" + m.Length)); }
+            catch (System.ArgumentException) { return null; }
+        }
+    }
+
+    [Fact]
+    public void Nested_sets_without_an_end_take_one_pass()
+    {
+        var pattern = string.Concat(System.Linq.Enumerable.Repeat("[a-", 20_000));
+        Assert.Equal(pattern, ETL_SQL.Engine.Functions.RegexCharacters.For(pattern, "😀"));
+    }
+
+    [Theory]
+    [InlineData("%b", "abab", 4)]
+    [InlineData("%b%", "abab", 2)]
+    [InlineData("%ab%c", "abxabc", 1)]
+    [InlineData("%ab%d%", "abxabc", 0)]
+    [InlineData("%_b", "ab😀b", 3)]
+    [InlineData("%%", "ab", 1)]
+    public void The_position_is_the_first_match(string pattern, string text, int expected) =>
+        Assert.Equal(expected, ETL_SQL.Core.Data.LikePattern.Position(text, pattern, false));
+
+    [Fact]
+    public void A_long_search_is_one_pass_and_can_be_cancelled()
+    {
+        var text = new string('a', 1_000_000);
+        Assert.Equal(0, ETL_SQL.Core.Data.LikePattern.Position(text, "%a%b", false));
+        var cancelled = new System.Threading.CancellationToken(true);
+        Assert.Throws<System.OperationCanceledException>(() => ETL_SQL.Core.Data.LikePattern.Position(text, "%aab", false, cancelled));
+        Assert.Throws<System.OperationCanceledException>(() => ETL_SQL.Core.Data.LikePattern.IsMatch(text, "%a%b", null, false, cancelled));
+    }
 
     [Fact]
     public async Task A_column_counts_characters() =>

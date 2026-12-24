@@ -1,4 +1,6 @@
+using System;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ETL_SQL.Engine.Functions;
 
@@ -12,6 +14,8 @@ internal static class RegexCharacters
     // Not the second half of a character.
     private const string Whole = @"(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF])";
 
+    private const int MaxNestedClasses = 50;
+
     public static string For(string pattern, string text)
     {
         if (text.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF') < 0) return pattern;
@@ -19,23 +23,25 @@ internal static class RegexCharacters
         for (var i = 0; i < pattern.Length;)
         {
             var c = pattern[i];
-            if (c == '\\' && i + 1 < pattern.Length)
+            if (c == '\\' && i + 1 < pattern.Length && !IsPair(pattern, i + 1))
             {
-                var escaped = pattern.Substring(i, 2);
-                result.Append(pattern[i + 1] is 'D' or 'W' or 'S' ? AnyOther(escaped) : escaped);
-                i += 2;
+                var length = EscapeLength(pattern, i);
+                var escaped = pattern.Substring(i, length);
+                result.Append(escaped[1] is 'D' or 'W' or 'S' or 'P' ? AnyOther(escaped) : escaped);
+                i += length;
             }
             else if (c == '.')
             {
                 result.Append(AnyOther("."));
                 i++;
             }
-            else if (c == '[' && EndOfClass(pattern, i) is > 0 and var end)
+            else if (c == '[')
             {
-                result.Append(Class(pattern[i..end]));
-                i = end;
+                // .NET says what is wrong with a set that has no end or no order.
+                if (Class(pattern, ref i, 0) is not { } set) return pattern;
+                result.Append(set);
             }
-            else if (char.IsHighSurrogate(c) && i + 1 < pattern.Length && char.IsLowSurrogate(pattern[i + 1]))
+            else if (IsPair(pattern, i))
             {
                 // A group, so that 😀+ repeats the character and not its second half.
                 result.Append("(?:").Append(pattern, i, 2).Append(')');
@@ -43,7 +49,8 @@ internal static class RegexCharacters
             }
             else
             {
-                result.Append(c);
+                // The backslash before an emoji has no meaning.
+                if (c != '\\' || i + 1 == pattern.Length) result.Append(c);
                 i++;
             }
         }
@@ -52,51 +59,120 @@ internal static class RegexCharacters
 
     private static string AnyOther(string unit) => $"(?>{Pair}|{Whole}{unit})";
 
-    /// <summary>The index after the closing bracket, or 0.</summary>
-    private static int EndOfClass(string pattern, int start)
+    /// <summary>
+    /// Reads a set in one pass, as .NET does, and writes every character by its code. So no character of the set gets
+    /// another meaning when an emoji next to it is taken out. Null is a set that .NET refuses.
+    /// </summary>
+    private static string? Class(string pattern, ref int i, int depth)
     {
-        var i = start + 1;
-        if (i < pattern.Length && pattern[i] == '^') i++;
-        // A bracket in first place is an item.
-        if (i < pattern.Length && pattern[i] == ']') i++;
-        for (; i < pattern.Length; i++)
-        {
-            if (pattern[i] == '\\') i++;
-            else if (pattern[i] == '[' && pattern[i - 1] == '-' && EndOfClass(pattern, i) is > 0 and var inner) i = inner - 1;
-            else if (pattern[i] == ']') return i + 1;
-        }
-        return 0;
-    }
-
-    private static string Class(string set)
-    {
-        var isNegated = set.StartsWith("[^", System.StringComparison.Ordinal);
+        if (depth > MaxNestedClasses) return null;
+        i++;
+        var isNegated = i < pattern.Length && pattern[i] == '^';
+        if (isNegated) i++;
         var units = new StringBuilder();
         var pairs = new StringBuilder();
-        for (var i = isNegated ? 2 : 1; i < set.Length - 1; i++)
+        string? except = null;
+        for (var isFirst = true; i < pattern.Length; isFirst = false)
         {
-            if (set[i] == '\\')
+            if (pattern[i] == ']' && !isFirst)
             {
-                // \D, \W and \S in a set also stand for every emoji.
-                if (set[i + 1] is 'D' or 'W' or 'S') Add(pairs, Pair);
-                units.Append(set, i++, 2);
+                i++;
+                return Write(isNegated, units, pairs, except);
             }
-            else if (IsPair(set, i))
+            // [a-z-[b]] must end after the set that it leaves out.
+            if (except != null) return null;
+            if (!isFirst && pattern[i] == '-' && i + 1 < pattern.Length && pattern[i + 1] == '[')
             {
-                var isRange = i + 4 < set.Length - 1 && set[i + 2] == '-' && IsPair(set, i + 3);
-                Add(pairs, Range(set.Substring(i, 2), set.Substring(isRange ? i + 3 : i, 2)));
-                i += isRange ? 4 : 1;
+                i++;
+                if ((except = Class(pattern, ref i, depth + 1)) == null) return null;
+                continue;
             }
-            else units.Append(set[i]);
+            var isHyphen = pattern[i] == '\\' && i + 1 < pattern.Length && pattern[i + 1] == '-';
+            if (Item(pattern, ref i, units, pairs) is not { } from) return null;
+            if (from == KindOfCharacter) continue;
+            var to = from;
+            if (!isHyphen && i + 1 < pattern.Length && pattern[i] == '-' && pattern[i + 1] is not (']' or '['))
+            {
+                i++;
+                if (Item(pattern, ref i, units, pairs) is not { } last || last < from) return null;
+                to = last;
+            }
+            if (from <= char.MaxValue) units.Append($"\\u{from:X4}-\\u{Math.Min(to, char.MaxValue):X4}");
+            if (to > char.MaxValue) Add(pairs, Range(char.ConvertFromUtf32(Math.Max(from, char.MaxValue + 1)), char.ConvertFromUtf32(to)));
         }
+        return null;
+    }
+
+    private const int KindOfCharacter = -1;
+
+    /// <summary>Reads one item of a set and returns its code. A kind of character, such as \d, is added at once.</summary>
+    private static int? Item(string pattern, ref int i, StringBuilder units, StringBuilder pairs)
+    {
+        if (IsPair(pattern, i))
+        {
+            i += 2;
+            return char.ConvertToUtf32(pattern[i - 2], pattern[i - 1]);
+        }
+        if (pattern[i] != '\\') return pattern[i++];
+        if (i + 1 == pattern.Length) return null;
+        if (IsPair(pattern, i + 1))
+        {
+            i += 3;
+            return char.ConvertToUtf32(pattern[i - 2], pattern[i - 1]);
+        }
+        var escaped = pattern.Substring(i, EscapeLength(pattern, i));
+        i += escaped.Length;
+        if (escaped[1] is 'd' or 'D' or 'w' or 'W' or 's' or 'S' or 'p' or 'P')
+        {
+            // \D, \W, \S and \P in a set also stand for every emoji.
+            if (char.IsUpper(escaped[1])) Add(pairs, Pair);
+            units.Append(escaped);
+            return KindOfCharacter;
+        }
+        try
+        {
+            return Regex.Unescape(escaped) is [var character] ? character : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static int EscapeLength(string pattern, int i)
+    {
+        var length = pattern[i + 1] switch
+        {
+            'x' => 4,
+            'u' => 6,
+            'c' => 3,
+            'p' or 'P' when i + 2 < pattern.Length && pattern[i + 2] == '{' && pattern.IndexOf('}', i) is > 0 and var end => end - i + 1,
+            >= '0' and <= '7' => 2 + pattern.AsSpan(i + 2, Math.Min(2, pattern.Length - i - 2)) switch
+            {
+                [>= '0' and <= '7', >= '0' and <= '7'] => 2,
+                [>= '0' and <= '7', ..] => 1,
+                _ => 0
+            },
+            _ => 2
+        };
+        return Math.Min(length, pattern.Length - i);
+    }
+
+    private static string Write(bool isNegated, StringBuilder units, StringBuilder pairs, string? except)
+    {
         var known = pairs.Length == 0 ? null : $"(?:{pairs})";
+        string set;
         if (isNegated)
         {
             var other = units.Length == 0 ? @"[\s\S]" : $"[^{units}]";
-            return $"(?>{(known == null ? "" : $"(?!{known})")}{Pair}|(?!{Pair}){Whole}{other})";
+            set = $"(?>{(known == null ? "" : $"(?!{known})")}{Pair}|(?!{Pair}){Whole}{other})";
         }
-        if (known == null) return $"(?:{set})";
-        return units.Length == 0 ? known : $"(?>{known}|[{units}])";
+        else
+        {
+            var one = units.Length == 0 ? null : $"(?!{Pair}){Whole}[{units}]";
+            set = known == null ? $"(?:{one})" : one == null ? known : $"(?>{known}|{one})";
+        }
+        return except == null ? set : $"(?:(?!{except}){set})";
     }
 
     private static bool IsPair(string text, int i) => i + 1 < text.Length && char.IsHighSurrogate(text[i]) && char.IsLowSurrogate(text[i + 1]);

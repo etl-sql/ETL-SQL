@@ -1112,7 +1112,7 @@ public class ExpressionEvaluator
 
     /// <summary>Evaluates a LIKE pattern match.</summary>
     public bool EvaluateLike(object? input, object? pattern, string? escapeChar = null, bool ignoreCase = false) =>
-        EvaluationUtils.EvaluateLike(input, pattern, escapeChar, _context.CaseSensitiveComparison && !ignoreCase);
+        EvaluationUtils.EvaluateLike(input, pattern, escapeChar, _context.CaseSensitiveComparison && !ignoreCase, _context.CancellationToken);
 
     /// <summary>Casts a value to a specific data type.</summary>
     public object? CastToType(object? value, string type) => ProtectedValue.Lift(value, v => EvaluationUtils.CastToType(v, type));

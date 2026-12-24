@@ -242,7 +242,7 @@ namespace ETL_SQL.Engine.Functions
             string s = Text(args[1]) ?? "";
 
             // COMPAT_BREAK: 0.24.0 — every match gave 1 (#390).
-            return (decimal)LikePattern.Position(s, pat, !ctx.CaseSensitiveComparison);
+            return (decimal)LikePattern.Position(s, pat, !ctx.CaseSensitiveComparison, ctx.CancellationToken);
         }
 
         private static object? Str(List<object?> args, IExecutionContext ctx)

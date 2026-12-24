@@ -75,6 +75,46 @@ public static class Characters
         return characters;
     }
 
+    /// <summary>The runs of <paramref name="size"/> characters: abcd has abc and bcd for 3.</summary>
+    public static IEnumerable<string> Runs(string text, int size)
+    {
+        var start = 0;
+        for (var end = IndexOf(text, size); Count(text.AsSpan(start, end - start)) == size; end += Width(text, end))
+        {
+            yield return text[start..end];
+            if (end == text.Length) yield break;
+            start += Width(text, start);
+        }
+    }
+
+    /// <summary>
+    /// Writes each character of two texts as one unit, so that code that compares unit by unit compares characters.
+    /// The result is only for comparing the two with each other.
+    /// </summary>
+    public static (string, string) ForComparing(string left, string right)
+    {
+        if (AreUnits(left) && AreUnits(right)) return (left, right);
+        var standIns = new Dictionary<string, char>(StringComparer.Ordinal);
+        // A private character that neither text has.
+        var next = '\uE000';
+        string Write(string text)
+        {
+            var result = new StringBuilder(text.Length);
+            foreach (var character in Split(text))
+            {
+                if (character.Length == 1) { result.Append(character); continue; }
+                if (!standIns.TryGetValue(character, out var standIn))
+                {
+                    while (left.Contains(next) || right.Contains(next)) next++;
+                    standIns[character] = standIn = next++;
+                }
+                result.Append(standIn);
+            }
+            return result.ToString();
+        }
+        return (Write(left), Write(right));
+    }
+
     /// <summary>Removes any of <paramref name="characters"/> from the ends.</summary>
     public static string Trim(string text, string characters, bool start, bool end)
     {

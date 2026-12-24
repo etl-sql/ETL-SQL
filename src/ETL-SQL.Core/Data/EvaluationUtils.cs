@@ -374,7 +374,8 @@ public static class EvaluationUtils
         return BinaryOperatorFactory.Execute(tokenType.Value, a, b);
     }
 
-    public static bool EvaluateLike(object? input, object? pattern, string? escapeChar = null, bool caseSensitive = false)
+    public static bool EvaluateLike(object? input, object? pattern, string? escapeChar = null, bool caseSensitive = false,
+        System.Threading.CancellationToken cancellation = default)
     {
         if (input == null || pattern == null || input is DBNull || pattern is DBNull) return false;
         string s = TypeConverter.ToInvariantText(input) ?? "";
@@ -411,7 +412,7 @@ public static class EvaluationUtils
 
         if (escapeChar?.Length > 1) throw new ExecutionException($"ESCAPE needs one character, not '{escapeChar}'.");
         // COMPAT_BREAK: 0.24.0 — % and _ did not match a line break, and a slow match counted as no match (#390).
-        return LikePattern.IsMatch(s, p, string.IsNullOrEmpty(escapeChar) ? null : escapeChar[0], !caseSensitive);
+        return LikePattern.IsMatch(s, p, string.IsNullOrEmpty(escapeChar) ? null : escapeChar[0], !caseSensitive, cancellation);
     }
 
     /// <summary>

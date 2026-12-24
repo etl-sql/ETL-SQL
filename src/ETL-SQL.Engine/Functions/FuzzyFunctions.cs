@@ -1,3 +1,4 @@
+using ETL_SQL.Core.Data;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -215,6 +216,7 @@ namespace ETL_SQL.Engine.Functions
         internal static int ComputeLevenshtein(string a, string b)
         {
             if (a == b) return 0;
+            (a, b) = Characters.ForComparing(a, b);
             if (a.Length == 0) return b.Length;
             if (b.Length == 0) return a.Length;
 
@@ -240,6 +242,7 @@ namespace ETL_SQL.Engine.Functions
         private static double ComputeLevenshteinNormalized(string a, string b)
         {
             if (a == b) return 1.0;
+            (a, b) = Characters.ForComparing(a, b);
             int maxLen = Math.Max(a.Length, b.Length);
             if (maxLen == 0) return 1.0;
             return 1.0 - (double)ComputeLevenshtein(a, b) / maxLen;
@@ -248,6 +251,7 @@ namespace ETL_SQL.Engine.Functions
         internal static double ComputeJaro(string s1, string s2)
         {
             if (s1 == s2) return 1.0;
+            (s1, s2) = Characters.ForComparing(s1, s2);
             if (s1.Length == 0 || s2.Length == 0) return 0.0;
 
             int matchRange = Math.Max(s1.Length, s2.Length) / 2 - 1;
@@ -289,6 +293,7 @@ namespace ETL_SQL.Engine.Functions
         internal static double ComputeJaroWinkler(string s1, string s2)
         {
             if (s1 == s2) return 1.0;
+            (s1, s2) = Characters.ForComparing(s1, s2);
             double jaro = ComputeJaro(s1, s2);
             int prefix = 0;
             int maxPrefix = Math.Min(4, Math.Min(s1.Length, s2.Length));
@@ -307,6 +312,7 @@ namespace ETL_SQL.Engine.Functions
 
         internal static double ComputeTrigram(string a, string b)
         {
+            (a, b) = Characters.ForComparing(a, b);
             var ta = GetTrigrams(a);
             var tb = GetTrigrams(b);
             if (ta.Count == 0 && tb.Count == 0) return 1.0;
@@ -973,8 +979,7 @@ namespace ETL_SQL.Engine.Functions
 
             var dt = new DataTable();
             dt.SetColumns(new[] { "Value" });
-            for (int i = 0; i <= s.Length - n; i++)
-                await dt.AddRowAsync(new Row { ["Value"] = s.Substring(i, n) });
+            foreach (var run in Characters.Runs(s, n)) await dt.AddRowAsync(new Row { ["Value"] = run });
             return dt;
         }
 
@@ -984,8 +989,7 @@ namespace ETL_SQL.Engine.Functions
             string s = " " + (args[0]!.ToString() ?? "").ToLowerInvariant() + " ";
             var dt = new DataTable();
             dt.SetColumns(new[] { "Value" });
-            for (int i = 0; i <= s.Length - 3; i++)
-                await dt.AddRowAsync(new Row { ["Value"] = s.Substring(i, 3) });
+            foreach (var run in Characters.Runs(s, 3)) await dt.AddRowAsync(new Row { ["Value"] = run });
             return dt;
         }
     }
