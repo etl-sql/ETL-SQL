@@ -382,9 +382,11 @@ history. Review coordinated file and manifest edits together. Run
 | obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | qualify.test | 4 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
+| scalar_function_coverage.test | 4 | 39 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | set_operations.test | 14 | 16 | I | Memory and spill | Arrow and JSON eligible | Local |
 | standard_library_boundaries.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | star_join.test | 7 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |
+| statistical_functions.test | 2 | 75 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | string_functions.test | 2 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | subquery.test | 7 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | temp_table_window_regression.test | 2 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
