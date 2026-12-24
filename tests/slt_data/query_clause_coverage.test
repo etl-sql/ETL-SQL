@@ -1,0 +1,1314 @@
+# Query clauses that no other suite uses (#348). The expected values come from Python, not from the engine.
+# x has repeated values and NULL, so ties, peers and NULL order matter.
+statement ok
+CREATE TABLE t(id INT, g VARCHAR(1), h VARCHAR(1), x INT);
+
+statement ok
+INSERT INTO t VALUES (1, 'a', 'q', 3), (2, 'a', 'p', 2), (3, 'b', 'q', NULL), (4, 'a', 'p', 3), (5, 'b', 'r', 3), (6, 'a', 'q', 2), (7, NULL, 'r', 8), (8, 'a', 'r', NULL), (9, 'b', 'r', 3), (10, 'b', 'p', 3), (11, 'b', 'p', 1), (12, 'b', 'r', 3), (13, 'a', 'p', NULL), (14, NULL, 'q', 2), (15, 'a', 'p', 1), (16, 'a', 'r', 2), (17, 'a', 'p', 2), (18, 'a', 'r', 5), (19, 'b', 'r', 1), (20, 'b', 'q', 2), (21, NULL, 'q', 2), (22, 'b', 'q', 5), (23, 'b', 'r', 8), (24, 'b', 'r', 1);
+
+query TTIIII
+SELECT g, h, GROUPING(g), GROUPING(h), COUNT(*), SUM(x) FROM t GROUP BY ROLLUP (g, h) ORDER BY GROUPING(g), GROUPING(h), g NULLS FIRST, h NULLS FIRST
+----
+NULL
+q
+0
+0
+2
+4
+NULL
+r
+0
+0
+1
+8
+a
+p
+0
+0
+5
+8
+a
+q
+0
+0
+2
+5
+a
+r
+0
+0
+3
+7
+b
+p
+0
+0
+2
+4
+b
+q
+0
+0
+3
+7
+b
+r
+0
+0
+6
+19
+NULL
+NULL
+0
+1
+3
+12
+a
+NULL
+0
+1
+10
+20
+b
+NULL
+0
+1
+11
+30
+NULL
+NULL
+1
+1
+24
+62
+
+query II
+SELECT COUNT(*), SUM(n) FROM (SELECT COUNT(*) AS n FROM t GROUP BY ROLLUP (g, h)) s
+----
+12
+72
+
+query TTIIII
+SELECT g, h, GROUPING(g), GROUPING(h), COUNT(*), SUM(x) FROM t GROUP BY CUBE (g, h) ORDER BY GROUPING(g), GROUPING(h), g NULLS FIRST, h NULLS FIRST
+----
+NULL
+q
+0
+0
+2
+4
+NULL
+r
+0
+0
+1
+8
+a
+p
+0
+0
+5
+8
+a
+q
+0
+0
+2
+5
+a
+r
+0
+0
+3
+7
+b
+p
+0
+0
+2
+4
+b
+q
+0
+0
+3
+7
+b
+r
+0
+0
+6
+19
+NULL
+NULL
+0
+1
+3
+12
+a
+NULL
+0
+1
+10
+20
+b
+NULL
+0
+1
+11
+30
+NULL
+p
+1
+0
+7
+12
+NULL
+q
+1
+0
+7
+16
+NULL
+r
+1
+0
+10
+34
+NULL
+NULL
+1
+1
+24
+62
+
+query II
+SELECT COUNT(*), SUM(n) FROM (SELECT COUNT(*) AS n FROM t GROUP BY CUBE (g, h)) s
+----
+15
+96
+
+query TTIIII
+SELECT g, h, GROUPING(g), GROUPING(h), COUNT(*), SUM(x) FROM t GROUP BY GROUPING SETS ((g, h), (g), ()) ORDER BY GROUPING(g), GROUPING(h), g NULLS FIRST, h NULLS FIRST
+----
+NULL
+q
+0
+0
+2
+4
+NULL
+r
+0
+0
+1
+8
+a
+p
+0
+0
+5
+8
+a
+q
+0
+0
+2
+5
+a
+r
+0
+0
+3
+7
+b
+p
+0
+0
+2
+4
+b
+q
+0
+0
+3
+7
+b
+r
+0
+0
+6
+19
+NULL
+NULL
+0
+1
+3
+12
+a
+NULL
+0
+1
+10
+20
+b
+NULL
+0
+1
+11
+30
+NULL
+NULL
+1
+1
+24
+62
+
+query II
+SELECT COUNT(*), SUM(n) FROM (SELECT COUNT(*) AS n FROM t GROUP BY GROUPING SETS ((g, h), (g), ())) s
+----
+12
+72
+
+query TTIIII
+SELECT g, h, GROUPING(g), GROUPING(h), COUNT(*), SUM(x) FROM t GROUP BY GROUPING SETS ((g), (h)) ORDER BY GROUPING(g), GROUPING(h), g NULLS FIRST, h NULLS FIRST
+----
+NULL
+NULL
+0
+1
+3
+12
+a
+NULL
+0
+1
+10
+20
+b
+NULL
+0
+1
+11
+30
+NULL
+p
+1
+0
+7
+12
+NULL
+q
+1
+0
+7
+16
+NULL
+r
+1
+0
+10
+34
+
+query II
+SELECT COUNT(*), SUM(n) FROM (SELECT COUNT(*) AS n FROM t GROUP BY GROUPING SETS ((g), (h))) s
+----
+6
+48
+
+query TIII
+SELECT h, GROUPING(h), COUNT(*), SUM(x) FROM t GROUP BY GROUPING SETS ((h), ()) ORDER BY GROUPING(h), h NULLS FIRST
+----
+p
+0
+7
+12
+q
+0
+7
+16
+r
+0
+10
+34
+NULL
+1
+24
+62
+
+query TI
+SELECT g, SUM(x) FROM t GROUP BY ROLLUP (g) HAVING GROUPING(g) = 1
+----
+NULL
+62
+
+query II
+SELECT COUNT(*), SUM(x) FROM t WHERE id < 0 GROUP BY GROUPING SETS (())
+----
+0
+NULL
+
+query TTI
+SELECT g, h, COUNT(*) FROM t GROUP BY CUBE (g, h) HAVING GROUPING(g) + GROUPING(h) = 1 AND COUNT(*) > 1 ORDER BY GROUPING(g), g NULLS FIRST, h
+----
+NULL
+NULL
+3
+a
+NULL
+10
+b
+NULL
+11
+NULL
+p
+7
+NULL
+q
+7
+NULL
+r
+10
+
+query TI
+SELECT UPPER(g), COUNT(*) FROM t GROUP BY GROUPING SETS ((UPPER(g)), ()) HAVING GROUPING(UPPER(g)) = 0 ORDER BY 1 NULLS FIRST
+----
+NULL
+3
+A
+10
+B
+11
+
+statement ok
+SELECT 1;
+
+statement error
+SELECT g FROM t GROUP BY ROLLUP (g) HAVING GROUPING(x) = 1;
+
+# ORDER BY something that is not selected (#412).
+query TII
+SELECT h, COUNT(*), SUM(x) FROM t GROUP BY g, h ORDER BY MAX(id) DESC
+----
+r
+6
+19
+q
+3
+7
+q
+2
+4
+r
+3
+7
+p
+5
+8
+p
+2
+4
+r
+1
+8
+q
+2
+5
+
+query TI
+SELECT TOP 3 h, COUNT(*) FROM t GROUP BY g, h ORDER BY MAX(id) DESC
+----
+r
+6
+q
+3
+q
+2
+
+query TI
+SELECT h, COUNT(*) FROM t GROUP BY g, h HAVING COUNT(*) > 1 ORDER BY MAX(id) - MIN(id), MAX(id) LIMIT 4 OFFSET 1
+----
+q
+2
+q
+2
+r
+3
+p
+5
+
+query I
+SELECT COUNT(*) FROM t GROUP BY UPPER(g) ORDER BY UPPER(g) DESC NULLS LAST
+----
+11
+10
+3
+
+query II
+SELECT COUNT(*), SUM(x) FROM t GROUP BY id % 5 ORDER BY id % 5
+----
+4
+9
+5
+10
+5
+20
+5
+13
+5
+10
+
+query II
+SELECT COUNT(*) AS n, SUM(x) AS x FROM t GROUP BY id % 5 ORDER BY x * -1, MAX(id)
+----
+5
+20
+5
+13
+5
+10
+5
+10
+4
+9
+
+query II
+SELECT COUNT(*) AS n, SUM(x) AS s FROM t GROUP BY id % 5 ORDER BY n + s, MAX(id)
+----
+4
+9
+5
+10
+5
+10
+5
+13
+5
+20
+
+query TI
+SELECT h, COUNT(*) FROM t GROUP BY ROLLUP (g, h) ORDER BY GROUPING(g), g NULLS FIRST, GROUPING(h), h
+----
+q
+2
+r
+1
+NULL
+3
+p
+5
+q
+2
+r
+3
+NULL
+10
+p
+2
+q
+3
+r
+6
+NULL
+11
+NULL
+24
+
+query I
+SELECT id FROM t WHERE id < 4 GROUP BY id, x ORDER BY CASE WHEN id = 2 THEN 0 ELSE 1 END, MAX(id) DESC
+----
+2
+3
+1
+
+statement ok
+SELECT TOP 3 g, h, COUNT(*) AS n INTO #top3 FROM t GROUP BY g, h ORDER BY MAX(id) DESC;
+
+query TTI
+SELECT * FROM #top3 ORDER BY g NULLS FIRST, h
+----
+NULL
+q
+2
+b
+q
+3
+b
+r
+6
+
+statement ok
+CREATE TABLE last2(g VARCHAR(1), n INT);
+
+statement ok
+INSERT INTO last2 SELECT TOP 2 g, COUNT(*) FROM t GROUP BY g ORDER BY MIN(id) DESC;
+
+query TI
+SELECT * FROM last2 ORDER BY n, g NULLS FIRST
+----
+NULL
+3
+b
+11
+
+statement error
+SELECT g, COUNT(*) FROM t GROUP BY g ORDER BY x;
+
+statement error
+SELECT g, COUNT(*) FROM t GROUP BY g ORDER BY x + 1;
+
+statement error
+SELECT DISTINCT h FROM t GROUP BY g, h ORDER BY MAX(id);
+
+query II
+SELECT COUNT(*), MIN(x) FROM (SELECT TOP 1 WITH TIES x FROM t WHERE x IS NOT NULL ORDER BY x DESC) s
+----
+2
+8
+
+query II
+SELECT COUNT(*), MIN(x) FROM (SELECT TOP 3 WITH TIES x FROM t WHERE x IS NOT NULL ORDER BY x DESC) s
+----
+4
+5
+
+query II
+SELECT COUNT(*), MIN(x) FROM (SELECT TOP 5 WITH TIES x FROM t WHERE x IS NOT NULL ORDER BY x DESC) s
+----
+10
+3
+
+query I
+SELECT id FROM t ORDER BY id OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY
+----
+6
+7
+8
+
+query I
+SELECT id FROM t ORDER BY id OFFSET 22 ROWS
+----
+23
+24
+
+query I
+SELECT id FROM t ORDER BY id OFFSET 22 ROWS FETCH NEXT 9 ROWS ONLY
+----
+23
+24
+
+query I
+SELECT COUNT(*) FROM (SELECT TOP 25 PERCENT id FROM t ORDER BY id) s
+----
+6
+
+query I
+SELECT COUNT(*) FROM (SELECT TOP 10 PERCENT id FROM t ORDER BY id) s
+----
+3
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), COUNT(*) OVER (PARTITION BY g ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+15
+7
+2
+9
+5
+4
+15
+7
+5
+17
+8
+6
+9
+5
+7
+12
+3
+9
+17
+8
+10
+17
+8
+11
+3
+3
+12
+17
+8
+14
+4
+2
+15
+1
+1
+16
+9
+5
+17
+9
+5
+18
+20
+8
+19
+3
+3
+20
+5
+4
+21
+4
+2
+22
+22
+9
+23
+30
+10
+24
+3
+3
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING), COUNT(*) OVER (PARTITION BY g ORDER BY x RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+14
+6
+2
+15
+7
+4
+14
+6
+5
+14
+5
+6
+15
+7
+7
+8
+1
+9
+14
+5
+10
+14
+5
+11
+5
+4
+12
+14
+5
+14
+4
+2
+15
+9
+5
+16
+15
+7
+17
+15
+7
+18
+5
+1
+19
+5
+4
+20
+17
+8
+21
+4
+2
+22
+5
+1
+23
+8
+1
+24
+5
+4
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING), COUNT(*) OVER (PARTITION BY g ORDER BY x RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+11
+3
+2
+19
+7
+4
+11
+3
+5
+25
+6
+6
+19
+7
+7
+8
+1
+9
+25
+6
+10
+25
+6
+11
+30
+10
+12
+25
+6
+14
+12
+3
+15
+20
+8
+16
+19
+7
+17
+19
+7
+18
+5
+1
+19
+30
+10
+20
+27
+7
+21
+12
+3
+22
+13
+2
+23
+8
+1
+24
+30
+10
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW), COUNT(*) OVER (PARTITION BY g ORDER BY x GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+14
+6
+2
+9
+5
+4
+14
+6
+5
+14
+5
+6
+9
+5
+7
+12
+3
+9
+14
+5
+10
+14
+5
+11
+3
+3
+12
+14
+5
+14
+4
+2
+15
+1
+1
+16
+9
+5
+17
+9
+5
+18
+11
+3
+19
+3
+3
+20
+5
+4
+21
+4
+2
+22
+17
+5
+23
+13
+2
+24
+3
+3
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x GROUPS BETWEEN 1 FOLLOWING AND 2 FOLLOWING), COUNT(*) OVER (PARTITION BY g ORDER BY x GROUPS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+5
+1
+2
+11
+3
+4
+5
+1
+5
+13
+2
+6
+11
+3
+7
+NULL
+0
+9
+13
+2
+10
+13
+2
+11
+14
+5
+12
+13
+2
+14
+8
+1
+15
+14
+6
+16
+11
+3
+17
+11
+3
+18
+NULL
+0
+19
+14
+5
+20
+17
+5
+21
+8
+1
+22
+8
+1
+23
+NULL
+0
+24
+14
+5
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x, id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING), COUNT(*) OVER (PARTITION BY g ORDER BY x, id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+4
+2
+2
+1
+1
+4
+5
+2
+5
+3
+2
+6
+3
+2
+7
+4
+2
+9
+5
+2
+10
+6
+2
+11
+NULL
+0
+12
+6
+2
+14
+NULL
+0
+15
+NULL
+0
+16
+4
+2
+17
+4
+2
+18
+6
+2
+19
+1
+1
+20
+2
+2
+21
+2
+1
+22
+6
+2
+23
+8
+2
+24
+2
+2
+
+query III
+SELECT id, SUM(x) OVER (PARTITION BY g ORDER BY x, id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING), COUNT(*) OVER (PARTITION BY g ORDER BY x, id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) FROM t WHERE x IS NOT NULL ORDER BY id
+----
+1
+8
+2
+2
+17
+6
+4
+5
+1
+5
+22
+5
+6
+15
+5
+7
+NULL
+0
+9
+19
+4
+10
+16
+3
+11
+29
+9
+12
+13
+2
+14
+10
+2
+15
+19
+7
+16
+13
+4
+17
+11
+3
+18
+NULL
+0
+19
+28
+8
+20
+25
+6
+21
+8
+1
+22
+8
+1
+23
+NULL
+0
+24
+27
+7
+
+statement ok
+CREATE TABLE w(id INT, s VARCHAR(20));
+
+statement ok
+INSERT INTO w VALUES (0, 'Apple'), (1, 'apple pie'), (2, 'BANANA'), (3, 'a_b'), (4, 'a%b'), (5, 'axb'), (6, NULL);
+
+query I
+SELECT id FROM w WHERE s ILIKE 'APPLE%' ORDER BY id
+----
+0
+1
+
+query I
+SELECT id FROM w WHERE s NOT ILIKE '%a%' ORDER BY id
+----
+
+query I
+SELECT id FROM w WHERE s LIKE 'a!_b' ESCAPE '!' ORDER BY id
+----
+3
+
+query I
+SELECT id FROM w WHERE s LIKE 'a!%b' ESCAPE '!' ORDER BY id
+----
+4
+
+query I
+SELECT id FROM w WHERE s LIKE 'a_b' ORDER BY id
+----
+3
+4
+5
+
+query IT
+SELECT id, s ?? 'none' FROM w WHERE id > 4 ORDER BY id
+----
+5
+axb
+6
+none
+
+query II
+SELECT COUNT(CASE WHEN x IS DISTINCT FROM 2 THEN 1 END), COUNT(CASE WHEN x IS NOT DISTINCT FROM NULL THEN 1 END) FROM t
+----
+17
+3
+
+statement ok
+CREATE TABLE a(k INT, v VARCHAR(5));
+
+statement ok
+INSERT INTO a VALUES (1, 'one'), (2, 'two'), (2, 'two'), (3, NULL);
+
+statement ok
+CREATE TABLE b(v VARCHAR(5), k INT, z INT);
+
+statement ok
+INSERT INTO b VALUES ('two', 2, 20), (NULL, 3, 30), ('four', 4, 40);
+
+query I
+SELECT COUNT(*) FROM a JOIN b ON a.k = b.k GROUP BY a.k ORDER BY MAX(b.z) DESC
+----
+1
+2
+
+query II
+SELECT k, ROW_NUMBER() OVER (ORDER BY k) AS rn FROM a GROUP BY k ORDER BY COUNT(*) DESC, MAX(k) DESC
+----
+2
+2
+3
+3
+1
+1
+
+query ITI
+SELECT k, v, z FROM (SELECT k, v FROM a UNION ALL BY NAME SELECT v, k, z FROM b) s ORDER BY k, z NULLS FIRST
+----
+1
+one
+NULL
+2
+two
+NULL
+2
+two
+NULL
+2
+two
+20
+3
+NULL
+NULL
+3
+NULL
+30
+4
+four
+40
+
+query IT
+SELECT k, v FROM a UNION BY NAME SELECT v, k FROM b ORDER BY k
+----
+1
+one
+2
+two
+3
+NULL
+4
+four
+
+query IT
+SELECT k, v FROM a INTERSECT SELECT k, v FROM b ORDER BY k
+----
+2
+two
+3
+NULL
+
+query IT
+SELECT k, v FROM a EXCEPT SELECT k, v FROM b ORDER BY k
+----
+1
+one
+
+query III
+SELECT a.k, b.k, b.z FROM a FULL OUTER JOIN b ON a.k = b.k ORDER BY COALESCE(a.k, b.k)
+----
+1
+NULL
+NULL
+2
+2
+20
+2
+2
+20
+3
+3
+30
+NULL
+4
+40
+
+query IT
+SELECT k, v FROM a SEMI JOIN b ON a.k = b.k ORDER BY k
+----
+2
+two
+2
+two
+3
+NULL
+
+query IT
+SELECT k, v FROM a ANTI JOIN b ON a.k = b.k ORDER BY k
+----
+1
+one
+
+query II
+SELECT a.k, s.z FROM a CROSS APPLY (SELECT MAX(z) AS z FROM b WHERE b.k > a.k) s ORDER BY a.k, s.z
+----
+1
+40
+2
+40
+2
+40
+3
+40
+
+query II
+SELECT a.k, s.z FROM a OUTER APPLY (SELECT z FROM b WHERE b.k = a.k) s ORDER BY a.k
+----
+1
+NULL
+2
+20
+2
+20
+3
+30
+
+query IT
+SELECT DISTINCT k, v FROM a ORDER BY ALL
+----
+1
+one
+2
+two
+3
+NULL
+
+query TI
+SELECT v, COUNT(*) FROM b GROUP BY ALL ORDER BY 2, 1 NULLS FIRST
+----
+NULL
+1
+four
+1
+two
+1
+
+query IIII
+WITH RECURSIVE f(n, a, b) AS (SELECT 1, 0, 1 UNION ALL SELECT n + 1, b, a + b FROM f WHERE n < 30) SELECT COUNT(*), MAX(n), MAX(a), SUM(a) FROM f
+----
+30
+30
+514229
+1346268
+
+query II
+SELECT r, COUNT(*) FROM (SELECT DENSE_RANK() OVER w AS r FROM t WHERE x IS NOT NULL WINDOW w AS (ORDER BY x)) s GROUP BY r ORDER BY r
+----
+1
+4
+2
+7
+3
+6
+4
+2
+5
+2
+
+query II
+SELECT id, x FROM t WHERE x IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY h ORDER BY x DESC, id) = 1 ORDER BY id
+----
+4
+3
+7
+8
+22
+5

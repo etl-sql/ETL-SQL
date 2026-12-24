@@ -934,7 +934,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         // ORDER BY on a grouping key the SELECT list does not return: aggregation emits only the
         // listed columns, so carry the key as a hidden column, sort on it, then drop it.
-        var hiddenSortColumns = AddHiddenGroupSortColumns(ref stmt, ref finalColumns, ref colNames);
+        var hiddenSortColumns = AddHiddenGroupSortColumns(aggregateEngine, ref stmt, ref finalColumns, ref colNames);
 
         // 4. Strategy Selection
         bool hasAgg = finalColumns.Any(c => aggregateEngine.IsAggregate(c.Expression)) || stmt.GroupBy != null;
@@ -980,14 +980,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
     /// <summary>
     /// Rewrites ORDER BY items of a grouped query that name something other than an output column
-    /// (a grouping key that is not selected, or selected under an alias) to hidden output columns.
+    /// (a grouping key, aggregate or expression that is not selected) to hidden output columns.
     /// Returns the hidden column names for the caller to drop after sorting.
     /// </summary>
-    private static List<string> AddHiddenGroupSortColumns(ref SelectStatement stmt, ref List<SelectColumn> finalColumns, ref List<string> colNames)
+    private static List<string> AddHiddenGroupSortColumns(AggregateEngine aggregateEngine, ref SelectStatement stmt, ref List<SelectColumn> finalColumns, ref List<string> colNames)
     {
         var hidden = new List<string>();
-        if (stmt.GroupBy is not { Count: > 0 } || stmt.OrderBy is not { Count: > 0 }
-            || stmt.IntoTable != null || stmt.IsDistinct || stmt.GroupingSet != null)
+        if ((stmt.GroupBy is not { Count: > 0 } && stmt.GroupingSet == null) || stmt.OrderBy is not { Count: > 0 }
+            || stmt.IsDistinct)
             return hidden;
 
         var outputNames = new HashSet<string>(colNames, StringComparer.OrdinalIgnoreCase);
@@ -999,12 +999,13 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         List<string>? names = null;
         for (int i = 0; i < stmt.OrderBy.Count; i++)
         {
-            // Only plain grouping-key names: AST records compare source positions, so other
-            // expressions cannot be matched to a GROUP BY item by equality.
-            if (stmt.OrderBy[i].Expression is not IdentifierExpression expression
-                || outputNames.Contains(expression.Name)
-                || !stmt.GroupBy.Any(g => g is IdentifierExpression key
-                    && key.Name.Equals(expression.Name, StringComparison.OrdinalIgnoreCase)))
+            // The sort can read an output column, and an item that repeats a select item. For anything else, such as
+            // MAX(id) or UPPER(g), the rows of the group are gone, so it is computed with the group (#411, #412).
+            var expression = stmt.OrderBy[i].Expression;
+            var needsGroup = aggregateEngine.IsAggregate(expression) || IsGrouping(expression)
+                || expression.GetSourceColumns().Any(name => !name.StartsWith('@') && !outputNames.Contains(name));
+            if (!needsGroup || WindowEngine.ContainsWindowFunction(expression)
+                || finalColumns.Any(c => c.Expression.ToSql().Equals(expression.ToSql(), StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             var name = HiddenSortColumnPrefix + i;
@@ -1019,12 +1020,20 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         if (orderBy != null)
         {
-            stmt = stmt with { OrderBy = orderBy };
+            // The planner drops the source columns that the statement does not name, so it must see these too.
+            stmt = stmt with { OrderBy = orderBy, Columns = [.. stmt.Columns, .. columns!.Skip(finalColumns.Count)] };
             finalColumns = columns!;
             colNames = names!;
         }
         return hidden;
     }
+
+    private static bool IsGrouping(Expression expression) => expression switch
+    {
+        FunctionCallExpression call => call.FunctionName.Equals("GROUPING", StringComparison.OrdinalIgnoreCase) || call.Arguments.Any(IsGrouping),
+        BinaryExpression binary => IsGrouping(binary.Left) || IsGrouping(binary.Right),
+        _ => false,
+    };
 
     private static void RecordSelectIntoCompletion(
         TableReference intoTable,

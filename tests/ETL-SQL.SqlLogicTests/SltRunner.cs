@@ -568,8 +568,8 @@ SET TELEMETRY = OFF;";
             XmlFunctions.Register(registry);
             FuzzyFunctions.Register(registry);
 
-            var tracker = new Mock<ILineageTracker>();
-            tracker.Setup(t => t.GlobalMetadata).Returns(new System.Collections.Concurrent.ConcurrentDictionary<string, string>());
+            // The real tracker: SELECT INTO reads what it returns, so with a mock no suite could run SELECT INTO.
+            ILineageTracker tracker = new LineageTracker(l);
 
             var docker = new Mock<IDockerManager>();
             var sessions = new Mock<ISessionStateManager>();
@@ -594,7 +594,7 @@ SET TELEMETRY = OFF;";
             services.AddSingleton(l);
             services.AddSingleton(security);
             services.AddSingleton<IFunctionRegistry>(registry);
-            services.AddSingleton(tracker.Object);
+            services.AddSingleton(tracker);
             services.AddSingleton(docker.Object);
             services.AddSingleton<ISessionStateManager>(sessions.Object);
             services.AddSingleton(pushdown.Object);
@@ -619,7 +619,7 @@ SET TELEMETRY = OFF;";
             }
             UnavailableHandlers = unavailable;
 
-            var evaluator = new Evaluator(handlers, serviceProvider, registry, tracker.Object, docker.Object, connectors, sessions.Object, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
+            var evaluator = new Evaluator(handlers, serviceProvider, registry, tracker, docker.Object, connectors, sessions.Object, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
             evaluator.IsPersistentSession = false;
             return evaluator;
         }

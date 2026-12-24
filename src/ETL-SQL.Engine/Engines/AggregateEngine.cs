@@ -114,6 +114,7 @@ public class AggregateEngine
         bool hasAgg = havingClause != null || finalColumns.Any(c => IsAggregate(c.Expression));
         var aggregateSpecs = new List<(int ColumnIndex, FunctionCallExpression Function, AggregateState State)>();
         var havingAggSpecs = new List<(FunctionCallExpression Function, AggregateState State)>();
+        var havingGroupings = new List<FunctionCallExpression>();
 
         // Identify all aggregates in SELECT.
         // Top-level aggregate functions map to a column index; aggregates nested inside CASE /
@@ -142,6 +143,7 @@ public class AggregateEngine
         {
             var havingAggs = new List<FunctionCallExpression>();
             CollectAggregates(havingClause, havingAggs);
+            CollectAggregates(havingClause, havingGroupings, f => f.Window == null && f.FunctionName.Equals("GROUPING", StringComparison.OrdinalIgnoreCase));
             foreach (var f in havingAggs)
             {
                 havingAggSpecs.Add((f, CreateState(f)));
@@ -292,6 +294,12 @@ public class AggregateEngine
                 {
                     var val = await states.HavingStates[i].Finalize(this);
                     havingContext[$"AGG_{havingAggSpecs[i].Function.ToSql().ToUpperInvariant()}"] = val;
+                }
+                // GROUPING(g) is the same for every group of a pass (#411).
+                foreach (var grouping in havingGroupings)
+                {
+                    items ??= new GroupedItems(groupBy, allKeys, finalColumns, sourceColumns, NormalizedToSql, IsAggregateFunction);
+                    havingContext[$"AGG_{grouping.ToSql().ToUpperInvariant()}"] = ((LiteralExpression)items.Bind(grouping)).Value;
                 }
                 // A key of another pass of ROLLUP, CUBE or GROUPING SETS is NULL.
                 foreach (var other in allKeys?.OfType<IdentifierExpression>() ?? [])
@@ -506,12 +514,13 @@ public class AggregateEngine
             || name == "TOTAL" || name == "GROUP_CONCAT";
     }
 
-    private void CollectAggregates(Expression expr, List<FunctionCallExpression> aggs)
+    /// <summary>Finds the aggregates in an expression, or the function calls that <paramref name="wanted"/> selects.</summary>
+    private void CollectAggregates(Expression expr, List<FunctionCallExpression> aggs, Func<FunctionCallExpression, bool>? wanted = null)
     {
         if (expr == null) return;
         if (expr is FunctionCallExpression f)
         {
-            if (IsAggregateFunction(f))
+            if ((wanted ?? IsAggregateFunction)(f))
             {
                 var fSql = f.ToSql();
                 if (!aggs.Any(a => a.ToSql().Equals(fSql, StringComparison.OrdinalIgnoreCase)))
@@ -519,51 +528,51 @@ public class AggregateEngine
             }
             else
             {
-                foreach (var arg in f.Arguments) CollectAggregates(arg, aggs);
+                foreach (var arg in f.Arguments) CollectAggregates(arg, aggs, wanted);
                 // ROW_NUMBER() OVER (ORDER BY SUM(v)) needs the sum of each group.
                 if (f.Window == null) return;
-                foreach (var key in f.Window.PartitionBy ?? []) CollectAggregates(key, aggs);
-                foreach (var order in f.Window.OrderBy ?? []) CollectAggregates(order.Expression, aggs);
+                foreach (var key in f.Window.PartitionBy ?? []) CollectAggregates(key, aggs, wanted);
+                foreach (var order in f.Window.OrderBy ?? []) CollectAggregates(order.Expression, aggs, wanted);
             }
         }
         else if (expr is BinaryExpression b)
         {
-            CollectAggregates(b.Left, aggs);
-            CollectAggregates(b.Right, aggs);
+            CollectAggregates(b.Left, aggs, wanted);
+            CollectAggregates(b.Right, aggs, wanted);
         }
-        else if (expr is UnaryExpression u) CollectAggregates(u.Expression, aggs);
+        else if (expr is UnaryExpression u) CollectAggregates(u.Expression, aggs, wanted);
         else if (expr is CaseExpression c)
         {
-            if (c.InputExpression != null) CollectAggregates(c.InputExpression, aggs);
+            if (c.InputExpression != null) CollectAggregates(c.InputExpression, aggs, wanted);
             foreach (var w in c.WhenClauses)
             {
-                CollectAggregates(w.Condition, aggs);
-                CollectAggregates(w.Result, aggs);
+                CollectAggregates(w.Condition, aggs, wanted);
+                CollectAggregates(w.Result, aggs, wanted);
             }
-            if (c.ElseResult != null) CollectAggregates(c.ElseResult, aggs);
+            if (c.ElseResult != null) CollectAggregates(c.ElseResult, aggs, wanted);
         }
-        else if (expr is IsNullExpression isnull) CollectAggregates(isnull.Expression, aggs);
-        else if (expr is IsDistinctFromExpression idf) { CollectAggregates(idf.Left, aggs); CollectAggregates(idf.Right, aggs); }
+        else if (expr is IsNullExpression isnull) CollectAggregates(isnull.Expression, aggs, wanted);
+        else if (expr is IsDistinctFromExpression idf) { CollectAggregates(idf.Left, aggs, wanted); CollectAggregates(idf.Right, aggs, wanted); }
         else if (expr is InExpression inExpr)
         {
-            CollectAggregates(inExpr.Left, aggs);
-            CollectAggregates(inExpr.Right, aggs);
+            CollectAggregates(inExpr.Left, aggs, wanted);
+            CollectAggregates(inExpr.Right, aggs, wanted);
         }
         else if (expr is ListExpression l)
         {
-            foreach (var item in l.Items) CollectAggregates(item, aggs);
+            foreach (var item in l.Items) CollectAggregates(item, aggs, wanted);
         }
         else if (expr is BetweenExpression between)
         {
-            CollectAggregates(between.Left, aggs);
-            CollectAggregates(between.Start, aggs);
-            CollectAggregates(between.End, aggs);
+            CollectAggregates(between.Left, aggs, wanted);
+            CollectAggregates(between.Start, aggs, wanted);
+            CollectAggregates(between.End, aggs, wanted);
         }
         else if (expr is LikeExpression like)
         {
-            CollectAggregates(like.Left, aggs);
-            CollectAggregates(like.Pattern, aggs);
-            if (like.EscapeChar != null) CollectAggregates(like.EscapeChar, aggs);
+            CollectAggregates(like.Left, aggs, wanted);
+            CollectAggregates(like.Pattern, aggs, wanted);
+            if (like.EscapeChar != null) CollectAggregates(like.EscapeChar, aggs, wanted);
         }
     }
 

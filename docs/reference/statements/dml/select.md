@@ -167,7 +167,9 @@ GROUP BY region;
 
 `GROUP BY` and `HAVING` can also use the alias of a select item. A column of the table comes before an alias with the same name. The example above has one row for each `region`, so `East` and `EAST` can give two rows with `SET CASE_SENSITIVE ON`. To group by a changed value, repeat the expression, as in `GROUP BY UPPER(region)`. `ORDER BY` uses the alias first.
 
-With `ROLLUP`, `CUBE` and `GROUPING SETS`, a column that a row leaves out is `NULL`. `GROUPING(column)` returns 1 for such a row and 0 for the others.
+With `ROLLUP`, `CUBE` and `GROUPING SETS`, a column that a row leaves out is `NULL`. `GROUPING(column)` returns 1 for such a row and 0 for the others. You can use it in the select list, `HAVING` and `ORDER BY`: `HAVING GROUPING(region) = 1` keeps only the rows without a region.
+
+`ORDER BY` in a grouped query can use an aggregate or a group expression that is not in the select list, as in `SELECT region FROM #sales GROUP BY region ORDER BY MAX(amount) DESC`. With `DISTINCT`, select it too.
 
 ## Size Limits
 
