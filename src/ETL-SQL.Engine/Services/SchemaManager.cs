@@ -66,10 +66,18 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             await foreach (var _ in MutationGuard.Statement(replaceSql, () => replaceSql.ExecuteRawSql($"DROP TABLE IF EXISTS {_evaluator.GetSqlTableName(stmt.TargetTable, replaceSql.Dialect)};", null, _evaluator.CancellationToken))) { }
         }
 
-        if (isTemp || !connections.ContainsKey(connName))
+        // A table of this session: a temp table, a table variable, or a table with a plain name and no connection.
+        var isSessionTable = stmt.TargetTable.ConnectionName == null
+            && connections.TryGetValue(connName, out var existing) && existing is (InMemoryDataSource or AppendOnlyColumnDataSource);
+        if (isTemp || isSessionTable || !connections.ContainsKey(connName))
         {
             // COMPAT_BREAK: 0.24.0 — IF NOT EXISTS replaced an existing table with an empty one (#380).
             if (stmt.IfNotExists && connections.ContainsKey(connName)) return;
+            // COMPAT_BREAK: 0.24.0 — a second CREATE TABLE replaced the table, and its rows were lost (#389).
+            if (!stmt.OrReplace && connections.ContainsKey(connName))
+                throw new ExecutionException(
+                    $"The table {connName} exists. Use DROP TABLE first, or CREATE OR REPLACE TABLE to replace it and its rows. CREATE TABLE IF NOT EXISTS keeps it.",
+                    null, stmt.Line, stmt.Column);
             foreach (var column in stmt.Columns) ETL_SQL.Core.Data.TypeConverter.RequireKnown(column.DataType);
             if (stmt.Columns.Find(column => column.IsIdentity) is { } identity) RequireNumberType(identity);
 

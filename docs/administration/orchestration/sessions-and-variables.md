@@ -33,7 +33,11 @@ Pick one of these for a script you will run more than once in the editor:
 | `DROP CONNECTION name;` at the end | Removes the connection, so the next run creates it again. | Scripts that should leave nothing behind in the session. |
 
 `SELECT ... INTO #name` replaces an existing `#temp` table on every run, with or without
-`INTERACTIVE_MODE`. Keep `INTERACTIVE_MODE` out of scheduled and production scripts:
+`INTERACTIVE_MODE`. A plain `CREATE TABLE #name` stops the second run, because the table exists, and
+`INTERACTIVE_MODE` does not change that. Use `CREATE OR REPLACE TABLE #name`, or
+`DROP TABLE IF EXISTS #name;` before it.
+
+Keep `INTERACTIVE_MODE` out of scheduled and production scripts:
 there, a duplicate `CREATE CONNECTION` is usually a mistake and should fail.
 
 ### Command-line sessions and checkpoints (`--session`, `--resume`)

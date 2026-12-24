@@ -15,7 +15,6 @@ namespace ETL_SQL.Tests.Statements
         private Evaluator GetEvaluator()
         {
             var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
-            ev.Connections["#data"] = new InMemoryDataSource();
             return ev;
         }
 
