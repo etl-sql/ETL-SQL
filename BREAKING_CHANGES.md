@@ -24,6 +24,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: regular expressions match case
+- **What changed**: `REGEXP_LIKE`, `REGEXP_SUBSTR`, `REGEXP_REPLACE`, `REGEXP_INSTR`, `REGEXP_COUNT`, `REGEXP_MATCHES` and `REGEXP_SPLIT_TO_TABLE` match case. Without flags they ignored case, but with any flag, such as `m`, they matched case.
+- **Who is affected**: Scripts that use these functions without flags and need a pattern such as `'abc'` or `'[A-Z]'` to match both cases.
+- **Migration**: Add the flag `i`, as in `REGEXP_LIKE(name, 'smith', 'i')`, or start the pattern with `(?i)`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: JSON, XML and text functions follow their reference pages
 - **What changed**: `JSON_MODIFY` with `NULL` removes the key; it wrote `null`. `JSON_OBJECT`, `XMLATTRIBUTES` and `XMLFOREST` refuse a name without a value and a `NULL` name; they left it out or made up a name. `STRING_ESCAPE` escapes only quotes, backslashes and control characters, and refuses a type other than `'json'`. `REGEXP_INSTR` reads its fifth argument as the option and its sixth as the flags. `REGEXP_MATCHES` and `REGEXP_SPLIT_TO_TABLE` return no rows for `NULL`; it was an error.
 - **Who is affected**: Scripts that relied on the old results, such as flags in the fifth argument of `REGEXP_INSTR`.

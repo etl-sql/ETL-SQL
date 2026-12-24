@@ -15,7 +15,7 @@ REGEXP_SUBSTR(string, pattern, position, occurrence, flags)
 - **pattern** - PCRE regular expression.
 - **position** - Optional 1-based start position. Defaults to `1`.
 - **occurrence** - Optional match occurrence to return. Defaults to `1`.
-- **flags** - Optional modifier flags, such as `i`, `m`, or `s`.
+- **flags** - Optional modifier flags: `i` ignores case, `m` lets `^` and `$` match at each line, and `s` lets `.` match a line break. Without `i`, the pattern matches case.
 
 ## Returns
 

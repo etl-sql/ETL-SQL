@@ -19,7 +19,7 @@ namespace ETL_SQL.Tests.Functions
             await AssertEval(ev, "REGEXP_LIKE('Hello World', 'Hello')", true);
             await AssertEval(ev, "REGEXP_LIKE('Hello World', '^Hello')", true);
             await AssertEval(ev, "REGEXP_LIKE('Hello World', 'world$', 'i')", true);
-            await AssertEval(ev, "REGEXP_LIKE('Hello World', 'world$')", true); // Default is 'i'
+            await AssertEval(ev, "REGEXP_LIKE('Hello World', 'world$')", false); // Matches case by default (#408)
             await AssertEval(ev, "REGEXP_LIKE('12345', '^\\d+$')", true);
             await AssertEval(ev, "REGEXP_LIKE('abcde', '^\\d+$')", false);
         }

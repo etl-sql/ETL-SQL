@@ -13,7 +13,7 @@ REGEXP_LIKE(string, pattern, flags)
 
 - **string** - String to test.
 - **pattern** - PCRE regular expression.
-- **flags** - Optional modifier flags, such as `i` for case-insensitive, `m` for multiline, or `s` for dotall.
+- **flags** - Optional modifier flags: `i` ignores case, `m` lets `^` and `$` match at each line, and `s` lets `.` match a line break. Without `i`, the pattern matches case.
 
 ## Returns
 
@@ -21,7 +21,7 @@ Returns `1` when `string` matches `pattern`; otherwise returns `0`.
 
 ## Null Behavior
 
-Returns `0` when `string` or `pattern` is `NULL`.
+Returns `NULL` when `string` or `pattern` is `NULL`.
 
 ## Examples
 
@@ -32,7 +32,7 @@ SELECT REGEXP_LIKE('hello@example.com', '^[^@]+@[^@]+\.[^@]+$') AS is_email;
 ```sql
 SELECT *
 FROM #emails
-WHERE REGEXP_LIKE(email, '@gmail\.com$') = 0;
+WHERE REGEXP_LIKE(email, '@gmail\.com$', 'i') = 0;
 ```
 
 ## References

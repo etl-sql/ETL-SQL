@@ -41,6 +41,18 @@ public sealed class DocumentedArgumentTests
     [InlineData("JSON_MODIFY('{\"a\":[1,2]}', '$.a[0]', NULL)", "{\"a\":[null,2]}")]
     [InlineData("STRING_ESCAPE('é<\"', 'json')", "é<\\\"")]
     [InlineData("REGEXP_INSTR('xab', 'ab', 1, 1, 1)", "4")]
+    // #408: regular expressions match case, and i ignores it.
+    [InlineData("REGEXP_INSTR('aAb', 'A')", "2")]
+    [InlineData("REGEXP_INSTR('aAb', 'A', 1, 1, 0, 'i')", "1")]
+    [InlineData("REGEXP_COUNT('aAb', 'A')", "1")]
+    [InlineData("REGEXP_COUNT('aAb', 'A', 1, 'i')", "2")]
+    [InlineData("REGEXP_SUBSTR('aAb', '[A-Z]')", "A")]
+    [InlineData("REGEXP_SUBSTR('aAb', '[A-Z]', 1, 1, 'i')", "a")]
+    [InlineData("REGEXP_REPLACE('aAb', '[A-Z]', '-')", "a-b")]
+    [InlineData("REGEXP_REPLACE('aAb', '[A-Z]', '-', 1, 0, 'i')", "---")]
+    [InlineData("REGEXP_REPLACE('aAb', '(?i)A', '-')", "--b")]
+    [InlineData("(SELECT COUNT(*) FROM REGEXP_MATCHES('aAb', '[A-Z]'))", "1")]
+    [InlineData("(SELECT COUNT(*) FROM REGEXP_SPLIT_TO_TABLE('1x2X3', 'X'))", "2")]
     [InlineData("XMLELEMENT('e', XMLATTRIBUTES('k', 'a\"<b'), 'x')", "<e k=\"a&quot;&lt;b\">x</e>")]
     [InlineData("XMLELEMENT(NULL, 'x')", null)]
     public async Task The_result_is_what_the_page_says(string call, string? expected) =>

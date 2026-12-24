@@ -11,7 +11,7 @@ SELECT * FROM REGEXP_SPLIT_TO_TABLE(string, pattern)
 ## Parameters
 
 - **string** - Source string to split.
-- **pattern** - Regular expression separator.
+- **pattern** - Regular expression separator. It matches case. To ignore case, start it with `(?i)`.
 
 ## Returns
 

@@ -37,8 +37,9 @@ namespace ETL_SQL.Engine.Functions
 
         private static RegexOptions GetOptions(string? flags)
         {
+            // COMPAT_BREAK: 0.24 — without flags, a pattern used to ignore case; with any flag, it did not (#408).
             var options = RegexOptions.None;
-            if (string.IsNullOrEmpty(flags)) return RegexOptions.IgnoreCase; // Default to case-insensitive
+            if (string.IsNullOrEmpty(flags)) return options;
 
             if (flags.Contains("i")) options |= RegexOptions.IgnoreCase;
             if (flags.Contains("m")) options |= RegexOptions.Multiline;
