@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Portal.Data;
 using Microsoft.AspNetCore.Identity;
@@ -77,7 +78,9 @@ public sealed partial class ConfigurationPromotionValidationService(
             .ToList();
         if (findings.Count > 0) return new(findings, applied);
 
-        var statements = Flatten(parsed.Statements).ToArray();
+        var statements = Flatten(parsed.Statements, findings).ToArray();
+        if (findings.Count > 0) return new(findings, applied);
+
         var plan = new List<PlanEntry>();
         AddDuplicateFindings(statements, findings);
         foreach (var statement in statements)
@@ -168,18 +171,21 @@ public sealed partial class ConfigurationPromotionValidationService(
     private static PlanEntry Planned(string kind, string name, bool exists, bool collides) =>
         new(kind, name, !exists ? "Create" : collides ? "Collision" : "Match");
 
-    private static IEnumerable<Statement> Flatten(IEnumerable<Statement> statements)
+    private static IEnumerable<Statement> Flatten(IEnumerable<Statement> statements, List<Finding> findings)
     {
         foreach (var statement in statements)
         {
             if (statement is ExecuteRemoteBlockStatement block)
             {
-                foreach (var nested in Flatten(block.Body.Statements)) yield return nested;
+                foreach (var nested in Flatten(block.Body.Statements, findings)) yield return nested;
             }
             else if (statement is ExecutePushdownStatement push && !string.IsNullOrWhiteSpace(push.SqlText))
             {
                 var parsed = new Parser(new Lexer(push.SqlText).Tokenize(), push.SqlText).Parse();
-                foreach (var nested in Flatten(parsed.Statements)) yield return nested;
+                // The text can hold a credential, so the finding does not quote it (#418).
+                findings.AddRange(parsed.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
+                    .Select(d => new Finding("PV003", "Error", $"line:{push.Line}", $"Syntax error in line {d.Line} of this block.")));
+                foreach (var nested in Flatten(parsed.Statements, findings)) yield return nested;
             }
             else yield return statement;
         }

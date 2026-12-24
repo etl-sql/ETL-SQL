@@ -58,4 +58,24 @@ public sealed class ConfigurationPromotionValidationTests
         Assert.Contains(result.Findings, finding => finding.Code == "PV002");
         Assert.DoesNotContain(secret, System.Text.Json.JsonSerializer.Serialize(result));
     }
+
+    [Fact]
+    public async Task Validation_ReportsASyntaxErrorInTheBlockWithoutEchoingIt()
+    {
+        using var factory = new PortalWebFactory();
+        _ = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<ConfigurationPromotionValidationService>();
+
+        var result = await validator.ValidateAsync("""
+            EXECUTE portal BEGIN
+                CREATE GROUP 'one' WITH (DESCRIPTION = 'One');
+                'never-echo-this' CREATE GROUP 'two';
+            END;
+            """, null);
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Findings, finding => finding.Code == "PV003" && finding.Severity == "Error");
+        Assert.DoesNotContain("never-echo-this", System.Text.Json.JsonSerializer.Serialize(result));
+    }
 }

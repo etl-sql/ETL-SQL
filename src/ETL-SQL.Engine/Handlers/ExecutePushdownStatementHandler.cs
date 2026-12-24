@@ -186,6 +186,13 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException($"Failed to parse admin block for '{connectionName}': {ex.Message}");
         }
 
+        // COMPAT_BREAK: 0.24 — a statement with a syntax error was left out, and the others ran (#418).
+        // The parser's message can quote a password from the block, so only the place is given.
+        if (parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+            throw new ExecutionException(
+                $"The block for '{connectionName}' has a syntax error in line {error.Line}, column {error.Column} of the block. None of it ran.",
+                null, stmt.Line, stmt.Column);
+
         context.Log($"Executing admin block on {connectionName}...");
         foreach (var innerStmt in parsed.Statements)
         {

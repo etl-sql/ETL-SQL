@@ -45,6 +45,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: an administration block with a syntax error does not run
+- **What changed**: `EXECUTE portal BEGIN ... END` stops with an error if a statement in it has a syntax error. That statement was skipped, and the others ran.
+- **Who is affected**: Administration scripts with a syntax error in such a block.
+- **Migration**: Correct the statement. Then check that what it was meant to do was not missing before.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: GENERATE CALENDAR numbers Sunday as 7
 - **What changed**: `DayOfWeek` is 7 for Sunday; it was 0.
 - **Who is affected**: Scripts that test `DayOfWeek = 0`.

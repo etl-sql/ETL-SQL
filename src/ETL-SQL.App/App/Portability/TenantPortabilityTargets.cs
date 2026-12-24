@@ -1,5 +1,6 @@
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
@@ -87,6 +88,10 @@ public sealed partial class EnginePortalConfigurationTarget(
                 case ExecutePushdownStatement pushdown:
                     var innerScript = new Parser(
                         new Lexer(pushdown.SqlText).Tokenize(), pushdown.SqlText).Parse();
+                    // The text can hold a resolved password, so the message does not quote it (#418).
+                    if (innerScript.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+                        throw new TenantBundleCompositionException(
+                            $"The EXECUTE portal block has a syntax error in line {error.Line} of the block.");
                     foreach (var inner in innerScript.Statements) yield return inner;
                     break;
             }

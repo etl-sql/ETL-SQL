@@ -1,4 +1,5 @@
 using ETL_SQL.App.Portability;
+using ETL_SQL.App;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
@@ -107,6 +108,48 @@ public sealed class TenantPortabilityTargetsTests
 
         await Assert.ThrowsAsync<TenantBundleCompositionException>(() =>
             target.PlanAsync(script, new Dictionary<string, string>(), CancellationToken.None));
+    }
+
+    // #418: the broken statement was left out, and the others ran.
+    [Trait("CompatBreak", "0.24")]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAdminBlockWithASyntaxErrorRunsNothing(bool whatIf)
+    {
+        var connection = new Mock<IPortalAdminConnection>();
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.Connections["portal"] = connection.Object;
+        var script = $"""
+            {(whatIf ? "SET WHAT_IF ON;" : "")}
+            EXECUTE portal BEGIN
+              CREATE GROUP 'one';
+              CREATE USER 'two' WITH (EMAIL = 'a@example.test', PASSWORD 'never-echo-this');
+              CREATE GROUP 'three';
+            END;
+            """;
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            evaluator.Evaluate(new Parser(new Lexer(script).Tokenize(), script).Parse()));
+
+        Assert.Contains("syntax error in line 2,", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("never-echo-this", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(connection.Invocations, call => call.Method.Name.EndsWith("AdminStatementAsync", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ThePortalTargetReportsASyntaxErrorInTheBlock()
+    {
+        // The text can hold a resolved password, so the message must not quote it.
+        const string script = "EXECUTE portal BEGIN CREATE GROUP 'one'; 'never-echo-this' CREATE GROUP 'two'; END;";
+        var target = new EnginePortalConfigurationTarget(
+            DependencyInjectionSetup.BuildServiceProvider(), () => new Mock<IPortalAdminConnection>().Object);
+
+        var error = await Assert.ThrowsAsync<TenantBundleCompositionException>(() =>
+            target.PlanAsync(script, new Dictionary<string, string>(), CancellationToken.None));
+
+        Assert.Contains("syntax error", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("never-echo-this", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
