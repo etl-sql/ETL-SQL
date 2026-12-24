@@ -109,6 +109,13 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
             if (requireFederatedIdentity && inProcessTenant is not null)
                 services.AddSingleton<ITenantStorageHostAuthorityProvider>(new TestStorageHost(inProcessTenant, TempDir));
 
+            // The default file is relative to the working directory, which all test processes share. A host that
+            // starts ends every process in that file, so it would end the running jobs of another test process.
+            services.RemoveAll<ETL_SQL.Orchestrator.Execution.ChildProcessTracker>();
+            services.AddSingleton(provider => new ETL_SQL.Orchestrator.Execution.ChildProcessTracker(
+                provider.GetRequiredService<ILogger<ETL_SQL.Orchestrator.Execution.ChildProcessTracker>>(),
+                Path.Combine(TempDir, "child-pids.json")));
+
             if (!EnableApplicationFileLogging)
             {
                 // ClearProviders only affects host logging. Engine jobs resolve LoggerService

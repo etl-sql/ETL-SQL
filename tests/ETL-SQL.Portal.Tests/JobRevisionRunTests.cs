@@ -47,7 +47,7 @@ public sealed class JobRevisionRunTests : IDisposable
         Assert.Equal(Sha(Revised), accepted["scriptHash"]!.GetValue<string>());
 
         var run = await FollowAsync(accepted["runId"]!.GetValue<long>(), Operator);
-        Assert.Equal("SUCCESS", run["status"]!.GetValue<string>());
+        AssertSucceeded(run);
         // The hash recorded on the run is the hash of what ran, not of what the job stores.
         Assert.Equal(Sha(Revised), run["scriptHash"]!.GetValue<string>());
         Assert.Equal("PIPELINE:1", run["jobName"]!.GetValue<string>());
@@ -92,7 +92,7 @@ public sealed class JobRevisionRunTests : IDisposable
         var allowed = await SubmitAsync("PIPELINE:3", Author, Revised);
         Assert.Equal(HttpStatusCode.Accepted, allowed.StatusCode);
         var runId = (await Body(allowed))["runId"]!.GetValue<long>();
-        Assert.Equal("SUCCESS", (await FollowAsync(runId, Author))["status"]!.GetValue<string>());
+        AssertSucceeded(await FollowAsync(runId, Author));
 
         // READ follows a run it could not start; no grant at all does not.
         using (var read = Request(HttpMethod.Get, $"/api/job-runs/{runId}", reader))
@@ -279,7 +279,7 @@ public sealed class JobRevisionRunTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         var refusal = await Body(response);
         Assert.Equal("run_already_finished", refusal["code"]!.GetValue<string>());
-        Assert.Equal("SUCCESS", refusal["status"]!.GetValue<string>());
+        AssertSucceeded(refusal);
         // Asking to cancel a finished run does not rewrite how it finished.
         using var read = Request(HttpMethod.Get, $"/api/job-runs/{runId}", Operator);
         Assert.Equal("SUCCESS", (await Body(await client.SendAsync(read)))["status"]!.GetValue<string>());
@@ -347,6 +347,10 @@ public sealed class JobRevisionRunTests : IDisposable
             await Task.Delay(25);
         }
     }
+
+    /// <summary>A run that fails under load must say why; the status alone does not.</summary>
+    private static void AssertSucceeded(JsonObject run)
+        => Assert.True(run["status"]!.GetValue<string>() == "SUCCESS", run.ToJsonString());
 
     private async Task<JsonObject> FollowAsync(long runId, OrchestratorCaller caller)
     {
