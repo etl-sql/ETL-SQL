@@ -140,6 +140,8 @@ public class EbnfConformanceTests
         {
             var sql = AddRequiredSemanticContext((rules["select_statement"].Node.Generate(rules, new Random(40_000 + index), 0) + ";").Trim());
             var errors = ParseErrors(sql);
+            // GROUP BY 1 with SELECT * is a semantic error, which a grammar cannot express.
+            if (errors is [var only] && only.StartsWith("GROUP BY positional reference cannot be used", StringComparison.Ordinal)) continue;
             Assert.True(errors.Count == 0,
                 $"select_statement derivation {index} generated rejected SQL.\nGenerated SQL:\n{sql}\n\nDiagnostics:\n{string.Join("\n", errors)}");
             var words = " " + Regex.Replace(sql, @"\s+", " ") + " ";

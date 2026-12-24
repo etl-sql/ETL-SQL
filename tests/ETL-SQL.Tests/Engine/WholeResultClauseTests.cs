@@ -37,6 +37,12 @@ public class WholeResultClauseTests
     [InlineData("WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r LIMIT 5) SELECT n FROM r", "n: 1 | 2 | 3 | 4 | 5")]
     [InlineData("WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 5 ORDER BY n DESC LIMIT 2) SELECT n FROM r", "n: 5 | 4")]
     // HAVING without GROUP BY was ignored (#365).
+    // INTERSECT runs first (#378).
+    [InlineData("SELECT 1 AS x UNION SELECT 2 INTERSECT SELECT 2", "x: 1 | 2")]
+    [InlineData("(SELECT 1 AS x UNION SELECT 2) INTERSECT SELECT 2", "x: 2")]
+    [InlineData("SELECT 1 AS x EXCEPT SELECT 1 INTERSECT SELECT 2", "x: 1")]
+    [InlineData("SELECT 1 AS x INTERSECT SELECT 1 UNION ALL SELECT 2 INTERSECT SELECT 2 INTERSECT SELECT 3 UNION ALL SELECT 4", "x: 1 | 4")]
+    [InlineData("SELECT id FROM #t UNION ALL SELECT k FROM #u INTERSECT SELECT 7 ORDER BY 1 DESC LIMIT 2", "id: 7 | 3")]
     [InlineData("SELECT 1 AS a FROM #t HAVING 1 < 2", "a: 1")]
     [InlineData("SELECT 1 AS a FROM #t HAVING 1 > 2", ": ")]
     [InlineData("SELECT 1 AS a FROM #t WHERE id = 0 HAVING 1 < 2", "a: 1")]
@@ -84,6 +90,17 @@ public class WholeResultClauseTests
         var script = Rows + $"BEGIN TRY UPDATE #t SET s = 'hit' {clauses}; END TRY BEGIN CATCH PRINT 'refused'; END CATCH; ";
         Assert.Equal("s: a | b | c", await QueryResultText.RunAsync(script + "SELECT s FROM #t;"));
         Assert.Contains("Use MERGE", await QueryResultText.ErrorAsync(Rows + $"UPDATE #t SET s = 'hit' {clauses};"));
+    }
+
+    [Theory]
+    [InlineData("SELECT a FROM #a UNION SELECT a FROM #b INTERSECT SELECT a FROM #c;", "(SELECT a FROM #a) UNION ((SELECT a FROM #b) INTERSECT (SELECT a FROM #c));")]
+    [InlineData("(SELECT a FROM #a UNION SELECT a FROM #b) INTERSECT SELECT a FROM #c;", "((SELECT a FROM #a) UNION (SELECT a FROM #b)) INTERSECT (SELECT a FROM #c);")]
+    public void Formatted_set_operation_keeps_its_order(string script, string expected)
+    {
+        static string Format(string text) => new Parser(new Lexer(text).Tokenize(), text).Parse().Statements.Single().ToSql();
+
+        Assert.Equal(expected, Format(script));
+        Assert.Equal(expected, Format(expected));
     }
 
     [Theory]

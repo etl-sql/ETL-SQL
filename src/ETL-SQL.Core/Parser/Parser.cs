@@ -456,13 +456,12 @@ public class Parser : IParser
                 op = SetOpType.EXCEPT;
             }
 
-            var isBareSelect = Current.Type == TokenType.SELECT;
-            _keepOrderPositions = isBareSelect;
-            var right = ParseQueryTerm();
-            if (isBareSelect)
+            var right = ParseLaterTerm();
+            // COMPAT_BREAK: 0.24 — INTERSECT runs before UNION and EXCEPT. All of them used to run from left to right (#378).
+            while (op != SetOpType.INTERSECT && Match(TokenType.INTERSECT))
             {
-                if (AtSetOperator()) right = ResolveOrderPositions((SelectStatement)right);
-                else (right, tail) = TakeTail((SelectStatement)right);
+                right = new SetOperationStatement(right, SetOpType.INTERSECT, ParseLaterTerm());
+                steps++;
             }
             if (run.Count > 0 && (run[^1].Operation != op || byName))
             {
@@ -495,6 +494,17 @@ public class Parser : IParser
         // Global semicolon consumption for top level queries
         if (Current.Type == TokenType.SEMICOLON) Advance();
         return left;
+
+        Statement ParseLaterTerm()
+        {
+            var isBareSelect = Current.Type == TokenType.SELECT;
+            _keepOrderPositions = isBareSelect;
+            var term = ParseQueryTerm();
+            if (!isBareSelect) return term;
+            if (AtSetOperator()) return ResolveOrderPositions((SelectStatement)term);
+            (term, tail) = TakeTail((SelectStatement)term);
+            return term;
+        }
     }
 
     private bool AtSetOperator() =>

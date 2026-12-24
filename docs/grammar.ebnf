@@ -531,7 +531,7 @@ execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expr
 column_list = identifier { "," identifier } ;
 expression_list = expression { "," expression } ;
 
-merge_statement = "MERGE" [ "INTO" ] table_reference [ "AS" identifier ] "USING" table_reference [ "AS" identifier ] "ON" expression merge_when_clause { merge_when_clause } [ output_clause ] ;
+merge_statement = "MERGE" [ "INTO" ] table_reference [ "AS" identifier ] "USING" ( table_reference | "(" query_expression ")" ) [ "AS" identifier ] "ON" expression merge_when_clause { merge_when_clause } [ output_clause ] ;
 merge_files_statement = "MERGE" "FILES" expression "TO" expression
                         [ "WITH" "(" ( "HEADER" | "OVERWRITE" ) "=" expression { "," ( "HEADER" | "OVERWRITE" ) "=" expression } ")" ] ;
 merge_when_clause = "WHEN" "MATCHED" [ "AND" expression ] "THEN" ( "UPDATE" "SET" assignment_list | "DELETE" )
@@ -543,10 +543,15 @@ with_statement = with_clause statement ;
 cte_definition = identifier [ "(" column_list ")" ] "AS" "(" query_expression ")" ;
 
 query_expression = [ with_clause ] query_body ;
-query_body = query_term { set_operator query_term } ;
+query_body = query_term | query_term set_operator { query_term set_operator } last_query_term ;
 query_term = select_body | "(" query_expression ")" ;
-select_statement = query_term { set_operator query_term } ;
-select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_list
+last_query_term = last_select_body | "(" query_expression ")" ;
+select_statement = query_term | query_term set_operator { query_term set_operator } last_query_term ;
+select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_core
+              [ order_by_clause ] [ row_limit_clause ] [ sample_clause ] { on_failure_clause } ;
+last_select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_core [ sample_clause ] { on_failure_clause }
+                 | "SELECT" [ "DISTINCT" | "ALL" ] [ top_count ] select_core [ order_by_clause ] [ row_limit_clause ] { on_failure_clause } ;
+select_core = select_list
               [ "INTO" table_reference ]
               [ "FROM" from_reference { "," [ "LATERAL" ] from_reference } { join_clause } ]
               [ "WHERE" expression ]
@@ -555,18 +560,17 @@ select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_list
                                | grouping_expression { "," grouping_expression } [ "," ] ) ]
               [ "HAVING" expression ]
               [ "WINDOW" named_window { "," additional_named_window } ]
-              [ "QUALIFY" expression ]
-              [ "ORDER" "BY" ( "ALL" [ "ASC" | "DESC" ] | order_list [ "," ] ) ]
-              [ row_limit_clause ]
-              [ "USING" "SAMPLE" number ( "PERCENT" | "ROWS" ) [ "REPEATABLE" "(" number ")" ] ]
-              { on_failure_clause } ;
+              [ "QUALIFY" expression ] ;
+order_by_clause = "ORDER" "BY" ( "ALL" [ "ASC" | "DESC" ] | order_list [ "," ] ) ;
+sample_clause = "USING" "SAMPLE" number ( "PERCENT" | "ROWS" ) [ "REPEATABLE" "(" number ")" ] ;
 on_failure_clause = "ON" "FAILURE" ( "THROW"
                   | "WARN" [ "TO" table_reference [ "WITH" "(" "RETENTION" "=" retention_literal ")" ] ]
                   | "QUARANTINE" "TO" table_reference [ "WITH" failure_options ] ) ;
 failure_options = "(" ( "RETENTION" "=" retention_literal [ "," "HANDLING" "=" ( "SCRIPT" | "STEWARD" ) ]
                 | "HANDLING" "=" ( "SCRIPT" | "STEWARD" ) [ "," "RETENTION" "=" retention_literal ] ) ")" ;
 retention_literal = string_literal ;
-top_clause = "TOP" ( number | variable_name | "(" ( number | variable_name ) ")" ) [ "PERCENT" ] [ "WITH" "TIES" ] ;
+top_count = "TOP" ( number | variable_name | "(" ( number | variable_name ) ")" ) [ "PERCENT" ] ;
+top_clause = top_count [ "WITH" "TIES" ] ;
 row_limit_clause = "LIMIT" ( number | variable_name ) [ "OFFSET" expression [ "ROW" | "ROWS" ] ]
                  | [ "OFFSET" expression [ "ROW" | "ROWS" ] ] "FETCH" ( "FIRST" | "NEXT" ) expression ( "ROW" | "ROWS" ) "ONLY"
                  | "OFFSET" expression [ "ROW" | "ROWS" ] ;

@@ -38,6 +38,18 @@ SELECT 3 AS a;                    -- (1,2), (3, NULL)
 `UNION`, `UNION ALL`, `EXCEPT` and `INTERSECT` match columns by position, and the result has the names of the first
 query. Each query must return the same number of columns. `BY NAME` matches by name instead.
 
+## Order of Evaluation
+
+`INTERSECT` runs before `UNION`, `EXCEPT` and `MINUS`, which run from left to right. Use parentheses for another order.
+
+```sql
+-- #a, and the rows that are in both #b and #c
+SELECT id FROM #a UNION SELECT id FROM #b INTERSECT SELECT id FROM #c;
+
+-- The rows of #a and #b that are also in #c
+(SELECT id FROM #a UNION SELECT id FROM #b) INTERSECT SELECT id FROM #c;
+```
+
 ## Sort and Limit
 
 `ORDER BY`, `LIMIT`, `OFFSET` and `FETCH` after the last query apply to the whole result. Use the column names of the
