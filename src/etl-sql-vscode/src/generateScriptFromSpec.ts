@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as cp from 'child_process';
 import { log } from './logger';
+import { trackProcess } from './ownProcesses';
 
 /**
  * Spec file extensions the command accepts. A VS Code chat model takes text only, so binary
@@ -71,9 +72,9 @@ async function compileSpec(exePath: string, json: string, outputPath: string, to
         try {
             if (token.isCancellationRequested) {return false;}
             const code = await new Promise<number | null>((resolve) => {
-                const child = cp.spawn(exePath, ['gen-script', '-s', input, '-o', outputPath], {
+                const child = trackProcess(cp.spawn(exePath, ['gen-script', '-s', input, '-o', outputPath], {
                     shell: false, stdio: 'ignore', windowsHide: true, signal: controller.signal,
-                });
+                }));
                 let launchFailed = false;
                 child.on('error', () => { launchFailed = true; });
                 // Wait for close so the compiler has released the JSON before cleanup.

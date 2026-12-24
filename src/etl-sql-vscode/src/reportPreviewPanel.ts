@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as nodeCrypto from 'crypto';
 import * as logger from './logger';
+import { trackProcess } from './ownProcesses';
 import { escapeHtml } from './htmlEscape';
 import { isAllowedDrillReport, resolveDrillReport } from './drillTarget';
 
@@ -234,7 +235,7 @@ export class ReportPreviewPanel {
             cancellable: false
         }, async () => {
             return new Promise<void>((resolve, reject) => {
-                const proc = cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() });
+                const proc = trackProcess(cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() }));
                 let stderr = '';
                 proc.stderr.on('data', d => {
                     stderr += d.toString();
@@ -301,7 +302,7 @@ export class ReportPreviewPanel {
             }
         }
 
-        const proc = cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() });
+        const proc = trackProcess(cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() }));
         let stderr = '';
         proc.stderr.on('data', d => { stderr += d.toString(); });
         proc.on('error', err => {

@@ -11,6 +11,7 @@ import {
 import * as cp from 'child_process';
 import { ResultsPanel } from './resultsPanel';
 import { ReplManager } from './ReplManager';
+import { stopOwnProcesses, trackProcess } from './ownProcesses';
 import { ConnectionsProvider, Connection } from './connectionsProvider';
 import { SidebarProvider } from './sidebarProvider';
 import { ReportPreviewPanel } from './reportPreviewPanel';
@@ -808,39 +809,6 @@ function getSessionId(document: vscode.TextDocument): string {
     return `vs_${hash}`;
 }
 
-function forceKillProcesses() {
-    // Pass arguments as an array via execFileSync (no shell), so the OS username taken from the
-    // environment (USERNAME / USER / LOGNAME) can never be interpreted as part of the command even
-    // if it contains shell metacharacters. Each kill is run and its non-zero exit ignored
-    // independently (pkill/taskkill exit non-zero when nothing matches), preserving the previous
-    // "|| true" semantics without a shell.
-    const tryExec = (file: string, args: string[]) => {
-        try {
-            cp.execFileSync(file, args, { stdio: 'ignore' });
-        } catch {
-            // Ignore errors (e.g. no matching processes are running)
-        }
-    };
-
-    if (os.platform() === 'win32') {
-        const username = process.env.USERNAME;
-        const targets = ['/IM', 'ETL-SQL.exe', '/IM', 'ETL-SQL-LSP.exe', '/IM', 'ETL-SQL-Report.exe', '/IM', 'ETL-SQL-Player.exe'];
-        tryExec('taskkill', username
-            ? ['/F', '/FI', `USERNAME eq ${username}`, ...targets]
-            : ['/F', ...targets]);
-    } else {
-        const user = process.env.USER || process.env.LOGNAME;
-        const daemonPattern = 'ETL-SQL-LSP|ETL-SQL-Report|ETL-SQL-Player';
-        if (user) {
-            tryExec('pkill', ['-9', '-u', user, '-f', daemonPattern]);
-            tryExec('pkill', ['-9', '-u', user, '-x', 'ETL-SQL']);
-        } else {
-            tryExec('pkill', ['-9', '-f', daemonPattern]);
-            tryExec('pkill', ['-9', '-x', 'ETL-SQL']);
-        }
-    }
-}
-
 export async function deactivate(): Promise<void> {
     try {
         await hostedController?.disconnectOnShutdown();
@@ -848,8 +816,8 @@ export async function deactivate(): Promise<void> {
         outputChannel?.appendLine(`[Extension] Error disconnecting hosted session: ${err}`);
     }
 
-    // Force kill processes immediately to unlock files for VS Code's installer
-    forceKillProcesses();
+    // First, because VS Code gives the extension only a short time to stop.
+    stopOwnProcesses();
 
     try {
         await ReplManager.getInstance().stopAsync();
@@ -1044,7 +1012,7 @@ async function handleExport(context: vscode.ExtensionContext, format: string, la
             cancellable: false
         }, async () => {
             return new Promise<void>((resolve, reject) => {
-                cp.execFile(reportExe.exe, args, { shell: false }, (err, stdout, stderr) => {
+                trackProcess(cp.execFile(reportExe.exe, args, { shell: false }, (err, stdout, stderr) => {
                     if (err) {
                         vscode.window.showErrorMessage(`Export failed: ${stderr || err.message}`);
                         reject(err);
@@ -1052,7 +1020,7 @@ async function handleExport(context: vscode.ExtensionContext, format: string, la
                         vscode.window.showInformationMessage(`Export successful: ${uri.fsPath}`);
                         resolve();
                     }
-                });
+                }));
             });
         });
     }
