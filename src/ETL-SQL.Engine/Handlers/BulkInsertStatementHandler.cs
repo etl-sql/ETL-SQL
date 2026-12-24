@@ -30,6 +30,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
 
         // 1. Resolve Target
+        InsertTarget.RequireCreated(context, stmt.TargetTable, "BULK INSERT", stmt);
         var destination = await context.ResolveDataSourceAsync(stmt.TargetTable);
         if (destination == null)
             throw new ExecutionException($"Target table {stmt.TargetTable.TableName} not found.");

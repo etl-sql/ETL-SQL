@@ -17,9 +17,9 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
-### v0.24.0 — Semantic: INSERT into a missing temp table is an error
-- **What changed**: `INSERT INTO #x` created `#x` when nothing had created it, so a misspelt name took the rows without a message. Now it is an error, and no table is created. The same applies to `&x`. With `WHAT_IF ON` it is a warning, because a dry run does not create the tables of `INTO`.
-- **Who is affected**: Scripts that use `INSERT INTO` to create a temp table.
+### v0.24.0 — Semantic: INSERT and BULK INSERT into a missing temp table are errors
+- **What changed**: `INSERT INTO #x` and `BULK INSERT #x` created `#x` when nothing had created it, so a misspelt name took the rows without a message. `BULK INSERT` also lost every value. Now it is an error, and no table is created. The same applies to `&x`. With `WHAT_IF ON` it is a warning, because a dry run does not create the tables of `INTO`.
+- **Who is affected**: Scripts that use `INSERT INTO` or `BULK INSERT` to create a temp table.
 - **Migration**: Create the table first with `CREATE TABLE`, or write `SELECT ... INTO #x`.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A

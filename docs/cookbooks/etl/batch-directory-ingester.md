@@ -13,6 +13,9 @@ BEGIN
     RETURN;
 END
 
+-- 1. Create the staging table with the columns of the files
+CREATE TABLE #DailyRaw (order_id INT, customer VARCHAR(100), amount DECIMAL(18, 2));
+
 FOREACH @File IN @Drops
 BEGIN
     BEGIN TRY

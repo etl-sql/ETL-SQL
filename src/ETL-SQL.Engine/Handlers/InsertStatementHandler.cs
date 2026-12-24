@@ -39,18 +39,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         if (context.VarContext.TryGetView(connName, out _))
             throw new ExecutionException($"View {connName} is read-only and cannot be used as an INSERT target.");
 
-        // COMPAT_BREAK: 0.24 — INSERT used to create a missing table, so a misspelt name took the rows without a message (#397).
-        if (stmt.TargetTable.ConnectionName == null && (connName.StartsWith('#') || connName.StartsWith('&')) && !context.Connections.ContainsKey(connName))
-        {
-            if (!context.IsWhatIf)
-                throw new ExecutionException(
-                    $"Unknown INSERT target '{connName}'. Nothing has created it; check the spelling, or create it first with CREATE TABLE or SELECT ... INTO.",
-                    null, stmt.Line, stmt.Column);
-            // A dry run does not create the table of an earlier INTO, so this may be a correct script.
-            context.Log($"WHAT IF: nothing has created '{connName}' (line {stmt.Line}). INSERT fails in a real run unless an earlier statement creates it.", ConsoleColor.Yellow);
-            context.Connections[connName] = new InMemoryDataSource();
-            if (context is Evaluator evaluator) evaluator.PreviewTempTables.Add(connName);
-        }
+        InsertTarget.RequireCreated(context, stmt.TargetTable, "INSERT", stmt);
 
         _logger.Debug("Inserting into {ConnName}", connName);
 

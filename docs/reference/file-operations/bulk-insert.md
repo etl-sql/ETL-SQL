@@ -30,6 +30,8 @@ WITH (
 - **BATCHSIZE** — Rows per write batch (default: the engine batch size).
 - **MAXERRORS** — Rejected target rows tolerated before aborting (default: `0`).
 
+The target table must exist. A load into an unknown `#table` is an error; create it first with `CREATE TABLE`.
+
 With a header, ETL-SQL maps requested target columns by name when every name is present. Otherwise
 it falls back to ordinal mapping with a warning. A source/target width mismatch also warns: surplus
 source columns are ignored and unmatched target columns remain `NULL`. If `FIRSTROW`/`HEADER` is

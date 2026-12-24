@@ -61,6 +61,62 @@ public sealed class UnknownSourceTests
         Assert.DoesNotContain(evaluator.Connections.Keys, name => name.EndsWith("mistyped", StringComparison.Ordinal));
     }
 
+    // #402. The load reported its rows, but the table it created had no columns, so every value was lost.
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("#mistyped")]
+    [InlineData("#mistyped (a, b)")]
+    [InlineData("&mistyped")]
+    public async Task BulkInsertingIntoATableNothingCreatedFailsAndCreatesNothing(string target)
+    {
+        await WithCsv(async (evaluator, path) =>
+        {
+            var failure = await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(
+                new Lexer($"BULK INSERT {target} FROM '{path}' WITH (HEADER = TRUE);").TokenizeToScript()));
+            Assert.Matches("Unknown BULK INSERT target '[#&]mistyped'.*CREATE TABLE", failure.ToString());
+            Assert.DoesNotContain(evaluator.Connections.Keys, name => name.EndsWith("mistyped", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public async Task ADryRunWarnsAboutABulkInsertIntoATableNothingCreated()
+    {
+        await WithCsv(async (evaluator, path) =>
+        {
+            await evaluator.Evaluate(new Lexer(
+                $"SET WHAT_IF ON; BULK INSERT #made FROM '{path}' WITH (HEADER = TRUE); SET WHAT_IF OFF;").TokenizeToScript());
+            Assert.Contains(evaluator.Messages, message => message.Message.Contains("WHAT IF: nothing has created '#made'", StringComparison.Ordinal));
+            Assert.DoesNotContain("#made", evaluator.Connections.Keys);
+        });
+    }
+
+    [Fact]
+    public async Task BulkInsertFillsATableTheScriptCreated()
+    {
+        await WithCsv(async (evaluator, path) =>
+        {
+            await evaluator.Evaluate(new Lexer(
+                $"CREATE TABLE #made (a INT, b INT); BULK INSERT #made FROM '{path}' WITH (HEADER = TRUE); SELECT a + b AS v FROM #made;").TokenizeToScript());
+            Assert.Equal("3", TypeConverter.ToInvariantText(Assert.Single(evaluator.LastResult!.Rows)["v"]));
+        });
+    }
+
+    private static async Task WithCsv(Func<Evaluator, string, Task> test)
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("bulk-");
+        try
+        {
+            var path = System.IO.Path.Combine(folder.FullName, "b.csv");
+            await System.IO.File.WriteAllTextAsync(path, "a,b\n1,2\n");
+            await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            await test(evaluator, path);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     // A dry run does not create the table of INTO, so a correct script must not fail in it.
     [Theory]
     [InlineData("SELECT 1 AS a INTO #made;")]
