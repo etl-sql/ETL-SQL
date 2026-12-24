@@ -78,7 +78,7 @@ The 25 largest tracked files of 1 MB or more.
 
 | Item | Size | Last change | Proposed | Decision |
 | :--- | :--- | :--- | :--- | :--- |
-| `docs/assets/report-demo.gif` | 93.0 MB | 2026-07-16 | Removed 2026-12-14 (#221) | Replaced by `vscode-reporting.gif` (57.8 MB, Product Owner size exception; root README only) |
+| `docs/assets/report-demo.gif` | 93.0 MB | 2026-07-16 | Removed 2026-12-14 (#221) | Replaced by `vscode-reporting.gif` (57.8 MB, 21.5 MB since 2026-12-24, Product Owner size exception; root README only) |
 | `docs/assets/vscode-demo.gif` | 73.5 MB | 2026-07-16 | Removed 2026-12-14 (#221) | Replaced by `vscode-getting-started.gif` and `vscode-money-snippets.gif` |
 | `docs/assets/vscode-demo.mp4` | 27.1 MB | 2026-07-16 | Removed 2026-12-14 (#221) | No longer referenced |
 | `docs/assets/tui-demo.gif` | 18.3 MB | 2026-07-16 | Removed 2026-12-14 (#221) | Replaced by `tui-getting-started.gif` |

@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\TestSupport\TestTempRoot.cs" Link="TestSupport\TestTempRoot.cs" />
     <Compile Include="..\TestSupport\LoadAwareWait.cs" Link="TestSupport\LoadAwareWait.cs" Condition="'$(EnterpriseHardeningCertification)' == 'true'" />
     <!-- Linked rather than reached through the ETL-SQL.Tests reference, because that reference is
          absent in the certification lane. The class is internal, so each assembly sees its own copy

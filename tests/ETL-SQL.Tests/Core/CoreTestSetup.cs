@@ -21,6 +21,9 @@ namespace ETL_SQL.Tests.Core
         {
             try
             {
+                // First, so that everything below uses the temp folder of this run.
+                ETL_SQL.TestSupport.TestTempRoot.Initialize();
+
                 Environment.SetEnvironmentVariable(
                     "ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB",
                     Environment.GetEnvironmentVariable("ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB") ?? "1");
