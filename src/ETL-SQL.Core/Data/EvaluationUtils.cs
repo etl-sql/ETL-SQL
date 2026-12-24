@@ -342,6 +342,17 @@ public static class EvaluationUtils
         return false;
     }
 
+    /// <summary>Text such as 2026-05 or 1/2, also with a time after it, has no day or no year.</summary>
+    internal static bool HasTwoNumbers(string text)
+    {
+        var date = text.AsSpan().Trim();
+        if (date.IndexOf(' ') is > 0 and var end) date = date[..end];
+        var separator = date.IndexOfAny('-', '/', '.');
+        return separator > 0 && separator < date.Length - 1
+            && date[..separator].IndexOfAnyExceptInRange('0', '9') < 0
+            && date[(separator + 1)..].IndexOfAnyExceptInRange('0', '9') < 0;
+    }
+
     /// <summary>
     /// Time-of-day text with no date (<c>10:30:00</c>) read as that time on the statement's date.
     /// The general parsers below would take the date from the system clock on every call, which

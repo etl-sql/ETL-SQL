@@ -1410,7 +1410,8 @@ public class ExpressionEvaluator
         if (like.EscapeChar != null)
         {
             var escVal = await Operand(like.EscapeChar, context, scope);
-            escapeStr = escVal?.ToString();
+            if (escVal.IsNull()) return null;
+            escapeStr = escVal!.ToString();
         }
         // COMPAT_BREAK: 0.22.0 — SQL three-valued logic: LIKE and NOT LIKE with a NULL operand are
         // UNKNOWN, so a WHERE col NOT LIKE '...' no longer keeps the rows where col is NULL.

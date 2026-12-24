@@ -120,7 +120,7 @@ namespace ETL_SQL.Engine.Functions
         private static string? Padding(List<object?> args, IExecutionContext ctx, out string? str)
         {
             str = null;
-            if (args.Count < 2 || args[0] == null || args[1] == null) return null;
+            if (args.Count < 2 || args.Exists(arg => arg.IsNull())) return null;
             var text = Text(args[0])!;
             if (!int.TryParse(Text(args[1]), out int length)) return null;
             str = "";
@@ -130,7 +130,7 @@ namespace ETL_SQL.Engine.Functions
 
             str = Characters.First(text, length);
             var missing = length - Characters.Count(text);
-            var pad = args.Count >= 3 && args[2] != null ? Text(args[2])! : " ";
+            var pad = args.Count >= 3 ? Text(args[2])! : " ";
             if (missing <= 0 || pad.Length == 0) return null;
             var repeats = (missing - 1) / Characters.Count(pad) + 1;
             return Characters.First(string.Concat(Enumerable.Repeat(pad, repeats)), missing);

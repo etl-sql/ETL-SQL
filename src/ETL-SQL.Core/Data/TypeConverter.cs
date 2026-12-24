@@ -89,9 +89,9 @@ public static class TypeConverter
             ? new DateTimeOffset(dt)
             : v is DateOnly dateOnly
             ? new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue))
-            : (EvaluationUtils.SafeTryParseDateTimeOffset(v.ToString() ?? "", out var parsed)
+            : (!EvaluationUtils.HasTwoNumbers(v.ToString() ?? "") && EvaluationUtils.SafeTryParseDateTimeOffset(v.ToString() ?? "", out var parsed)
                 ? parsed
-                : DateTimeOffset.Parse(v.ToString() ?? "", System.Globalization.CultureInfo.InvariantCulture))),
+                : throw new FormatException($"String '{v}' was not recognized as a valid DateTime."))),
         ["VECTOR"] = v => v.ToString(),
         ["SENSITIVE"] = v => v,
         ["SECRET"] = v => v,
@@ -289,19 +289,21 @@ public static class TypeConverter
         DateTime dt => dt,
         DateOnly d => d.ToDateTime(TimeOnly.MinValue),
         DateTimeOffset dto => dto.DateTime,
-        _ => EvaluationUtils.SafeTryParseDate(v.ToString() ?? "", out var dt2)
-            ? dt2
-            : DateTime.Parse(v.ToString() ?? "", CultureInfo.InvariantCulture)
+        _ => ParseDate(v)
     };
+
+    // COMPAT_BREAK: 0.24.0 — 2026-05 was the first of May, and 1-2 was a day of the current year (#399).
+    private static DateTime ParseDate(object v) =>
+        v.ToString() is { } text && !EvaluationUtils.HasTwoNumbers(text) && EvaluationUtils.SafeTryParseDate(text, out var date)
+        ? date
+        : throw new FormatException($"String '{v}' was not recognized as a valid DateTime.");
 
     private static object ConvertToDateOnly(object v) => v switch
     {
         DateOnly d => d,
         DateTime dt => DateOnly.FromDateTime(dt),
         DateTimeOffset dto => DateOnly.FromDateTime(dto.DateTime),
-        _ => DateOnly.FromDateTime(EvaluationUtils.SafeTryParseDate(v.ToString() ?? "", out var dt2)
-            ? dt2
-            : DateTime.Parse(v.ToString() ?? "", CultureInfo.InvariantCulture))
+        _ => DateOnly.FromDateTime(ParseDate(v))
     };
 
     private static object ConvertToTime(object v)

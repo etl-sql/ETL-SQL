@@ -34,6 +34,8 @@ public class MergeStatementHandler : IStatementHandler
         _logger.Debug("Merging into {TargetConnName}", targetConnName);
         if (context.VarContext.TryGetView(targetConnName, out _))
             throw new ExecutionException($"View {targetConnName} is read-only and cannot be used as a MERGE target.");
+        if (stmt.TargetTable.ConnectionName == null && targetConnName.StartsWith('#') && !context.DataContext.Connections.ContainsKey(targetConnName))
+            throw new ExecutionException($"Unknown MERGE target '{targetConnName}'. Nothing has created it; check the spelling, or create it first.", null, stmt.Line, stmt.Column);
         context.LineageTracker.Record(stmt.TargetTable.FullyQualifiedName, stmt.GetSourceTables(), "MERGE", line: stmt.Line, column: stmt.Column);
 
         var targetSource = await context.ResolveDataSourceAsync(stmt.TargetTable);
