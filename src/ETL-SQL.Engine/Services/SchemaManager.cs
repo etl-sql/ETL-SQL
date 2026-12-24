@@ -52,6 +52,14 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
     {
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         bool isTemp = stmt.TargetTable.TableName.StartsWith("#") && stmt.TargetTable.ConnectionName == null;
+        // A table of this session: a temp table, a table variable, or a table with a plain name and no connection.
+        var hasSource = connections.TryGetValue(connName, out var existing);
+        var isSessionTable = stmt.TargetTable.ConnectionName == null && existing is (InMemoryDataSource or AppendOnlyColumnDataSource);
+        // COMPAT_BREAK: 0.24.0 — CREATE TABLE on a file connection did nothing (#398).
+        if (hasSource && !isTemp && !isSessionTable && existing is not IDatabaseSource or IFileBackedDataSource)
+            throw new ExecutionException(
+                $"CREATE TABLE cannot create a table on the connection {connName}, because it is not a database. Write rows to it with SELECT ... INTO or INSERT INTO, or create a temp table such as #{stmt.TargetTable.TableName}.",
+                null, stmt.Line, stmt.Column);
 
         if (_evaluator.IsWhatIf)
         {
@@ -66,9 +74,6 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             await foreach (var _ in MutationGuard.Statement(replaceSql, () => replaceSql.ExecuteRawSql($"DROP TABLE IF EXISTS {_evaluator.GetSqlTableName(stmt.TargetTable, replaceSql.Dialect)};", null, _evaluator.CancellationToken))) { }
         }
 
-        // A table of this session: a temp table, a table variable, or a table with a plain name and no connection.
-        var isSessionTable = stmt.TargetTable.ConnectionName == null
-            && connections.TryGetValue(connName, out var existing) && existing is (InMemoryDataSource or AppendOnlyColumnDataSource);
         if (isTemp || isSessionTable || !connections.ContainsKey(connName))
         {
             // COMPAT_BREAK: 0.24.0 — IF NOT EXISTS replaced an existing table with an empty one (#380).

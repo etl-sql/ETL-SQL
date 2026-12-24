@@ -70,6 +70,7 @@ INSERT INTO #orders (id, item) VALUES (10, 'pad');  -- the next id is 11
 
 ## Notes
 - `CREATE TABLE` on a database connection sends every rule of the table: keys, `NOT NULL`, `UNIQUE`, `CHECK` and `REFERENCES`. A database that does not support a rule returns an error.
+- `CREATE TABLE` on a connection that is not a database, such as a file, is an error. Write rows to it with `SELECT ... INTO` or `INSERT INTO`.
 - `CREATE TABLE` is an error if the session already has the table. Use `DROP TABLE` first, or `CREATE OR REPLACE TABLE` to replace the table and its rows. Temp tables are not private to a procedure or function, so use `CREATE OR REPLACE TABLE` in code that runs more than once.
 - `CREATE TABLE IF NOT EXISTS` keeps an existing table and its rows. Oracle connections refuse it.
 - Connection types: MSSQL, POSTGRES, MYSQL, SQLITE, ORACLE, FLATFILE, SFTP, S3, SMTP, API, SNOWFLAKE, BIGQUERY, REDSHIFT, ODBC.

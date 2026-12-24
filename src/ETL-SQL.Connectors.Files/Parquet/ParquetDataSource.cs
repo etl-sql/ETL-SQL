@@ -1005,8 +1005,8 @@ namespace ETL_SQL.Connectors.Parquet
             }
             else
             {
-                _logger.Debug("[PARQUET] ExecuteRawSql received unknown SQL: {Sql}. Returning empty result as native pushdown is not supported.", sql);
-                yield return new DataTable { ColumnNames = { "Status" }, Rows = { new Row { ["Status"] = "NOT_SUPPORTED" } } };
+                // COMPAT_BREAK: 0.24.0 — the statement was left out without a message (#398).
+                throw new ExecutionException("This PARQUET connection cannot run SQL statements of its own. Write rows to it with SELECT ... INTO or INSERT INTO.");
             }
         }
 

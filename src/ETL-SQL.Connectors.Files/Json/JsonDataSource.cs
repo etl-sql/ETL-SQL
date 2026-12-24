@@ -282,8 +282,8 @@ namespace ETL_SQL.Connectors.Json
             }
             else
             {
-                _logger.Debug("[JSON] ExecuteRawSql received unknown SQL: {Sql}. Returning empty result as native pushdown is not supported.", sql);
-                yield return new DataTable { ColumnNames = { "Status" }, Rows = { new Row { ["Status"] = "NOT_SUPPORTED" } } };
+                // COMPAT_BREAK: 0.24.0 — the statement was left out without a message (#398).
+                throw new ExecutionException("This JSON connection cannot run SQL statements of its own. Write rows to it with SELECT ... INTO or INSERT INTO.");
             }
         }
 
