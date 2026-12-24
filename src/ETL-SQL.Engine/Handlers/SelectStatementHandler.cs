@@ -623,9 +623,10 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                         RecordPlanDecision(context, "select.aggregate", "ColumnarAggregate",
                             PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
                             "Columnar aggregate path accepted.");
-                        using (firstNative)
+                        // The finally block releases the first batch if this fails.
                         using (firstSelection)
                             aggregatePlan.Accumulate(firstNative, firstSelection);
+                        firstNative.Dispose();
                         firstNative = null;
 
                         while (await nativeEnumerator.MoveNextAsync())
@@ -690,7 +691,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         // Native island for the narrow read-only shape that can preserve semantics today. Complex
         // expressions and unsupported physical types replay through the existing row streaming path.
-        if (IsSimpleColumnarCandidate(stmt))
+        // It evaluates each row by itself, so an aggregate that the native plan refused must not come here.
+        if (IsSimpleColumnarCandidate(stmt)
+            && !stmt.Columns.Any(column => aggregateEngine.IsAggregate(column.Expression)))
         {
             var source = await context.ResolveReadSourceAsync(stmt.FromTable);
             if (source is IColumnarDataSource columnarSource)
@@ -740,11 +743,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                                 PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
                                 "Columnar projection/filter path accepted.");
                             var yieldedRows = false;
-                            using (firstNative)
+                            // The reader can stop at the yield below. The finally block must not release the batch again.
+                            var ownedBatch = firstNative;
+                            firstNative = null;
+                            using (ownedBatch)
                             using (firstSelection)
                             {
                                 var firstResult = ColumnarProjectionCompiler.ProjectToDataTable(
-                                    firstNative, nativeColumns, nativeNames, firstSelection,
+                                    ownedBatch, nativeColumns, nativeNames, firstSelection,
                                     context.CancellationToken);
                                 if (firstResult.Rows.Count > 0)
                                 {
@@ -752,7 +758,6 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                                     yield return firstResult;
                                 }
                             }
-                            firstNative = null;
 
                             while (await nativeEnumerator.MoveNextAsync())
                             {

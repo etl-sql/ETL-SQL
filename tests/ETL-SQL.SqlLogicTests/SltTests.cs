@@ -86,12 +86,18 @@ namespace ETL_SQL.SqlLogicTests
                             sb.AppendLine($"=======================================================");
                             File.AppendAllText(failLog, sb.ToString());
                         }
-                        catch { }
+                        catch (Exception logError) when (logError is IOException or UnauthorizedAccessException)
+                        {
+                            Console.WriteLine($"Could not write the failure log {failLog}: {logError.Message}");
+                        }
                     }
                 }
             });
 
             var spillCoverage = ReportSpillCoverage(observation);
+            Console.WriteLine($"SLT column storage: {SltRunner.ColumnStoredTables} tables.");
+            if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1")
+                Assert.True(SltRunner.ColumnStoredTables > 0, "Column storage was requested, but no table was stored by column.");
             if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_REQUIRE_MULTI_PASS") == "1")
             {
                 Assert.True(observation.MaxPasses > 1, $"Only {observation.MaxPasses} sort passes observed.");

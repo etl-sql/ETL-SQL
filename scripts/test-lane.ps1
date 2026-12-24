@@ -690,12 +690,19 @@ switch ($Lane) {
         # The runner's own parser, value-format and error-handling tests carry no SLT category.
         Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category!=SLT"
         $previousRunSlt = $env:ETL_SQL_RUN_SLT
+        $previousColumnStorage = $env:ETL_SQL_SLT_COLUMN_STORAGE
         try {
             $env:ETL_SQL_RUN_SLT = "1"
-            Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
+            # The engine stores only '#' tables by column, and the corpus uses plain names. The second pass
+            # stores the same tables by column, and expects the same answers (#346).
+            foreach ($columnStorage in "0", "1") {
+                $env:ETL_SQL_SLT_COLUMN_STORAGE = $columnStorage
+                Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
+            }
         }
         finally {
             $env:ETL_SQL_RUN_SLT = $previousRunSlt
+            $env:ETL_SQL_SLT_COLUMN_STORAGE = $previousColumnStorage
         }
     }
     "ebnf" {

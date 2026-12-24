@@ -60,6 +60,14 @@ classify completed nonempty chunks by internal naming convention. Other chunks s
 toward format totals. The pass count is the maximum for any single sort, including the final
 merge. Eligibility in the inventory does not establish that a particular query spilled.
 
+### Row and column storage
+
+The engine stores a temp table by column only if its name starts with `#`. Most suites use plain names, so their tables
+are stored by row. The `slt` lane therefore runs the corpus twice. The second pass sets `ETL_SQL_SLT_COLUMN_STORAGE=1`,
+which stores the same tables by column where the engine can, and expects the same results. It fails if no table was
+stored by column. Before this pass existed, `COUNT(DISTINCT x)` returned wrong results for column-stored tables although
+the corpus contains that query (#346).
+
 ## Provenance
 
 The [manifest](../../../tests/slt_data/upstream/PROVENANCE.json) lists 229 imports.

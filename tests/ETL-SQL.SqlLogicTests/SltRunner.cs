@@ -52,8 +52,23 @@ namespace ETL_SQL.SqlLogicTests
         /// </summary>
         public static long QueriesSpilled => System.Threading.Interlocked.Read(ref _queriesSpilled);
 
+        private static long _columnStoredTables;
+
+        /// <summary>Tables that <see cref="UseColumnStorage"/> stored by column.</summary>
+        public static long ColumnStoredTables => System.Threading.Interlocked.Read(ref _columnStoredTables);
+
+        /// <summary>
+        /// Stores the corpus tables by column where the engine can. It does that only for a table whose name starts
+        /// with '#', and the corpus uses plain names, so without this option nearly every query reads a table that is
+        /// stored by row. COUNT(DISTINCT x) is in the corpus, and still returned one row per input row for a
+        /// column-stored table (#346).
+        /// </summary>
+        public bool UseColumnStorage { get; set; } =
+            Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1";
+
         public static void ResetSpillCoverage()
         {
+            System.Threading.Interlocked.Exchange(ref _columnStoredTables, 0);
             System.Threading.Interlocked.Exchange(ref _queriesRun, 0);
             System.Threading.Interlocked.Exchange(ref _queriesSpilled, 0);
         }
@@ -138,7 +153,7 @@ SET TELEMETRY = OFF;";
                 var tokens = new Lexer(record.Sql).Tokenize();
                 var script = new Parser(tokens, record.Sql).Parse();
                 var spilledBefore = _evaluator.Telemetry?.TotalSpilledBytes ?? 0;
-                await _evaluator.Evaluate(script, cts.Token);
+                await EvaluateAsync(script, cts.Token);
 
                 if (isQueryLike)
                 {
@@ -232,6 +247,30 @@ SET TELEMETRY = OFF;";
                 throw new Exception($"Line {record.LineNumber}: Expected failure, but statement succeeded. SQL: {record.Sql}");
             if (record.ExpectedError != null && !failure.Message.Contains(record.ExpectedError, StringComparison.OrdinalIgnoreCase))
                 throw new Exception($"Line {record.LineNumber}: Expected an error containing '{record.ExpectedError}', got: {failure.Message}", failure);
+        }
+
+        /// <summary>
+        /// With <see cref="UseColumnStorage"/>, creates a table under a '#' name, so that the engine itself chooses its
+        /// storage, and then gives it the name that the corpus uses.
+        /// </summary>
+        private async Task EvaluateAsync(Script script, System.Threading.CancellationToken token)
+        {
+            if (!UseColumnStorage
+                || script.Statements is not [CreateTableStatement { TargetTable: { ConnectionName: null } target } create]
+                || target.TableName.StartsWith('#')
+                || _evaluator.Connections.ContainsKey(target.TableName))
+            {
+                await _evaluator.Evaluate(script, token);
+                return;
+            }
+
+            var name = target.TableName;
+            var renamed = new CreateTableStatement(new TableReference("#" + name), create.IfNotExists, create.Columns) { OrReplace = create.OrReplace };
+            renamed.TableConstraints.AddRange(create.TableConstraints);
+            await _evaluator.Evaluate(script with { Statements = [renamed] }, token);
+            if (!_evaluator.Connections.Remove("#" + name, out var table)) return;
+            _evaluator.Connections[name] = table;
+            if (table is AppendOnlyColumnDataSource) System.Threading.Interlocked.Increment(ref _columnStoredTables);
         }
 
         private void ThrowIfMemoryExceeded()
