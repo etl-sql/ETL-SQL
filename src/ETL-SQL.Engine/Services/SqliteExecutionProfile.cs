@@ -321,6 +321,11 @@ public static class SqliteExecutionProfile
                 case ITuple tuple:
                     for (var i = 0; i < tuple.Length; i++) Visit(tuple[i]);
                     break;
+                // A part of the syntax tree that is not a node, such as the columns of JSON_TABLE, can hold a query too.
+                case var part when part.GetType().Namespace == typeof(AstNode).Namespace:
+                    foreach (var property in Properties.GetOrAdd(part.GetType(), Readable))
+                        Visit(property.GetValue(part));
+                    break;
             }
         }
 

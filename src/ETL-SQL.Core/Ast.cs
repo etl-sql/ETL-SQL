@@ -514,7 +514,7 @@ public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT }
 /// <see cref="OrderBy"/> is the position of a column.
 /// </summary>
 public sealed record QueryTail(
-    List<OrderByClause>? OrderBy, bool OrderByAll, bool OrderByAllDescending, Expression? LimitCount, Expression? Offset);
+    List<OrderByClause>? OrderBy, bool OrderByAll, bool OrderByAllDescending, Expression? LimitCount, Expression? Offset) : AstNode;
 
 public sealed record SetOperationStatement : Statement
 {
