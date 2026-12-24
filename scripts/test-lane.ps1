@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet("smoke", "fast", "engine", "portal", "portal-hosted", "browser", "integration", "perf", "release", "full", "benchmarks", "slt", "spill", "ebnf", "fuzz-smoke", "fuzz")]
+    [ValidateSet("smoke", "fast", "engine", "portal", "portal-hosted", "browser", "integration", "perf", "release", "full", "benchmarks", "slt", "slt-index", "spill", "ebnf", "fuzz-smoke", "fuzz")]
     [string]$Lane = "fast",
 
     [string]$Configuration = "Debug",
@@ -703,6 +703,20 @@ switch ($Lane) {
         finally {
             $env:ETL_SQL_RUN_SLT = $previousRunSlt
             $env:ETL_SQL_SLT_COLUMN_STORAGE = $previousColumnStorage
+        }
+    }
+    "slt-index" {
+        # About two million records, too many for the slt lane's time limit (#347). ETL_SQL_SLT_PART=2/4 runs one part.
+        $previousRunSlt = $env:ETL_SQL_RUN_SLT
+        $previousIndex = $env:ETL_SQL_SLT_INDEX
+        try {
+            $env:ETL_SQL_RUN_SLT = "1"
+            $env:ETL_SQL_SLT_INDEX = "1"
+            Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
+        }
+        finally {
+            $env:ETL_SQL_RUN_SLT = $previousRunSlt
+            $env:ETL_SQL_SLT_INDEX = $previousIndex
         }
     }
     "ebnf" {

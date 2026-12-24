@@ -26,6 +26,14 @@ namespace ETL_SQL.SqlLogicTests
 
             var failures = new System.Collections.Concurrent.ConcurrentBag<(string FilePath, Exception Exception)>();
 
+            var importedFiles = SqliteCorpus.ReadImportedFiles(FindRoot()!);
+            var textAsIntegerCounts = SqliteCorpus.ReadExpectedCounts(FindRoot()!);
+
+            // A file normally stops at its first failure. This records each failure and goes on, so that one wrong
+            // answer does not hide the thousands of queries after it.
+            bool allFailures = Environment.GetEnvironmentVariable("ETL_SQL_SLT_ALL_FAILURES") == "1";
+            var evidence = new SltFileEvidence(Environment.GetEnvironmentVariable("ETL_SQL_SLT_EVIDENCE_DIR"));
+
             var failLog = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slt_failure_debug.log");
             if (File.Exists(failLog))
             {
@@ -54,10 +62,14 @@ namespace ETL_SQL.SqlLogicTests
                 }
                 Console.WriteLine($"Running file {currentCount}/{testFiles.Count}: {Path.GetFileName(filePath)}");
 
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                int recordsRun = 0, failed = 0;
                 try
                 {
                     using var runner = new SltRunner();
                     runner.CurrentFile = filePath;
+                    var relative = Path.GetRelativePath(FindRoot()!, filePath).Replace('\\', '/');
+                    runner.UseSqliteFormat = importedFiles.Contains(relative);
                     var records = SltParser.ParseFile(filePath);
 
                     foreach (var record in records)
@@ -67,11 +79,28 @@ namespace ETL_SQL.SqlLogicTests
                             break;
                         }
 
-                        await runner.RunTestAsync(record);
+                        if (record.AppliesTo(SltRunner.OurEngineName)) recordsRun++;
+                        try
+                        {
+                            await runner.RunTestAsync(record);
+                        }
+                        catch (Exception ex) when (allFailures)
+                        {
+                            failed++;
+                            evidence.AddFailure(filePath, record, ex);
+                        }
                     }
+
+                    runner.AssertRanInEngine();
+                    evidence.AddTextAsInteger(filePath, runner.TextAsIntegerQueries);
+                    if (failed == 0 && SqliteCorpus.CheckCount(textAsIntegerCounts, relative, runner.TextAsIntegerQueries) is { } problem)
+                        throw new Exception(problem);
+
+                    if (failed > 0) failures.Add((filePath, new Exception($"{failed} of {recordsRun} records failed.")));
                 }
                 catch (Exception ex)
                 {
+                    failed++;
                     failures.Add((filePath, ex));
                     var relativePath = Path.GetRelativePath(Directory.GetCurrentDirectory(), filePath);
 
@@ -92,6 +121,7 @@ namespace ETL_SQL.SqlLogicTests
                         }
                     }
                 }
+                evidence.AddFile(filePath, recordsRun, failed, watch.Elapsed);
             });
 
             var spillCoverage = ReportSpillCoverage(observation);
@@ -142,7 +172,19 @@ namespace ETL_SQL.SqlLogicTests
             return (run, spilled, percent);
         }
 
-        public static IEnumerable<object[]> GetTestFiles()
+        /// <summary>Splits the files over several runs. "2/8" is the second of eight parts.</summary>
+        internal static IEnumerable<string> TakePart(IEnumerable<string> files, string? part)
+        {
+            if (string.IsNullOrWhiteSpace(part)) return files;
+            var numbers = part.Split('/');
+            if (numbers.Length != 2 || !int.TryParse(numbers[0], out var number) || !int.TryParse(numbers[1], out var count)
+                || number < 1 || number > count)
+                throw new ArgumentException($"ETL_SQL_SLT_PART must look like 2/8, but is '{part}'.");
+            return files.Where((_, i) => i % count == number - 1);
+        }
+
+        /// <summary>The folder tests/slt_data, or null when it is missing.</summary>
+        internal static string? FindRoot()
         {
             // Resolve relative to the assembly directory first to support static discovery in xUnit
             var baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -153,7 +195,13 @@ namespace ETL_SQL.SqlLogicTests
                 root = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "..", "..", "slt_data"));
             }
 
-            if (!Directory.Exists(root)) return Enumerable.Empty<object[]>();
+            return Directory.Exists(root) ? root : null;
+        }
+
+        public static IEnumerable<object[]> GetTestFiles()
+        {
+            var root = FindRoot();
+            if (root == null) return Enumerable.Empty<object[]>();
 
             // Exclusions (see docs/architecture/standards/slt-coverage.md for full rationale):
             //
@@ -171,16 +219,15 @@ namespace ETL_SQL.SqlLogicTests
                 "slt_lang_aggfunc.test",
             };
 
-            // index/ subdirectory: real SLT index-optimization tests (10,000+ queries per file)
-            // that use CREATE INDEX on regular (non-temp) tables — not supported in ETL-SQL.
-            // ETL-SQL supports CREATE INDEX only on #temp tables.
-            var indexDir = Path.Combine(root, "index") + Path.DirectorySeparatorChar;
+            // The index folder has 214 files with about 1.9 million queries, which is too much for the slt lane.
+            // ETL_SQL_SLT_INDEX=1 runs that folder instead of the rest of the corpus.
+            bool indexFiles = Environment.GetEnvironmentVariable("ETL_SQL_SLT_INDEX") == "1";
             var fileFilter = Environment.GetEnvironmentVariable("ETL_SQL_SLT_FILE");
 
             var files = Directory.GetFiles(root, "*.test", SearchOption.AllDirectories)
                 .Where(f => new FileInfo(f).Length > 0)
                 .Where(f => !excluded.Contains(Path.GetFileName(f)))
-                .Where(f => !f.StartsWith(indexDir, StringComparison.OrdinalIgnoreCase));
+                .Where(f => RelativePath(f).StartsWith("index/", StringComparison.OrdinalIgnoreCase) == indexFiles);
 
             var tier = Environment.GetEnvironmentVariable("ETL_SQL_SLT_TIER");
             if (tier is "PR" or "Certification")
@@ -194,9 +241,17 @@ namespace ETL_SQL.SqlLogicTests
                 files = files.Where(f => Path.GetFileName(f).Contains(fileFilter, StringComparison.OrdinalIgnoreCase));
             }
 
-            return files
-                .OrderBy(f => f)
+            // Many index files have the same name, so this filter reads the path below slt_data, such as index/view/10/.
+            var pathFilter = Environment.GetEnvironmentVariable("ETL_SQL_SLT_PATH");
+            if (!string.IsNullOrWhiteSpace(pathFilter))
+            {
+                files = files.Where(f => RelativePath(f).Contains(pathFilter, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return TakePart(files.OrderBy(f => f, StringComparer.OrdinalIgnoreCase), Environment.GetEnvironmentVariable("ETL_SQL_SLT_PART"))
                 .Select(f => new object[] { f });
+
+            string RelativePath(string file) => Path.GetRelativePath(root, file).Replace('\\', '/');
         }
     }
 }

@@ -8,8 +8,8 @@ running `dotnet test tests/ETL-SQL.SqlLogicTests --filter FullyQualifiedName~Run
 
 Each row describes one retained file. Counts are column-one statement and query headers
 before filtering. One query may check many values. A matching skipif etlsql, any nonmatching
-onlyif or an applicable halt reduces execution. The runner omits empty files, the SQLite-only
-aggregate suite and index files that require regular-table indexes.
+onlyif or an applicable halt reduces execution. The runner omits empty files and the SQLite-only
+aggregate suite. The files in `index/` run in their own lane, described below.
 
 Result codes indicate formatting exposure. They do not certify declared logical types.
 I truncates toward zero without converting integers or decimals to double.
@@ -68,6 +68,28 @@ which stores the same tables by column where the engine can, and expects the sam
 stored by column. Before this pass existed, `COUNT(DISTINCT x)` returned wrong results for column-stored tables although
 the corpus contains that query (#346).
 
+### Index files
+
+The 214 files in `index/` hold about two million records, so they have their own lane:
+`./scripts/test-lane.ps1 -Lane slt-index`. The Nightly Tests workflow runs it in four parts. These files were left out
+before #347, because the engine had no indexes on regular tables when they were imported. They found #351.
+
+| Variable | Effect |
+| --- | --- |
+| `ETL_SQL_SLT_INDEX=1` | Runs the files in `index/` instead of the other files. |
+| `ETL_SQL_SLT_PATH=random/10/` | Runs only the files whose path below `slt_data` contains this text. |
+| `ETL_SQL_SLT_PART=2/4` | Runs the second of four parts. |
+| `ETL_SQL_SLT_ALL_FAILURES=1` | Continues after a failure, and counts every failed record. |
+| `ETL_SQL_SLT_EVIDENCE_DIR=<folder>` | Writes the files that ran, the failures and the text columns read as integers. |
+
+### Results that SQLite wrote
+
+SQLite wrote the expected results of the imported files. ETL-SQL runs the queries: the runner fails if a table is not in
+the engine. SQLite prints a text column under result code `I` as an integer, which is 0 if the text does not start with
+a number. For imported files only, the runner does the same. It fails if the number of such queries in a file differs
+from [TEXT-AS-INTEGER.json](../../../tests/slt_data/upstream/TEXT-AS-INTEGER.json), so a numeric column that wrongly
+becomes text is still found.
+
 ## Provenance
 
 The [manifest](../../../tests/slt_data/upstream/PROVENANCE.json) lists 229 imports.
@@ -124,220 +146,220 @@ history. Review coordinated file and manifest edits together. Run
 | fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | generators.test | 4 | 7 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | groupby.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| index/between/1/slt_good_0.test | 22 | 10000 | I | Excluded | — | Mirror |
-| index/between/10/slt_good_0.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/between/10/slt_good_1.test | 29 | 10000 | I | Excluded | — | Mirror |
-| index/between/10/slt_good_2.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/between/10/slt_good_3.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/between/10/slt_good_4.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/between/10/slt_good_5.test | 31 | 10000 | I | Excluded | — | Mirror |
-| index/between/100/slt_good_0.test | 123 | 10000 | I | Excluded | — | Mirror |
-| index/between/100/slt_good_1.test | 125 | 10000 | I | Excluded | — | Mirror |
-| index/between/100/slt_good_2.test | 121 | 10000 | I | Excluded | — | Mirror |
-| index/between/100/slt_good_3.test | 121 | 10000 | I | Excluded | — | Mirror |
-| index/between/100/slt_good_4.test | 125 | 10000 | I | Excluded | — | Mirror |
-| index/between/1000/slt_good_0.test | 1021 | 2771 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_0.test | 34 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_1.test | 30 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_10.test | 32 | 4229 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_11.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_12.test | 31 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_13.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_14.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_15.test | 30 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_16.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_17.test | 31 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_18.test | 34 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_19.test | 31 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_2.test | 33 | 10004 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_20.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_21.test | 30 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_22.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_23.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_24.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_25.test | 30 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_26.test | 31 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_27.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_28.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_29.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_3.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_30.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_31.test | 33 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_32.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_33.test | 34 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_34.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_4.test | 30 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_5.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_6.test | 36 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_7.test | 34 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_8.test | 32 | 10000 | I | Excluded | — | Mirror |
-| index/commute/10/slt_good_9.test | 34 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_0.test | 122 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_1.test | 120 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_10.test | 124 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_11.test | 123 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_12.test | 123 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_2.test | 123 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_3.test | 121 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_4.test | 124 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_5.test | 121 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_6.test | 122 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_7.test | 123 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_8.test | 122 | 10000 | I | Excluded | — | Mirror |
-| index/commute/100/slt_good_9.test | 123 | 10000 | I | Excluded | — | Mirror |
-| index/commute/1000/slt_good_0.test | 1021 | 3720 | I | Excluded | — | Mirror |
-| index/commute/1000/slt_good_1.test | 1021 | 9562 | I | Excluded | — | Mirror |
-| index/commute/1000/slt_good_2.test | 1021 | 10000 | I | Excluded | — | Mirror |
-| index/commute/1000/slt_good_3.test | 1025 | 10000 | I | Excluded | — | Mirror |
-| index/delete/1/slt_good_0.test | 7146 | 3761 | I | Excluded | — | Mirror |
-| index/delete/10/slt_good_0.test | 6476 | 4254 | I | Excluded | — | Mirror |
-| index/delete/10/slt_good_1.test | 6515 | 4259 | I | Excluded | — | Mirror |
-| index/delete/10/slt_good_2.test | 5625 | 3765 | I | Excluded | — | Mirror |
-| index/delete/10/slt_good_3.test | 6204 | 3861 | I | Excluded | — | Mirror |
-| index/delete/10/slt_good_4.test | 6584 | 4015 | I | Excluded | — | Mirror |
-| index/delete/10/slt_good_5.test | 6182 | 4171 | I | Excluded | — | Mirror |
-| index/delete/100/slt_good_0.test | 8024 | 3121 | I | Excluded | — | Mirror |
-| index/delete/100/slt_good_1.test | 8280 | 2615 | I | Excluded | — | Mirror |
-| index/delete/100/slt_good_2.test | 8071 | 2962 | I | Excluded | — | Mirror |
-| index/delete/100/slt_good_3.test | 8205 | 2737 | I | Excluded | — | Mirror |
-| index/delete/1000/slt_good_0.test | 11493 | 431 | I | Excluded | — | Mirror |
-| index/delete/1000/slt_good_1.test | 11467 | 371 | I | Excluded | — | Mirror |
-| index/delete/10000/slt_good_0.test | 20145 | 202 | I | Excluded | — | Mirror |
-| index/in/10/slt_good_0.test | 30 | 10005 | I | Excluded | — | Mirror |
-| index/in/10/slt_good_1.test | 31 | 10005 | I | Excluded | — | Mirror |
-| index/in/10/slt_good_2.test | 30 | 10005 | I | Excluded | — | Mirror |
-| index/in/10/slt_good_3.test | 32 | 10005 | I | Excluded | — | Mirror |
-| index/in/10/slt_good_4.test | 33 | 10005 | I | Excluded | — | Mirror |
-| index/in/10/slt_good_5.test | 33 | 10005 | I | Excluded | — | Mirror |
-| index/in/100/slt_good_0.test | 123 | 10005 | I | Excluded | — | Mirror |
-| index/in/100/slt_good_1.test | 122 | 10005 | I | Excluded | — | Mirror |
-| index/in/100/slt_good_2.test | 123 | 10005 | I | Excluded | — | Mirror |
-| index/in/100/slt_good_3.test | 121 | 10005 | I | Excluded | — | Mirror |
-| index/in/100/slt_good_4.test | 122 | 10005 | I | Excluded | — | Mirror |
-| index/in/1000/slt_good_0.test | 1023 | 10005 | I | Excluded | — | Mirror |
-| index/in/1000/slt_good_1.test | 1019 | 10005 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_0.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_1.test | 34 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_10.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_11.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_12.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_13.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_14.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_15.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_16.test | 30 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_17.test | 34 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_18.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_19.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_2.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_20.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_21.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_22.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_23.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_24.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_25.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_3.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_4.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_5.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_6.test | 28 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_7.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_8.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/10/slt_good_9.test | 30 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/100/slt_good_0.test | 121 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/100/slt_good_1.test | 120 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/100/slt_good_2.test | 122 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/100/slt_good_3.test | 120 | 10020 | I | Excluded | — | Mirror |
-| index/orderby/1000/slt_good_0.test | 1023 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_0.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_1.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_10.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_11.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_12.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_13.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_14.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_15.test | 34 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_16.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_17.test | 30 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_18.test | 30 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_19.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_2.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_20.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_21.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_22.test | 34 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_23.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_24.test | 34 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_25.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_26.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_27.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_28.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_29.test | 30 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_3.test | 31 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_30.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_31.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_32.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_33.test | 30 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_34.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_35.test | 29 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_36.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_37.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_38.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_39.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_4.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_5.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_6.test | 33 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_7.test | 32 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_8.test | 34 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/10/slt_good_9.test | 35 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_0.test | 123 | 10026 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_1.test | 121 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_2.test | 122 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_3.test | 123 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_4.test | 121 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_5.test | 122 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/100/slt_good_6.test | 124 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/1000/slt_good_0.test | 1020 | 10020 | I | Excluded | — | Mirror |
-| index/orderby_nosort/1000/slt_good_1.test | 1023 | 10020 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_0.test | 32 | 12140 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_1.test | 34 | 12255 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_10.test | 34 | 12195 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_11.test | 31 | 12220 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_12.test | 33 | 12185 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_13.test | 32 | 12220 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_14.test | 31 | 12130 | I | Excluded | — | Adapted |
-| index/random/10/slt_good_2.test | 34 | 12090 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_3.test | 34 | 12120 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_4.test | 33 | 12205 | I | Excluded | — | Adapted |
-| index/random/10/slt_good_5.test | 34 | 11835 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_6.test | 34 | 12010 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_7.test | 31 | 12040 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_8.test | 32 | 12085 | I | Excluded | — | Mirror |
-| index/random/10/slt_good_9.test | 31 | 12060 | I | Excluded | — | Mirror |
-| index/random/100/slt_good_0.test | 123 | 11905 | I | Excluded | — | Mirror |
-| index/random/100/slt_good_1.test | 123 | 12055 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_0.test | 1022 | 1280 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_1.test | 1021 | 40 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_2.test | 1022 | 5 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_3.test | 1023 | 10 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_4.test | 1022 | 15 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_5.test | 1023 | 3980 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_6.test | 1021 | 11930 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_7.test | 1022 | 11990 | I | Excluded | — | Mirror |
-| index/random/1000/slt_good_8.test | 1022 | 4609 | I | Excluded | — | Mirror |
+| index/between/1/slt_good_0.test | 22 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/10/slt_good_0.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/10/slt_good_1.test | 29 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/10/slt_good_2.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/10/slt_good_3.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/10/slt_good_4.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/10/slt_good_5.test | 31 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/100/slt_good_0.test | 123 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/100/slt_good_1.test | 125 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/100/slt_good_2.test | 121 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/100/slt_good_3.test | 121 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/100/slt_good_4.test | 125 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/between/1000/slt_good_0.test | 1021 | 2771 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_0.test | 34 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_1.test | 30 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_10.test | 32 | 4229 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_11.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_12.test | 31 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_13.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_14.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_15.test | 30 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_16.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_17.test | 31 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_18.test | 34 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_19.test | 31 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_2.test | 33 | 10004 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_20.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_21.test | 30 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_22.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_23.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_24.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_25.test | 30 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_26.test | 31 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_27.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_28.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_29.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_3.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_30.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_31.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_32.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_33.test | 34 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_34.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_4.test | 30 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_5.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_6.test | 36 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_7.test | 34 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_8.test | 32 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/10/slt_good_9.test | 34 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_0.test | 122 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_1.test | 120 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_10.test | 124 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_11.test | 123 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_12.test | 123 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_2.test | 123 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_3.test | 121 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_4.test | 124 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_5.test | 121 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_6.test | 122 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_7.test | 123 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_8.test | 122 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/100/slt_good_9.test | 123 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/1000/slt_good_0.test | 1021 | 3720 | I | Memory (index lane) | — | Mirror |
+| index/commute/1000/slt_good_1.test | 1021 | 9562 | I | Memory (index lane) | — | Mirror |
+| index/commute/1000/slt_good_2.test | 1021 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/commute/1000/slt_good_3.test | 1025 | 10000 | I | Memory (index lane) | — | Mirror |
+| index/delete/1/slt_good_0.test | 7146 | 3761 | I | Memory (index lane) | — | Mirror |
+| index/delete/10/slt_good_0.test | 6476 | 4254 | I | Memory (index lane) | — | Mirror |
+| index/delete/10/slt_good_1.test | 6515 | 4259 | I | Memory (index lane) | — | Mirror |
+| index/delete/10/slt_good_2.test | 5625 | 3765 | I | Memory (index lane) | — | Mirror |
+| index/delete/10/slt_good_3.test | 6204 | 3861 | I | Memory (index lane) | — | Mirror |
+| index/delete/10/slt_good_4.test | 6584 | 4015 | I | Memory (index lane) | — | Mirror |
+| index/delete/10/slt_good_5.test | 6182 | 4171 | I | Memory (index lane) | — | Mirror |
+| index/delete/100/slt_good_0.test | 8024 | 3121 | I | Memory (index lane) | — | Mirror |
+| index/delete/100/slt_good_1.test | 8280 | 2615 | I | Memory (index lane) | — | Mirror |
+| index/delete/100/slt_good_2.test | 8071 | 2962 | I | Memory (index lane) | — | Mirror |
+| index/delete/100/slt_good_3.test | 8205 | 2737 | I | Memory (index lane) | — | Mirror |
+| index/delete/1000/slt_good_0.test | 11493 | 431 | I | Memory (index lane) | — | Mirror |
+| index/delete/1000/slt_good_1.test | 11467 | 371 | I | Memory (index lane) | — | Mirror |
+| index/delete/10000/slt_good_0.test | 20145 | 202 | I | Memory (index lane) | — | Mirror |
+| index/in/10/slt_good_0.test | 30 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/10/slt_good_1.test | 31 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/10/slt_good_2.test | 30 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/10/slt_good_3.test | 32 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/10/slt_good_4.test | 33 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/10/slt_good_5.test | 33 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/100/slt_good_0.test | 123 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/100/slt_good_1.test | 122 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/100/slt_good_2.test | 123 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/100/slt_good_3.test | 121 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/100/slt_good_4.test | 122 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/1000/slt_good_0.test | 1023 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/in/1000/slt_good_1.test | 1019 | 10005 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_0.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_1.test | 34 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_10.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_11.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_12.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_13.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_14.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_15.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_16.test | 30 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_17.test | 34 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_18.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_19.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_2.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_20.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_21.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_22.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_23.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_24.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_25.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_3.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_4.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_5.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_6.test | 28 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_7.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_8.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/10/slt_good_9.test | 30 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/100/slt_good_0.test | 121 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/100/slt_good_1.test | 120 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/100/slt_good_2.test | 122 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/100/slt_good_3.test | 120 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby/1000/slt_good_0.test | 1023 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_0.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_1.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_10.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_11.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_12.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_13.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_14.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_15.test | 34 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_16.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_17.test | 30 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_18.test | 30 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_19.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_2.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_20.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_21.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_22.test | 34 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_23.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_24.test | 34 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_25.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_26.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_27.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_28.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_29.test | 30 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_3.test | 31 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_30.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_31.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_32.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_33.test | 30 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_34.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_35.test | 29 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_36.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_37.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_38.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_39.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_4.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_5.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_6.test | 33 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_7.test | 32 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_8.test | 34 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/10/slt_good_9.test | 35 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_0.test | 123 | 10026 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_1.test | 121 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_2.test | 122 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_3.test | 123 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_4.test | 121 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_5.test | 122 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/100/slt_good_6.test | 124 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/1000/slt_good_0.test | 1020 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/orderby_nosort/1000/slt_good_1.test | 1023 | 10020 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_0.test | 32 | 12140 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_1.test | 34 | 12255 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_10.test | 34 | 12195 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_11.test | 31 | 12220 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_12.test | 33 | 12185 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_13.test | 32 | 12220 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_14.test | 31 | 12130 | I | Memory (index lane) | — | Adapted |
+| index/random/10/slt_good_2.test | 34 | 12090 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_3.test | 34 | 12120 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_4.test | 33 | 12205 | I | Memory (index lane) | — | Adapted |
+| index/random/10/slt_good_5.test | 34 | 11835 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_6.test | 34 | 12010 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_7.test | 31 | 12040 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_8.test | 32 | 12085 | I | Memory (index lane) | — | Mirror |
+| index/random/10/slt_good_9.test | 31 | 12060 | I | Memory (index lane) | — | Mirror |
+| index/random/100/slt_good_0.test | 123 | 11905 | I | Memory (index lane) | — | Mirror |
+| index/random/100/slt_good_1.test | 123 | 12055 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_0.test | 1022 | 1280 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_1.test | 1021 | 40 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_2.test | 1022 | 5 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_3.test | 1023 | 10 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_4.test | 1022 | 15 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_5.test | 1023 | 3980 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_6.test | 1021 | 11930 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_7.test | 1022 | 11990 | I | Memory (index lane) | — | Mirror |
+| index/random/1000/slt_good_8.test | 1022 | 4609 | I | Memory (index lane) | — | Mirror |
 | index/view/10/slt_good_0.test | 0 | 0 | — | Excluded | — | Mirror |
-| index/view/10/slt_good_1.test | 4293 | 3907 | I | Excluded | — | Mirror |
-| index/view/10/slt_good_2.test | 4411 | 4017 | I | Excluded | — | Mirror |
-| index/view/10/slt_good_3.test | 4052 | 3687 | I | Excluded | — | Mirror |
-| index/view/10/slt_good_4.test | 4534 | 4127 | I | Excluded | — | Mirror |
-| index/view/10/slt_good_5.test | 4355 | 3962 | I | Excluded | — | Mirror |
-| index/view/10/slt_good_6.test | 3693 | 3357 | I | Excluded | — | Mirror |
-| index/view/10/slt_good_7.test | 4174 | 3797 | I | Excluded | — | Mirror |
-| index/view/100/slt_good_0.test | 4684 | 4182 | I | Excluded | — | Mirror |
-| index/view/100/slt_good_1.test | 4320 | 3852 | I | Excluded | — | Mirror |
-| index/view/100/slt_good_2.test | 4441 | 3962 | I | Excluded | — | Mirror |
-| index/view/100/slt_good_3.test | 3840 | 3412 | I | Excluded | — | Mirror |
-| index/view/100/slt_good_4.test | 4201 | 3742 | I | Excluded | — | Mirror |
-| index/view/100/slt_good_5.test | 4440 | 3962 | I | Excluded | — | Mirror |
-| index/view/1000/slt_good_0.test | 4501 | 3192 | I | Excluded | — | Mirror |
-| index/view/10000/slt_good_0.test | 10380 | 332 | I | Excluded | — | Mirror |
+| index/view/10/slt_good_1.test | 4293 | 3907 | I | Memory (index lane) | — | Mirror |
+| index/view/10/slt_good_2.test | 4411 | 4017 | I | Memory (index lane) | — | Mirror |
+| index/view/10/slt_good_3.test | 4052 | 3687 | I | Memory (index lane) | — | Mirror |
+| index/view/10/slt_good_4.test | 4534 | 4127 | I | Memory (index lane) | — | Mirror |
+| index/view/10/slt_good_5.test | 4355 | 3962 | I | Memory (index lane) | — | Mirror |
+| index/view/10/slt_good_6.test | 3693 | 3357 | I | Memory (index lane) | — | Mirror |
+| index/view/10/slt_good_7.test | 4174 | 3797 | I | Memory (index lane) | — | Mirror |
+| index/view/100/slt_good_0.test | 4684 | 4182 | I | Memory (index lane) | — | Mirror |
+| index/view/100/slt_good_1.test | 4320 | 3852 | I | Memory (index lane) | — | Mirror |
+| index/view/100/slt_good_2.test | 4441 | 3962 | I | Memory (index lane) | — | Mirror |
+| index/view/100/slt_good_3.test | 3840 | 3412 | I | Memory (index lane) | — | Mirror |
+| index/view/100/slt_good_4.test | 4201 | 3742 | I | Memory (index lane) | — | Mirror |
+| index/view/100/slt_good_5.test | 4440 | 3962 | I | Memory (index lane) | — | Mirror |
+| index/view/1000/slt_good_0.test | 4501 | 3192 | I | Memory (index lane) | — | Mirror |
+| index/view/10000/slt_good_0.test | 10380 | 332 | I | Memory (index lane) | — | Mirror |
 | insert.test | 14 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | join.test | 18 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | json_xml.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
@@ -353,8 +375,10 @@ history. Review coordinated file and manifest edits together. Run
 | nulls.test | 2 | 8 | I | Memory and spill | Arrow and JSON eligible | Local |
 | obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| qualify.test | 2 | 7 | I | Memory and spill | Arrow and JSON eligible | Local |
 | set_operations.test | 14 | 16 | I | Memory and spill | Arrow and JSON eligible | Local |
 | standard_library_boundaries.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| star_join.test | 7 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |
 | string_functions.test | 2 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | subquery.test | 7 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | temp_table_window_regression.test | 2 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |

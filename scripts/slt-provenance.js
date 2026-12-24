@@ -35,11 +35,11 @@ function inspect(root, manifest) {
     const statements = text.match(/^statement +/gim)?.length ?? 0;
     const queries = [...text.matchAll(/^query +([a-z]+)/gim)];
     const types = [...new Set(queries.flatMap(m => [...m[1]]))].sort().join('') || '—';
-    const excluded = !text || name.startsWith('index/') ||
+    const excluded = !text ||
       ['slt_lang_aggfunc.test', 'select4_debug.test'].includes(path.basename(name));
     const origin = entry ? (entry.adaptation ? 'Adapted' : 'Mirror') :
       name === 'mini_select1.test' ? 'Local excerpt' : 'Local';
-    const lane = excluded ? 'Excluded | —' : 'Memory and spill | Arrow and JSON eligible';
+    const lane = excluded ? 'Excluded | —' : name.startsWith('index/') ? 'Memory (index lane) | —' : 'Memory and spill | Arrow and JSON eligible';
     rows.push('| ' + [name, statements, queries.length, types, lane, origin].join(' | ') + ' |');
   }
   if (imported.size) throw Error('Missing SLT file: ' + imported.keys().next().value);

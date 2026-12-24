@@ -1,7 +1,8 @@
 # Tests that no push lane runs (v0.23.0 script and test review, RV01 findings 3 and 4):
 #   - ETL-SQL.Tests Category=Performance and Category=ScaleAssessment (engine-lane exclusions),
-#   - ETL-SQL.PerfTests, and
-#   - the deterministic ETL-SQL.FuzzTests smoke.
+#   - ETL-SQL.PerfTests,
+#   - the deterministic ETL-SQL.FuzzTests smoke, and
+#   - the SQL logic index files (#347).
 # They are slow or memory-heavy, so they run once a night instead of on every push.
 # BenchmarkDotNet (tests/ETL-SQL.Benchmarks) is a measurement tool, not a test, and stays opt-in.
 # scripts/dispatch-nightly-release.mjs requests it nightly on each unreleased release branch once it is
@@ -61,6 +62,37 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nightly-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-validation/nightly-tests/
+          if-no-files-found: warn
+          retention-days: 14
+
+  slt-index:
+    name: SQL logic index files (part ${{ matrix.part }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ 1, 2, 3, 4 ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 15
+      - uses: ./.github/actions/prepare-test-project
+        with:
+          project: tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj
+          evidence: release-validation/nightly-tests/prepare-slt-index
+      - name: Run SQL logic index files
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          ETL_SQL_SLT_PART: ${{ matrix.part }}/4
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'slt-index', '-Configuration', 'Release', '-NoRestore', '-NoBuild') -EvidenceDirectory release-validation/nightly-tests/slt-index -TimeoutSeconds 2280
+      - name: Retain SQL logic diagnostics
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-slt-index-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-validation/nightly-tests/
           if-no-files-found: warn
           retention-days: 14

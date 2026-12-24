@@ -13,6 +13,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Execution;
 using ETL_SQL.Core.Functions;
 using ETL_SQL.Core.Parser;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
 using ETL_SQL.Engine.Functions;
@@ -65,6 +66,29 @@ namespace ETL_SQL.SqlLogicTests
         /// </summary>
         public bool UseColumnStorage { get; set; } =
             Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1";
+
+        /// <summary>Prints text in an integer column the way SQLite does. For files imported from SQLite only.</summary>
+        internal bool UseSqliteFormat { get; set; }
+
+        /// <summary>The number of queries that needed <see cref="UseSqliteFormat"/>.</summary>
+        internal int TextAsIntegerQueries { get; private set; }
+
+        private Mock<ExecutePushdownStatementHandler> _pushdown = null!;
+
+        /// <summary>
+        /// The corpus tests ETL-SQL, not a database behind it. Fails unless every table is held by the engine itself and
+        /// no query was handed to a connector.
+        /// </summary>
+        public void AssertRanInEngine()
+        {
+            var elsewhere = _evaluator.Connections
+                .Where(c => c.Key != "slt" && c.Value is not IEngineLocalDataSource)
+                .Select(c => $"{c.Key} ({c.Value.GetType().Name})").ToList();
+            if (elsewhere.Count > 0)
+                throw new InvalidOperationException($"These tables are not held by the engine: {string.Join(", ", elsewhere)}.");
+            if (_pushdown.Invocations.Any(call => call.Method.Name.StartsWith("Execute", StringComparison.Ordinal)))
+                throw new InvalidOperationException("A query was handed to a connector.");
+        }
 
         public static void ResetSpillCoverage()
         {
@@ -302,7 +326,7 @@ SET TELEMETRY = OFF;";
                 // otherwise all share one "unknown" log and overwrite each other -- the same
                 // collision this per-file naming exists to remove.
                 var name = CurrentFile != null
-                    ? System.IO.Path.GetFileNameWithoutExtension(CurrentFile)
+                    ? $"{System.IO.Path.GetFileNameWithoutExtension(CurrentFile)}-{_instanceId}"
                     : $"unnamed-{_instanceId}";
                 return System.IO.Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory, $"slt_progress.{name}.log");
@@ -358,6 +382,7 @@ SET TELEMETRY = OFF;";
 
             // Build rows as string arrays using SLT-canonical formatting
             var rows = new List<string[]>();
+            var textAsInteger = false;
             foreach (var r in actual.Rows)
             {
                 var rowVals = new string[actual.ColumnNames.Count];
@@ -368,10 +393,20 @@ SET TELEMETRY = OFF;";
                     {
                         typeChar = char.ToUpperInvariant(record.ColumnTypes[c]);
                     }
-                    rowVals[c] = FormatSltValue(r[c], typeChar);
+                    if (UseSqliteFormat && typeChar == 'I' && r[c] is string text
+                        && !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                    {
+                        rowVals[c] = SqliteCorpus.TextAsInteger(text);
+                        textAsInteger = true;
+                    }
+                    else
+                    {
+                        rowVals[c] = FormatSltValue(r[c], typeChar);
+                    }
                 }
                 rows.Add(rowVals);
             }
+            if (textAsInteger) TextAsIntegerQueries++;
 
             // Softened type checking validation (SQLite dynamically typed tests)
             // No strict assertions since dynamic types are expected in the SLT corpus.
@@ -542,7 +577,7 @@ SET TELEMETRY = OFF;";
             // fails closed. Derive one per session so a reopened session reads its own extents.
             sessions.Setup(m => m.GetSpillKey(It.IsAny<string>()))
                 .Returns((string id) => SHA256.HashData(Encoding.UTF8.GetBytes("slt-spill:" + id)));
-            var pushdown = new Mock<ExecutePushdownStatementHandler>(l);
+            var pushdown = _pushdown = new Mock<ExecutePushdownStatementHandler>(l);
             var bufferManager = new Mock<IBufferManager>();
 
             var connectors = new ConnectorRegistry();
