@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -16,6 +17,7 @@ public class ParallelStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ParallelStatement)statement;
+        BranchVariables.RequireNoSharedSum(stmt.Body.Statements, repeated: false, context, stmt);
 
         // Phase 1: Determine concurrency limit (default to all if 0 or negative, capped by global MaxParallelDegree)
         int limit = stmt.ConcurrencyLimit > 0 ? stmt.ConcurrencyLimit : stmt.Body.Statements.Count;

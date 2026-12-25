@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -23,18 +24,16 @@ public class ForStatementHandler : IStatementHandler
     {
         var stmt = (ForStatement)statement;
 
-        var start = Convert.ToInt32(await context.EvaluateOperand(stmt.StartValue, Row.Empty));
-        var end = Convert.ToInt32(await context.EvaluateOperand(stmt.EndValue, Row.Empty));
-        var step = stmt.StepValue != null ? Convert.ToInt32(await context.EvaluateOperand(stmt.StepValue, Row.Empty)) : 1;
+        var loop = await NumericLoop.ReadAsync(context, "FOR", stmt.StartValue, stmt.EndValue, stmt.StepValue, stmt);
 
-        _logger.Debug("Starting FOR loop for {VariableName} from {Start} to {End} step {Step}", stmt.VariableName, start, end, step);
+        _logger.Debug("Starting FOR loop for {VariableName} from {Start} to {End} step {Step}", stmt.VariableName, loop.Start, loop.End, loop.Step);
 
         if (!context.VarContext.ContainsVariable(stmt.VariableName))
         {
-            context.VarContext.DeclareVariable(stmt.VariableName, (decimal)start);
+            context.VarContext.DeclareVariable(stmt.VariableName, (decimal)loop.Start);
         }
 
-        for (int i = start; (step > 0 ? i <= end : i >= end); i += step)
+        foreach (var i in loop.Numbers())
         {
             context.VarContext.SetVariable(stmt.VariableName, (decimal)i);
             try

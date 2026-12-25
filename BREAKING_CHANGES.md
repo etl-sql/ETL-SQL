@@ -17,6 +17,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `PARALLEL` refuses a sum over its branches (#451)
+- **What changed**: Each branch of `PARALLEL` and `PARALLEL FOR` has its own copy of the variables. `SET @t = @t + 1` in several branches lost the values of the other branches; it is an error now.
+- **Who is affected**: Scripts that count or collect values in a variable inside `PARALLEL`. Their results were wrong.
+- **Migration**: Insert the values into a `#temp` table, and add them up after the block.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: `FOR` and `PARALLEL FOR` refuse bounds that they cannot use (#450)
+- **What changed**: A fraction was rounded, NULL counted as 0, and a loop with a step of 0 could run without end. These are errors now.
+- **Who is affected**: Scripts with such a start, end or step.
+- **Migration**: Use whole numbers. Use `COALESCE` or `ROUND` where the value can be NULL or have a fraction.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: File connections refuse option values that they do not know (#448)
 - **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL` and `PARQUET` ignored such a value and used another setting: `DELIMITER = ';;'` became a comma, and `COMPRESS = 'maybe'` meant `OFF`. It is an error now. `COMPRESS = TRUE` works like `ON` in each of them. `COUNT_AT_END` needs the word `COUNT`, and a last line of another form is an error; that row used to be dropped. A `FLATFILE` without a `TEXT_QUALIFIER` or with a fixed width refuses values that would break the row. A character that the `ENCODING` does not have is an error; it was written as `?` or as a similar character.
 - **Who is affected**: Scripts with a wrong option value, exports to `ANSI` or `ASCII` with other characters, and `JSON`, `XML` or `EXCEL` connections with `COMPRESS = TRUE`, which wrote an uncompressed file.

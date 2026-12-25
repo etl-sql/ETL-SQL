@@ -861,10 +861,14 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         var column = IdentityColumn ?? throw new InvalidOperationException("The table has no IDENTITY column.");
         try
         {
-            var next = _identity.Last is { } last ? checked(last + column.IdentityStep) : column.IdentitySeed;
-            var value = TypeConverter.Cast(next, column.DataType);
-            _identity.Last = next;
-            return value;
+            // Branches of PARALLEL add rows at the same time (#449).
+            lock (_identity)
+            {
+                var next = _identity.Last is { } last ? checked(last + column.IdentityStep) : column.IdentitySeed;
+                var value = TypeConverter.Cast(next, column.DataType);
+                _identity.Last = next;
+                return value;
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -877,7 +881,8 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     {
         if (IdentityColumn is not { } column || row[column.ColumnName] is not { } value || value == DBNull.Value) return;
         var number = Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
-        if (_identity.Last is not { } last || (column.IdentityStep > 0 ? number > last : number < last)) _identity.Last = number;
+        lock (_identity)
+            if (_identity.Last is not { } last || (column.IdentityStep > 0 ? number > last : number < last)) _identity.Last = number;
     }
 
     public void SetSchema(IEnumerable<ColumnDefinition> columns, IEnumerable<TableConstraint>? tableConstraints = null)

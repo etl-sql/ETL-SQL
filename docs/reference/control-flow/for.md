@@ -5,6 +5,8 @@ Numeric form:
     ...
   END;
 
+The start, the end and the step must be whole numbers. NULL, a fraction and a step of 0 are errors. The block does not run if the start is already past the end.
+
 Query form:
   FOR @row IN (SELECT ...) BEGIN
     ...access @row.column...
