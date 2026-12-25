@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Types: `CAST` to `DATEONLY`, `TIMESPAN` and `BYTEA` converts the value (#461)
+- **What changed**: These names were accepted, but `CAST`, columns and variables kept the value as it was. They work as `DATE`, `TIME` and `VARBINARY` now, and a value of another type is an error.
+- **Who is affected**: Scripts that use these names.
+- **Migration**: Correct the values, or use `TRY_CAST`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Types: `1,5` is not the number 15 (#455)
 - **What changed**: A comma in text was ignored when the text was read as a number, so `CAST('1,5' AS FLOAT)` was 15. Now a comma can only separate groups of three digits, as in `1,234`. `CAST` of other text with a comma is an error, `TRY_CAST` gives NULL, and `'1,5' = 15` is false.
 - **Who is affected**: Scripts that read numbers with a decimal comma. They got wrong values.

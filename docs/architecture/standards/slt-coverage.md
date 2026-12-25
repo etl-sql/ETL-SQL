@@ -49,6 +49,8 @@ test does not list the function with a reason, such as the need for a file or a 
 
 `SltStatementCoverageTests` checks the kinds of statements in the same way. A record that expects an error does not count.
 
+`SltTypeCoverageTests` fails if no SLT file uses a type name of the catalog in a `CAST` or a table column.
+
 ## Strategy runs
 
 Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
@@ -427,6 +429,7 @@ history. Review coordinated file and manifest edits together. Run
 | transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_limits.test | 60 | 40 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| type_names.test | 150 | 84 | T | Memory and spill | Arrow and JSON eligible | Local |
 | uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | wait_and_while.test | 10 | 3 | I | Memory and spill | Arrow and JSON eligible | Local |
 | watermark.test | 6 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |

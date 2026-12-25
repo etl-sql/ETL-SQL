@@ -1,0 +1,871 @@
+# Each type name of the catalog: CAST and a table column convert the value, and refuse a value of another type (#348, #461).
+
+query T
+SELECT CAST(CAST('true' AS BIT) AS VARCHAR(50))
+----
+True
+
+statement ok
+CREATE TABLE #bit_t (v BIT)
+
+statement ok
+INSERT INTO #bit_t VALUES ('true')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #bit_t
+----
+True
+
+statement error
+SELECT CAST('maybe' AS BIT)
+
+statement error
+INSERT INTO #bit_t VALUES ('maybe')
+
+query T
+SELECT CAST(CAST('true' AS BOOL) AS VARCHAR(50))
+----
+True
+
+statement ok
+CREATE TABLE #bool_t (v BOOL)
+
+statement ok
+INSERT INTO #bool_t VALUES ('true')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #bool_t
+----
+True
+
+statement error
+SELECT CAST('maybe' AS BOOL)
+
+statement error
+INSERT INTO #bool_t VALUES ('maybe')
+
+query T
+SELECT CAST(CAST('true' AS BOOLEAN) AS VARCHAR(50))
+----
+True
+
+statement ok
+CREATE TABLE #boolean_t (v BOOLEAN)
+
+statement ok
+INSERT INTO #boolean_t VALUES ('true')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #boolean_t
+----
+True
+
+statement error
+SELECT CAST('maybe' AS BOOLEAN)
+
+statement error
+INSERT INTO #boolean_t VALUES ('maybe')
+
+query T
+SELECT CAST(CAST('7' AS TINYINT) AS VARCHAR(50))
+----
+7
+
+statement ok
+CREATE TABLE #tinyint_t (v TINYINT)
+
+statement ok
+INSERT INTO #tinyint_t VALUES ('7')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #tinyint_t
+----
+7
+
+statement error
+SELECT CAST('x' AS TINYINT)
+
+statement error
+INSERT INTO #tinyint_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('7' AS SMALLINT) AS VARCHAR(50))
+----
+7
+
+statement ok
+CREATE TABLE #smallint_t (v SMALLINT)
+
+statement ok
+INSERT INTO #smallint_t VALUES ('7')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #smallint_t
+----
+7
+
+statement error
+SELECT CAST('x' AS SMALLINT)
+
+statement error
+INSERT INTO #smallint_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('7' AS INT) AS VARCHAR(50))
+----
+7
+
+statement ok
+CREATE TABLE #int_t (v INT)
+
+statement ok
+INSERT INTO #int_t VALUES ('7')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #int_t
+----
+7
+
+statement error
+SELECT CAST('x' AS INT)
+
+statement error
+INSERT INTO #int_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('7' AS INTEGER) AS VARCHAR(50))
+----
+7
+
+statement ok
+CREATE TABLE #integer_t (v INTEGER)
+
+statement ok
+INSERT INTO #integer_t VALUES ('7')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #integer_t
+----
+7
+
+statement error
+SELECT CAST('x' AS INTEGER)
+
+statement error
+INSERT INTO #integer_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('7' AS BIGINT) AS VARCHAR(50))
+----
+7
+
+statement ok
+CREATE TABLE #bigint_t (v BIGINT)
+
+statement ok
+INSERT INTO #bigint_t VALUES ('7')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #bigint_t
+----
+7
+
+statement error
+SELECT CAST('x' AS BIGINT)
+
+statement error
+INSERT INTO #bigint_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('1.25' AS DECIMAL) AS VARCHAR(50))
+----
+1.25
+
+statement ok
+CREATE TABLE #decimal_t (v DECIMAL)
+
+statement ok
+INSERT INTO #decimal_t VALUES ('1.25')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #decimal_t
+----
+1.25
+
+statement error
+SELECT CAST('x' AS DECIMAL)
+
+statement error
+INSERT INTO #decimal_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('1.25' AS NUMERIC) AS VARCHAR(50))
+----
+1.25
+
+statement ok
+CREATE TABLE #numeric_t (v NUMERIC)
+
+statement ok
+INSERT INTO #numeric_t VALUES ('1.25')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #numeric_t
+----
+1.25
+
+statement error
+SELECT CAST('x' AS NUMERIC)
+
+statement error
+INSERT INTO #numeric_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('1.25' AS MONEY) AS VARCHAR(50))
+----
+1.25
+
+statement ok
+CREATE TABLE #money_t (v MONEY)
+
+statement ok
+INSERT INTO #money_t VALUES ('1.25')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #money_t
+----
+1.25
+
+statement error
+SELECT CAST('x' AS MONEY)
+
+statement error
+INSERT INTO #money_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('1.25' AS REAL) AS VARCHAR(50))
+----
+1.25
+
+statement ok
+CREATE TABLE #real_t (v REAL)
+
+statement ok
+INSERT INTO #real_t VALUES ('1.25')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #real_t
+----
+1.25
+
+statement error
+SELECT CAST('x' AS REAL)
+
+statement error
+INSERT INTO #real_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('1.25' AS FLOAT) AS VARCHAR(50))
+----
+1.25
+
+statement ok
+CREATE TABLE #float_t (v FLOAT)
+
+statement ok
+INSERT INTO #float_t VALUES ('1.25')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #float_t
+----
+1.25
+
+statement error
+SELECT CAST('x' AS FLOAT)
+
+statement error
+INSERT INTO #float_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('1.25' AS DOUBLE) AS VARCHAR(50))
+----
+1.25
+
+statement ok
+CREATE TABLE #double_t (v DOUBLE)
+
+statement ok
+INSERT INTO #double_t VALUES ('1.25')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #double_t
+----
+1.25
+
+statement error
+SELECT CAST('x' AS DOUBLE)
+
+statement error
+INSERT INTO #double_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('2026-01-02' AS DATE) AS VARCHAR(50))
+----
+2026-01-02
+
+statement ok
+CREATE TABLE #date_t (v DATE)
+
+statement ok
+INSERT INTO #date_t VALUES ('2026-01-02')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #date_t
+----
+2026-01-02
+
+statement error
+SELECT CAST('2026-13-40' AS DATE)
+
+statement error
+INSERT INTO #date_t VALUES ('2026-13-40')
+
+query T
+SELECT CAST(CAST('2026-01-02' AS DATEONLY) AS VARCHAR(50))
+----
+2026-01-02
+
+statement ok
+CREATE TABLE #dateonly_t (v DATEONLY)
+
+statement ok
+INSERT INTO #dateonly_t VALUES ('2026-01-02')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #dateonly_t
+----
+2026-01-02
+
+statement error
+SELECT CAST('2026-13-40' AS DATEONLY)
+
+statement error
+INSERT INTO #dateonly_t VALUES ('2026-13-40')
+
+query T
+SELECT CAST(CAST('03:04:05' AS TIME) AS VARCHAR(50))
+----
+03:04:05
+
+statement ok
+CREATE TABLE #time_t (v TIME)
+
+statement ok
+INSERT INTO #time_t VALUES ('03:04:05')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #time_t
+----
+03:04:05
+
+statement error
+SELECT CAST('x' AS TIME)
+
+statement error
+INSERT INTO #time_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('03:04:05' AS TIMESPAN) AS VARCHAR(50))
+----
+03:04:05
+
+statement ok
+CREATE TABLE #timespan_t (v TIMESPAN)
+
+statement ok
+INSERT INTO #timespan_t VALUES ('03:04:05')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #timespan_t
+----
+03:04:05
+
+statement error
+SELECT CAST('x' AS TIMESPAN)
+
+statement error
+INSERT INTO #timespan_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('2026-01-02 03:04:05' AS DATETIME) AS VARCHAR(50))
+----
+2026-01-02 03:04:05
+
+statement ok
+CREATE TABLE #datetime_t (v DATETIME)
+
+statement ok
+INSERT INTO #datetime_t VALUES ('2026-01-02 03:04:05')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #datetime_t
+----
+2026-01-02 03:04:05
+
+statement error
+SELECT CAST('x' AS DATETIME)
+
+statement error
+INSERT INTO #datetime_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('2026-01-02 03:04:05' AS DATETIME2) AS VARCHAR(50))
+----
+2026-01-02 03:04:05
+
+statement ok
+CREATE TABLE #datetime2_t (v DATETIME2)
+
+statement ok
+INSERT INTO #datetime2_t VALUES ('2026-01-02 03:04:05')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #datetime2_t
+----
+2026-01-02 03:04:05
+
+statement error
+SELECT CAST('x' AS DATETIME2)
+
+statement error
+INSERT INTO #datetime2_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('2026-01-02 03:04:05' AS SMALLDATETIME) AS VARCHAR(50))
+----
+2026-01-02 03:04:05
+
+statement ok
+CREATE TABLE #smalldatetime_t (v SMALLDATETIME)
+
+statement ok
+INSERT INTO #smalldatetime_t VALUES ('2026-01-02 03:04:05')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #smalldatetime_t
+----
+2026-01-02 03:04:05
+
+statement error
+SELECT CAST('x' AS SMALLDATETIME)
+
+statement error
+INSERT INTO #smalldatetime_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('2026-01-02 03:04:05' AS TIMESTAMP) AS VARCHAR(50))
+----
+2026-01-02 03:04:05
+
+statement ok
+CREATE TABLE #timestamp_t (v TIMESTAMP)
+
+statement ok
+INSERT INTO #timestamp_t VALUES ('2026-01-02 03:04:05')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #timestamp_t
+----
+2026-01-02 03:04:05
+
+statement error
+SELECT CAST('x' AS TIMESTAMP)
+
+statement error
+INSERT INTO #timestamp_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('2026-01-02 03:04:05 +05:30' AS DATETIMEOFFSET) AS VARCHAR(50))
+----
+2026-01-02 03:04:05 +05:30
+
+statement ok
+CREATE TABLE #datetimeoffset_t (v DATETIMEOFFSET)
+
+statement ok
+INSERT INTO #datetimeoffset_t VALUES ('2026-01-02 03:04:05 +05:30')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #datetimeoffset_t
+----
+2026-01-02 03:04:05 +05:30
+
+statement error
+SELECT CAST('x' AS DATETIMEOFFSET)
+
+statement error
+INSERT INTO #datetimeoffset_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('0F8FAD5B-D9CB-469F-A165-70867728950E' AS UNIQUEIDENTIFIER) AS VARCHAR(50))
+----
+0f8fad5b-d9cb-469f-a165-70867728950e
+
+statement ok
+CREATE TABLE #uniqueidentifier_t (v UNIQUEIDENTIFIER)
+
+statement ok
+INSERT INTO #uniqueidentifier_t VALUES ('0F8FAD5B-D9CB-469F-A165-70867728950E')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #uniqueidentifier_t
+----
+0f8fad5b-d9cb-469f-a165-70867728950e
+
+statement error
+SELECT CAST('x' AS UNIQUEIDENTIFIER)
+
+statement error
+INSERT INTO #uniqueidentifier_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('0F8FAD5B-D9CB-469F-A165-70867728950E' AS GUID) AS VARCHAR(50))
+----
+0f8fad5b-d9cb-469f-a165-70867728950e
+
+statement ok
+CREATE TABLE #guid_t (v GUID)
+
+statement ok
+INSERT INTO #guid_t VALUES ('0F8FAD5B-D9CB-469F-A165-70867728950E')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #guid_t
+----
+0f8fad5b-d9cb-469f-a165-70867728950e
+
+statement error
+SELECT CAST('x' AS GUID)
+
+statement error
+INSERT INTO #guid_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('0F8FAD5B-D9CB-469F-A165-70867728950E' AS UUID) AS VARCHAR(50))
+----
+0f8fad5b-d9cb-469f-a165-70867728950e
+
+statement ok
+CREATE TABLE #uuid_t (v UUID)
+
+statement ok
+INSERT INTO #uuid_t VALUES ('0F8FAD5B-D9CB-469F-A165-70867728950E')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #uuid_t
+----
+0f8fad5b-d9cb-469f-a165-70867728950e
+
+statement error
+SELECT CAST('x' AS UUID)
+
+statement error
+INSERT INTO #uuid_t VALUES ('x')
+
+query T
+SELECT CAST(CAST('a/b' AS VARCHAR) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #varchar_t (v VARCHAR)
+
+statement ok
+INSERT INTO #varchar_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #varchar_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS STRING) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #string_t (v STRING)
+
+statement ok
+INSERT INTO #string_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #string_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS NVARCHAR) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #nvarchar_t (v NVARCHAR)
+
+statement ok
+INSERT INTO #nvarchar_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #nvarchar_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS TEXT) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #text_t (v TEXT)
+
+statement ok
+INSERT INTO #text_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #text_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS NTEXT) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #ntext_t (v NTEXT)
+
+statement ok
+INSERT INTO #ntext_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #ntext_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS CHAR) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #char_t (v CHAR)
+
+statement ok
+INSERT INTO #char_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #char_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS NCHAR) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #nchar_t (v NCHAR)
+
+statement ok
+INSERT INTO #nchar_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #nchar_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS VARCHAR2) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #varchar2_t (v VARCHAR2)
+
+statement ok
+INSERT INTO #varchar2_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #varchar2_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('a/b' AS PATH) AS VARCHAR(50))
+----
+a/b
+
+statement ok
+CREATE TABLE #path_t (v PATH)
+
+statement ok
+INSERT INTO #path_t VALUES ('a/b')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #path_t
+----
+a/b
+
+query T
+SELECT CAST(CAST('{"a":1}' AS JSON) AS VARCHAR(50))
+----
+{"a":1}
+
+statement ok
+CREATE TABLE #json_t (v JSON)
+
+statement ok
+INSERT INTO #json_t VALUES ('{"a":1}')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #json_t
+----
+{"a":1}
+
+statement error
+SELECT CAST('{a' AS JSON)
+
+statement error
+INSERT INTO #json_t VALUES ('{a')
+
+query T
+SELECT CAST(CAST('<a/>' AS XML) AS VARCHAR(50))
+----
+<a/>
+
+statement ok
+CREATE TABLE #xml_t (v XML)
+
+statement ok
+INSERT INTO #xml_t VALUES ('<a/>')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #xml_t
+----
+<a/>
+
+statement error
+SELECT CAST('<a>' AS XML)
+
+statement error
+INSERT INTO #xml_t VALUES ('<a>')
+
+query T
+SELECT CAST(CAST('AQI=' AS VARBINARY) AS VARCHAR(50))
+----
+0x0102
+
+statement ok
+CREATE TABLE #varbinary_t (v VARBINARY)
+
+statement ok
+INSERT INTO #varbinary_t VALUES ('AQI=')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #varbinary_t
+----
+0x0102
+
+statement error
+SELECT CAST('x!' AS VARBINARY)
+
+statement error
+INSERT INTO #varbinary_t VALUES ('x!')
+
+query T
+SELECT CAST(CAST('AQI=' AS BINARY) AS VARCHAR(50))
+----
+0x0102
+
+statement ok
+CREATE TABLE #binary_t (v BINARY)
+
+statement ok
+INSERT INTO #binary_t VALUES ('AQI=')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #binary_t
+----
+0x0102
+
+statement error
+SELECT CAST('x!' AS BINARY)
+
+statement error
+INSERT INTO #binary_t VALUES ('x!')
+
+query T
+SELECT CAST(CAST('AQI=' AS BLOB) AS VARCHAR(50))
+----
+0x0102
+
+statement ok
+CREATE TABLE #blob_t (v BLOB)
+
+statement ok
+INSERT INTO #blob_t VALUES ('AQI=')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #blob_t
+----
+0x0102
+
+statement error
+SELECT CAST('x!' AS BLOB)
+
+statement error
+INSERT INTO #blob_t VALUES ('x!')
+
+query T
+SELECT CAST(CAST('AQI=' AS LOB) AS VARCHAR(50))
+----
+0x0102
+
+statement ok
+CREATE TABLE #lob_t (v LOB)
+
+statement ok
+INSERT INTO #lob_t VALUES ('AQI=')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #lob_t
+----
+0x0102
+
+statement error
+SELECT CAST('x!' AS LOB)
+
+statement error
+INSERT INTO #lob_t VALUES ('x!')
+
+query T
+SELECT CAST(CAST('AQI=' AS BYTEA) AS VARCHAR(50))
+----
+0x0102
+
+statement ok
+CREATE TABLE #bytea_t (v BYTEA)
+
+statement ok
+INSERT INTO #bytea_t VALUES ('AQI=')
+
+query T
+SELECT CAST(v AS VARCHAR(50)) FROM #bytea_t
+----
+0x0102
+
+statement error
+SELECT CAST('x!' AS BYTEA)
+
+statement error
+INSERT INTO #bytea_t VALUES ('x!')

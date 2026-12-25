@@ -34,6 +34,10 @@ public static class TypeConverter
         ["TIMESTAMP"] = ConvertToDateTime,
 
         ["TIME"] = ConvertToTime,
+        // COMPAT_BREAK: 0.24 — these three names had no rule, so CAST returned the value unchanged (#461).
+        ["DATEONLY"] = ConvertToDateOnly,
+        ["TIMESPAN"] = ConvertToTime,
+        ["BYTEA"] = v => ConvertToBinary(v),
         ["STRING"] = v => ToInvariantText(v),
         ["VARCHAR"] = v => ToInvariantText(v),
         ["NVARCHAR"] = v => ToInvariantText(v),
@@ -141,7 +145,7 @@ public static class TypeConverter
                 if (converted != null)
                 {
                     if (parameterStart >= 0 && converted is decimal number) return DecimalLimits.Of(typeName).Apply(number, typeName);
-                    if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" or "TIME" && typeName.Contains('('))
+                    if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" or "TIME" or "TIMESPAN" && typeName.Contains('('))
                     {
                         var idx = typeName.IndexOf('(');
                         var endIdx = typeName.IndexOf(')', idx);
