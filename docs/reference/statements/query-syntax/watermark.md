@@ -23,7 +23,7 @@ FROM <table_reference> WITH (
 
 ## Options & Watermark Semantics
 
-- **WATERMARK = 'column_name'** — Column name (timestamp, datetime, integer sequence, or monotonic ID) used to track deltas.
+- **WATERMARK = 'column_name'** — Column name (timestamp, datetime, integer sequence, or monotonic ID) used to track deltas. Write the name in the script. A variable or an expression is an error.
 - **INITIAL = value** — Initial boundary, as a literal, a variable or an expression, applied on the first run when no prior state exists (e.g., `'2025-01-01'` or `0`). If omitted, all existing rows are ingested on the first run.
 - **KEY = 'state_key'** — Unique identifier key for storing state in the local `.etlstate` file or Orchestrator database. Defaults to `"{TableName}:{ColumnName}"`.
 - **INCLUSIVE = TRUE | FALSE** — When `TRUE`, evaluates `>= [watermark]`. When `FALSE`, evaluates `> [watermark]` (default: `FALSE`).

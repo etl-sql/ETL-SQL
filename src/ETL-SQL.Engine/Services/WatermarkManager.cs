@@ -56,8 +56,8 @@ public static class WatermarkManager
         if (query.FromTable == null || !HasWatermark(query.FromTable)) return null;
 
         var table = query.FromTable;
-        var column = await ReadOptionAsync(table, "WATERMARK", context)
-            ?? throw new SyntaxException("WITH (WATERMARK = ...) requires a column name string or identifier.");
+        var column = WrittenName(table.Options["WATERMARK"])
+            ?? throw new SyntaxException("WITH (WATERMARK = ...) needs a column name that is written in the script, not a variable or an expression.");
         var key = await ReadOptionAsync(table, "KEY", context);
         var initial = await ReadOptionAsync(table, "INITIAL", context);
         if (initial == null && table.Options.ContainsKey("INITIAL"))
@@ -129,6 +129,18 @@ public static class WatermarkManager
         || Same(qualifier, query.FromTable.FullyQualifiedName);
 
     private static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    // The name becomes part of the SQL that a database runs, so it can't come from data. INITIAL is sent as a parameter.
+    private static string? WrittenName(Expression expression)
+    {
+        var name = expression switch
+        {
+            LiteralExpression { Type: TokenType.STRING_LITERAL } literal => literal.Value?.ToString(),
+            IdentifierExpression id => id.Name,
+            _ => null
+        };
+        return string.IsNullOrWhiteSpace(name) || name.StartsWith('@') ? null : name;
+    }
 
     private static async Task<string?> ReadOptionAsync(TableReference table, string option, IExecutionContext context)
     {

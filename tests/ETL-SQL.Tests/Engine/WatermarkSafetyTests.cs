@@ -107,6 +107,18 @@ public class WatermarkSafetyTests
         }
     }
 
+    // The name goes into the SQL that a database runs, and values go as parameters. So data must not choose the name.
+    [Theory]
+    [InlineData("@c")]
+    [InlineData("'i' + 'd'")]
+    [InlineData("NULL")]
+    public async Task TheColumnName_IsNeverAValueFromTheScript(string name)
+    {
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(
+            $"{Rows} DECLARE @c VARCHAR(50) = 'id'; SELECT * INTO #out FROM #s WITH (WATERMARK = {name}, KEY = 'w');"));
+        Assert.Contains("column name", error.Message);
+    }
+
     [Fact]
     public async Task Initial_CanBeAVariableOrAnExpression()
     {
