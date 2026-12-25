@@ -131,14 +131,35 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}{columnList}\n{compiledSelect.Sql}";
                 if (context.IsWhatIf)
                 {
+                    WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run row count unavailable for pushed-down INSERT ... SELECT", stmt);
                     _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiledSelect.ToEscapedSql(sqlDest.Dialect)}", ConsoleColor.Yellow);
                 }
                 else
                 {
+                    using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, sqlDest, stmt);
+                    long affectedTotal = 0;
+                    bool sawConfirmed = false;
+                    bool sawUnknown = false;
                     await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, compiledSelect.Parameters.Values)))
                     {
-                        if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
+                        if (batch.RowsAffected >= 0)
+                        {
+                            context.Telemetry.RowsProcessed += batch.RowsAffected;
+                            affectedTotal += batch.RowsAffected;
+                            sawConfirmed = true;
+                        }
+                        else
+                        {
+                            sawUnknown = true;
+                        }
                     }
+                    WriteOutcomeTracker.Complete(
+                        writeScope,
+                        affectedTotal,
+                        sqlDest,
+                        context,
+                        isConfirmed: sawConfirmed && !sawUnknown,
+                        unknownReason: "connector did not confirm the written row count");
                 }
             }
             else if (stmt.SelectQuery != null && stmt.SelectQuery is ExecutePushdownStatement pushdown)
@@ -189,14 +210,35 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
 
                 if (context.IsWhatIf)
                 {
+                    WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);
                     _logger.WriteLine($"WHAT IF: Would insert {stmt.Values.Count} rows into {connName} using parameterized SQL.", ConsoleColor.Yellow);
                 }
                 else
                 {
+                    using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, sqlDest, stmt);
+                    long affectedTotal = 0;
+                    bool sawConfirmed = false;
+                    bool sawUnknown = false;
                     await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, allParams.Count > 0 ? allParams : null)))
                     {
-                        if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
+                        if (batch.RowsAffected >= 0)
+                        {
+                            context.Telemetry.RowsProcessed += batch.RowsAffected;
+                            affectedTotal += batch.RowsAffected;
+                            sawConfirmed = true;
+                        }
+                        else
+                        {
+                            sawUnknown = true;
+                        }
                     }
+                    WriteOutcomeTracker.Complete(
+                        writeScope,
+                        affectedTotal,
+                        sqlDest,
+                        context,
+                        isConfirmed: sawConfirmed && !sawUnknown,
+                        unknownReason: "connector did not confirm the written row count");
                 }
             }
             else
@@ -324,6 +366,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             if (context.IsWhatIf)
             {
                 await foreach (var _ in CountBatches(boundBatches)) { }
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, count, statement: stmt);
             }
             else
             {
@@ -333,10 +376,20 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     context.SecurityService.ValidateWriteAccess(destination.Path);
                 }
 
-                if (SqliteExecutionProfile.Reads(stmt.SelectQuery, stmt.TargetTable, context))
-                    await DestinationReplacement.AppendFromItselfAsync(context, destination, CountBatches(boundBatches), context.CancellationToken);
-                else
-                    await MutationGuard.WriteBatches(destination, context.Buffer(CountBatches(boundBatches)), append: true);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                try
+                {
+                    if (SqliteExecutionProfile.Reads(stmt.SelectQuery, stmt.TargetTable, context))
+                        await DestinationReplacement.AppendFromItselfAsync(context, destination, CountBatches(boundBatches), context.CancellationToken);
+                    else
+                        await MutationGuard.WriteBatches(destination, context.Buffer(CountBatches(boundBatches)), append: true);
+                    WriteOutcomeTracker.Complete(writeScope, count, destination, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(count, ex.Message);
+                    throw;
+                }
             }
 
             if (context.IsWhatIf)
@@ -384,11 +437,22 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
 
             if (context.IsWhatIf)
             {
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);
                 _logger.WriteLine($"WHAT IF: Would insert {stmt.Values.Count} rows into {connName} via memory batch.", ConsoleColor.Yellow);
             }
             else
             {
-                await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                try
+                {
+                    await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true);
+                    WriteOutcomeTracker.Complete(writeScope, stmt.Values.Count, destination, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(stmt.Values.Count, ex.Message);
+                    throw;
+                }
             }
             context.IncrementOperationCount(OperationType.EngineInternal, count: stmt.Values.Count);
             context.Telemetry.RowsProcessed += stmt.Values.Count;

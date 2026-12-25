@@ -10,6 +10,7 @@ using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Services;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 
@@ -3240,28 +3241,39 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         {
             if (_context.IsWhatIf)
             {
+                WriteOutcomeTracker.RecordDryRun(_context, _targetTable, ProducedRows, statement: _targetTable);
                 _logger.WriteLine(
                     $"WHAT IF: Would write {ProducedRows} rows to {_targetTable.TableName} via TRANSFORM {_algorithm}.",
                     ConsoleColor.Yellow);
                 return;
             }
 
-            if (_batch.Rows.Count > 0 || _replaceOnNextWrite)
-                await FlushAsync();
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(_context, _targetTable, _originalTempTarget ?? _target!, _targetTable);
+            try
+            {
+                if (_batch.Rows.Count > 0 || _replaceOnNextWrite)
+                    await FlushAsync();
 
-            if (_stream != null)
-            {
-                _stream.Writer.TryComplete();
-                await _streamWrite!;
+                if (_stream != null)
+                {
+                    _stream.Writer.TryComplete();
+                    await _streamWrite!;
+                }
+                if (_originalTempTarget != null && _target != null)
+                {
+                    _context.CancellationToken.ThrowIfCancellationRequested();
+                    await ETL_SQL.Engine.Services.DestinationReplacement.SwapTempTableAsync(
+                        _context, _targetTable.TableName, _originalTempTarget, _target);
+                    _swapped = true;
+                }
+                WriteOutcomeTracker.Complete(writeScope, ProducedRows, _originalTempTarget ?? _target!, _context);
+                _completed = true;
             }
-            if (_originalTempTarget != null && _target != null)
+            catch (Exception ex)
             {
-                _context.CancellationToken.ThrowIfCancellationRequested();
-                await ETL_SQL.Engine.Services.DestinationReplacement.SwapTempTableAsync(
-                    _context, _targetTable.TableName, _originalTempTarget, _target);
-                _swapped = true;
+                writeScope.Fail(ProducedRows, ex.Message);
+                throw;
             }
-            _completed = true;
 
             _context.Telemetry.RowsProcessed += ProducedRows;
             _logger.Info("TRANSFORM {Algorithm} complete: {RowCount} rows staged into {Target}",

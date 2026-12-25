@@ -24,6 +24,8 @@ ASSERT JOB <job_name> (
 | Predicate | Meaning |
 | :--- | :--- |
 | `ROW_COUNT <op> <n>` | Rows processed during the run, matching the count persisted to job history. This is a running total across statements, not the rows written to the destination: see [Notes](#notes). |
+| `ROWS_WRITTEN(<target>) <op> <n>` | Committed rows written to a specific destination table in this attempt (`<target>` accepts `[conn.][db.][schema.]table`, `#temp`, or quoted identifiers). Fails closed when unobserved, pending, or unknown. |
+| `ROWS_QUARANTINED(<target>) <op> <n>` | Confirmed persisted quarantine rows attributed to the intended destination `<target>`. Distinct from `QUARANTINE_PERCENT`, which counts rejected rows before drain completes. |
 | `NULL_PERCENT(<column>) <op> <n>` | Fraction (0–1) of NULLs observed in that column across the run's sink writes. |
 | `NULL_PERCENT(<target>.<column>) <op> <n>` | Target-qualified null fraction for scripts that write the same column name to multiple sinks. `#` temp-table prefixes are accepted. |
 | `FRESHNESS(<column>) <op> '<interval>'` | Age of the newest observed timestamp in the column. |
@@ -153,19 +155,37 @@ CREATE NOTIFICATION data_quality_alerts USING dq_webhook
   WITH (DESCRIPTION = 'Data-quality assertion failures');
 ```
 
+## Per-target write metrics (`ROWS_WRITTEN`, `ROWS_QUARANTINED`)
+
+`ROWS_WRITTEN(<target>)` and `ROWS_QUARANTINED(<target>)` evaluate only settled, committed counts for the current attempt and **fail closed** when the outcome cannot be confirmed:
+
+- **Observed zero** — at least one write addressed the target and settled to `0` rows (or all rows rolled back). Evaluated against the predicate normally; failure messages include rolled-back counts.
+- **Unobserved (`unevaluated:unobserved`)** — no write addressed the target in this attempt (including typos, even for `= 0`). Fails closed and routes through `ON FAILURE`.
+- **Pending (`unevaluated:pending`)** — writes are still in flight, buffered in quarantine awaiting flush, or inside an open `BEGIN TRANSACTION`. Place `ASSERT JOB` after `COMMIT` (use `ASSERT` / `@@ROWCOUNT` for pre-commit checks).
+- **Unknown (`unevaluated:unknown`)** — a write failed, returned `RowsAffected = -1`, bisected with `MAXERRORS`, lost its transaction commit outcome, or ran a pushed-down `MERGE` whose insert count the connector does not separate.
+- **Inserted/loaded rows only** — in-engine `MERGE` counts inserted rows only; `UPDATE` and `DELETE` are not counted in `ROWS_WRITTEN`.
+- **Streaming sinks** — receiver acknowledgments (HTTP, webhook, Kafka, email) are not durable commitment and evaluate as `unevaluated:unknown` while tracking acknowledgment counts internally.
+- **`WHAT IF` dry runs** — supported operations evaluate against would-write counts labelled `DRY RUN` and are never persisted to job history.
+- **Resumed runs** — report current-attempt metrics only; pre-checkpoint writes are not carried forward.
+- **Replay runs** — `REPLAY QUARANTINE` runs evaluate normally inside the replay run but are excluded from `HISTORICAL` baselines.
+- **Target identity** — `#stg` and `stg` are distinct targets, and same-named tables on different connections stay distinct.
+
+`CLI --quality-summary` and `--output-json` include a read-only `targetWrites` breakdown with committed, pending, rolled-back, unknown, quarantined, and dry-run counts using redacted display names.
+
 ## Notes
 
 - `ROW_COUNT` adds up the rows of every `SELECT` and `INSERT` so far, including staging steps and result
-  sets. Loading one row into `#a`, copying `#a` to `#b` and selecting from `#b` counts as 3. To check what
-  reached the destination, use [`ASSERT`](assert.md) on a count:
-  `ASSERT (SELECT COUNT(*) FROM #clean) > 0, 'No rows loaded';`
+  sets. Loading one row into `#a`, copying `#a` to `#b` and selecting from `#b` counts as 3. Use
+  `ROWS_WRITTEN(<target>)` to check committed writes to a specific destination, or [`ASSERT`](assert.md)
+  on a count: `ASSERT (SELECT COUNT(*) FROM #clean) > 0, 'No rows loaded';`
 - The job name is a label for the metrics being asserted and for the historical lookup; it does not
   have to match a scheduled job, but it must match one for `HISTORICAL` to find prior runs.
 - `NULL_PERCENT(col)` resolves the column across the run's sink writes. If two sink statements in
   the same run write a column with that name, the assertion fails with an ambiguity error rather
   than reporting a silently-wrong number. Use `NULL_PERCENT(target.col)` to disambiguate.
 - A metric that was never observed (for example `QUARANTINE_PERCENT` in a run with no sink writes)
-  is skipped with a warning rather than asserted against nothing.
+  is skipped with a warning rather than asserted against nothing. `ROWS_WRITTEN` and `ROWS_QUARANTINED`
+  do **not** skip: they fail closed when unobserved, pending, or unknown.
 - Rows quarantined and warned are persisted on the job's history record each run, which is what
   makes `HISTORICAL` and trend reporting possible.
 

@@ -973,6 +973,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     string? dqFailures = root.TryGetProperty("dataQualityFailures", out var dq) && dq.ValueKind == JsonValueKind.String
                         ? dq.GetString() : null;
                     var columnMetrics = ParseColumnMetrics(root);
+                    var targetWriteMetrics = ParseTargetWriteMetrics(root);
                     var ruleFailures = ParseRuleFailures(root);
                     var statementMetrics = ParseStatementMetrics(root);
                     long totalSpillReadBytes = root.TryGetProperty("totalSpillReadBytes", out var spillReadEl)
@@ -990,7 +991,8 @@ namespace ETL_SQL.Orchestrator.Execution
                     return new ScriptExecutionResult(
                         success, rows, error, peakMemory, cpuSeconds, session, quarantined, warned, dqFailures,
                         columnMetrics, ruleFailures, statementMetrics, retryAllowed,
-                        totalSpillReadBytes, totalSpilledBytes, CountersAvailable: true, RowsValidated: validated);
+                        totalSpillReadBytes, totalSpilledBytes, CountersAvailable: true,
+                        TargetWriteMetrics: targetWriteMetrics, RowsValidated: validated);
                 }
                 catch (JsonException)
                 {
@@ -1041,6 +1043,44 @@ namespace ETL_SQL.Orchestrator.Execution
                     ReadDateTimeOffset(item, "maxTimestampUtc", "MaxTimestampUtc")));
             }
 
+            return result;
+        }
+
+        private static IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric> ParseTargetWriteMetrics(JsonElement root)
+        {
+            if (!root.TryGetProperty("targetWriteMetrics", out var metrics) ||
+                metrics.ValueKind != JsonValueKind.Array)
+            {
+                return Array.Empty<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>();
+            }
+
+            var result = new List<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>();
+            foreach (var item in metrics.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var targetKey = ReadString(item, "targetKey", "TargetKey");
+                if (string.IsNullOrWhiteSpace(targetKey)) continue;
+                long? rowsWritten = null;
+                if (item.TryGetProperty("rowsWritten", out var rw) && rw.ValueKind == JsonValueKind.Number)
+                    rowsWritten = rw.GetInt64();
+                else if (item.TryGetProperty("RowsWritten", out var rwP) && rwP.ValueKind == JsonValueKind.Number)
+                    rowsWritten = rwP.GetInt64();
+                long? rowsQuarantined = null;
+                if (item.TryGetProperty("rowsQuarantined", out var rq) && rq.ValueKind == JsonValueKind.Number)
+                    rowsQuarantined = rq.GetInt64();
+                else if (item.TryGetProperty("RowsQuarantined", out var rqP) && rqP.ValueKind == JsonValueKind.Number)
+                    rowsQuarantined = rqP.GetInt64();
+                bool isReplayRun = (item.TryGetProperty("isReplayRun", out var rep) && rep.ValueKind == JsonValueKind.True)
+                    || (item.TryGetProperty("IsReplayRun", out var repP) && repP.ValueKind == JsonValueKind.True);
+
+                result.Add(new ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric(
+                    targetKey,
+                    ReadString(item, "displayName", "DisplayName") ?? targetKey,
+                    ReadString(item, "targetKind", "TargetKind") ?? "unknown",
+                    rowsWritten,
+                    rowsQuarantined,
+                    isReplayRun));
+            }
             return result;
         }
 
@@ -1543,6 +1583,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     response.DataQualityRuleFailures,
                     response.StatementMetrics,
                     response.RetryAllowed,
+                    TargetWriteMetrics: response.TargetWriteMetrics,
                     RowsValidated: response.RowsValidated);
             }
         }
@@ -1606,5 +1647,6 @@ namespace ETL_SQL.Orchestrator.Execution
         IReadOnlyList<DataQualityRuleFailureMetric>? DataQualityRuleFailures = null,
         IReadOnlyList<StatementMetricsPayload>? StatementMetrics = null,
         bool RetryAllowed = true,
-        long? RowsValidated = null);
+        long? RowsValidated = null,
+        IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>? TargetWriteMetrics = null);
 }

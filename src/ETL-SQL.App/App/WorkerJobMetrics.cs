@@ -24,6 +24,11 @@ internal sealed class WorkerJobMetrics(WorkerParentChannel channel) : IJobMetric
         (await AskAsync<RecordList<ColumnRunMetrics>>(RunRecordServiceContract.ColumnMetrics,
             new ColumnMetricsRequest(jobName, targetTable, columnName, Checked(limit))).ConfigureAwait(false)).Rows;
 
+    public async Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+        string? tenantId, string jobName, string targetKey, int limit, CancellationToken cancellationToken = default) =>
+        (await AskAsync<RecordList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>>(RunRecordServiceContract.TargetWriteMetrics,
+            new TargetWriteMetricsRequest(jobName, targetKey, Checked(limit))).ConfigureAwait(false)).Rows;
+
     public async Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(
         string? tenantId, string jobName, string assertionKey, CancellationToken cancellationToken = default) =>
         (await AskAsync<AlertStateAnswer>(RunRecordServiceContract.AlertState,

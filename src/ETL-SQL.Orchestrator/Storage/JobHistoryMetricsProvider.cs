@@ -54,6 +54,20 @@ public sealed class JobHistoryMetricsProvider(IJobHistoryStore store, IClusterLo
             : Array.Empty<ColumnRunMetrics>();
     }
 
+    public async Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+        string? tenantId,
+        string jobName,
+        string targetKey,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var jobId = await ResolveAsync(tenantId, jobName);
+        return jobId.IsAssigned
+            ? await store.GetRecentTargetWriteMetricsAsync(jobId, targetKey, limit)
+            : Array.Empty<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>();
+    }
+
     public async Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(
         string? tenantId,
         string jobName,

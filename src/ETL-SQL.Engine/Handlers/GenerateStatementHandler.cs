@@ -87,6 +87,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         // #234 C-5: a preview stops here, before the destination is emptied or written.
         if (await DestinationReplacement.StopForWhatIfAsync(context, stmt.Target.TableName, createdHere))
         {
+            WriteOutcomeTracker.RecordDryRun(context, stmt.Target, rowCount, statement: stmt);
             _logger.WriteLine($"WHAT IF: Would replace {stmt.Target.TableName} with the generated rows.", ConsoleColor.Yellow);
             return;
         }
@@ -125,7 +126,17 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
                 yield return batch;
         }
 
-        await DestinationReplacement.ReplaceAsync(context, stmt.Target.TableName, destination, createdHere, Batches(), context.CancellationToken);
+        using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.Target, destination, stmt);
+        try
+        {
+            await DestinationReplacement.ReplaceAsync(context, stmt.Target.TableName, destination, createdHere, Batches(), context.CancellationToken);
+            WriteOutcomeTracker.Complete(writeScope, totalWritten, destination, context);
+        }
+        catch (Exception ex)
+        {
+            writeScope.Fail(totalWritten, ex.Message);
+            throw;
+        }
 
         context.Telemetry.RowsProcessed += totalWritten;
         context.IncrementOperationCount(OperationType.MockData, count: totalWritten);

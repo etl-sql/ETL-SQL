@@ -261,6 +261,9 @@ namespace ETL_SQL.Orchestrator.Execution
             result.RowsValidated = dataQuality.RowsValidated;
             result.DataQualityColumnMetrics = dataQuality.ColumnMetrics.ToList();
             result.DataQualityRuleFailures = dataQuality.FailureMetrics.ToList();
+            // PO D-5: dry-run evaluations are never persisted to history.
+            if (!evaluator.IsWhatIf)
+                result.TargetWriteMetrics = evaluator.TargetWriteOutcomes.GetSettledHistoryMetrics().ToList();
             if (dataQuality.TotalFailures <= 0) return;
 
             result.DataQualityFailures = dataQuality.ToHistoryPayload();

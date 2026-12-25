@@ -1652,6 +1652,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 rowsQuarantined: result.RowsQuarantined, rowsWarned: result.RowsWarned,
                 dataQualityFailures: result.DataQualityFailures, rowsValidated: result.RowsValidated));
             await Persist("column metrics", () => _store.SaveJobColumnMetricsAsync(historyId, result.DataQualityColumnMetrics ?? []));
+            await Persist("target write metrics", () => _store.SaveJobTargetWriteMetricsAsync(historyId, result.TargetWriteMetrics ?? []));
             await Persist("quality failures", () => _store.SaveJobDataQualityFailuresAsync(historyId, result.DataQualityRuleFailures ?? []));
             await Persist("statement metrics", () => _store.SaveJobStatementMetricsAsync(historyId, result.StatementMetrics ?? []));
             await Persist("resume metadata", () => PersistResumeMetadataAsync(historyId, sessionId));

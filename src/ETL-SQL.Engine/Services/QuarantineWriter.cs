@@ -26,7 +26,8 @@ internal sealed class QuarantineWriter(
     IExecutionContext context,
     FailureActionClause clause,
     string status,
-    bool includeTargetWritten)
+    bool includeTargetWritten,
+    TableReference? intendedTarget = null)
 {
     private readonly string target = clause.Target!;
     private const int BatchSize = 500;
@@ -35,6 +36,9 @@ internal sealed class QuarantineWriter(
     private readonly string _runId = context.SessionId ?? Guid.NewGuid().ToString("N");
     private readonly string _captureScope = BuildCaptureScope(context);
     private List<string>? _columns;
+    private readonly TargetIdentity? _intendedIdentity = intendedTarget != null
+        ? TargetIdentityResolver.Resolve(intendedTarget, context, out _)
+        : null;
 
     /// <summary>Total rows handed to the target so far.</summary>
     public long RowsWritten { get; private set; }
@@ -66,6 +70,8 @@ internal sealed class QuarantineWriter(
         if (includeTargetWritten) row[DataQualityColumns.TargetWritten] = 1m;
 
         _pending.Add(row);
+        if (_intendedIdentity != null)
+            context.TargetWriteOutcomes.AddQuarantineBufferedPending(_intendedIdentity, 1);
         if (_pending.Count >= BatchSize) await DrainAsync(cancellationToken);
     }
 
@@ -80,6 +86,24 @@ internal sealed class QuarantineWriter(
         var empty = new DataTable();
         empty.SetColumns(_columns);
         var destination = await ResolveTargetAsync();
+        if (_intendedIdentity != null)
+        {
+            var tx = WriteOutcomeTracker.TransactionTokenFor(context, destination);
+            var pos = clause.Line > 0 ? new StatementPosition(clause.Line, clause.Column) : (StatementPosition?)null;
+            using var scope = context.TargetWriteOutcomes.BeginWrite(
+                _intendedIdentity, WriteMetricKind.Quarantined, tx, pos, TargetIdentityResolver.IsStreamingSink(destination));
+            try
+            {
+                await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(empty), append: true, cancellationToken);
+                WriteOutcomeTracker.Complete(scope, 0, destination, context);
+            }
+            catch (Exception ex)
+            {
+                scope.Fail(0, ex.Message);
+                throw;
+            }
+            return;
+        }
         await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(empty), append: true, cancellationToken);
     }
 
@@ -97,10 +121,45 @@ internal sealed class QuarantineWriter(
         var batch = new DataTable();
         batch.SetColumns(_columns!);
         foreach (var row in _pending) await batch.AddRowAsync(row);
+        var drainCount = _pending.Count;
         _pending.Clear();
 
-        var destination = await ResolveTargetAsync();
-        await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(batch), append: true, cancellationToken);
+        if (_intendedIdentity != null)
+        {
+            context.TargetWriteOutcomes.ClearQuarantineBufferedPending(_intendedIdentity, drainCount);
+            var pos = clause.Line > 0 ? new StatementPosition(clause.Line, clause.Column) : (StatementPosition?)null;
+            WriteOutcomeScope? scope = null;
+            IDataSource? destination = null;
+            try
+            {
+                destination = await ResolveTargetAsync();
+                var tx = WriteOutcomeTracker.TransactionTokenFor(context, destination);
+                scope = context.TargetWriteOutcomes.BeginWrite(
+                    _intendedIdentity, WriteMetricKind.Quarantined, tx, pos, TargetIdentityResolver.IsStreamingSink(destination));
+                await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(batch), append: true, cancellationToken);
+                WriteOutcomeTracker.Complete(scope, batch.Rows.Count, destination, context);
+                scope.Dispose();
+                RowsWritten += batch.Rows.Count;
+            }
+            catch (Exception ex)
+            {
+                if (scope != null)
+                {
+                    scope.Fail(batch.Rows.Count, ex.Message);
+                    scope.Dispose();
+                }
+                else
+                {
+                    context.TargetWriteOutcomes.RecordUnknown(
+                        _intendedIdentity, WriteMetricKind.Quarantined, batch.Rows.Count, ex.Message, pos);
+                }
+                throw;
+            }
+            return;
+        }
+
+        var defaultDest = await ResolveTargetAsync();
+        await MutationGuard.WriteBatches(defaultDest, ToAsyncEnumerable(batch), append: true, cancellationToken);
         RowsWritten += batch.Rows.Count;
     }
 

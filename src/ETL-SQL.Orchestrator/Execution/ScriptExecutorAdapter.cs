@@ -232,6 +232,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     result.RowsQuarantined, result.RowsWarned, result.DataQualityFailures,
                     result.DataQualityColumnMetrics, result.DataQualityRuleFailures,
                     CollectStatementMetrics(runFailed: !result.Success), result.RetryAllowed,
+                    TargetWriteMetrics: result.TargetWriteMetrics,
                     RowsValidated: result.RowsValidated);
                 sw.Stop();
                 EngineExecutionObservability.CompleteExecutionActivity(

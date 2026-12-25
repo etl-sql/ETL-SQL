@@ -216,6 +216,19 @@ namespace ETL_SQL.Orchestrator.Storage
                     PRIMARY KEY (job_history_id, target_table, column_name)
                 );";
 
+                    var createTargetWriteMetricsTable = @"
+                CREATE TABLE IF NOT EXISTS job_target_write_metrics (
+                    job_history_id INTEGER NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    target_key TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    target_kind TEXT NOT NULL,
+                    rows_written BIGINT,
+                    rows_quarantined BIGINT,
+                    is_replay_run INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (job_history_id, target_key)
+                );";
+
                     var createDataQualityFailuresTable = @"
                 CREATE TABLE IF NOT EXISTS job_data_quality_failures (
                     job_history_id INTEGER NOT NULL,
@@ -519,6 +532,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 );";
 
                     var schema = createJobsTable + createCatalogTables + createObjectAclTable + createHistoryTable + createColumnMetricsTable
+                        + createTargetWriteMetricsTable
                         + createDataQualityFailuresTable + createStatementMetricsTable + createBundleTables
                         + createLineageHistoryTable + createNodesTable + createWriteEpochsTable + createClusterLocksTable + createRunCancelTable + createJobStateTable
                         + createHostMetricsTable + createRollupTables + createTenantUsageTable
@@ -1625,6 +1639,44 @@ namespace ETL_SQL.Orchestrator.Storage
             }
         }
 
+        public async Task SaveJobTargetWriteMetricsAsync(
+            long entryId, IEnumerable<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric> metrics)
+        {
+            var rows = metrics.Where(m => m.RowsWritten.HasValue || m.RowsQuarantined.HasValue).ToList();
+            if (rows.Count == 0) return;
+
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+
+            foreach (var metric in rows)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO job_target_write_metrics (
+                        job_history_id, tenant_id, target_key, display_name, target_kind,
+                        rows_written, rows_quarantined, is_replay_run)
+                    VALUES (
+                        @historyId, COALESCE((SELECT tenant_id FROM job_history WHERE id = @historyId), ''),
+                        @targetKey, @displayName, @targetKind,
+                        @rowsWritten, @rowsQuarantined, @isReplayRun)
+                    ON CONFLICT (job_history_id, target_key) DO UPDATE SET
+                        display_name = excluded.display_name,
+                        target_kind = excluded.target_kind,
+                        rows_written = excluded.rows_written,
+                        rows_quarantined = excluded.rows_quarantined,
+                        is_replay_run = excluded.is_replay_run;";
+                command.AddParam("@historyId", entryId);
+                command.AddParam("@targetKey", metric.TargetKey);
+                command.AddParam("@displayName", metric.DisplayName);
+                command.AddParam("@targetKind", metric.TargetKind);
+                command.AddParam("@rowsWritten", (object?)metric.RowsWritten ?? DBNull.Value);
+                command.AddParam("@rowsQuarantined", (object?)metric.RowsQuarantined ?? DBNull.Value);
+                command.AddParam("@isReplayRun", metric.IsReplayRun ? 1 : 0);
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+
         public async Task SaveJobStatementMetricsAsync(
             long entryId, IEnumerable<ETL_SQL.Core.Profiling.StatementMetricsPayload> statements)
         {
@@ -2119,6 +2171,44 @@ namespace ETL_SQL.Orchestrator.Storage
                     Convert.ToInt64(reader.GetValue(2)),
                     Convert.ToInt64(reader.GetValue(3)),
                     reader.IsDBNull(4) ? null : DateTimeOffset.Parse(reader.GetString(4))));
+            }
+            return results;
+        }
+
+        public async Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+            JobId jobIdRef, string targetKey, int limit = 100)
+        {
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT m.target_key, m.display_name, m.target_kind, m.rows_written, m.rows_quarantined, m.is_replay_run
+                FROM job_target_write_metrics m
+                INNER JOIN job_history h ON h.id = m.job_history_id
+                WHERE h.job_id = @job
+                  AND h.end_time IS NOT NULL
+                  AND (UPPER(h.status) = 'SUCCESS' OR UPPER(h.status) = 'COMPLETED')
+                  AND m.is_replay_run = 0
+                  AND m.target_key = @targetKey
+                ORDER BY h.end_time DESC, h.start_time DESC, h.id DESC
+                LIMIT @limit;";
+            command.AddParam("@job", jobIdRef.Require());
+            command.AddParam("@targetKey", targetKey);
+            command.AddParam("@limit", limit);
+
+            var results = new List<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                results.Add(new ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : Convert.ToInt64(reader.GetValue(3)),
+                    reader.IsDBNull(4) ? null : Convert.ToInt64(reader.GetValue(4)),
+                    Convert.ToInt32(reader.GetValue(5)) != 0));
             }
             return results;
         }

@@ -1703,7 +1703,11 @@ public enum JobMetricKind
     /// <summary>Fraction of validated rows removed by QUARANTINE actions (0..1).</summary>
     QuarantinePercent,
     /// <summary>Fraction of validated rows that failed a WARN rule (0..1).</summary>
-    WarnPercent
+    WarnPercent,
+    /// <summary>Committed rows written to a specific target table.</summary>
+    RowsWritten,
+    /// <summary>Committed rows persisted to a quarantine destination, attributed to the intended target.</summary>
+    RowsQuarantined
 }
 
 /// <summary>
@@ -1720,7 +1724,8 @@ public sealed record JobMetricPredicate(
     decimal? Tolerance,
     string? TargetName = null,
     RetentionInterval? IntervalBound = null,
-    bool UsesSigma = false) : AstNode
+    bool UsesSigma = false,
+    TableReference? TargetReference = null) : AstNode
 {
     /// <summary>True for the <c>WITHIN &lt;frac&gt; OF HISTORICAL</c> form.</summary>
     public bool IsHistorical => Tolerance.HasValue;
@@ -1734,6 +1739,8 @@ public sealed record JobMetricPredicate(
             JobMetricKind.NullPercent => $"NULL_PERCENT({FormatQualifiedColumn()})",
             JobMetricKind.Freshness => $"FRESHNESS({FormatQualifiedColumn()})",
             JobMetricKind.QuarantinePercent => "QUARANTINE_PERCENT",
+            JobMetricKind.RowsWritten => $"ROWS_WRITTEN({FormatTargetReference()})",
+            JobMetricKind.RowsQuarantined => $"ROWS_QUARANTINED({FormatTargetReference()})",
             _ => "WARN_PERCENT"
         };
         if (IsHistorical) return UsesSigma
@@ -1754,6 +1761,9 @@ public sealed record JobMetricPredicate(
 
     private string FormatQualifiedColumn() =>
         TargetName == null ? ColumnName ?? "" : $"{TargetName}.{ColumnName}";
+
+    private string FormatTargetReference() =>
+        TargetReference?.ToSql() ?? TargetName ?? "";
 }
 
 /// <summary>

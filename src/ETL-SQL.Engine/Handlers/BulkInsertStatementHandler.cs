@@ -264,10 +264,21 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                 }
 
                 // One connector call owns the route. A failed write cannot safely be bisected.
-                await MutationGuard.WriteBatches(destination, CountedBatches(), append: true, cancellationToken: context.CancellationToken);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                try
+                {
+                    await MutationGuard.WriteBatches(destination, CountedBatches(), append: true, cancellationToken: context.CancellationToken);
+                    WriteOutcomeTracker.Complete(writeScope, count, destination, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(count, ex.Message);
+                    throw;
+                }
             }
             else await foreach (var mappedBatch in MappedBatches())
             {
+                WriteOutcomeScope? batchScope = null;
                 try
                 {
                     if (context.IsWhatIf)
@@ -282,12 +293,18 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                             context.SecurityService.ValidateWriteAccess(destination.Path);
                         }
 
+                        batchScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
                         await MutationGuard.WriteBatches(destination, new[] { mappedBatch }.ToAsyncEnumerable(), append: true, cancellationToken: context.CancellationToken);
+                        WriteOutcomeTracker.Complete(batchScope, mappedBatch.Rows.Count, destination, context);
+                        batchScope.Dispose();
+                        batchScope = null;
                     }
                     count += mappedBatch.Rows.Count;
                 }
                 catch (Exception ex)
                 {
+                    batchScope?.Fail(mappedBatch.Rows.Count, ex.Message);
+                    batchScope?.Dispose();
                     if (context.IsWhatIf) throw;
                     if (errorCount < maxErrors && !MutationGuard.MayBisect)
                     {
@@ -311,11 +328,11 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                         // vs. O(N) for the old row-by-row loop (M = number of bad rows).
                         var mid = mappedBatch.Rows.Count / 2;
                         var (w1, e1) = await WriteBisect(
-                            mappedBatch.Rows.Take(mid).ToList(), destColumns, destination, context.CancellationToken,
+                            mappedBatch.Rows.Take(mid).ToList(), destColumns, destination, context, stmt,
                             batchIndex, stmt.TargetTable.TableName, maxErrors, errorCount);
                         var (w2, e2) = await WriteBisect(
-                            mappedBatch.Rows.Skip(mid).ToList(), destColumns, destination, context.CancellationToken,
-                            batchIndex, stmt.TargetTable.TableName, maxErrors, errorCount + e1);
+                            mappedBatch.Rows.Skip(mid).ToList(), destColumns, destination, context, stmt,
+                            batchIndex, stmt.TargetTable.TableName, maxErrors, currentErrors: errorCount + e1);
                         count += w1 + w2;
                         errorCount += e1 + e2;
                     }
@@ -329,6 +346,9 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
             // COMPAT_BREAK: 0.24 — every row that was read counted, also a skipped one, so @@ROWCOUNT was too high (#436).
             context.Telemetry.RowsSkipped += errorCount;
+
+            if (context.IsWhatIf)
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, count, statement: stmt);
 
             var verb = context.IsWhatIf ? "would load" : "loaded";
             _logger.WriteLine(
@@ -402,22 +422,27 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
     private async Task<(int written, int errors)> WriteBisect(
         IReadOnlyList<Row> rows, IReadOnlyList<string> destColumns, IDataSource destination,
-        System.Threading.CancellationToken cancellationToken,
+        IExecutionContext context, BulkInsertStatement stmt,
         int batchIndex, string targetTable, int maxErrors, int currentErrors)
     {
+        var cancellationToken = context.CancellationToken;
         if (rows.Count == 0) return (0, 0);
 
         var batch = new DataTable();
         batch.SetColumns(destColumns.ToList());
         foreach (var row in rows) await batch.AddRowAsync(row);
 
+        // Each bisection resend is tracked as its own attempt; a failure leaves the target unknown (V-14).
+        using var bisectScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
         try
         {
             await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true, cancellationToken: cancellationToken);
+            WriteOutcomeTracker.Complete(bisectScope, rows.Count, destination, context);
             return (rows.Count, 0);
         }
         catch (Exception ex) when (rows.Count == 1)
         {
+            bisectScope.Fail(rows.Count, ex.Message);
             if (currentErrors + 1 > maxErrors)
                 throw new ExecutionException(
                     $"Max errors ({maxErrors}) exceeded during bulk insert into '{targetTable}'. Last error: {ex.Message}", ex);
@@ -425,14 +450,15 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                 batchIndex, targetTable, ex.Message);
             return (0, 1);
         }
-        catch
+        catch (Exception ex)
         {
+            bisectScope.Fail(rows.Count, ex.Message);
             var mid = rows.Count / 2;
             var (w1, e1) = await WriteBisect(
-                rows.Take(mid).ToList(), destColumns, destination, cancellationToken,
+                rows.Take(mid).ToList(), destColumns, destination, context, stmt,
                 batchIndex, targetTable, maxErrors, currentErrors);
             var (w2, e2) = await WriteBisect(
-                rows.Skip(mid).ToList(), destColumns, destination, cancellationToken,
+                rows.Skip(mid).ToList(), destColumns, destination, context, stmt,
                 batchIndex, targetTable, maxErrors, currentErrors + e1);
             return (w1 + w2, e1 + e2);
         }

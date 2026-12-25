@@ -97,6 +97,8 @@ internal static class NativeCapture
         foreach (var item in pending)
         {
             if (item.Original != null && context.TranCount == 0) await item.Original.DisposeAsync();
+            var targetRef = slots.First(s => s.Table != null && string.Equals(s.Table.TableName, item.Name, StringComparison.OrdinalIgnoreCase)).Table!;
+            WriteOutcomeTracker.RecordCompleted(context, targetRef, item.Copy, item.Rows.Rows.Count, statement);
             context.Telemetry.RowsProcessed += item.Rows.Rows.Count;
             context.LineageTracker.Record(item.Name, sources, "NATIVE CAPTURE", line: statement.Line, column: statement.Column);
             foreach (var column in item.Rows.ColumnNames)

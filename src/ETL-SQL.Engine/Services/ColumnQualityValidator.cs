@@ -989,7 +989,13 @@ public sealed class ColumnQualityValidator
     {
         var clause = _routing[FailAction.Quarantine];
         var captureInput = input.DataQualityReplayProvenance?.SourceRow ?? input;
-        _quarantineWriter ??= new QuarantineWriter(_context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
+        if (_statement.IntoTable != null)
+        {
+            var intendedId = TargetIdentityResolver.Resolve(_statement.IntoTable, _context, out _);
+            _context.TargetWriteOutcomes.RecordQuarantineRejected(intendedId, 1);
+        }
+        _quarantineWriter ??= new QuarantineWriter(
+            _context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false, _statement.IntoTable);
         await RecordQuarantineManifestAsync(clause.Target!, input, cancellationToken);
         await _quarantineWriter.WriteAsync(captureInput, failure, cancellationToken);
         _context.DataQuality.RecordRowQuarantined();
@@ -1135,7 +1141,8 @@ public sealed class ColumnQualityValidator
         if (clause.Target is not { } target || !target.StartsWith('#')) return;
         if (_context.Connections.ContainsKey(target)) return;
 
-        _quarantineWriter = new QuarantineWriter(_context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
+        _quarantineWriter = new QuarantineWriter(
+            _context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false, _statement.IntoTable);
         await _quarantineWriter.CreateEmptyAsync(inputColumns, cancellationToken);
     }
 

@@ -163,6 +163,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
 
         evaluator.ReplaySourceOverrides[sourceKey] = replaySource;
         evaluator.QuarantineReplayDepth++;
+        evaluator.TargetWriteOutcomes.IsReplayRun = true;
         evaluator.IsResuming = true;
         evaluator.ResumeLabel = manifest.SectionLabel;
 

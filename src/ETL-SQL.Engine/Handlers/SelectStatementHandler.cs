@@ -109,13 +109,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             {
                 SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
                 await DestinationReplacement.StopForWhatIfAsync(context, intoName, createdHere);
+                WriteOutcomeTracker.RecordDryRun(context, intoTable, null, "dry-run row count not computed for SELECT INTO", statement);
                 context.Logger.Info($"WHAT IF: Would replace {intoTable.TableName} with the query result.");
                 return;
             }
 
             try
             {
-                await SelectIntoAsync(statement, intoTable, destination, forClause, wmConfig, context);
+                await SelectIntoAsync(statement, intoTable, destination, forClause, wmConfig, context, createdHere);
             }
             catch
             {
@@ -159,7 +160,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
     private async Task SelectIntoAsync(
         Statement statement, TableReference intoTable, IDataSource destination, ForClause? forClause,
-        WatermarkConfig? wmConfig, IExecutionContext context)
+        WatermarkConfig? wmConfig, IExecutionContext context, bool createdHere = false)
     {
         {
             // GitHub #188, amendment 11 §5: the destination is emptied before the query ends, so a SELECT
@@ -173,6 +174,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             var tempReplace = DestinationReplacement.IsTempTable(destination);
             var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;
             var swapped = false;
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, intoTable, destination, statement);
             try
             {
                 // Import DB catalog metadata first so source comments inherit onto derived columns.
@@ -275,13 +277,24 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 if (tempReplace)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
-                    await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
+                    if (createdHere && context.TranCount > 0 && context is Evaluator evaluator)
+                    {
+                        evaluator.RegisterNewCapture(intoTable.TableName, writeTarget);
+                        context.Connections[intoTable.TableName] = writeTarget;
+                        await destination.DisposeAsync();
+                    }
+                    else
+                    {
+                        await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
+                    }
                     swapped = true;
                 }
+                WriteOutcomeTracker.Complete(writeScope, totalRows, destination, context);
                 RecordSelectIntoCompletion(intoTable, context, totalRows);
             }
-            catch
+            catch (Exception ex)
             {
+                writeScope.Fail(0, ex.Message);
                 if (tempReplace && !swapped)
                 {
                     try { await writeTarget.DisposeAsync(); }

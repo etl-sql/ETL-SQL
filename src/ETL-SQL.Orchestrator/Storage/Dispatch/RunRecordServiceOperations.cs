@@ -50,6 +50,8 @@ namespace ETL_SQL.Orchestrator.Storage.Dispatch
                     new RecordList<JobRunMetrics>(await metrics.GetRecentRunMetricsAsync(tenant, r.Job, r.Limit).ConfigureAwait(false))),
                 Read<ColumnMetricsRequest>(RunRecordServiceContract.ColumnMetrics, r => IsName(r.Job) && IsName(r.Column) && IsRuns(r.Limit), async r =>
                     new RecordList<ColumnRunMetrics>(await metrics.GetRecentColumnMetricsAsync(tenant, r.Job, r.Target, r.Column, r.Limit).ConfigureAwait(false))),
+                Read<TargetWriteMetricsRequest>(RunRecordServiceContract.TargetWriteMetrics, r => IsName(r.Job) && IsName(r.TargetKey) && IsRuns(r.Limit), async r =>
+                    new RecordList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>(await metrics.GetRecentTargetWriteMetricsAsync(tenant, r.Job, r.TargetKey, r.Limit).ConfigureAwait(false))),
                 Read<AlertStateRequest>(RunRecordServiceContract.AlertState, r => IsName(r.Job) && IsName(r.Assertion), async r =>
                     new AlertStateAnswer(await metrics.GetAssertJobAlertStateAsync(tenant, r.Job, r.Assertion).ConfigureAwait(false))),
                 Read<ReplayTargetRequest>(RunRecordServiceContract.ReplayManifest, r => IsName(r.Target), async r =>
