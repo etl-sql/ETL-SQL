@@ -9,10 +9,10 @@ using Avro.File;
 using Avro.Generic;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
-using ETL_SQL.Core.Data;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors.Avro
