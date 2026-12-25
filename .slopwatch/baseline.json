@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-24T02:46:27.1336876+00:00",
+  "updatedAt": "2026-12-25T05:24:54.4262182+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -498,15 +498,6 @@
       "codeSnippet": "catch (OperationCanceledException)\r\n        {\r\n        }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4781653+00:00"
-    },
-    {
-      "hash": "eabacce6009229be",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Engine/Engines/ExternalAggregateEngine.cs",
-      "lineNumber": 215,
-      "codeSnippet": "catch (AggregateMemoryPressureException)\r\n            {\r\n                // partResults stays null → repartition or enforce governor policy below.\r\n            }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4781731+00:00"
     },
     {
       "hash": "bcbfb9b2e8af9ce2",
@@ -2010,15 +2001,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4784961+00:00"
-    },
-    {
-      "hash": "264fa3f1976e77ac",
-      "ruleId": "SW004",
-      "filePath": "tests/ETL-SQL.Portal.Tests/JobRevisionRunTests.cs",
-      "lineNumber": 62,
-      "codeSnippet": "Task.Delay(2500)",
-      "message": "Test uses Task.Delay(2500) which may indicate a timing-dependent test",
-      "baselinedAt": "2026-11-28T17:24:15.4784977+00:00"
     },
     {
       "hash": "a893186f72b877fa",
@@ -6206,24 +6188,6 @@
       "baselinedAt": "2026-12-21T03:14:16.0290972+00:00"
     },
     {
-      "hash": "7dc733861e4741f5",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Core/Data/DataSources.cs",
-      "lineNumber": 1440,
-      "codeSnippet": "catch { /* preserve the original exception */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-12-21T03:14:16.0291271+00:00"
-    },
-    {
-      "hash": "c7d968088a11b8bd",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Core/Data/DataSources.cs",
-      "lineNumber": 1448,
-      "codeSnippet": "catch\r\n                {\r\n                    // Suppress secondary exceptions during cleanup to preserve the original exception\r\n                }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-12-21T03:14:16.0291289+00:00"
-    },
-    {
       "hash": "66f888de7c0cbcfd",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Engine/Handlers/CreateDatasetStatementHandler.cs",
@@ -6555,6 +6519,15 @@
       "codeSnippet": "catch (AggregateMemoryPressureException)\r\n            {\r\n                // results stays null → repartition / policy below.\r\n            }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-12-24T02:46:27.1325841+00:00"
+    },
+    {
+      "hash": "a7ee99ea8da3f393",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Portal.Tests/JobRevisionRunTests.cs",
+      "lineNumber": 62,
+      "codeSnippet": "Task.Delay(2500)",
+      "message": "Test uses Task.Delay(2500) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-12-25T05:24:54.4249933+00:00"
     }
   ]
 }

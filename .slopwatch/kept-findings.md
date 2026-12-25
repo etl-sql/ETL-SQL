@@ -37,7 +37,6 @@ Kept:
   an active writer.
 - `Common/ProtectedInstallFile.cs:52` (two catches) — staging-file cleanup; the write's own outcome
   must surface, and the leftover file carries the destination ACL.
-- `Data/DataSources.cs:1343`, `:1351` — cleanup in an error path; rethrows the original exception.
 - `Execution/DefaultSystemResources.cs:142`, `:193` — OS memory probes; the GC-based estimate is the
   documented fallback.
 - `Governance/BootstrapSecurityEventSinks.cs:36` — bootstrap reporting must never replace the
