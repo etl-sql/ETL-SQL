@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Parser: A number, a variable or `!` is not a name (#454)
+- **What changed**: `SELECT a 1` returned `a` in a column named `1`, and `SELECT a @b` a column named `@b`. These are errors now, also with `AS`. A name directly after a number, such as `0b101` or `5abc`, is an error too.
+- **Who is affected**: Scripts with such names, and scripts where a comma or an operator is missing. Those returned a wrong result.
+- **Migration**: Add the missing comma or operator. For a column name like `1`, write `AS [1]`. For `5abc`, write `5 AS abc`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Parser: `1e3` is a number (#453)
 - **What changed**: `1e3` was the number 1 with the column name `e3`. It is the `FLOAT` number 1000 now, as in other databases.
 - **Who is affected**: Scripts with such a number, and scripts that write a column name like `e3` directly after a number.

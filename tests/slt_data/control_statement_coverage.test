@@ -310,3 +310,13 @@ query I
 SELECT COUNT(*) FROM a1 WHERE i = 2
 ----
 1
+
+# A number or a variable is not a column name, so a missing comma is an error
+statement error
+SELECT i 1 FROM a1
+
+statement error
+DECLARE @x INT = 1; SELECT i @x FROM a1
+
+statement error
+SELECT 0b101

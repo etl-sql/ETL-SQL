@@ -146,6 +146,13 @@ public class Parser : IParser
         throw Unexpected(message);
     }
 
+    // COMPAT_BREAK: 0.24 — SELECT a 1 was a with the name 1, so a missing comma or operator gave no error (#454).
+    /// <summary>Whether the token can name a column or a table. <see cref="IsIdentifier"/> also accepts numbers and variables.</summary>
+    private bool IsAlias(Token token) =>
+        token.Type is not (TokenType.NUMBER or TokenType.FLOAT_NUMBER or TokenType.VARIABLE or TokenType.BANG) && IsIdentifier(token);
+
+    private Token ConsumeAlias(string message) => IsAlias(Current) ? Advance() : throw Unexpected(message);
+
     /// <summary>The error for the current token. A character that is not part of the language gets its own message (#416).</summary>
     public SyntaxException Unexpected(string message)
     {
@@ -1514,7 +1521,7 @@ public class Parser : IParser
                 string alias = "";
                 if (Match(TokenType.AS))
                 {
-                    alias = ConsumeIdentifier("Expected alias after AS for subquery").Value;
+                    alias = ConsumeAlias("Expected alias after AS for subquery").Value;
                 }
                 else if (Current.Type == TokenType.IDENTIFIER &&
                          !Current.Value.Equals("MATCH_RECOGNIZE", StringComparison.OrdinalIgnoreCase) &&
@@ -1551,9 +1558,9 @@ public class Parser : IParser
                 string alias;
                 if (Match(TokenType.AS))
                 {
-                    alias = ConsumeIdentifier("Expected alias after AS for VALUES table constructor").Value;
+                    alias = ConsumeAlias("Expected alias after AS for VALUES table constructor").Value;
                 }
-                else if (IsIdentifier(Current) &&
+                else if (IsAlias(Current) &&
                          !Current.Value.Equals("MATCH_RECOGNIZE", StringComparison.OrdinalIgnoreCase) &&
                          !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1568,10 +1575,10 @@ public class Parser : IParser
                 if (Match(TokenType.LPAREN))
                 {
                     columnAliases = new List<string>();
-                    columnAliases.Add(ConsumeIdentifier("Expected column alias in VALUES table constructor").Value);
+                    columnAliases.Add(ConsumeAlias("Expected column alias in VALUES table constructor").Value);
                     while (Match(TokenType.COMMA))
                     {
-                        columnAliases.Add(ConsumeIdentifier("Expected column alias in VALUES table constructor").Value);
+                        columnAliases.Add(ConsumeAlias("Expected column alias in VALUES table constructor").Value);
                     }
                     Consume(TokenType.RPAREN, "Expected ')' after VALUES column aliases");
                 }
@@ -1647,12 +1654,12 @@ public class Parser : IParser
             {
                 if (Match(TokenType.AS))
                 {
-                    tableRef = new TableReference(tableRef.TableName, tableRef.SchemaName, tableRef.DatabaseName, tableRef.ConnectionName, ConsumeIdentifier("Expected alias after AS").Value, tableRef.Subquery, tableRef.FunctionCall, tableRef.ValuesRows, tableRef.ColumnAliases);
+                    tableRef = new TableReference(tableRef.TableName, tableRef.SchemaName, tableRef.DatabaseName, tableRef.ConnectionName, ConsumeAlias("Expected alias after AS").Value, tableRef.Subquery, tableRef.FunctionCall, tableRef.ValuesRows, tableRef.ColumnAliases);
                     // Tags after alias: mytable AS c /* @tag: val */
                     var aliasMetadata = _expressionParser.ParseMetadataTags();
                     foreach (var tag in aliasMetadata) tableRef.Metadata[tag.Key] = tag.Value;
                 }
-                else if (IsIdentifier(Current) &&
+                else if (IsAlias(Current) &&
                          !Current.Value.Equals("MATCH_RECOGNIZE", StringComparison.OrdinalIgnoreCase) &&
                          !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1891,7 +1898,7 @@ public class Parser : IParser
         Consume(TokenType.RPAREN, "Expected ')' to close PIVOT clause");
 
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after PIVOT").Value;
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after PIVOT").Value;
         else if (Current.Type == TokenType.IDENTIFIER && IsIdentifier(Current) &&
                  !IsKeyword(Current.Value) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) alias = Advance().Value;
@@ -1917,7 +1924,7 @@ public class Parser : IParser
         Consume(TokenType.RPAREN, "Expected ')' to close UNPIVOT clause");
 
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after UNPIVOT").Value;
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after UNPIVOT").Value;
         else if (Current.Type == TokenType.IDENTIFIER && IsIdentifier(Current) &&
                  !IsKeyword(Current.Value) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) alias = Advance().Value;
@@ -1944,7 +1951,7 @@ public class Parser : IParser
         string? col = Match(TokenType.STAR) ? "*" : ConsumeIdentifier("Expected aggregate column or '*'").Value;
         Consume(TokenType.RPAREN, "Expected ')' after aggregate argument");
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after AS").Value;
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after AS").Value;
         return new PivotAggregate(func, col, alias);
     }
 
@@ -2098,8 +2105,8 @@ public class Parser : IParser
         }
 
         Consume(TokenType.RPAREN, "Expected ')' after MATCH_RECOGNIZE");
-        if (Match(TokenType.AS)) clause.Alias = ConsumeIdentifier("Expected alias after MATCH_RECOGNIZE AS").Value;
-        else if (IsIdentifier(Current) &&
+        if (Match(TokenType.AS)) clause.Alias = ConsumeAlias("Expected alias after MATCH_RECOGNIZE AS").Value;
+        else if (IsAlias(Current) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) clause.Alias = Advance().Value;
         return clause;
     }
@@ -2139,7 +2146,7 @@ public class Parser : IParser
     {
         var expr = ParseExpression();
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after MATCH_RECOGNIZE measure").Value;
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after MATCH_RECOGNIZE measure").Value;
         return new SelectColumn(expr, alias);
     }
 
@@ -2277,7 +2284,7 @@ public class Parser : IParser
         string? alias = null;
         if (Match(TokenType.AS))
         {
-            if (IsIdentifier(Current) || Current.Type == TokenType.STRING_LITERAL)
+            if (IsAlias(Current) || Current.Type == TokenType.STRING_LITERAL)
             {
                 alias = Advance().Value;
             }
@@ -2286,7 +2293,7 @@ public class Parser : IParser
                 throw new SyntaxException($"Expected alias after AS", Current.Line, Current.Column);
             }
         }
-        else if (IsIdentifier(Current) && Current.Type != TokenType.EXPECT)
+        else if (IsAlias(Current) && Current.Type != TokenType.EXPECT)
         {
             // EXPECT starts a data-quality clause, never an implicit alias. IsIdentifier is
             // permissive by design (it lets most keywords be aliases), so the clause keyword has to
@@ -2294,6 +2301,11 @@ public class Parser : IParser
             // alias the column "EXPECT" and drop the rule. `SELECT c AS EXPECT` still works.
             // `x &y` is meant as BITAND, not as x with the name of the dataset &y (#416).
             if (Current.Value.StartsWith('&') && Current.Offset < _source.Length && _source[Current.Offset] == '&') throw Unexpected("");
+            // 0b101 and 5abc are not numbers. They were 0 with the name b101, and 5 with the name abc (#454).
+            if (Previous.Type is TokenType.NUMBER or TokenType.FLOAT_NUMBER && Previous.EndOffset == Current.Offset
+                && Current.Offset < _source.Length && (char.IsLetter(_source[Current.Offset]) || _source[Current.Offset] == '_'))
+                throw new SyntaxException(
+                    $"'{_source[Previous.Offset..Current.EndOffset]}' is not a number. Put AS before a column name", Previous.Line, Previous.Column);
             alias = Advance().Value;
         }
 
