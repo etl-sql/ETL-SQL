@@ -161,8 +161,8 @@ namespace ETL_SQL.Tests.Statements
             await ev.Evaluate(Parse("SET WHAT_IF ON;"));
 
             // USE DOCKER should be suppressed
-            await ev.Evaluate(Parse("USE DOCKER ('postgres:latest') AS db;"));
-            Assert.Null(ev.DockerManager.GetConnectionString(DockerScope.For(ev), "db"));
+            await ev.Evaluate(Parse("USE DOCKER ('postgres:latest') AS whatif_only;"));
+            Assert.Null(ev.DockerManager.GetConnectionString(DockerScope.For(ev), "whatif_only"));
         }
 
         [Fact]
