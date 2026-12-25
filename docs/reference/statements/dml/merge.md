@@ -18,6 +18,9 @@ WHEN NOT MATCHED THEN
   DELETE];
 ```
 
+A table without an alias has its own name, as in `MERGE INTO #a USING #b ON #a.id = #b.id`. The target and the source must have
+different names. If they have the same one, as in `MERGE INTO db1.orders USING db2.orders`, give each an alias.
+
 ---
 
 ## Clauses & Supported Actions

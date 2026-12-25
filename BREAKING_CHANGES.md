@@ -18,8 +18,8 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ---
 
 ### v0.24.0 — MERGE: A table without an alias has its own name (#464)
-- **What changed**: `MERGE INTO #a USING #b` knew the tables only as `T` and `S`, which was not documented. It knows them as `#a` and `#b` now, as `SELECT` does.
-- **Who is affected**: Scripts that use `T` and `S` in a `MERGE` without aliases. They get an error for an unknown column.
+- **What changed**: `MERGE INTO #a USING #b` knew the tables only as `T` and `S`, which was not documented. It knows them as `#a` and `#b` now, as `SELECT` does. A `MERGE` whose target and source have the same name is an error now. Before, `ON x.id = x.id` compared a column with itself, so every row matched.
+- **Who is affected**: Scripts that use `T` and `S` in a `MERGE` without aliases. They get an error for an unknown column. Also a `MERGE` with the same alias for both tables.
 - **Migration**: Write the aliases: `MERGE INTO #a AS T USING #b AS S`.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A

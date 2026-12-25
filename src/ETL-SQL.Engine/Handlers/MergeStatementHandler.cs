@@ -133,6 +133,13 @@ public class MergeStatementHandler : IStatementHandler
     /// <remarks>Optimized with O(S+T) hash-join for equality conditions.</remarks>
     private async Task PerformInMemoryMerge(MergeStatement stmt, IDataSource target, IDataSource source, IExecutionContext context)
     {
+        // COMPAT_BREAK: 0.24 — a table without an alias was T or S (#464).
+        var tAlias = stmt.TargetTable.Alias ?? stmt.TargetTable.TableName;
+        var sAlias = stmt.SourceTable.Alias ?? stmt.SourceTable.TableName;
+        // With one name for both, ON x.id = x.id compares a column with itself and every row matches.
+        if (string.Equals(tAlias, sAlias, StringComparison.OrdinalIgnoreCase))
+            throw new ExecutionException($"The target and the source of MERGE have the same name '{tAlias}'. Give each its own alias, such as AS t and AS s.", null, stmt.Line, stmt.Column);
+
         foreach (var clause in stmt.NotMatchedClauses.Where(c => c.ActionType == MergeActionType.INSERT))
         {
             var columns = clause.InsertColumns is { Count: > 0 } listed ? listed
@@ -151,10 +158,6 @@ public class MergeStatementHandler : IStatementHandler
         {
             targetRows = targetRows.Select(row => row.Clone()).ToList();
         }
-
-        // COMPAT_BREAK: 0.24 — a table without an alias was T or S (#464).
-        var tAlias = stmt.TargetTable.Alias ?? NameOf(stmt.TargetTable, "T");
-        var sAlias = stmt.SourceTable.Alias ?? NameOf(stmt.SourceTable, "S");
 
         // Optimization: Detect equality conditions for O(S+T) join
         var (isEquality, targetCols, sourceCols) = TryExtractEqualityJoin(stmt.OnCondition, tAlias, sAlias);
@@ -383,10 +386,6 @@ public class MergeStatementHandler : IStatementHandler
         }
     }
 
-
-    /// <summary>The name of a table without an alias (#464). A subquery has no name, so it keeps the old one.</summary>
-    private static string NameOf(TableReference table, string subqueryName) =>
-        table.Subquery != null || string.IsNullOrEmpty(table.TableName) ? subqueryName : table.TableName;
 
     private record MergeOutputRow(Row? Inserted, Row? Deleted, string Action);
 

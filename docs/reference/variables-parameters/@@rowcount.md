@@ -17,7 +17,7 @@ INSERT INTO dbo.Archive SELECT * FROM #staging;
 PRINT 'Archived: ' + @@ROWCOUNT + ' rows';
 
 -- Report MERGE results
-MERGE INTO dbo.Target USING #source ON target.id = source.id
+MERGE INTO dbo.Target AS target USING #source AS source ON target.id = source.id
   WHEN MATCHED THEN UPDATE SET target.value = source.value
   WHEN NOT MATCHED THEN INSERT (id, value) VALUES (source.id, source.value);
 PRINT 'Rows merged: ' + @@ROWCOUNT;

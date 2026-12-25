@@ -35,4 +35,28 @@ public sealed class MergeTableNameTests
             return string.Join(" ", evaluator.LastResult!.Rows.Select(row => $"{row["a"]}:{TypeConverter.ToInvariantText(row["b"])}"));
         }
     }
+
+    /// <summary>With one name for both tables, <c>ON x.a = x.a</c> compares a column with itself and matches every row.</summary>
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("MERGE INTO #ck USING #ck ON #ck.a = #ck.a WHEN MATCHED THEN DELETE;")]
+    [InlineData("MERGE INTO #ck AS x USING #s AS X ON x.a = X.a WHEN MATCHED THEN DELETE;")]
+    [InlineData("MERGE INTO #ck USING #s AS [#CK] ON #ck.a = #ck.a WHEN MATCHED THEN DELETE;")]
+    [InlineData("MERGE INTO one.ck USING two.ck ON ck.a = ck.a WHEN MATCHED THEN DELETE;")]
+    public async Task TwoTablesWithOneName_AreRefused(string merge)
+    {
+        await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        await evaluator.Evaluate(new Lexer("""
+            CREATE TABLE #ck (a INT, b INT); INSERT INTO #ck VALUES (1, 5), (3, 6);
+            CREATE TABLE #s (a INT, b INT); INSERT INTO #s VALUES (2, 7);
+            CREATE CONNECTION one AS SQLITE('Data Source=:memory:');
+            CREATE CONNECTION two AS SQLITE('Data Source=:memory:');
+            """).TokenizeToScript());
+
+        var error = await Assert.ThrowsAnyAsync<ETL_SQL.Core.Common.Exceptions.ETLException>(() => evaluator.Evaluate(new Lexer(merge).TokenizeToScript()));
+
+        Assert.Contains("same name", error.Message, StringComparison.Ordinal);
+        await evaluator.Evaluate(new Lexer("SELECT COUNT(*) AS n FROM #ck;").TokenizeToScript());
+        Assert.Equal(2, Convert.ToInt32(evaluator.LastResult!.Rows[0]["n"]));
+    }
 }
