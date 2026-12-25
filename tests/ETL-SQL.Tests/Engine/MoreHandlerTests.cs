@@ -49,7 +49,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @x INT = 0; IF 1 = 1 SET @x = 10;"));
-            Assert.Equal(10m, eval.GetVariable("@x"));
+            Assert.Equal(10, eval.GetVariable("@x"));
         }
 
         [Fact]
@@ -65,7 +65,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @x INT = 0; IF 1 = 2 SET @x = 10; ELSE SET @x = 99;"));
-            Assert.Equal(99m, eval.GetVariable("@x"));
+            Assert.Equal(99, eval.GetVariable("@x"));
         }
 
         [Fact]
@@ -79,7 +79,7 @@ namespace ETL_SQL.Tests.Engine
                 ELSE IF @score >= 70 SET @v = 2;
                 ELSE SET @v = 3;
             "));
-            Assert.Equal(2m, eval.GetVariable("@v"));
+            Assert.Equal(2, eval.GetVariable("@v"));
         }
 
         [Fact]
@@ -93,7 +93,7 @@ namespace ETL_SQL.Tests.Engine
                 ELSE IF @score >= 70 SET @v = 2;
                 ELSE SET @v = 3;
             "));
-            Assert.Equal(3m, eval.GetVariable("@v"));
+            Assert.Equal(3, eval.GetVariable("@v"));
         }
 
         [Fact]
@@ -108,8 +108,8 @@ namespace ETL_SQL.Tests.Engine
                     SET @b = 10;
                 END
             "));
-            Assert.Equal(5m, eval.GetVariable("@a"));
-            Assert.Equal(10m, eval.GetVariable("@b"));
+            Assert.Equal(5, eval.GetVariable("@a"));
+            Assert.Equal(10, eval.GetVariable("@b"));
         }
 
         // ── SET @variable ─────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @n INT = 0; SET @n = 42;"));
-            Assert.Equal(42m, eval.GetVariable("@n"));
+            Assert.Equal(42, eval.GetVariable("@n"));
         }
 
         [Fact]
@@ -135,7 +135,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @x INT = 5; SET @x = @x * 2 + 1;"));
-            Assert.Equal(11m, eval.GetVariable("@x"));
+            Assert.Equal(11, eval.GetVariable("@x"));
         }
 
         [Fact]

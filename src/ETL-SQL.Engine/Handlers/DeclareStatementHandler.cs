@@ -126,7 +126,7 @@ public class DeclareStatementHandler : IStatementHandler
     /// Evaluated as a scalar subquery it kept only the first row, with no error, so a FOREACH over
     /// the list quietly handled one item.
     /// </summary>
-    private static async Task<List<object?>> CollectListAsync(ETL_SQL.Core.SubqueryExpression query, IExecutionContext context)
+    internal static async Task<List<object?>> CollectListAsync(ETL_SQL.Core.SubqueryExpression query, IExecutionContext context)
     {
         var items = new List<object?>();
         await foreach (var batch in context.ExecuteQuery(query.Query))

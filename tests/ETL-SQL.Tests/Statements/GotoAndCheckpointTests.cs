@@ -73,7 +73,7 @@ namespace ETL_SQL.Tests.Statements
                 SET @res = 3;
             ";
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(3m, ev.Variables["@res"]);
+            Assert.Equal(3, ev.Variables["@res"]);
         }
 
         [Fact]
@@ -89,7 +89,7 @@ namespace ETL_SQL.Tests.Statements
                 END
             ";
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(5m, ev.Variables["@count"]);
+            Assert.Equal(5, ev.Variables["@count"]);
         }
 
         [Fact]
@@ -195,7 +195,7 @@ namespace ETL_SQL.Tests.Statements
             var parsed = TestHelpers.Parse(scriptText);
             await ev1.Evaluate(parsed);
 
-            Assert.Equal(25m, ev1.Variables["@val"]);
+            Assert.Equal(25, ev1.Variables["@val"]);
 
             // 2nd run: With --resume, we load the saved state from checkpoint2.
             var (_, ev2, sessionManager2) = MakeEvalWithSession(_sessionId, _sessionDir);
@@ -212,7 +212,7 @@ namespace ETL_SQL.Tests.Statements
             // 1. All statements before checkpoint2 are skipped.
             // 2. The variable state is loaded from the checkpoint, so @val starts at 15.
             // 3. We run the rest of the script: "SET @val = @val + 10", so @val becomes 25.
-            Assert.Equal(25m, ev2.Variables["@val"]);
+            Assert.Equal(25, ev2.Variables["@val"]);
         }
     }
 }

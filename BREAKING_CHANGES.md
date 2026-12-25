@@ -38,6 +38,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: SET converts the value to the type of the variable
+- **What changed**: `SET @x = value` stored the value with its own type. Now it is converted to the declared type of the variable, as `DECLARE` does, and a value that can't be converted is an error.
+- **Who is affected**: Scripts that set a variable to a value of another type, for example `DECLARE @x INT; SET @x = 2.7`, which gave 2.7 and now gives 2.
+- **Migration**: Declare the variable with the type that it needs, such as `DECIMAL` or `VARCHAR`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: date functions refuse an unknown date part
 - **What changed**: `DATEPART`, `DATE_PART` and `DATEDIFF` returned 0 for a date part that they did not know, `DATEADD` returned the date without a change, `DATENAME` returned the whole date, and `DATE_TRUNC` and `TRUNC` cut to the day. Now it is an error. The documented parts `WEEK`, `WEEKDAY`, `DAYOFYEAR` and `MILLISECOND` also returned 0 and now work, and `DATENAME` works for every part.
 - **Who is affected**: Scripts with a wrong date part, such as `DATEADD(DAYS, 1, d)`, and scripts that use the parts that returned 0.

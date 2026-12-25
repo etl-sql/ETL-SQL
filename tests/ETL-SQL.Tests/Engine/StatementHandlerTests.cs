@@ -504,7 +504,7 @@ namespace ETL_SQL.Tests.Engine
                     SET @caught = 1;
                 END
             "));
-            Assert.Equal(1m, eval.GetVariable("@caught"));
+            Assert.Equal(1, eval.GetVariable("@caught"));
         }
 
         [Fact]
@@ -527,7 +527,7 @@ namespace ETL_SQL.Tests.Engine
                     IF @i = 3 BREAK;
                 END;
             "));
-            Assert.Equal(3m, eval.GetVariable("@i"));
+            Assert.Equal(3, eval.GetVariable("@i"));
         }
 
         [Fact]
@@ -543,7 +543,7 @@ namespace ETL_SQL.Tests.Engine
                     SET @sum = @sum + @i;
                 END;
             "));
-            Assert.Equal(12m, eval.GetVariable("@sum"));
+            Assert.Equal(12, eval.GetVariable("@sum"));
         }
 
         // ── TRUNCATE TABLE ────────────────────────────────────────────────────

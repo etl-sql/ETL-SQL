@@ -75,8 +75,8 @@ RUN SCRIPT '{subScriptPath}' WITH (@a = 100, @b = 30);
                 var sum = evaluator.GetVariable("@sum");
                 var diff = evaluator.GetVariable("@diff");
 
-                Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(130m), sum);
-                Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(70m), diff);
+                Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(130), sum);
+                Assert.Equal(ETL_SQL.Core.Data.ProtectedValue.Protect(70), diff);
             }
             finally
             {

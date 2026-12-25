@@ -37,6 +37,21 @@ DECLARE @result_count INT OUTPUT;
 
 Use HELP RELDATE for the full relative-date expression syntax.
 
+## Conversion to the type
+
+`DECLARE`, `SET`, `SELECT @name = ...` and `SELECT ... INTO @name` convert the value to the type of the variable. A value that
+can't be converted is an error, and the variable does not change.
+
+```sql
+DECLARE @count INT = 1;
+SET @count = 2.7;        -- 2
+SET @count = '15';       -- 15
+SET @count = @count / 2; -- 7
+```
+
+The length in `VARCHAR(n)` is not applied to a variable: `DECLARE @code VARCHAR(3) = 'abcdef'` keeps all six characters. Use
+`LEFT(value, 3)` or `CAST(value AS VARCHAR(3))` to cut text.
+
 ## Protected variables
 
 Declare a credential as ENCRYPTED. The `PASSWORD` modifier (`DECLARE @pw VARCHAR PASSWORD = '...'`), SECRET and SENSITIVE give the same protection.

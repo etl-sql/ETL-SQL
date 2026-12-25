@@ -43,7 +43,7 @@ namespace ETL_SQL.Tests.Statements
                 END
             ";
             await ev.Evaluate(Parse(script));
-            Assert.Equal(5m, ev.Variables["@count"]);
+            Assert.Equal(5, ev.Variables["@count"]);
         }
 
         [Fact]
@@ -57,7 +57,7 @@ namespace ETL_SQL.Tests.Statements
                 END
             ";
             await ev.Evaluate(Parse(script));
-            Assert.Equal(6m, ev.Variables["@sum"]);
+            Assert.Equal(6, ev.Variables["@sum"]);
         }
 
         [Fact]
@@ -73,7 +73,7 @@ namespace ETL_SQL.Tests.Statements
                 END;
             ";
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(60m, ev.Variables["@sum"]);
+            Assert.Equal(60, ev.Variables["@sum"]);
         }
 
         [Fact]
@@ -101,7 +101,7 @@ namespace ETL_SQL.Tests.Statements
                 END
             ";
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(5m, ev.Variables["@count"]);
+            Assert.Equal(5, ev.Variables["@count"]);
         }
 
         [Fact]
@@ -118,7 +118,7 @@ namespace ETL_SQL.Tests.Statements
                 END
             ";
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(4m, ev.Variables["@count"]);
+            Assert.Equal(4, ev.Variables["@count"]);
         }
 
         [Fact]
@@ -175,8 +175,8 @@ namespace ETL_SQL.Tests.Statements
             var ev = MakeEval();
             await ev.Evaluate(TestHelpers.Parse("DECLARE @x INT; SET @x = 1; GO DECLARE @y INT; SET @y = 2;"));
             // Both variables are session-scoped and visible after GO
-            Assert.Equal(1m, ev.Variables["@x"]);
-            Assert.Equal(2m, ev.Variables["@y"]);
+            Assert.Equal(1, ev.Variables["@x"]);
+            Assert.Equal(2, ev.Variables["@y"]);
         }
 
         [Fact]
@@ -214,7 +214,7 @@ namespace ETL_SQL.Tests.Statements
                 SET @b = 42;
                 """;
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(42m, ev.Variables["@b"]);
+            Assert.Equal(42, ev.Variables["@b"]);
         }
 
         [Fact]
@@ -244,7 +244,7 @@ namespace ETL_SQL.Tests.Statements
                 GO 3
                 """;
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(3m, ev.Variables["@n"]);
+            Assert.Equal(3, ev.Variables["@n"]);
         }
 
         [Fact]
@@ -258,7 +258,7 @@ namespace ETL_SQL.Tests.Statements
                 SET @v = (SELECT Val FROM #t);
                 """;
             await ev.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(1m, ev.Variables["@v"]);
+            Assert.Equal(1, ev.Variables["@v"]);
         }
     }
 }

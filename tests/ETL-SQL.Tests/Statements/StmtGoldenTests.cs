@@ -743,7 +743,7 @@ namespace ETL_SQL.Tests.Statements
                     SET @i = @i + 1;
                 END
             ");
-            Assert.Equal(10m, ev.Variables["@sum"]); // 0+1+2+3+4
+            Assert.Equal(10, ev.Variables["@sum"]); // 0+1+2+3+4
         }
 
         [Fact]
@@ -774,7 +774,7 @@ namespace ETL_SQL.Tests.Statements
                     SET @count = @count + 1;
                 END
             ");
-            Assert.Equal(3m, ev.Variables["@count"]);
+            Assert.Equal(3, ev.Variables["@count"]);
         }
 
         // ─── Helpers ─────────────────────────────────────────────────────────────

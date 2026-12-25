@@ -20,7 +20,7 @@ public class SetVariableStatementHandler : IStatementHandler
         _logger = logger;
     }
 
-    /// <summary>Sets a declared variable to a value that a query returned, in the type of the variable.</summary>
+    /// <summary>Sets a declared variable and converts the value to its type, as DECLARE does.</summary>
     internal static void Assign(IExecutionContext context, string name, object? value)
     {
         if (SystemVariableProvider.IsSystemVariable(name))
@@ -55,9 +55,11 @@ public class SetVariableStatementHandler : IStatementHandler
 
             context.VarContext.TryGetVariableMetadata(varName, out var targetMeta);
             bool isProtected = targetMeta?.IsProtected ?? false;
-            var val = await context.EvaluationContext.EvaluateForAssignment(stmt.Value, new Row(), openSealed: !isProtected);
-            if (isProtected) val = ProtectedValue.Protect(DeclareStatementHandler.RevealSealedValue(context, varName, val));
-            context.VarContext.SetVariable(varName, val);
+            var val = stmt.Value is SubqueryExpression list && string.Equals(targetMeta?.DataType, "LIST", StringComparison.OrdinalIgnoreCase)
+                ? await DeclareStatementHandler.CollectListAsync(list, context)
+                : await context.EvaluationContext.EvaluateForAssignment(stmt.Value, new Row(), openSealed: !isProtected);
+            // COMPAT_BREAK: 0.24 — SET kept the type of the value and not the type of the variable (#425).
+            Assign(context, varName, val);
         }
         else if (stmt.Target is MemberAccessExpression ma)
         {

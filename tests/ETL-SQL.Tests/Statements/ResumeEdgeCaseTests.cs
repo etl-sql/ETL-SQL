@@ -140,7 +140,7 @@ namespace ETL_SQL.Tests.Statements
             // Run 1: checkpoint_a saves @x=7; SET @x=100 runs; checkpoint_b saves @x=100; +1 → 101.
             var (_, ev1, _) = MakeEvalWithSession(_sessionId, _sessionDir);
             await ev1.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(101m, ev1.Variables["@x"]);
+            Assert.Equal(101, ev1.Variables["@x"]);
 
             // Resume from last checkpoint (checkpoint_b, @x=100).
             var (_, ev2, manager2) = MakeEvalWithSession(_sessionId, _sessionDir);
@@ -152,7 +152,7 @@ namespace ETL_SQL.Tests.Statements
 
             // Correct:   @x=100 (loaded), DECLARE skipped, SET @x=100 skipped, +1 → 101.
             // Regression: DECLARE overrides loaded state → @x=7, SET skipped, +1 → 8.
-            Assert.Equal(101m, ev2.Variables["@x"]);
+            Assert.Equal(101, ev2.Variables["@x"]);
         }
     }
 }

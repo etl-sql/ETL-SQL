@@ -87,4 +87,51 @@ public class StmtValueAssignmentTests
         var error = await Assert.ThrowsAnyAsync<System.Exception>(() => RunAsync("DECLARE @p ENCRYPTED = 'never-echo-this'; DECLARE @x INT; " + sql));
         Assert.DoesNotContain("never-echo-this", error.ToString());
     }
+
+    // #425
+    [Theory]
+    [InlineData("DECLARE @x INT = 1; SET @x = 2.7;", 2)]
+    [InlineData("DECLARE @x INT = 1; SET @x = '5';", 5)]
+    [InlineData("DECLARE @x INT = 7; SET @x = @x / 2;", 3)]
+    [InlineData("DECLARE @x INT = 1; SET @x = NULL;", null)]
+    [InlineData("DECLARE @x VARCHAR(3) = 'a'; SET @x = 12;", "12")]
+    [InlineData("DECLARE @x VARCHAR(3) = 'a'; SET @x = 'abcdef';", "abcdef")]
+    [InlineData("DECLARE @x BOOL; SET @x = 'true';", true)]
+    [InlineData("DECLARE @x INT; BEGIN SET @x = '8'; END;", 8)]
+    public async Task Set_converts_to_the_declared_type(string sql, object? expected) =>
+        Assert.Equal(expected, (await RunAsync(sql)).VarContext.GetVariable("@x"));
+
+    [Theory]
+    [InlineData("INT", "'2,3'")]
+    [InlineData("DATE", "'2026-12-24 10:30'")]
+    [InlineData("DATETIME", "'2026-12-24'")]
+    [InlineData("DECIMAL(9, 2)", "2.345")]
+    [InlineData("FLOAT", "2")]
+    [InlineData("RELDATE", "'D-1'")]
+    [InlineData("LIST", "'a, b'")]
+    [InlineData("JSON", "'{\"a\": 1}'")]
+    [InlineData("UNIQUEIDENTIFIER", "'6f9619ff-8b86-d011-b42d-00c04fc964ff'")]
+    public async Task Set_gives_the_same_value_as_declare(string type, string value)
+    {
+        static async Task<string> TryAsync(string sql)
+        {
+            try
+            {
+                var result = (await RunAsync(sql)).VarContext.GetVariable("@x");
+                return result?.GetType().Name + " " + result;
+            }
+            catch (ExecutionException) { return "error"; }
+        }
+
+        Assert.Equal(await TryAsync($"DECLARE @x {type} = {value};"), await TryAsync($"DECLARE @x {type}; SET @x = {value};"));
+    }
+
+    [Fact]
+    public async Task Set_of_a_list_takes_all_rows_of_a_query() =>
+        Assert.Equal((await RunAsync("DECLARE @x LIST = (SELECT name FROM #t);")).VarContext.GetVariable("@x")!.ToString(),
+            (await RunAsync("DECLARE @x LIST; SET @x = (SELECT name FROM #t);")).VarContext.GetVariable("@x")!.ToString());
+
+    [Fact]
+    public async Task Set_with_text_that_is_not_a_number_is_an_error() =>
+        await Assert.ThrowsAnyAsync<System.Exception>(() => RunAsync("DECLARE @x INT = 1; SET @x = 'abc';"));
 }
