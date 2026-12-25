@@ -28,6 +28,7 @@ public class MergeStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (MergeStatement)statement;
+        WatermarkManager.Refuse("MERGE", stmt.TargetTable, stmt.SourceTable);
 
 
         string targetConnName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;

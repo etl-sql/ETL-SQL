@@ -25,6 +25,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (UpdateStatement)statement;
+        WatermarkManager.Refuse("UPDATE", [stmt.TargetTable, stmt.FromTable, .. (stmt.Joins ?? []).Select(join => join.Table)]);
 
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         _logger.Debug("Updating {ConnName}", connName);

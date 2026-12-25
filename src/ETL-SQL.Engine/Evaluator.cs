@@ -100,6 +100,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public IDictionary<string, IDataSource> LocalSources => _localSources;
     public IDictionary<string, IDataSource> ReplaySourceOverrides => _replaySourceOverrides;
     public Dictionary<string, string> PendingJobStateUpdates => _pendingJobStateUpdates;
+    public HashSet<string> WatermarkKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _watermarksBeforeTransaction = [];
     public Dictionary<string, string> SessionJobState => _sessionJobState;
 
     private readonly VariableScopeManager _variableScopeManager;
@@ -1428,6 +1430,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (CurrentRecursiveDepth == 0)
             {
                 await AutoExportOpenLineageAsync(cancellationToken);
+                // The end of the script rolls back an open transaction, so its watermarks must not be saved (#443).
+                if (TranCount > 0 && AutoRollbackOnFinish) WatermarkManager.Restore(this, _watermarksBeforeTransaction);
                 await CommitPendingJobStateAsync();
             }
         }
@@ -2095,9 +2099,17 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         return null;
     }
 
-    public async Task BeginTransaction() => await _transactionManager.BeginTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    public async Task BeginTransaction()
+    {
+        if (TranCount == 0) _watermarksBeforeTransaction = WatermarkManager.Save(this);
+        await _transactionManager.BeginTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    }
     public async Task CommitTransaction() => await _transactionManager.CommitTransaction(CancellationToken);
-    public async Task RollbackTransaction(string? name = null) => await _transactionManager.RollbackTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    public async Task RollbackTransaction(string? name = null)
+    {
+        if (TranCount > 0) WatermarkManager.Restore(this, _watermarksBeforeTransaction);
+        await _transactionManager.RollbackTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    }
     /// <summary>
     /// Rolls back every open transaction and restores the state saved at BEGIN TRANSACTION. Hosts call
     /// it to recover after a run (often a cancelled one), so it does not take the last run's token (#257).

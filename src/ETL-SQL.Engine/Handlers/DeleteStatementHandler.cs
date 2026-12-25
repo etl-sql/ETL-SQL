@@ -22,6 +22,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (DeleteStatement)statement;
+        WatermarkManager.Refuse("DELETE", stmt.TargetTable);
 
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         _logger.Debug("Deleting from {ConnName}", connName);

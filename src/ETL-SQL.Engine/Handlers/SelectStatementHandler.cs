@@ -40,9 +40,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         _logger.Info($"[SELECT] Executing SelectStatement. Session: {context.SessionId}");
 
         WatermarkConfig? wmConfig = null;
-        if (statement is SelectStatement selInitial && selInitial.FromTable != null && WatermarkManager.HasWatermark(selInitial.FromTable))
+        if (statement is SelectStatement selInitial && await WatermarkManager.ReadConfigAsync(selInitial, context) is { } initialConfig)
         {
-            wmConfig = WatermarkManager.ParseConfig(selInitial.FromTable, context);
+            wmConfig = initialConfig;
             var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
             statement = WatermarkManager.InjectWatermarkFilter(selInitial, wmConfig, currentWm);
         }
@@ -390,10 +390,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     public async IAsyncEnumerable<DataTable> EvaluateSelect(SelectStatement stmt, IExecutionContext context)
     {
         using var pipelineCursorScope = PipelineCursorScope.EnterDeferred();
-        WatermarkConfig? wmConfig = null;
-        if (stmt.FromTable != null && WatermarkManager.HasWatermark(stmt.FromTable))
+        var wmConfig = await WatermarkManager.ReadConfigAsync(stmt, context);
+        if (wmConfig != null)
         {
-            wmConfig = WatermarkManager.ParseConfig(stmt.FromTable, context);
             var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
             stmt = WatermarkManager.InjectWatermarkFilter(stmt, wmConfig, currentWm);
         }

@@ -132,6 +132,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public string? JobName { get; set; }
     public Data.JobId JobId { get; set; }
     public Dictionary<string, string> PendingJobStateUpdates { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> WatermarkKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool LineageImportCatalog { get; set; }
     public bool TruncateString { get; set; }
     public bool SkipError { get; set; }

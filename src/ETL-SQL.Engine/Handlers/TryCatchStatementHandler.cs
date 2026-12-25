@@ -4,6 +4,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -25,6 +26,7 @@ public class TryCatchStatementHandler : IStatementHandler
         var stmt = (TryCatchStatement)statement;
 
         _logger.Debug("Entering TRY block");
+        var watermarks = WatermarkManager.Save(context);
         try
         {
             await context.EvaluateStatement(stmt.TryBody);
@@ -35,6 +37,8 @@ public class TryCatchStatementHandler : IStatementHandler
                                    && !ETL_SQL.Core.Data.ProtectionRunEndedException.IsIn(ex))
         {
             _logger.Debug("Exception caught in TRY block: {Message}", ex.Message);
+            // The load may have failed after its rows were read, so the next run must read them again (#443).
+            WatermarkManager.Restore(context, watermarks);
 
             int number = 50000;
             int severity = 16;

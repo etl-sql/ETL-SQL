@@ -24,7 +24,7 @@ FROM <table_reference> WITH (
 ## Options & Watermark Semantics
 
 - **WATERMARK = 'column_name'** — Column name (timestamp, datetime, integer sequence, or monotonic ID) used to track deltas.
-- **INITIAL = 'value'** — Initial boundary applied on the first run when no prior state exists (e.g., `'2025-01-01'` or `0`). If omitted, all existing rows are ingested on the first run.
+- **INITIAL = value** — Initial boundary, as a literal, a variable or an expression, applied on the first run when no prior state exists (e.g., `'2025-01-01'` or `0`). If omitted, all existing rows are ingested on the first run.
 - **KEY = 'state_key'** — Unique identifier key for storing state in the local `.etlstate` file or Orchestrator database. Defaults to `"{TableName}:{ColumnName}"`.
 - **INCLUSIVE = TRUE | FALSE** — When `TRUE`, evaluates `>= [watermark]`. When `FALSE`, evaluates `> [watermark]` (default: `FALSE`).
 - **STRICT = TRUE | FALSE** — When `TRUE`, enforces strict `>` comparison (default: `TRUE`).
@@ -95,8 +95,21 @@ END CATCH
 
 ## State Persistence & Failure Semantics
 
-- **Atomicity**: The new watermark value is only committed when the statement (or enclosing transaction) succeeds. If an error occurs downstream, the previous watermark remains active, ensuring zero data loss on retry.
+- **Atomicity**: The new watermark is saved when the script ends without an error. It goes back to the previous value after a `ROLLBACK`, and after an error in a `TRY` block that did the load. The next run then reads those rows again, so use `MERGE` or a transaction if a row must not be written twice.
+- **Precision**: The watermark is saved with every digit of the value, and does not depend on the language of the server.
 - **Environment Awareness**: In CLI/workstation mode, state is preserved in local `.etlstate` JSON caches. Under the Orchestrator, watermarks are persisted in shared relational storage with lease fencing.
+
+---
+
+## Rules
+
+A query that could skip rows, or that could load the same rows in each run, is an error:
+
+- The watermark column must be in the select list. It can have an alias. `*` and `MAX(column)` are allowed too.
+- `TOP` or `LIMIT` needs `ORDER BY` with the watermark column first, ascending. `OFFSET` and samples are not allowed. Rows with the same value as the last row are not read by the next run, so use a unique column or `WITH TIES`.
+- `WATERMARK` works on the first table of the `FROM` clause, not on a joined table.
+- `MERGE`, `UPDATE` and `DELETE` can't use it on a table. Use a query: `MERGE INTO t USING (SELECT ... FROM source WITH (WATERMARK = 'id')) AS s ...`.
+- The column can't be binary.
 
 ---
 

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `WATERMARK` refuses a query that can lose or repeat rows (#443)
+- **What changed**: These had no error and are errors now: the watermark column is not in the select list, `TOP` or `LIMIT` without `ORDER BY` on that column, `OFFSET` or a sample, `WATERMARK` on a joined table or on a table of `MERGE`, `UPDATE` or `DELETE`, a binary column, an `INITIAL` that is NULL, and an `INCLUSIVE` or `STRICT` that is not true or false. A `ROLLBACK`, and an error in a `TRY` block, now put the watermark back.
+- **Who is affected**: Scripts that use `WITH (WATERMARK = ...)`.
+- **Migration**: Add the watermark column to the select list, and follow the rules on the reference page. Check a saved watermark if the query had another output column with the same name: its value can be too high.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `EXPECT SCHEMA` checks `NOT NULL` and more types (#442)
 - **What changed**: `NOT NULL`, and a column in a JSON specification without `"nullable": true`, were ignored. The check now fails if a row has NULL in that column. `TIME` and `UNIQUEIDENTIFIER` were treated as the same type. They are different now.
 - **Who is affected**: Scripts that use `EXPECT SCHEMA` with `NOT NULL` or with a JSON specification, on data that has NULL.

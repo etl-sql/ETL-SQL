@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -18,7 +19,9 @@ public sealed record WatermarkConfig(
     string Key,
     string? InitialValue,
     bool Inclusive,
-    string StateKey);
+    string StateKey,
+    int OutputOrdinal = -1,
+    string OutputName = "");
 
 /// <summary>
 /// Manages declarative incremental watermarks on SELECT queries (WITH (WATERMARK = 'column', ...)).
@@ -32,39 +35,135 @@ public static class WatermarkManager
         return tableRef.Options.ContainsKey("WATERMARK");
     }
 
-    public static WatermarkConfig ParseConfig(TableReference tableRef, IExecutionContext context)
+    /// <summary>MERGE, UPDATE and DELETE read a table without a query, so a WATERMARK there had no effect (#443).</summary>
+    public static void Refuse(string statement, params IEnumerable<TableReference?> tables)
     {
-        var watermarkExpr = tableRef.Options["WATERMARK"];
-        string column = ExtractStringValue(watermarkExpr)
+        // COMPAT_BREAK: 0.24 — it was ignored, and every row was used.
+        if (tables.Any(table => table != null && HasWatermark(table)))
+            throw new ExecutionException(
+                $"{statement} can't use a WATERMARK on a table. Use it in a query, such as USING (SELECT ... FROM source WITH (WATERMARK = 'id')) AS s.");
+    }
+
+    /// <summary>
+    /// The watermark of a query, or null if it has none. A query that could move the watermark past rows that it does not
+    /// load, or that could never move it, is an error (#443).
+    /// </summary>
+    public static async Task<WatermarkConfig?> ReadConfigAsync(SelectStatement query, IExecutionContext context)
+    {
+        // COMPAT_BREAK: 0.24 — WATERMARK on a joined table was ignored (#443).
+        if (query.Joins != null && query.Joins.Exists(join => HasWatermark(join.Table)))
+            throw new ExecutionException("WATERMARK works only on the first table of a FROM clause, not on a joined table.");
+        if (query.FromTable == null || !HasWatermark(query.FromTable)) return null;
+
+        var table = query.FromTable;
+        var column = await ReadOptionAsync(table, "WATERMARK", context)
             ?? throw new SyntaxException("WITH (WATERMARK = ...) requires a column name string or identifier.");
+        var key = await ReadOptionAsync(table, "KEY", context);
+        var initial = await ReadOptionAsync(table, "INITIAL", context);
+        if (initial == null && table.Options.ContainsKey("INITIAL"))
+            throw new ExecutionException("The INITIAL value of a WATERMARK is NULL.");
 
-        string? key = null;
-        if (tableRef.Options.TryGetValue("KEY", out var keyExpr))
-            key = ExtractStringValue(keyExpr);
+        var inclusive = await ReadFlagAsync(table, "INCLUSIVE", context)
+            ?? !(await ReadFlagAsync(table, "STRICT", context) ?? true);
 
-        string? initial = null;
-        if (tableRef.Options.TryGetValue("INITIAL", out var initialExpr))
-            initial = ExtractStringValue(initialExpr);
+        var tableKey = !string.IsNullOrEmpty(table.FullyQualifiedName) ? table.FullyQualifiedName : table.TableName;
+        var stateKey = !string.IsNullOrEmpty(key) ? key : $"{tableKey}:{column}";
+        var (ordinal, name) = FindOutput(query, column);
+        RequireLowestRowsFirst(query, column);
+        return new WatermarkConfig(column, key ?? stateKey, initial, inclusive, stateKey, ordinal, name);
+    }
 
-        bool inclusive = false;
-        if (tableRef.Options.TryGetValue("INCLUSIVE", out var incExpr))
+    /// <summary>The output column that holds the watermark. The ordinal is -1 if only the name is known, after a <c>*</c>.</summary>
+    private static (int Ordinal, string Name) FindOutput(SelectStatement query, string column)
+    {
+        var afterStar = false;
+        for (var i = 0; i < query.Columns.Count; i++)
         {
-            var str = ExtractStringValue(incExpr);
-            inclusive = bool.TryParse(str, out var b) && b;
+            var item = query.Columns[i];
+            switch (item.Expression)
+            {
+                case StarExpression star:
+                    afterStar = true;
+                    if (star.Pattern != null || !IsFirstTable(query, star.Qualifier)
+                        || star.Exclude.Contains(column, StringComparer.OrdinalIgnoreCase)
+                        || star.Replace.Exists(r => Same(r.Column, column))) break;
+                    var renamed = star.Rename.Find(r => Same(r.Column, column)).NewName;
+                    return (-1, renamed ?? column);
+                case IdentifierExpression { Name: var star } when star == "*" || star.EndsWith(".*", StringComparison.Ordinal):
+                    afterStar = true;
+                    if (!IsFirstTable(query, star.Length > 2 ? star[..^2] : null)) break;
+                    return (-1, column);
+                case IdentifierExpression id when IsWatermark(query, id, column):
+                    if (!afterStar) return (i, item.Alias ?? column);
+                    return (-1, item.Alias ?? column);
+                // The highest value of each group is a watermark too.
+                case FunctionCallExpression { Window: null, Arguments: [IdentifierExpression inner] } max
+                    when Same(max.FunctionName, "MAX") && IsWatermark(query, inner, column) && (!afterStar || item.Alias != null):
+                    return (afterStar ? -1 : i, item.Alias ?? column);
+            }
         }
-        else if (tableRef.Options.TryGetValue("STRICT", out var strictExpr))
+        // COMPAT_BREAK: 0.24 — another output column with that name was used, or the watermark never moved (#443).
+        throw new ExecutionException(
+            $"The WATERMARK column '{column}' must be in the select list, as the column itself, as MAX({column}) or through *.");
+    }
+
+    // With TOP or LIMIT, rows that are not returned must be newer than the watermark, or no later run loads them.
+    private static void RequireLowestRowsFirst(SelectStatement query, string column)
+    {
+        if (query.TopCount == null && query.LimitCount == null && query.Offset == null && query.Sample == null) return;
+        if (query.Offset == null && query.Sample == null
+            && query.OrderBy is [{ Descending: false, Expression: IdentifierExpression first }, ..] && IsWatermark(query, first, column))
+            return;
+        throw new ExecutionException(
+            $"A query with a WATERMARK and TOP or LIMIT needs ORDER BY {column}. It can't have OFFSET or a sample. Other rows would never be loaded.");
+    }
+
+    private static bool IsWatermark(SelectStatement query, IdentifierExpression id, string column)
+    {
+        var dot = id.Name.LastIndexOf('.');
+        return Same(id.Name[(dot + 1)..], column) && IsFirstTable(query, dot < 0 ? null : id.Name[..dot]);
+    }
+
+    private static bool IsFirstTable(SelectStatement query, string? qualifier) =>
+        qualifier == null || Same(qualifier, query.FromTable.Alias) || Same(qualifier, query.FromTable.TableName)
+        || Same(qualifier, query.FromTable.FullyQualifiedName);
+
+    private static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<string?> ReadOptionAsync(TableReference table, string option, IExecutionContext context)
+    {
+        if (!table.Options.TryGetValue(option, out var expression)) return null;
+        // A bare word is a name. A variable or an expression has a value.
+        if (expression is IdentifierExpression { Name: var name } && !name.StartsWith('@')) return name;
+        if (expression is LiteralExpression { Value: not null } literal && literal.Type != TokenType.NULL) return literal.Value.ToString();
+        var value = await context.EvaluateOperand(expression, new Row());
+        return value is null or DBNull ? null : FormatWatermarkValue(value);
+    }
+
+    private static async Task<bool?> ReadFlagAsync(TableReference table, string option, IExecutionContext context)
+    {
+        if (!table.Options.ContainsKey(option)) return null;
+        return (await ReadOptionAsync(table, option, context))?.ToUpperInvariant() switch
         {
-            var str = ExtractStringValue(strictExpr);
-            if (bool.TryParse(str, out var strict))
-                inclusive = !strict;
+            "TRUE" or "1" or "ON" => true,
+            "FALSE" or "0" or "OFF" => false,
+            var other => throw new ExecutionException($"The {option} option of a WATERMARK is TRUE or FALSE, not '{other ?? "NULL"}'.")
+        };
+    }
+
+    /// <summary>The watermarks that wait for the end of the script, to give to <see cref="Restore"/>.</summary>
+    public static Dictionary<string, string> Save(IExecutionContext context) =>
+        context.PendingJobStateUpdates.Where(state => context.WatermarkKeys.Contains(state.Key))
+            .ToDictionary(state => state.Key, state => state.Value, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Puts the watermarks back, because the rows that moved them did not stay. Other job state is not changed.</summary>
+    public static void Restore(IExecutionContext context, Dictionary<string, string> saved)
+    {
+        foreach (var key in context.WatermarkKeys)
+        {
+            if (saved.TryGetValue(key, out var value)) context.PendingJobStateUpdates[key] = value;
+            else context.PendingJobStateUpdates.Remove(key);
         }
-
-        string tableKey = !string.IsNullOrEmpty(tableRef.FullyQualifiedName)
-            ? tableRef.FullyQualifiedName
-            : tableRef.TableName;
-        string stateKey = !string.IsNullOrEmpty(key) ? key : $"{tableKey}:{column}";
-
-        return new WatermarkConfig(column, key ?? stateKey, initial, inclusive, stateKey);
     }
 
     public static async Task<string?> GetCurrentWatermarkAsync(WatermarkConfig config, IExecutionContext context)
@@ -109,7 +208,7 @@ public static class WatermarkManager
         var op = config.Inclusive ? TokenType.GREATER_EQUALS : TokenType.GREATER_THAN;
 
         Expression valExpr;
-        if (decimal.TryParse(currentWatermark, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out _))
+        if (decimal.TryParse(currentWatermark, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
             valExpr = new LiteralExpression(currentWatermark, TokenType.NUMBER);
         else
             valExpr = new LiteralExpression(currentWatermark, TokenType.STRING_LITERAL);
@@ -145,27 +244,15 @@ public static class WatermarkManager
         {
             if (batch.Rows.Count > 0)
             {
+                var ordinal = config.OutputOrdinal >= 0
+                    ? config.OutputOrdinal
+                    : batch.ColumnNames.FindIndex(name => Same(name, config.OutputName) || Same(name[(name.LastIndexOf('.') + 1)..], config.OutputName));
+                if (ordinal < 0 || ordinal >= batch.ColumnNames.Count)
+                    throw new ExecutionException($"The WATERMARK column '{config.OutputName}' is not in the result of the query.");
                 foreach (var row in batch.Rows)
                 {
                     rowCount++;
-                    object? cellVal = null;
-                    if (row.Columns.TryGetValue(config.Column, out var val))
-                    {
-                        cellVal = val;
-                    }
-                    else
-                    {
-                        // Check case-insensitive column match
-                        foreach (var kv in row.Columns)
-                        {
-                            if (string.Equals(kv.Key, config.Column, StringComparison.OrdinalIgnoreCase)
-                                || kv.Key.EndsWith("." + config.Column, StringComparison.OrdinalIgnoreCase))
-                            {
-                                cellVal = kv.Value;
-                                break;
-                            }
-                        }
-                    }
+                    var cellVal = row[ordinal];
 
                     if (cellVal != null && cellVal != DBNull.Value)
                     {
@@ -182,6 +269,7 @@ public static class WatermarkManager
         if (maxVal != null)
         {
             string formattedVal = FormatWatermarkValue(maxVal);
+            context.WatermarkKeys.Add(config.StateKey);
             context.PendingJobStateUpdates[config.StateKey] = formattedVal;
             logger.Debug($"[WATERMARK] Updated watermark '{config.StateKey}' to '{formattedVal}' ({rowCount} rows processed).");
         }
@@ -189,30 +277,29 @@ public static class WatermarkManager
 
     public static int CompareWatermarkValues(object a, object b)
     {
-        if (a is DateOnly daOnly && b is DateOnly dbOnly) return daOnly.CompareTo(dbOnly);
-        if (a is DateTime da && b is DateTime db) return da.CompareTo(db);
+        if (a is not string && a.GetType() == b.GetType() && a is IComparable same) return same.CompareTo(b);
+        if (TryToNumber(a, out var numberA) && TryToNumber(b, out var numberB)) return numberA.CompareTo(numberB);
         if (EvaluationUtils.TryToDateTime(a, out var parsedA) && EvaluationUtils.TryToDateTime(b, out var parsedB))
             return parsedA.CompareTo(parsedB);
-        if (decimal.TryParse(a.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var decA)
-            && decimal.TryParse(b.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var decB))
-            return decA.CompareTo(decB);
         return string.Compare(a.ToString(), b.ToString(), StringComparison.Ordinal);
     }
 
-    public static string FormatWatermarkValue(object val)
-    {
-        if (val is DateOnly d) return d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        if (val is DateTime dt) return dt.ToString("yyyy-MM-dd HH:mm:ss.fff");
-        if (val is DateTimeOffset dto) return dto.ToString("yyyy-MM-dd HH:mm:ss.fff zzz");
-        return val.ToString() ?? "";
-    }
+    private static bool TryToNumber(object value, out decimal number) => decimal.TryParse(
+        Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
 
-    private static string? ExtractStringValue(Expression expr) => expr switch
+    /// <summary>The text of a watermark. It has every digit of the value and does not depend on the language of the host (#443).</summary>
+    public static string FormatWatermarkValue(object val) => val switch
     {
-        LiteralExpression lit => lit.Value?.ToString(),
-        IdentifierExpression id => id.Name,
-        _ => expr.ToSql().Trim('\'', '"')
+        DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss." + Fraction(dt.Ticks), CultureInfo.InvariantCulture),
+        DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss." + Fraction(dto.Ticks) + " zzz", CultureInfo.InvariantCulture),
+        byte[] => throw new ExecutionException("A WATERMARK column can't be binary.."),
+        IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
+        _ => val.ToString() ?? ""
     };
+
+    // Three digits if they are enough: a DATETIME of SQL Server does not accept a text with more.
+    private static string Fraction(long ticks) => ticks % TimeSpan.TicksPerMillisecond == 0 ? "fff" : "fffffff";
 
     private static string? GetLocalJobState(IExecutionContext ctx, string key)
     {

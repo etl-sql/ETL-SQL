@@ -595,6 +595,8 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     Guid? CurrentNodeId { get; set; }
     Dictionary<string, string> PendingJobStateUpdates { get; }
     Dictionary<string, string> SessionJobState => PendingJobStateUpdates;
+    /// <summary>The keys of <see cref="PendingJobStateUpdates"/> that a WATERMARK wrote. They go back if its rows do not stay.</summary>
+    HashSet<string> WatermarkKeys { get; }
 
     /// <summary>Whether adaptive execution advice may affect this session's effective setpoints.</summary>
     bool AdaptiveExecutionEnabled { get => false; set { } }
