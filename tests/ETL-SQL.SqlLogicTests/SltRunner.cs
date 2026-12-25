@@ -556,17 +556,23 @@ SET TELEMETRY = OFF;";
             return BitConverter.ToString(hash).Replace("-", "").ToLower();
         }
 
-        private Evaluator CreateEvaluator(ILogger l)
+        internal static ETL_SQL.Engine.Functions.FunctionRegistry Functions()
         {
-            var services = new ServiceCollection();
-
-            var security = new SecurityService(l) { IsTestMode = true };
             var registry = new ETL_SQL.Engine.Functions.FunctionRegistry();
             FileFunctions.Register(registry);
             StandardFunctions.Register(registry);
             JsonFunctions.Register(registry);
             XmlFunctions.Register(registry);
             FuzzyFunctions.Register(registry);
+            return registry;
+        }
+
+        private Evaluator CreateEvaluator(ILogger l)
+        {
+            var services = new ServiceCollection();
+
+            var security = new SecurityService(l) { IsTestMode = true };
+            var registry = Functions();
 
             // The real tracker: SELECT INTO reads what it returns, so with a mock no suite could run SELECT INTO.
             ILineageTracker tracker = new LineageTracker(l);
@@ -601,25 +607,29 @@ SET TELEMETRY = OFF;";
             services.AddSingleton(bufferManager.Object);
             services.AddSingleton<IConnectorRegistry>(connectors);
 
-            var serviceProvider = services.BuildServiceProvider();
-
             // Every handler the engine ships, as the hosts register them. A hand-written list of 26
             // had drifted from the engine's 67, so a corpus statement of any other kind failed as
             // "no handler" instead of being tested. A handler whose services this runner does not
             // provide is named in UnavailableHandlers, which SltRunnerHandlerTests pins.
-            var handlers = new List<IStatementHandler>();
+            // They are services, because each branch of PARALLEL asks the provider for its own handlers.
+            using var available = services.BuildServiceProvider();
             var unavailable = new List<string>();
             foreach (var type in typeof(DeclareStatementHandler).Assembly.GetTypes()
                 .Where(t => typeof(IStatementHandler).IsAssignableFrom(t) && !t.IsInterface && !t.IsAbstract)
                 .OrderBy(t => t.FullName, StringComparer.Ordinal))
             {
-                if (type == typeof(ExecutePushdownStatementHandler)) { handlers.Add(pushdown.Object); continue; }
-                try { handlers.Add((IStatementHandler)ActivatorUtilities.CreateInstance(serviceProvider, type)); }
+                if (type == typeof(ExecutePushdownStatementHandler)) { services.AddSingleton<IStatementHandler>(pushdown.Object); continue; }
+                try
+                {
+                    ActivatorUtilities.CreateInstance(available, type);
+                    services.AddTransient(provider => (IStatementHandler)ActivatorUtilities.CreateInstance(provider, type));
+                }
                 catch (InvalidOperationException) { unavailable.Add(type.Name); }
             }
             UnavailableHandlers = unavailable;
 
-            var evaluator = new Evaluator(handlers, serviceProvider, registry, tracker, docker.Object, connectors, sessions.Object, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
+            var serviceProvider = services.BuildServiceProvider();
+            var evaluator = new Evaluator(serviceProvider.GetServices<IStatementHandler>(), serviceProvider, registry, tracker, docker.Object, connectors, sessions.Object, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
             evaluator.IsPersistentSession = false;
             return evaluator;
         }

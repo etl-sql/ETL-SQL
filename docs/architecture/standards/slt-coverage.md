@@ -44,6 +44,9 @@ binary, canonical UUID and same-type temporal suites.
 reason. `SltNotRunTests` counts them again in the default lane. It fails if a file or a record is left out and is not in
 the list, and also if the list has too many. To leave out a record, add `skipif etlsql` above it and a reason to the list.
 
+`SltFunctionCoverageTests` does the same for functions. It fails if no SLT file calls a function of the engine and the
+test does not list the function with a reason, such as the need for a file or a server.
+
 ## Strategy runs
 
 Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
@@ -125,6 +128,7 @@ history. Review coordinated file and manifest edits together. Run
 | binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | case.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| control_statement_coverage.test | 37 | 24 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | convert_function_187.test | 2 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | corpus/select1.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | corpus/select2.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
@@ -134,7 +138,7 @@ history. Review coordinated file and manifest edits together. Run
 | cte.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
 | data_statement_coverage.test | 85 | 52 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| date_function_coverage.test | 13 | 75 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| date_function_coverage.test | 13 | 76 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct_from.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |

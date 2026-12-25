@@ -1,0 +1,277 @@
+# Statements that no other suite uses: PARALLEL, GOTO, PRINT, RAISEERROR, EXEC arguments, sets, ASSERT TABLE,
+# PIVOT as a statement, table UNIQUE constraints and date settings (#348).
+# The expected rows are written by hand from the reference pages.
+statement ok
+CREATE TABLE l(id INT IDENTITY(1, 1), n INT);
+
+# PARALLEL
+statement ok
+PARALLEL BEGIN INSERT INTO l(n) VALUES (1); INSERT INTO l(n) VALUES (2); INSERT INTO l(n) SELECT 3; END;
+
+query III
+SELECT COUNT(*), COUNT(DISTINCT id), SUM(n) FROM l
+----
+3
+3
+6
+
+query II
+DECLARE @a INT = 0, @b INT = 0; PARALLEL BEGIN SET @a = 1; SET @b = 2; END; SELECT @a, @b
+----
+1
+2
+
+query I
+DECLARE @a INT = 0; PARALLEL BEGIN SET @a = 1; SET @a = 2; END; SELECT @a
+----
+2
+
+statement error
+DECLARE @a INT = 0; PARALLEL BEGIN SET @a = @a + 1; SET @a = @a + 2; END;
+
+statement error
+PARALLEL BEGIN SELECT 1; THROW 50001, 'x', 1; END;
+
+statement ok
+DELETE FROM l;
+
+statement ok
+PARALLEL FOR @i = 1 TO 100 BEGIN INSERT INTO l(n) VALUES (@i); END;
+
+query III
+SELECT COUNT(*), COUNT(DISTINCT id), SUM(n) FROM l
+----
+100
+100
+5050
+
+statement ok
+DELETE FROM l;
+
+statement ok
+PARALLEL FOR @i = 5 TO 1 STEP -2 BEGIN IF @i = 3 CONTINUE; INSERT INTO l(n) VALUES (@i); END;
+
+query I
+SELECT n FROM l ORDER BY n
+----
+1
+5
+
+statement ok
+PARALLEL FOR @i = 1 TO 0 BEGIN THROW 50001, 'x', 1; END;
+
+statement error
+PARALLEL FOR @i = NULL TO 3 BEGIN PRINT @i; END;
+
+statement error
+FOR @i = 1 TO 2.5 BEGIN PRINT @i; END;
+
+statement error
+DECLARE @s INT = 0; FOR @i = 1 TO 5 STEP @s BEGIN PRINT @i; END;
+
+# GOTO
+query I
+DECLARE @i INT = 0; again: SET @i = @i + 1; IF @i < 4 GOTO again; SELECT @i
+----
+4
+
+query I
+DECLARE @i INT = 1; GOTO done; SET @i = 9; done: SELECT @i
+----
+1
+
+# PRINT and RAISEERROR
+query I
+PRINT 'x'; PRINT NULL; PRINT 1 + 1; SELECT 1
+----
+1
+
+query I
+RAISEERROR('only a message', 1); SELECT 1
+----
+1
+
+statement error
+RAISEERROR('an error', 16); SELECT 1
+
+query T
+DECLARE @m VARCHAR(20); BEGIN TRY RAISEERROR('an error', 16); END TRY BEGIN CATCH SET @m = ERROR_MESSAGE(); END CATCH; SELECT @m
+----
+an error
+
+# EXEC
+statement ok
+CREATE PROCEDURE pair(@a INT, @b VARCHAR(5)) AS BEGIN SELECT @a, @b; END;
+
+query IT
+EXEC pair 1, 'x'
+----
+1
+x
+
+query IT
+EXEC pair @b = 'x', @a = 1
+----
+1
+x
+
+query IT
+DECLARE @v INT = 7; EXEC pair @v, NULL
+----
+7
+NULL
+
+statement error
+EXEC pair 1
+
+statement error
+EXEC pair 1, 'x', 3
+
+statement error
+EXEC pair @a = 1, @c = 'x'
+
+statement ok
+CREATE PROCEDURE twice(@a INT, @r INT) AS BEGIN SET @r = @a * 2; END;
+
+query I
+DECLARE @x INT = 0; EXEC twice 4, @x OUTPUT; EXEC twice 5, @x; SELECT @x
+----
+8
+
+statement ok
+CREATE PROCEDURE early AS BEGIN SELECT 1; RETURN; SELECT 2; END;
+
+query I
+EXEC early
+----
+1
+
+# Sets
+query IT
+CREATE SETS !s BEGIN @sa = 1, @sb = 'x' END; USE SETS !s; SELECT @sa, @sb
+----
+1
+x
+
+statement error
+CREATE SETS !s BEGIN @a = 1 END; DROP SETS !s; USE SETS !s;
+
+# PIVOT as a statement
+statement ok
+CREATE TABLE s(r VARCHAR(5), q VARCHAR(5), v INT);
+
+statement ok
+INSERT INTO s VALUES ('a', 'Q1', 1), ('a', 'Q2', 2), ('b', 'Q1', 3), ('a', 'Q1', 10);
+
+query TII rowsort
+PIVOT s ON q USING SUM(v) GROUP BY r
+----
+a
+11
+2
+b
+3
+NULL
+
+query TII rowsort
+PIVOT s ON q IN ('Q1', 'Q9') USING SUM(v) GROUP BY r
+----
+a
+11
+NULL
+b
+3
+NULL
+
+query TIIII rowsort
+PIVOT s ON q USING SUM(v) AS total, COUNT(*) AS cnt
+----
+a
+11
+2
+2
+1
+b
+3
+1
+NULL
+0
+
+# UNIQUE over two columns
+statement ok
+CREATE TABLE u(a INT, b INT, UNIQUE (a, b));
+
+statement ok
+INSERT INTO u VALUES (1, 1), (1, 2), (2, 1), (1, NULL);
+
+statement error
+INSERT INTO u VALUES (1, 2)
+
+statement error
+UPDATE u SET b = 1 WHERE b = 2
+
+query II
+SELECT a, b FROM u WHERE b IS NOT NULL ORDER BY a, b
+----
+1
+1
+1
+2
+2
+1
+
+# ASSERT TABLE
+statement ok
+CREATE TABLE a1(i INT, v DECIMAL(9, 3));
+
+statement ok
+INSERT INTO a1 VALUES (1, 1.001), (2, NULL);
+
+statement ok
+CREATE TABLE a2(i INT, v DECIMAL(9, 3));
+
+statement ok
+INSERT INTO a2 VALUES (2, NULL), (1, 1.002);
+
+statement ok
+ASSERT TABLE a1 MATCHES a1
+
+statement ok
+ASSERT TABLE a1 MATCHES a2 WITH (IGNORE_ORDER = TRUE, TOLERANCE = 0.01)
+
+statement ok
+ASSERT TABLE a1 MATCHES a2 WITH (IGNORE_ORDER = TRUE, IGNORE_COLUMNS = 'v')
+
+statement error
+ASSERT TABLE a1 MATCHES a2 WITH (IGNORE_ORDER = TRUE)
+
+statement error
+ASSERT TABLE a1 MATCHES a2 WITH (TOLERANCE = 0.01)
+
+# Date settings
+query TT
+SET DATEFORMAT DMY; SELECT FORMAT(CAST('03/04/2026' AS DATE), 'yyyy-MM-dd'), FORMAT(CAST('2026-03-04' AS DATE), 'yyyy-MM-dd')
+----
+2026-04-03
+2026-03-04
+
+query T
+SET DATEFORMAT MDY; SELECT FORMAT(CAST('03/04/2026' AS DATE), 'yyyy-MM-dd')
+----
+2026-03-04
+
+statement error
+SET DATEFORMAT YMD;
+
+query T
+SET WEEK_START_DAY = 'Sunday'; SELECT DATENAME(WEEKDAY, RELDATE('W'))
+----
+Sunday
+
+query T
+SET WEEK_START_DAY = 'Monday'; SELECT DATENAME(WEEKDAY, RELDATE('W'))
+----
+Monday
+
+statement error
+SET WEEK_START_DAY = 'Sonntag';
