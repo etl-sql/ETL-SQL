@@ -1362,6 +1362,8 @@ public static class AstSerializer
             sql += $" WITHIN GROUP (ORDER BY {string.Join(", ", e.WithinGroupOrderBy.Select(o => o.ToSql()))})";
         if (e.Filter != null)
             sql += $" FILTER (WHERE {e.Filter.ToSql()})";
+        if (e.IgnoreNulls)
+            sql += " IGNORE NULLS";
         if (e.Window != null)
             sql += $" OVER ({e.Window.ToSql()})";
         else if (!string.IsNullOrWhiteSpace(e.WindowName))

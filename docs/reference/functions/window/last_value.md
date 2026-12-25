@@ -5,7 +5,7 @@ Returns the last value in the current window frame.
 ## Syntax
 
 ```sql
-LAST_VALUE(expression) OVER (
+LAST_VALUE(expression) [IGNORE NULLS | RESPECT NULLS] OVER (
   [PARTITION BY partition_expression [, ...]]
   ORDER BY sort_expression [ASC|DESC] [, ...]
   [frame_clause]
@@ -15,6 +15,7 @@ LAST_VALUE(expression) OVER (
 ## Parameters
 
 - **expression** - Value to return from the last row in the window frame.
+- **IGNORE NULLS** - Optional. Skips the rows for which `expression` is `NULL`. `RESPECT NULLS` is the default and counts every row.
 - **PARTITION BY** - Optional partition that resets the window per group.
 - **ORDER BY** - Required ordering that defines the last row.
 
@@ -24,7 +25,7 @@ Returns the same type as `expression`.
 
 ## Null Behavior
 
-If the last row's expression value is `NULL`, `LAST_VALUE` returns `NULL`.
+If the last row's expression value is `NULL`, `LAST_VALUE` returns `NULL`. With `IGNORE NULLS` it returns the last value that is not `NULL`, or `NULL` when the frame has no such value.
 
 ## Remarks
 
@@ -45,6 +46,19 @@ SELECT
     ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
   ) AS latest_order_date
 FROM #orders;
+```
+
+Fill a gap with the last known value:
+
+```sql
+SELECT
+  sensor_id,
+  read_at,
+  LAST_VALUE(temperature) IGNORE NULLS OVER (
+    PARTITION BY sensor_id
+    ORDER BY read_at
+  ) AS temperature
+FROM #readings;
 ```
 
 ## References

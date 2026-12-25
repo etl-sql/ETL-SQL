@@ -392,6 +392,7 @@ public class ExternalWindowEngine
             && group.Columns.All(c =>
                 c.Expression is FunctionCallExpression f
                 && f.FunctionName.Equals("LEAD", StringComparison.OrdinalIgnoreCase)
+                && !f.IgnoreNulls
                 && f.Arguments.Count is >= 1 and <= 3
                 && TryGetOffset(f, out _));
     }
@@ -418,6 +419,7 @@ public class ExternalWindowEngine
             && group.Columns.All(c =>
                 c.Expression is FunctionCallExpression f
                 && f.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE"
+                && !f.IgnoreNulls
                 && f.Arguments.Count == 1
                 && f.Filter == null
                 && IsDefaultRunningFrame(f.Window?.Frame));
@@ -439,6 +441,7 @@ public class ExternalWindowEngine
         {
             "FIRST_VALUE" => f.Arguments.Count == 1
                 && f.Filter == null
+                && (!f.IgnoreNulls || f.Window?.OrderBy is { Count: > 0 })
                 && (IsDefaultRunningFrame(f.Window?.Frame) || IsCumulativeRowsFrame(f.Window?.Frame)),
             "LAST_VALUE" => f.Arguments.Count == 1
                 && f.Filter == null
@@ -446,6 +449,7 @@ public class ExternalWindowEngine
                 && (IsDefaultRunningFrame(f.Window?.Frame) || IsCumulativeRowsFrame(f.Window?.Frame)),
             "LAG" => f.Arguments.Count is >= 1 and <= 3 && TryGetLagOffset(f, out _),
             "NTH_VALUE" => IsCumulativeRowsFrame(f.Window?.Frame)
+                && !f.IgnoreNulls
                 && f.Arguments.Count == 2
                 && TryGetPositiveLiteral(f.Arguments[1], out _),
             _ => false
@@ -557,7 +561,7 @@ public class ExternalWindowEngine
             {
                 "COUNT" => f.Arguments.Count <= 1,
                 "SUM" or "AVG" or "MIN" or "MAX" => f.Arguments.Count == 1,
-                "FIRST_VALUE" or "LAST_VALUE" => f.Arguments.Count == 1 && f.Filter == null,
+                "FIRST_VALUE" or "LAST_VALUE" => f.Arguments.Count == 1 && f.Filter == null && !f.IgnoreNulls,
                 _ => false
             };
         });
@@ -1025,9 +1029,12 @@ public class ExternalWindowEngine
             .Where(f => IsRunningAggregateCompatible(f)
                 && (f.Window?.Frame == null || f.Window.Frame.Type == WindowFrameType.RANGE))
             .ToList();
+        // The value for all rows with the same key: LAST_VALUE, and FIRST_VALUE when it ignores nulls,
+        // because the first known value can be in a later row of the same key.
         var rangeLastValueFuncs = group.Columns
             .Select(c => (FunctionCallExpression)c.Expression)
-            .Where(f => f.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
+            .Where(f => (f.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
+                    || (f.IgnoreNulls && f.FunctionName.Equals("FIRST_VALUE", StringComparison.OrdinalIgnoreCase)))
                 && f.Filter == null
                 && f.Window?.OrderBy is { Count: > 0 }
                 && IsDefaultRunningFrame(f.Window?.Frame))
@@ -1038,13 +1045,15 @@ public class ExternalWindowEngine
         Row? lastPeerRow = null;
         var maxLagOffset = group.Columns
             .Select(c => (FunctionCallExpression)c.Expression)
-            .Where(f => f.FunctionName.Equals("LAG", StringComparison.OrdinalIgnoreCase))
+            .Where(f => f.FunctionName.Equals("LAG", StringComparison.OrdinalIgnoreCase) && !f.IgnoreNulls)
             .Select(f => TryGetLagOffset(f, out var offset) ? offset : 0)
             .DefaultIfEmpty(0)
             .Max();
         var lagHistory = new Queue<Row>(Math.Max(1, maxLagOffset));
         Row? firstPartitionRow = null;
         var nthRows = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase);
+        // IGNORE NULLS: the known values that a later row can still need, for each call.
+        var knownValues = new Dictionary<FunctionCallExpression, Queue<object>>(ReferenceEqualityComparer.Instance);
         // Per-column names computed once, not per row (ToSql + upper-casing per row per column was
         // the largest string allocation of a spilled window).
         var columnFuncs = group.Columns.Select(c => (FunctionCallExpression)c.Expression).ToArray();
@@ -1120,7 +1129,7 @@ public class ExternalWindowEngine
             if (peerBuffer is { Count: > 0 } && (partitionChanged || !samePeer))
             {
                 await foreach (var buffered in FlushDeepSpillPeerBufferAsync(
-                    peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, lastPeerRow!))
+                    peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, knownValues, lastPeerRow!))
                     yield return buffered;
                 await peerBuffer.ClearAsync();
                 lastPeerRow = null;
@@ -1136,6 +1145,7 @@ public class ExternalWindowEngine
                 lagHistory.Clear();
                 firstPartitionRow = row;
                 nthRows.Clear();
+                knownValues.Clear();
             }
             else
             {
@@ -1152,7 +1162,11 @@ public class ExternalWindowEngine
                 var f = columnFuncs[ci];
                 var name_func = upperNames[ci];
                 object? winVal;
-                if (IsRunningAggregateCompatible(f))
+                if (f.IgnoreNulls)
+                {
+                    winVal = await NextIgnoringNulls(f, name_func, row, knownValues);
+                }
+                else if (IsRunningAggregateCompatible(f))
                 {
                     var key = sqlKeys[ci];
                     if (!runningAggregates.TryGetValue(key, out var accumulator))
@@ -1269,9 +1283,42 @@ public class ExternalWindowEngine
         if (peerBuffer is { Count: > 0 })
         {
             await foreach (var buffered in FlushDeepSpillPeerBufferAsync(
-                peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, lastPeerRow!))
+                peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, knownValues, lastPeerRow!))
                 yield return buffered;
         }
+    }
+
+    /// <summary>
+    /// The result of FIRST_VALUE, LAST_VALUE or LAG with <c>IGNORE NULLS</c> for the next row in order. Keeps one known
+    /// value, or as many as the offset of LAG.
+    /// </summary>
+    private async Task<object?> NextIgnoringNulls(
+        FunctionCallExpression f, string name, Row row, Dictionary<FunctionCallExpression, Queue<object>> knownValues)
+    {
+        if (!knownValues.TryGetValue(f, out var known)) knownValues[f] = known = new Queue<object>();
+        var value = await _context.EvaluateValue(f.Arguments[0], row);
+        bool isKnown = value is not (null or DBNull);
+
+        if (name == "LAG")
+        {
+            TryGetLagOffset(f, out var offset);
+            if (offset == 0) return value;
+            var result = known.Count == offset ? known.Peek()
+                : f.Arguments.Count >= 3 ? await _context.EvaluateValue(f.Arguments[2], row) : null;
+            if (isKnown)
+            {
+                if (known.Count == offset) known.Dequeue();
+                known.Enqueue(value!);
+            }
+            return result;
+        }
+
+        if (isKnown && (name == "LAST_VALUE" || known.Count == 0))
+        {
+            known.Clear();
+            known.Enqueue(value!);
+        }
+        return known.TryPeek(out var kept) ? kept : null;
     }
 
     /// <summary>
@@ -1332,13 +1379,16 @@ public class ExternalWindowEngine
         List<FunctionCallExpression> rangeRunningFuncs,
         List<FunctionCallExpression> rangeLastValueFuncs,
         Dictionary<string, StreamingWindowAggregate> runningAggregates,
+        Dictionary<FunctionCallExpression, Queue<object>> knownValues,
         Row lastPeerRow)
     {
         var lastValues = new (string Key, object? Value)[rangeLastValueFuncs.Count];
         for (int i = 0; i < rangeLastValueFuncs.Count; i++)
         {
             var lf = rangeLastValueFuncs[i];
-            lastValues[i] = ($"WINDOW_{lf.ToSql().ToUpperInvariant()}", await _context.EvaluateValue(lf.Arguments[0], lastPeerRow));
+            var value = !lf.IgnoreNulls ? await _context.EvaluateValue(lf.Arguments[0], lastPeerRow)
+                : knownValues.TryGetValue(lf, out var known) && known.TryPeek(out var kept) ? kept : null;
+            lastValues[i] = ($"WINDOW_{lf.ToSql().ToUpperInvariant()}", value);
         }
 
         var runningKeys = rangeRunningFuncs.Select(rf => rf.ToSql().ToUpperInvariant()).ToArray();

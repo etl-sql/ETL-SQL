@@ -5,7 +5,7 @@ Returns the value of an expression evaluated at the n-th row of the window frame
 ## Syntax
 
 ```sql
-NTH_VALUE(expression, n) OVER (
+NTH_VALUE(expression, n) [IGNORE NULLS | RESPECT NULLS] OVER (
     [PARTITION BY col1, col2, ...]
     [ORDER BY colA [ASC|DESC], ...]
     [frame_clause]
@@ -16,6 +16,7 @@ NTH_VALUE(expression, n) OVER (
 
 - **expression** - The value to return from the n-th row.
 - **n** - A 1-based integer position within the window frame.
+- **IGNORE NULLS** - Optional. Skips the rows for which `expression` is `NULL`. `RESPECT NULLS` is the default and counts every row.
 
 ## Returns
 
@@ -27,7 +28,7 @@ is outside the frame's row range.
 
 If `n` resolves to a position beyond the available rows, the result is `NULL`.
 The value returned is whatever `expression` evaluates to at that row, including
-`NULL`.
+`NULL`. With `IGNORE NULLS`, `n` counts only the values that are not `NULL`.
 
 ## Remarks
 

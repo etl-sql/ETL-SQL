@@ -90,6 +90,7 @@ public class WindowEngine
                     partitions[pKey] = partitionRows;
                 }
 
+                var nonNulls = f.IgnoreNulls ? await NonNullValues(f, partitionRows) : null;
                 int currentRank = 1;
                 int currentDenseRank = 1;
 
@@ -115,8 +116,11 @@ public class WindowEngine
                     }
 
                     object? winVal = null;
-                    switch (name)
+                    switch (nonNulls == null ? name : "IGNORE NULLS")
                     {
+                        case "IGNORE NULLS":
+                            winVal = await ValueIgnoringNulls(f, name, i, partitionRows, nonNulls!);
+                            break;
                         case "ROW_NUMBER": winVal = (decimal)(i + 1); break;
                         case "RANK":
                             if (window.OrderBy == null || window.OrderBy.Count == 0)
@@ -338,14 +342,98 @@ public class WindowEngine
         var filtered = new List<Row>(frameRows.Count);
         foreach (var row in frameRows)
         {
-            bool isCurrent = ReferenceEquals(row, currentRow);
-            bool isPeer = await ArePeers(currentRow, row, window.OrderBy);
-            if (exclusion == WindowFrameExclusion.CurrentRow && isCurrent) continue;
-            if (exclusion == WindowFrameExclusion.Group && isPeer) continue;
-            if (exclusion == WindowFrameExclusion.Ties && isPeer && !isCurrent) continue;
-            filtered.Add(row);
+            if (!await IsExcluded(row, currentRow, exclusion, window.OrderBy)) filtered.Add(row);
         }
         return filtered;
+    }
+
+    private async Task<bool> IsExcluded(Row row, Row currentRow, WindowFrameExclusion exclusion, List<OrderByClause> orderBy)
+    {
+        if (exclusion == WindowFrameExclusion.NoOthers) return false;
+        bool isCurrent = ReferenceEquals(row, currentRow);
+        if (exclusion == WindowFrameExclusion.CurrentRow) return isCurrent;
+        bool isPeer = await ArePeers(currentRow, row, orderBy);
+        return isPeer && (exclusion == WindowFrameExclusion.Group || !isCurrent);
+    }
+
+    /// <summary>The rows of the partition, by position, for which the first argument is not <c>NULL</c>.</summary>
+    private async Task<List<(int Index, object Value)>> NonNullValues(FunctionCallExpression f, List<Row> partitionRows)
+    {
+        if (f.Arguments.Count == 0)
+            throw new ExecutionException($"{f.FunctionName.ToUpperInvariant()} requires an input expression.", null, f.Line, f.Column);
+        var values = new List<(int Index, object Value)>();
+        for (int i = 0; i < partitionRows.Count; i++)
+        {
+            if (await _context.EvaluateValue(f.Arguments[0], partitionRows[i]) is { } value and not DBNull)
+                values.Add((i, value));
+        }
+        return values;
+    }
+
+    /// <summary>FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and LEAD with <c>IGNORE NULLS</c>.</summary>
+    private async Task<object?> ValueIgnoringNulls(
+        FunctionCallExpression f, string name, int current, List<Row> partitionRows, List<(int Index, object Value)> nonNulls)
+    {
+        var window = f.Window!;
+        var row = partitionRows[current];
+        if (name is "LAG" or "LEAD")
+        {
+            int offset = f.Arguments.Count >= 2 ? Convert.ToInt32(await _context.EvaluateValue(f.Arguments[1], row)) : 1;
+            if (offset == 0) return await _context.EvaluateValue(f.Arguments[0], row);
+            long step = name == "LAG" ? -(long)offset : offset;
+            long target = step < 0 ? FirstAtOrAfter(nonNulls, current) + step : FirstAtOrAfter(nonNulls, current + 1) + step - 1;
+            if (target >= 0 && target < nonNulls.Count) return nonNulls[(int)target].Value;
+            return f.Arguments.Count >= 3 ? await _context.EvaluateValue(f.Arguments[2], row) : null;
+        }
+
+        int nth = 1;
+        if (name == "NTH_VALUE")
+        {
+            if (f.Arguments.Count < 2) return null;
+            nth = Convert.ToInt32(await _context.EvaluateValue(f.Arguments[1], row));
+            if (nth < 1) return null;
+        }
+
+        var (start, end) = (0, partitionRows.Count - 1);
+        if (window.Frame != null)
+        {
+            (start, end) = await ResolveFrameRange(current, partitionRows, window);
+        }
+        else if (window.OrderBy is { Count: > 0 })
+        {
+            // A window built without the parser has no frame: apply the default.
+            end = current;
+            while (end + 1 < partitionRows.Count && await ArePeers(row, partitionRows[end + 1], window.OrderBy)) end++;
+        }
+        if (end < start) return null;
+
+        int first = FirstAtOrAfter(nonNulls, start);
+        int last = FirstAtOrAfter(nonNulls, end + 1) - 1;
+        var exclusion = window.Frame?.Exclusion ?? WindowFrameExclusion.NoOthers;
+        bool backward = name == "LAST_VALUE";
+        for (int k = backward ? last : first; k >= first && k <= last; k += backward ? -1 : 1)
+        {
+            if (exclusion == WindowFrameExclusion.NoOthers)
+            {
+                k += nth - 1;
+                return k <= last ? nonNulls[k].Value : null;
+            }
+            if (!await IsExcluded(partitionRows[nonNulls[k].Index], row, exclusion, window.OrderBy) && --nth == 0)
+                return nonNulls[k].Value;
+        }
+        return null;
+    }
+
+    private static int FirstAtOrAfter(List<(int Index, object Value)> nonNulls, int index)
+    {
+        int low = 0, high = nonNulls.Count;
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+            if (nonNulls[middle].Index < index) low = middle + 1;
+            else high = middle;
+        }
+        return low;
     }
 
     private async Task<(int Start, int End)> ResolveFrameRange(int currentIndex, List<Row> partitionRows, WindowClause window)

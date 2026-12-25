@@ -132,6 +132,7 @@ internal static class IdentifierQualifier
                         Window = fn.Window,
                         WithinGroupOrderBy = fn.WithinGroupOrderBy,
                         Filter = fn.Filter,
+                        IgnoreNulls = fn.IgnoreNulls,
                         JsonTable = fn.JsonTable,
                     };
                 }

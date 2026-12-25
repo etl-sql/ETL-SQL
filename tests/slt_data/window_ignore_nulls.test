@@ -1,0 +1,630 @@
+# IGNORE NULLS and RESPECT NULLS on FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and LEAD (#410).
+# The expected values are worked out by hand from the rows below.
+
+statement ok
+CREATE TABLE gaps(id INT, g VARCHAR(5), x INT)
+
+statement ok
+INSERT INTO gaps VALUES (1,'a',NULL),(2,'a',10),(3,'a',NULL),(4,'a',NULL),(5,'a',20),(6,'a',NULL),(7,'b',NULL),(8,'b',NULL),(9,'c',5)
+
+# the last known value fills a gap
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+10
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+5
+
+# the same with a ROWS frame
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+10
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+5
+
+# no partition
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+10
+5
+20
+6
+20
+7
+20
+8
+20
+9
+5
+
+# descending order: the next known value
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id DESC) AS v FROM gaps ORDER BY id
+----
+1
+10
+2
+10
+3
+20
+4
+20
+5
+20
+6
+NULL
+7
+NULL
+8
+NULL
+9
+5
+
+# RESPECT NULLS is the default
+query II
+SELECT id, LAST_VALUE(x) RESPECT NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+NULL
+4
+NULL
+5
+20
+6
+NULL
+7
+NULL
+8
+NULL
+9
+5
+
+# the first known value so far
+query II
+SELECT id, FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+10
+5
+10
+6
+10
+7
+NULL
+8
+NULL
+9
+5
+
+# the same with a ROWS frame
+query II
+SELECT id, FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS UNBOUNDED PRECEDING) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+10
+5
+10
+6
+10
+7
+NULL
+8
+NULL
+9
+5
+
+# the first known value of the partition
+query II
+SELECT id, FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS v FROM gaps ORDER BY id
+----
+1
+10
+2
+10
+3
+10
+4
+10
+5
+10
+6
+10
+7
+NULL
+8
+NULL
+9
+5
+
+# the last known value of the partition
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS v FROM gaps ORDER BY id
+----
+1
+20
+2
+20
+3
+20
+4
+20
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+5
+
+# a moving frame
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+NULL
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+5
+
+# a frame after the row
+query II
+SELECT id, FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS v FROM gaps ORDER BY id
+----
+1
+10
+2
+20
+3
+20
+4
+20
+5
+NULL
+6
+NULL
+7
+NULL
+8
+NULL
+9
+NULL
+
+# a frame that leaves out the row
+query II
+SELECT id, FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW) AS v FROM gaps ORDER BY id
+----
+1
+10
+2
+20
+3
+10
+4
+10
+5
+10
+6
+10
+7
+NULL
+8
+NULL
+9
+NULL
+
+# the second known value
+query II
+SELECT id, NTH_VALUE(x, 2) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+NULL
+3
+NULL
+4
+NULL
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+NULL
+
+# the second known value of the partition
+query II
+SELECT id, NTH_VALUE(x, 2) IGNORE NULLS OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS v FROM gaps ORDER BY id
+----
+1
+20
+2
+20
+3
+20
+4
+20
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+NULL
+
+# the known value before the row
+query II
+SELECT id, LAG(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+NULL
+3
+10
+4
+10
+5
+10
+6
+20
+7
+NULL
+8
+NULL
+9
+NULL
+
+# two known values back, with a default
+query II
+SELECT id, LAG(x, 2, -1) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+-1
+2
+-1
+3
+-1
+4
+-1
+5
+-1
+6
+10
+7
+-1
+8
+-1
+9
+-1
+
+# offset 0 is the row
+query II
+SELECT id, LAG(x, 0) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+10
+3
+NULL
+4
+NULL
+5
+20
+6
+NULL
+7
+NULL
+8
+NULL
+9
+5
+
+# an offset from a column
+query II
+SELECT id, LAG(x, id - id + 1) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+NULL
+2
+NULL
+3
+10
+4
+10
+5
+10
+6
+20
+7
+NULL
+8
+NULL
+9
+NULL
+
+# the known value after the row
+query II
+SELECT id, LEAD(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+10
+2
+20
+3
+20
+4
+20
+5
+NULL
+6
+NULL
+7
+NULL
+8
+NULL
+9
+NULL
+
+# two known values ahead, with a default
+query II
+SELECT id, LEAD(x, 2, -1) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) AS v FROM gaps ORDER BY id
+----
+1
+20
+2
+-1
+3
+-1
+4
+-1
+5
+-1
+6
+-1
+7
+-1
+8
+-1
+9
+-1
+
+# no ORDER BY reads the whole partition
+query II
+SELECT id, CASE WHEN FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g) IS NULL THEN 1 ELSE 0 END AS v FROM gaps ORDER BY id
+----
+1
+0
+2
+0
+3
+0
+4
+0
+5
+0
+6
+0
+7
+1
+8
+1
+9
+0
+
+# an expression
+query II
+SELECT id, COALESCE(LAST_VALUE(x * 2) IGNORE NULLS OVER (PARTITION BY g ORDER BY id), 0) + 1 AS v FROM gaps ORDER BY id
+----
+1
+1
+2
+21
+3
+21
+4
+21
+5
+41
+6
+41
+7
+1
+8
+1
+9
+11
+
+# a named window
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER w AS v FROM gaps WINDOW w AS (PARTITION BY g ORDER BY id) ORDER BY id
+----
+1
+NULL
+2
+10
+3
+10
+4
+10
+5
+20
+6
+20
+7
+NULL
+8
+NULL
+9
+5
+
+# with and without in one query
+query II
+SELECT id, COALESCE(LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id), 0) * 100 + COALESCE(LAST_VALUE(x) OVER (PARTITION BY g ORDER BY id), 0) + COALESCE(LAG(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id), 0) * 10000 + COALESCE(LAG(x) OVER (PARTITION BY g ORDER BY id), 0) * 1000000 AS v FROM gaps ORDER BY id
+----
+1
+0
+2
+1010
+3
+10101000
+4
+101000
+5
+102020
+6
+20202000
+7
+0
+8
+0
+9
+505
+
+# QUALIFY
+query II
+SELECT id, x FROM gaps QUALIFY LAST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY id) = 10 ORDER BY id
+----
+2
+10
+3
+NULL
+4
+NULL
+
+statement ok
+CREATE TABLE peers(id INT, k INT, x INT)
+
+statement ok
+INSERT INTO peers VALUES (1,1,NULL),(2,1,7),(3,1,NULL),(4,2,NULL),(5,3,8),(6,3,NULL)
+
+# rows with the same key share the frame: FIRST_VALUE
+query II
+SELECT id, FIRST_VALUE(x) IGNORE NULLS OVER (ORDER BY k) AS v FROM peers ORDER BY id
+----
+1
+7
+2
+7
+3
+7
+4
+7
+5
+7
+6
+7
+
+# rows with the same key share the frame: LAST_VALUE
+query II
+SELECT id, LAST_VALUE(x) IGNORE NULLS OVER (ORDER BY k) AS v FROM peers ORDER BY id
+----
+1
+7
+2
+7
+3
+7
+4
+7
+5
+8
+6
+8
+
+# the words are still names
+query II
+SELECT x ignore, id respect FROM gaps WHERE id = 9
+----
+5
+9
+
+statement error
+SELECT SUM(x) IGNORE NULLS OVER (ORDER BY id) FROM gaps
+
+statement error
+SELECT ROW_NUMBER() IGNORE NULLS OVER (ORDER BY id) FROM gaps
+
+statement error
+SELECT LAST_VALUE(x) IGNORE NULLS FROM gaps
+
+statement error
+SELECT SUM(x) RESPECT NULLS OVER (ORDER BY id) FROM gaps

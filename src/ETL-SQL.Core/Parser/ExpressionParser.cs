@@ -761,6 +761,8 @@ public partial class ExpressionParser
                     _parser.Consume(TokenType.RPAREN, "Expected ')' to close FILTER clause");
                 }
 
+                var nullsClause = ParseNullTreatment(funcCall);
+
                 if (_parser.Match(TokenType.OVER))
                 {
                     if (_parser.Current.Type == TokenType.LPAREN)
@@ -777,6 +779,10 @@ public partial class ExpressionParser
                     {
                         throw new SyntaxException("Expected window name or '(' after OVER", _parser.Current.Line, _parser.Current.Column);
                     }
+                }
+                else if (nullsClause != null)
+                {
+                    throw NullTreatmentError(nullsClause);
                 }
 
                 if (_parser.Match(TokenType.WITHIN))
@@ -897,6 +903,30 @@ public partial class ExpressionParser
 
         throw _parser.Unexpected($"Expected expression primary but got {_parser.Current.Type} ('{_parser.Current.Value}')");
     }
+
+    /// <summary>
+    /// Reads <c>IGNORE NULLS</c> or <c>RESPECT NULLS</c>, and returns its first token. Both words stay usable as
+    /// names, so <c>IGNORE</c> alone is an alias.
+    /// </summary>
+    private Token? ParseNullTreatment(FunctionCallExpression call)
+    {
+        var word = _parser.Current;
+        bool ignore = IsWord(word, "IGNORE");
+        if ((!ignore && !IsWord(word, "RESPECT")) || !IsWord(_parser.Peek, "NULLS")) return null;
+        if (call.FunctionName.ToUpperInvariant() is not ("FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "LAG" or "LEAD"))
+            throw NullTreatmentError(word);
+
+        _parser.Advance();
+        _parser.Advance();
+        call.IgnoreNulls = ignore;
+        return word;
+    }
+
+    private static bool IsWord(Token token, string word)
+        => token.Type == TokenType.IDENTIFIER && token.Value.Equals(word, System.StringComparison.OrdinalIgnoreCase);
+
+    private static SyntaxException NullTreatmentError(Token word)
+        => new($"{word.Value.ToUpperInvariant()} NULLS is only for the window functions FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and LEAD, before OVER", word.Line, word.Column);
 
     public WindowClause ParseWindowSpecificationBody(Token startToken)
     {

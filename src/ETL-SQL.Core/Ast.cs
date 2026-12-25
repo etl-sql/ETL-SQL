@@ -2120,6 +2120,8 @@ public record FunctionCallExpression : Expression
     public string? WindowName { get; set; }
     public List<OrderByClause>? WithinGroupOrderBy { get; set; }
     public Expression? Filter { get; set; }
+    /// <summary><c>IGNORE NULLS</c>: the window function skips rows for which its first argument is <c>NULL</c>.</summary>
+    public bool IgnoreNulls { get; set; }
     public JsonTableSpec? JsonTable { get; set; }
 
     public FunctionCallExpression(string functionName, List<Expression> arguments)

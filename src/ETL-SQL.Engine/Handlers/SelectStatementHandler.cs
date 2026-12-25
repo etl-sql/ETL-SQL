@@ -1331,7 +1331,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     foreach (var arg in fn.Arguments) { var q = InlineAliases(arg, aliases, srcBase); newArgs.Add(q); if (!ReferenceEquals(q, arg)) changed = true; }
                     if (!changed) return expr;
                     return new FunctionCallExpression(fn.FunctionName, newArgs)
-                    { IsDistinct = fn.IsDistinct, Window = fn.Window, WithinGroupOrderBy = fn.WithinGroupOrderBy, Filter = fn.Filter, JsonTable = fn.JsonTable };
+                    { IsDistinct = fn.IsDistinct, Window = fn.Window, WithinGroupOrderBy = fn.WithinGroupOrderBy, Filter = fn.Filter, IgnoreNulls = fn.IgnoreNulls, JsonTable = fn.JsonTable };
                 }
             case InExpression inExpr when inExpr.Subquery == null:
                 {
