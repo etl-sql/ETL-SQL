@@ -522,6 +522,7 @@ internal sealed class EbnfRecognizer
             "dataset_name" => token.Value.StartsWith('&'),
             "temp_table_name" or "additional_temp_table_name" => token.Value.StartsWith('#'),
             "number" or "number_literal" or "digit" => token.Type == TokenType.NUMBER,
+            "float_literal" => token.Type == TokenType.FLOAT_NUMBER,
             "string_literal" or "any_char_except_quote" => token.Type == TokenType.STRING_LITERAL,
             "letter" => IsWordToken(token),
             "positional_parameter" => token.Type == TokenType.PARAMETER && token.Value.Length > 1,
@@ -664,6 +665,7 @@ public class EbnfRef : EbnfNode
         if (Name == "additional_temp_table_name") return "#y ";
         if (Name == "number" || Name == "number_literal") return "1 ";
         if (Name == "positional_parameter") return "?1 ";
+        if (Name == "float_literal") return "1e0 ";
         if (Name == "string_literal") return "'x' ";
         if (Name == "retention_literal") return "'30 DAYS' ";
         if (Name == "ldap_literal") return "'LDAP' ";
