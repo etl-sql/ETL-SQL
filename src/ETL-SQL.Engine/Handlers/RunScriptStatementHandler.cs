@@ -182,7 +182,7 @@ public class RunScriptStatementHandler : IStatementHandler
 
         try
         {
-            value = SetVariableStatementHandler.ToDeclaredType(context, target, value);
+            value = SetVariableStatementHandler.ToDeclaredType(context, target, isProtected ? ProtectedValue.Protect(value) : value);
         }
         catch (ExecutionException ex)
         {

@@ -77,6 +77,27 @@ public sealed class StmtTypedCallTests : IDisposable
         Assert.DoesNotContain("never-echo-this", error.ToString());
     }
 
+    [Theory]
+    [InlineData("CREATE PROCEDURE p @r VARCHAR(20) AS BEGIN SET @r = 'never-echo-this'; END; EXEC p @x OUTPUT;")]
+    [InlineData("RUN SCRIPT '{child}' WITH (@x = @x OUTPUT);")]
+    [InlineData("EXECUTE '{child}' @x OUTPUT;")]
+    [InlineData("CREATE SETS !s BEGIN @x = 'never-echo-this' END; USE SETS !s;")]
+    public async Task An_error_for_a_protected_variable_does_not_show_the_value(string sql)
+    {
+        await File.WriteAllTextAsync(_child, "DECLARE @x VARCHAR(20) OUTPUT; SET @x = 'never-echo-this';");
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("DECLARE @x INT PASSWORD = '4'; " + sql.Replace("{child}", _child)));
+
+        Assert.IsType<ProtectedValueException>(error is ProtectedValueException ? error : error.InnerException);
+        Assert.DoesNotContain("never-echo-this", error.ToString());
+        Assert.Equal(ProtectedValue.Protect(4), _evaluator.VarContext.GetVariable("@x"));
+    }
+
+    [Theory]
+    [InlineData("CREATE PROCEDURE p @r VARCHAR(20) AS BEGIN SET @r = '5'; END; EXEC p @x OUTPUT;")]
+    [InlineData("CREATE SETS !s BEGIN @x = '5' END; USE SETS !s;")]
+    public async Task A_value_for_a_protected_variable_becomes_protected(string sql) =>
+        Assert.Equal(ProtectedValue.Protect(5), await RunAsync("DECLARE @x INT PASSWORD = '4'; " + sql));
+
     [Fact]
     public async Task After_a_conversion_error_the_other_values_of_a_child_script_come_back_protected()
     {
