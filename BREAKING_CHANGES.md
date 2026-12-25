@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Parser: `1e3` is a number (#453)
+- **What changed**: `1e3` was the number 1 with the column name `e3`. It is the `FLOAT` number 1000 now, as in other databases.
+- **Who is affected**: Scripts with such a number, and scripts that write a column name like `e3` directly after a number.
+- **Migration**: None for numbers. Write `1 AS e3` for the column name.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `ASSERT TABLE` finds differences that it missed (#452)
 - **What changed**: Two texts such as `'007'` and `'7'` matched because both are numbers. Binary values always matched, and times that differ only in the fraction of a second matched. These differences make the assertion fail now.
 - **Who is affected**: Test scripts whose tables have such differences.

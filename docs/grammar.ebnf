@@ -703,7 +703,7 @@ primary_expression = literal
                    | "(" ( query_expression | expression { "," expression } ) ")"
                    | ( "+" | "-" ) primary_expression ;
 
-literal = string_literal | number_literal | "NULL" | "TRUE" | "FALSE" | "ON" | "OFF" | "CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME" | "SYSDATE" ;
+literal = string_literal | number_literal | float_literal | "NULL" | "TRUE" | "FALSE" | "ON" | "OFF" | "CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME" | "SYSDATE" ;
 comparison_operator = "=" | "<>" | "!=" | ">" | "<" | ">=" | "<=" | "~" | "~*" ;
 cast_expression = ( "CAST" | "TRY_CAST" ) "(" expression "AS" data_type ")" ;
 case_expression = "CASE" [ expression ] "WHEN" expression "THEN" expression { "WHEN" expression "THEN" expression } [ "ELSE" expression ] "END" ;
@@ -991,6 +991,8 @@ report_clause = identifier [ "=" expression | "(" report_options ")" ] ;
 number = digit { digit } ;
 string_literal = "'" { any_char_except_quote | "''" } "'" ;
 number_literal = digit { digit } [ "." digit { digit } ] ;
+/* 1e3: a FLOAT number. */
+float_literal = number_literal ( "e" | "E" ) [ "+" | "-" ] digit { digit } ;
 /* ?1, ?2: one-based positional parameter of EXECUTE ... WITH, lexed as one token. */
 positional_parameter = "?" digit { digit } ;
 /* ?name: named parameter of EXECUTE ... WITH (name = expr) in native SQL blocks. */

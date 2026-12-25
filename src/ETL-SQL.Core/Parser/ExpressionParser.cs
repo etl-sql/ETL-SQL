@@ -603,6 +603,13 @@ public partial class ExpressionParser
             var t = _parser.Previous;
             return new LiteralExpression(decimal.Parse(t.Value, System.Globalization.CultureInfo.InvariantCulture), TokenType.NUMBER) { Line = t.Line, Column = t.Column, EndLine = t.EndLine, EndColumn = t.EndColumn };
         }
+        if (_parser.Match(TokenType.FLOAT_NUMBER))
+        {
+            var t = _parser.Previous;
+            var number = double.Parse(t.Value, System.Globalization.CultureInfo.InvariantCulture);
+            if (!double.IsFinite(number)) throw new SyntaxException($"The number {t.Value} is too large for FLOAT", t.Line, t.Column);
+            return new LiteralExpression(number, TokenType.FLOAT_NUMBER) { Line = t.Line, Column = t.Column, EndLine = t.EndLine, EndColumn = t.EndColumn };
+        }
         if (_parser.Match(TokenType.TRUE))
         {
             var t = _parser.Previous;

@@ -155,7 +155,7 @@
             "patterns": [
                 {
                     "name": "constant.numeric.etlsql",
-                    "match": "\\b\\d+(\\.\\d+)?\\b"
+                    "match": "\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b"
                 }
             ]
         },

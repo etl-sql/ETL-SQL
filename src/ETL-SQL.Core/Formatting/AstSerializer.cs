@@ -1354,6 +1354,12 @@ public static class AstSerializer
         if (e.Type == TokenType.ON) return "ON";
         if (e.Type == TokenType.OFF) return "OFF";
         if (e.Type == TokenType.STRING_LITERAL) return $"'{valStr.Replace("'", "''")}'";
+        if (e is { Type: TokenType.FLOAT_NUMBER, Value: double number })
+        {
+            // Without an exponent it would be read back as a DECIMAL.
+            var text = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return text.Contains('E', StringComparison.Ordinal) ? text : text + "E0";
+        }
         return valStr;
     }
 

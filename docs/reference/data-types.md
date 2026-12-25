@@ -101,6 +101,11 @@ Casts to string yield Base64 or hex (e.g. `0x48656C6C6F`).
 | `UNIQUEIDENTIFIER` / `UUID` / `GUID` | 128-bit globally unique identifier |
 | `ANY` | Default when no type is declared; inferred from the assigned value |
 
+## Numbers in a Script
+
+- `100` and `1.5` are `DECIMAL` values, so `0.1 + 0.2` is exactly `0.3`. `1_000_000` is the same as `1000000`.
+- `1e3`, `1.5E2` and `2e-1` are `FLOAT` values.
+- `0xFF` is the number 255.
 
 ## How Values Compare
 

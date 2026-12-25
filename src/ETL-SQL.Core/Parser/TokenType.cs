@@ -97,6 +97,7 @@ public enum TokenType
     VARIABLE,   // @variableName
     STRING_LITERAL,
     NUMBER,
+    FLOAT_NUMBER, // 1e3
     DATETIME,   // Common parsed date types
 
     // Symbols / Operators

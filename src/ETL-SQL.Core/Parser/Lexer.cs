@@ -803,9 +803,26 @@ public class Lexer
             Advance();
         }
 
+        // COMPAT_BREAK: 0.24 — 1e3 was the number 1 with the column name e3 (#453).
+        var hasExponent = SkipExponent();
         var raw = _source.Substring(startOffset, _position - startOffset);
         var value = raw.IndexOf('_') >= 0 ? raw.Replace("_", "") : raw;
-        return new Token(TokenType.NUMBER, value, line, column, _line, _column, startOffset, _position);
+        return new Token(hasExponent ? TokenType.FLOAT_NUMBER : TokenType.NUMBER, value, line, column, _line, _column, startOffset, _position);
+    }
+
+    private bool SkipExponent()
+    {
+        if (CurrentChar is not ('e' or 'E')) return false;
+        var end = _position + 1;
+        if (At(end) is '+' or '-') end++;
+        var digits = end;
+        while (char.IsDigit(At(end))) end++;
+        // 1e3x is still the number 1 with the name e3x.
+        if (end == digits || char.IsLetter(At(end)) || At(end) == '_') return false;
+        while (_position < end) Advance();
+        return true;
+
+        char At(int position) => position < _source.Length ? _source[position] : '\0';
     }
 
     private static bool IsHexDigit(char c) =>
