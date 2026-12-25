@@ -57,11 +57,9 @@ BEGIN TRY
     -- 1. Read the last successful watermark
     DECLARE @LastRun DATETIME;
     SELECT @LastRun = LastSuccessfulRun
-    INTO #watermark
     FROM ctl_db.ETL_Watermarks
     WHERE JobName = 'CustomerSync';
 
-    SET @LastRun = (SELECT LastSuccessfulRun FROM #watermark);
     IF @LastRun IS NULL SET @LastRun = '1900-01-01';  -- first-run bootstrap
 
     PRINT 'Extracting changes since: ' + CAST(@LastRun AS STRING);

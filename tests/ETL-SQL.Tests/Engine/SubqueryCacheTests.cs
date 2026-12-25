@@ -122,7 +122,7 @@ namespace ETL_SQL.Tests.Engine
                 INSERT INTO #T1 (A, B, Res) VALUES (1, 1, 11), (1, 2, 12), (1, 1, 11);
             ");
 
-            await Run("SELECT (SELECT Res FROM #T1 AS Sub WHERE Sub.A = #T1.A AND Sub.B = #T1.B) as V FROM #T1;");
+            await Run("SELECT (SELECT MAX(Res) FROM #T1 AS Sub WHERE Sub.A = #T1.A AND Sub.B = #T1.B) as V FROM #T1;");
 
             // 3 rows. Row 1: miss. Row 2: miss. Row 3 (1,1): hit.
             Assert.Equal(2, _evaluator.Telemetry.SubqueryCacheMisses);

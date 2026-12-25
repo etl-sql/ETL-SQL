@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -37,7 +38,9 @@ public class DataSourceManager(
     private readonly ETL_SQL.Core.Execution.ISessionStateManager? _sessionStateManager = sessionStateManager;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _configuration = configuration;
     private readonly ILineageCatalogStore? _lineageCatalogStore = lineageCatalogStore;
-    private readonly Stack<string> _viewResolutionStack = new();
+    // The views that are being read by the current call, outermost first. A join reads two views at the same time, so one
+    // list for the session took a view and a view that reads it for a recursion (#422).
+    private static readonly AsyncLocal<ImmutableList<string>?> s_viewChain = new();
 
     /// <summary>
     /// Scans all active connections for #temp tables and prepares them for session persistence.
@@ -498,21 +501,19 @@ public class DataSourceManager(
 
     private async IAsyncEnumerable<DataTable> EvaluateViewBatches(string viewName, Statement query)
     {
-        if (_viewResolutionStack.Any(v => v.Equals(viewName, StringComparison.OrdinalIgnoreCase)))
-        {
-            var chain = string.Join(" -> ", _viewResolutionStack.Reverse().Append(viewName));
-            throw new ExecutionException($"Recursive view reference detected: {chain}");
-        }
+        var outer = s_viewChain.Value ?? [];
+        var chain = outer.Add(viewName);
+        if (outer.Contains(viewName, StringComparer.OrdinalIgnoreCase))
+            throw new ExecutionException($"Recursive view reference detected: {string.Join(" -> ", chain)}");
 
-        _viewResolutionStack.Push(viewName);
-        try
+        // Set again before each read: the value goes to what this read calls, and never back to the caller.
+        s_viewChain.Value = chain;
+        await using var batches = _evaluator.ExecuteQuery(query).GetAsyncEnumerator(_evaluator.CancellationToken);
+        while (true)
         {
-            await foreach (var batch in _evaluator.ExecuteQuery(query).WithCancellation(_evaluator.CancellationToken))
-                yield return batch;
-        }
-        finally
-        {
-            _viewResolutionStack.Pop();
+            s_viewChain.Value = chain;
+            if (!await batches.MoveNextAsync()) break;
+            yield return batches.Current;
         }
     }
 

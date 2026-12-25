@@ -386,6 +386,7 @@ history. Review coordinated file and manifest edits together. Run
 | qualify.test | 4 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
 | query_clause_coverage.test | 16 | 62 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | scalar_function_coverage.test | 6 | 52 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| script_statement_coverage.test | 157 | 73 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | set_operations.test | 14 | 16 | I | Memory and spill | Arrow and JSON eligible | Local |
 | standard_library_boundaries.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | star_join.test | 7 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |

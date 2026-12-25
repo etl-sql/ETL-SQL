@@ -39,6 +39,9 @@ SELECT id, CalculateTax(price) AS Tax FROM #sales;
 
 The name of a built-in function, such as `ABS` or `MEDIAN`, is an error.
 
+A call must give a value for each parameter of a procedure or function. Too many arguments, a missing argument and an unknown
+parameter name are errors. Pass `NULL` if there is no value.
+
 ---
 
 ## `CREATE OR ALTER` / `DROP`
@@ -85,7 +88,7 @@ DROP VIEW IF EXISTS ActiveCustomers;
 - Views are read-only and cannot be used as `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, or `SELECT INTO` targets.
 - Views are resolved in the engine, not created in a remote database. Use `EXECUTE <conn> BEGIN CREATE VIEW ... END` for native database views.
 - CTEs and local statement sources can shadow view names inside a statement.
-- Direct or indirect recursive view references fail at execution time.
+- A view can read other views, and one query can join a view to a view that reads it. A view that reads itself, directly or through other views, fails at execution time.
 
 ---
 

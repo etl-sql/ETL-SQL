@@ -17,6 +17,27 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: `SELECT @a = x` and `SELECT x INTO @a` set the variable
+- **What changed**: `SELECT @a = x FROM t` compared the two values and returned the result, and `SELECT x INTO @a` replaced a variable that was declared with a type such as `INT` by a table. Now both set the variable. More than one row, and `SELECT @a = x` together with other columns or `INTO`, are errors.
+- **Who is affected**: Scripts that use one of these forms. `SELECT @a = x AS name` is still a comparison, and `INTO @a` still makes a table if `@a` is not declared or is declared as `TABLE`.
+- **Migration**: Write a comparison as `SELECT x = @a` or give it a name. Use an aggregate or `TOP 1` with `ORDER BY` for one row.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: procedure and function calls must match the parameters
+- **What changed**: Too many arguments and unknown names were ignored, and a missing argument was `NULL`. Now they are errors.
+- **Who is affected**: Scripts with such a call.
+- **Migration**: Pass a value for each parameter, or `NULL`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: a subquery that is used as one value must return one value
+- **What changed**: If the subquery returned more than one row or column, the first one was used. Now it is an error.
+- **Who is affected**: Scripts with such a subquery, for example `SET @x = (SELECT id FROM t)`.
+- **Migration**: Use an aggregate such as `MAX`, or `TOP 1` with `ORDER BY`, and select one column.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: date functions refuse an unknown date part
 - **What changed**: `DATEPART`, `DATE_PART` and `DATEDIFF` returned 0 for a date part that they did not know, `DATEADD` returned the date without a change, `DATENAME` returned the whole date, and `DATE_TRUNC` and `TRUNC` cut to the day. Now it is an error. The documented parts `WEEK`, `WEEKDAY`, `DAYOFYEAR` and `MILLISECOND` also returned 0 and now work, and `DATENAME` works for every part.
 - **Who is affected**: Scripts with a wrong date part, such as `DATEADD(DAYS, 1, d)`, and scripts that use the parts that returned 0.

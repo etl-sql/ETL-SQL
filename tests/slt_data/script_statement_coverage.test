@@ -1,0 +1,1050 @@
+# Script statements: loops, IF, TRY/CATCH, transactions, procedures, functions, views, ASSERT and variables (#348).
+# Each script writes to the table l. The expected rows are written by hand from the reference pages.
+statement ok
+CREATE TABLE l(seq INT IDENTITY(1, 1), n INT, s VARCHAR(60));
+
+statement ok
+CREATE TABLE t(id INT, g VARCHAR(5), x INT);
+
+statement ok
+INSERT INTO t VALUES (1, 'a', 10), (2, 'b', NULL), (3, 'a', 30), (4, NULL, 40);
+
+# WHILE
+statement ok
+DECLARE @i INT = 0; WHILE @i < 5 BEGIN SET @i = @i + 1; IF @i = 2 CONTINUE; IF @i = 4 BREAK; INSERT INTO l(n, s) VALUES (@i, 'x'); END; INSERT INTO l(n, s) VALUES (@i, 'end');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+3
+x
+4
+end
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @i INT = NULL; WHILE @i < 5 BEGIN INSERT INTO l(n, s) VALUES (1, 'x'); BREAK; END; INSERT INTO l(n, s) VALUES (0, 'end');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+0
+end
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @i INT = 0, @j INT; WHILE @i < 3 BEGIN SET @i = @i + 1; SET @j = 0; WHILE @j < 3 BEGIN SET @j = @j + 1; IF @j = 2 BREAK; INSERT INTO l(n, s) VALUES (@i * 10 + @j, 'x'); END; END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+11
+x
+21
+x
+31
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @i INT = 0; WHILE (SELECT COUNT(*) FROM l) < 3 BEGIN SET @i = @i + 1; INSERT INTO l(n, s) VALUES (@i, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+2
+x
+3
+x
+
+statement ok
+DELETE FROM l;
+
+# FOR
+statement ok
+FOR @i = 1 TO 3 BEGIN INSERT INTO l(n, s) VALUES (@i, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+2
+x
+3
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOR @i = 3 TO 1 BEGIN INSERT INTO l(n, s) VALUES (@i, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOR @i = 3 TO 1 STEP -1 BEGIN INSERT INTO l(n, s) VALUES (@i, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+3
+x
+2
+x
+1
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOR @i = 1 TO 8 STEP 3 BEGIN IF @i = 4 BEGIN CONTINUE; END; INSERT INTO l(n, s) VALUES (@i, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+7
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOR @r IN (SELECT id, g, x FROM t ORDER BY id DESC) BEGIN IF @r.id = 1 BREAK; INSERT INTO l(n, s) VALUES (@r.x, @r.g); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+40
+NULL
+30
+a
+NULL
+b
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOR @r IN (SELECT id FROM t WHERE id > 9) BEGIN INSERT INTO l(n, s) VALUES (1, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+
+statement ok
+DELETE FROM l;
+
+# The query of the loop runs once: rows that the body adds or deletes do not change the loop.
+statement ok
+CREATE TABLE q(id INT); INSERT INTO q VALUES (1), (2); FOR @r IN (SELECT id FROM q ORDER BY id) BEGIN INSERT INTO q VALUES (@r.id + 10); INSERT INTO l(n, s) VALUES (@r.id, 'x'); END; INSERT INTO l(n, s) SELECT COUNT(*), 'count' FROM q; DROP TABLE q;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+2
+x
+4
+count
+
+statement ok
+DELETE FROM l;
+
+# FOREACH
+statement ok
+DECLARE @a LIST = 'b, a,c'; FOREACH @v IN @a BEGIN IF @v = 'c' CONTINUE; INSERT INTO l(n, s) VALUES (LENGTH(@v), @v); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+b
+1
+a
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @a LIST = (SELECT id FROM t WHERE x > 5 ORDER BY id); FOREACH @v IN @a BEGIN INSERT INTO l(n, s) VALUES (@v + 1, 'x'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+2
+x
+4
+x
+5
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+SELECT id, g INTO #f FROM t WHERE g = 'a'; FOREACH @r IN #f BEGIN INSERT INTO l(n, s) VALUES (@r.id, @r.g); END; DROP TABLE #f;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+a
+3
+a
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOREACH @r IN (SELECT g, SUM(x) AS s FROM t GROUP BY g ORDER BY s, MIN(id)) BEGIN INSERT INTO l(n, s) VALUES (@r.s, @r.g); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+NULL
+b
+40
+a
+40
+NULL
+
+statement ok
+DELETE FROM l;
+
+# IF: NULL is not true, and neither is NOT NULL
+statement ok
+DECLARE @n INT; IF @n = 1 INSERT INTO l(n, s) VALUES (1, 'x'); ELSE INSERT INTO l(n, s) VALUES (2, 'x'); IF NOT (@n = 1) INSERT INTO l(n, s) VALUES (3, 'x'); ELSE INSERT INTO l(n, s) VALUES (4, 'x'); IF @n IS NULL INSERT INTO l(n, s) VALUES (5, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+2
+x
+4
+x
+5
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @v INT = 1; IF @v = 1 BEGIN INSERT INTO l(n, s) VALUES (1, 'one'); END ELSE IF @v = 2 BEGIN INSERT INTO l(n, s) VALUES (2, 'two'); END ELSE BEGIN INSERT INTO l(n, s) VALUES (3, 'many'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+one
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @v INT = 2; IF @v = 1 BEGIN INSERT INTO l(n, s) VALUES (1, 'one'); END ELSE IF @v = 2 BEGIN INSERT INTO l(n, s) VALUES (2, 'two'); END ELSE BEGIN INSERT INTO l(n, s) VALUES (3, 'many'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+2
+two
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @v INT = 3; IF @v = 1 BEGIN INSERT INTO l(n, s) VALUES (1, 'one'); END ELSE IF @v = 2 BEGIN INSERT INTO l(n, s) VALUES (2, 'two'); END ELSE BEGIN INSERT INTO l(n, s) VALUES (3, 'many'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+3
+many
+
+statement ok
+DELETE FROM l;
+
+statement ok
+IF EXISTS (SELECT 1 FROM t WHERE x IS NULL) INSERT INTO l(n, s) VALUES (1, 'x'); IF NOT EXISTS (SELECT 1 FROM t WHERE id = 9) INSERT INTO l(n, s) VALUES (2, 'x'); IF 5 IN (SELECT x FROM t) INSERT INTO l(n, s) VALUES (3, 'x'); IF 10 IN (SELECT x FROM t) AND (SELECT COUNT(*) FROM t) = 4 INSERT INTO l(n, s) VALUES (4, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+2
+x
+4
+x
+
+statement ok
+DELETE FROM l;
+
+# TRY and CATCH
+statement ok
+BEGIN TRY INSERT INTO l(n, s) VALUES (1, 'x'); THROW 50001, 'no', 7; INSERT INTO l(n, s) VALUES (2, 'x'); END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (ERROR_NUMBER(), ERROR_MESSAGE()); END CATCH;INSERT INTO l(n, s) VALUES (3, 'end');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+50001
+no
+3
+end
+
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRY INSERT INTO l(n, s) VALUES (1, 'x'); END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (2, 'x'); END CATCH;INSERT INTO l(n, s) VALUES (3, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+3
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRY DECLARE @z INT = 0; INSERT INTO l(n, s) SELECT id / @z, g FROM t; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (2, 'caught'); END CATCH;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+2
+caught
+
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRY BEGIN TRY THROW 50001, 'inner', 1; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (ERROR_NUMBER(), ERROR_MESSAGE()); THROW 50002, 'outer', 1; END CATCH; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (ERROR_NUMBER(), ERROR_MESSAGE()); END CATCH;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+50001
+inner
+50002
+outer
+
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRY BEGIN TRY THROW 50001, 'inner', 1; END TRY BEGIN CATCH BEGIN TRY THROW 50003, 'third', 1; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (1, 'x'); END CATCH;THROW; END CATCH; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (ERROR_NUMBER(), ERROR_MESSAGE()); END CATCH;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+50001
+inner
+
+statement ok
+DELETE FROM l;
+
+statement error
+INSERT INTO l(n, s) VALUES (1, 'x'); THROW 'stop'; INSERT INTO l(n, s) VALUES (2, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+
+statement ok
+DELETE FROM l;
+
+statement error
+BEGIN TRY THROW 'a'; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (1, 'x'); THROW; END CATCH;INSERT INTO l(n, s) VALUES (2, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+FOR @i = 1 TO 5 BEGIN BEGIN TRY IF @i = 2 THROW 'two'; IF @i = 4 BREAK; INSERT INTO l(n, s) VALUES (@i, 'x'); END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (@i, 'caught'); CONTINUE; END CATCH; INSERT INTO l(n, s) VALUES (@i, 'after'); END;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+1
+after
+2
+caught
+3
+x
+3
+after
+
+statement ok
+DELETE FROM l;
+
+# A statement that fails changes nothing
+statement ok
+CREATE TABLE k(id INT PRIMARY KEY); INSERT INTO k VALUES (1);BEGIN TRY INSERT INTO k VALUES (2), (1), (3); END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (1, 'caught'); END CATCH;INSERT INTO l(n, s) SELECT id, 'k' FROM k; DROP TABLE k;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+caught
+1
+k
+
+statement ok
+DELETE FROM l;
+
+# Transactions
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRANSACTION; INSERT INTO t VALUES (5, 'c', 50); UPDATE t SET x = 0 WHERE id = 1; DELETE FROM t WHERE id = 3; ROLLBACK;
+
+query ITI
+SELECT id, g, x FROM t ORDER BY id
+----
+1
+a
+10
+2
+b
+NULL
+3
+a
+30
+4
+NULL
+40
+
+statement ok
+BEGIN TRANSACTION; INSERT INTO t VALUES (5, 'c', 50); COMMIT;
+
+query I
+SELECT COUNT(*) FROM t
+----
+5
+
+statement ok
+BEGIN TRANSACTION; BEGIN TRANSACTION; DELETE FROM t WHERE id = 5; COMMIT; ROLLBACK;
+
+query I
+SELECT COUNT(*) FROM t
+----
+5
+
+statement ok
+BEGIN TRANSACTION; UPDATE t SET x = 1; BEGIN TRANSACTION; DELETE FROM t; ROLLBACK;
+
+query II
+SELECT COUNT(*), SUM(x) FROM t
+----
+5
+130
+
+statement ok
+BEGIN TRANSACTION; BEGIN TRANSACTION; DELETE FROM t WHERE id = 5; COMMIT; COMMIT;
+
+query I
+SELECT COUNT(*) FROM t
+----
+4
+
+statement ok
+BEGIN TRANSACTION; TRUNCATE TABLE t; ROLLBACK;
+
+query I
+SELECT SUM(x) FROM t
+----
+80
+
+statement ok
+BEGIN TRANSACTION; MERGE INTO t USING (SELECT 1 AS id UNION ALL SELECT 7) AS s ON t.id = s.id WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT (id, g, x) VALUES (s.id, 'm', 7); ROLLBACK;
+
+query II
+SELECT COUNT(*), SUM(x) FROM t
+----
+4
+80
+
+statement ok
+DECLARE @c0 INT = @@TRANCOUNT; BEGIN TRANSACTION; DECLARE @c1 INT = @@TRANCOUNT; BEGIN TRANSACTION; DECLARE @c2 INT = @@TRANCOUNT; COMMIT; DECLARE @c3 INT = @@TRANCOUNT; COMMIT; INSERT INTO l(n, s) VALUES (@c0, 'c0'), (@c1, 'c1'), (@c2, 'c2'), (@c3, 'c3'), (@@TRANCOUNT, 'c4');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+0
+c0
+1
+c1
+2
+c2
+1
+c3
+0
+c4
+
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRY BEGIN TRANSACTION; DELETE FROM t WHERE id = 1; THROW 'x'; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT > 0 ROLLBACK; END CATCH;INSERT INTO l(n, s) SELECT COUNT(*), 'rows' FROM t;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+4
+rows
+
+statement ok
+DELETE FROM l;
+
+statement error
+BEGIN TRANSACTION; DELETE FROM t WHERE id = 1; THROW 'x'; COMMIT;
+
+query II
+SELECT COUNT(*), @@TRANCOUNT FROM t
+----
+4
+0
+
+# Procedures
+statement ok
+CREATE PROCEDURE p1 @a INT, @b VARCHAR(20) AS BEGIN IF @a IS NULL BEGIN INSERT INTO l(n, s) VALUES (-1, 'null'); RETURN; END; INSERT INTO l(n, s) VALUES (@a, @b); END;
+
+statement ok
+EXEC p1 1, 'x'; EXEC p1 @b = 'y', @a = 2; EXEC p1 NULL, 'z';
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+2
+y
+-1
+null
+
+statement ok
+DELETE FROM l;
+
+statement error
+EXEC p1 1, 'x', 3;
+
+statement error
+EXEC p1 @c = 1;
+
+statement error
+EXEC p_unknown;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+
+statement ok
+DELETE FROM l;
+
+# The parameters and the variables of a procedure are its own
+statement ok
+CREATE PROCEDURE p2 @a INT AS BEGIN SET @a = @a + 1; DECLARE @own INT = 5; INSERT INTO l(n, s) VALUES (@a, 'in'); END;
+
+statement ok
+DECLARE @a INT = 10; EXEC p2 @a; INSERT INTO l(n, s) VALUES (@a, 'out');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+11
+in
+10
+out
+
+statement ok
+DELETE FROM l;
+
+statement error
+EXEC p2 1; INSERT INTO l(n, s) VALUES (@own, 'leaked');
+
+statement ok
+DELETE FROM l;
+
+statement ok
+CREATE PROCEDURE p3 @n INT AS BEGIN IF @n > 0 BEGIN EXEC p3 @n - 1; INSERT INTO l(n, s) VALUES (@n, 'x'); END; END;
+
+statement ok
+EXEC p3 3;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+2
+x
+3
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+CREATE OR ALTER PROCEDURE p3 @n INT AS BEGIN INSERT INTO l(n, s) VALUES (@n, 'new'); END;
+
+statement ok
+EXEC p3 3;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+3
+new
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DROP PROCEDURE p3;
+
+statement ok
+DROP PROCEDURE IF EXISTS p3;
+
+statement error
+EXEC p3 3;
+
+statement error
+DROP PROCEDURE p3;
+
+statement ok
+CREATE PROCEDURE p4 AS BEGIN INSERT INTO l(n, s) VALUES (1, 'x'); THROW 50009, 'in p4', 1; END; BEGIN TRY EXEC p4; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (ERROR_NUMBER(), ERROR_MESSAGE()); END CATCH;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+50009
+in p4
+
+statement ok
+DELETE FROM l;
+
+# Functions
+statement ok
+CREATE FUNCTION f1(@a INT) RETURNS INT AS BEGIN IF @a IS NULL RETURN -1; RETURN @a * 2; END;
+
+query II
+SELECT id, f1(x) FROM t ORDER BY id
+----
+1
+20
+2
+-1
+3
+60
+4
+80
+
+query I
+SELECT id FROM t WHERE f1(x) > 50 ORDER BY f1(x) DESC
+----
+4
+3
+
+query I
+SELECT SUM(f1(x)) FROM t
+----
+159
+
+query II
+SELECT f1(id % 2), COUNT(*) FROM t GROUP BY f1(id % 2) ORDER BY 1
+----
+0
+2
+2
+2
+
+query I
+SELECT f1(f1(x)) FROM t WHERE id = 1
+----
+40
+
+statement ok
+CREATE FUNCTION fact(@n INT) RETURNS INT AS BEGIN IF @n <= 1 RETURN 1; RETURN @n * fact(@n - 1); END;
+
+query I
+SELECT fact(4)
+----
+24
+
+statement ok
+CREATE FUNCTION fsum(@k VARCHAR(5)) RETURNS INT AS BEGIN DECLARE @r INT; SET @r = (SELECT SUM(x) FROM t WHERE g = @k); RETURN @r; END;
+
+query TI
+SELECT g, fsum(g) FROM t ORDER BY id
+----
+a
+40
+b
+NULL
+a
+40
+NULL
+NULL
+
+statement ok
+CREATE FUNCTION fi(@a FLOAT) RETURNS INT AS BEGIN RETURN @a; END;
+
+query I
+SELECT fi(7.0) + 0
+----
+7
+
+statement error
+SELECT f1();
+
+statement error
+SELECT f1(1, 2);
+
+statement ok
+CREATE OR ALTER FUNCTION f1(@a INT) RETURNS INT AS BEGIN RETURN 0; END;
+
+query I
+SELECT SUM(f1(x)) FROM t
+----
+0
+
+statement ok
+DROP FUNCTION f1;
+
+statement error
+SELECT f1(1);
+
+# Views
+statement ok
+CREATE VIEW v AS SELECT id, x FROM t WHERE x > 5;
+
+statement ok
+CREATE VIEW v2 AS SELECT COUNT(*) AS n, SUM(x) AS s FROM v;
+
+query II
+SELECT n, s FROM v2
+----
+3
+80
+
+statement ok
+INSERT INTO t VALUES (6, 'z', 60);
+
+query II
+SELECT n, s FROM v2
+----
+4
+140
+
+query II
+SELECT a.id, b.n FROM v a JOIN v2 b ON a.x * 10 > b.s ORDER BY a.id
+----
+3
+4
+4
+4
+6
+4
+
+query II
+WITH v AS (SELECT 9 AS id, 9 AS x) SELECT id, x FROM v
+----
+9
+9
+
+statement error
+INSERT INTO v VALUES (1, 1);
+
+statement error
+DELETE FROM v;
+
+statement error
+UPDATE v SET x = 1;
+
+statement error
+CREATE VIEW v AS SELECT 1 AS a;
+
+statement ok
+ALTER VIEW v AS SELECT id, x FROM t WHERE x > 50;
+
+query II
+SELECT n, s FROM v2
+----
+1
+60
+
+statement ok
+DROP VIEW v;
+
+statement error
+SELECT * FROM v2;
+
+statement error
+DROP VIEW v;
+
+statement ok
+DROP VIEW IF EXISTS v;
+
+statement error
+CREATE VIEW w AS SELECT * FROM w; SELECT * FROM w;
+
+# ASSERT
+statement ok
+ASSERT 1 = 1; ASSERT (SELECT COUNT(*) FROM t) > 0, 'rows'; INSERT INTO l(n, s) VALUES (1, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+
+statement ok
+DELETE FROM l;
+
+statement error
+INSERT INTO l(n, s) VALUES (1, 'x'); ASSERT 1 = 2, 'no'; INSERT INTO l(n, s) VALUES (2, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+
+statement ok
+DELETE FROM l;
+
+statement error
+ASSERT NULL = 1; INSERT INTO l(n, s) VALUES (2, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+
+statement ok
+DELETE FROM l;
+
+statement ok
+BEGIN TRY ASSERT 1 = 2, 'my text'; END TRY BEGIN CATCH INSERT INTO l(n, s) SELECT 1, CASE WHEN ERROR_MESSAGE() LIKE '%my text%' THEN 'text' END; END CATCH;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+text
+
+statement ok
+DELETE FROM l;
+
+# Variables
+statement ok
+DECLARE @a INT, @b VARCHAR(9); SELECT @a = COUNT(*), @b = MAX(g) FROM t; INSERT INTO l(n, s) VALUES (@a, @b);
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+5
+z
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @a INT = 7; SELECT @a = x FROM t WHERE id = 99; INSERT INTO l(n, s) VALUES (@a, 'kept');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+7
+kept
+
+statement ok
+DELETE FROM l;
+
+statement ok
+DECLARE @a INT = 7; SET @a = (SELECT x FROM t WHERE id = 99); INSERT INTO l(n, s) VALUES (@a, 'null');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+NULL
+null
+
+statement ok
+DELETE FROM l;
+
+statement error
+DECLARE @a INT = (SELECT id FROM t);
+
+statement ok
+DECLARE @a INT; SELECT id INTO #r FROM t; SET @a = @@ROWCOUNT; INSERT INTO l(n, s) VALUES (@a, 'into'); UPDATE #r SET id = 0 WHERE id > 2; SET @a = @@ROWCOUNT; INSERT INTO l(n, s) VALUES (@a, 'update'); DELETE FROM #r WHERE id = 99; SET @a = @@ROWCOUNT; INSERT INTO l(n, s) VALUES (@a, 'delete'); DROP TABLE #r;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+5
+into
+3
+update
+0
+delete
+
+statement ok
+DELETE FROM l;
+
+statement error
+DECLARE @a INT = 'abc';
+
+statement error
+SET @never_declared = @never_declared_2 + 1;
+
+statement ok
+DECLARE @a INT, @d DECIMAL(9, 2), @s VARCHAR(9); SELECT COUNT(*) AS n INTO @a FROM t; SELECT SUM(x) / 4.0 INTO @d FROM t; SELECT g INTO @s FROM t WHERE id = 99; INSERT INTO l(n, s) VALUES (@a + 1, @s), (@d * 2, 'half');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+6
+NULL
+70
+half
+
+statement ok
+DELETE FROM l;
+
+statement error
+DECLARE @a INT; SELECT id INTO @a FROM t;
+
+statement error
+DECLARE @a INT; SELECT @a = id FROM t;
+
+statement error
+DECLARE @a INT; SELECT @a = 1, id FROM t WHERE id = 1;
+
+statement error
+DECLARE @a INT; SELECT id, x INTO @a FROM t WHERE id = 1;
+
+statement error
+SELECT @not_declared = 1;
+
+statement ok
+DECLARE @a INT = 2; SELECT id, @a = id AS same INTO #s FROM t; INSERT INTO l(n, s) SELECT COUNT(*), 'same' FROM #s WHERE same; DROP TABLE #s;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+same
+
+statement ok
+DELETE FROM l;
+
+statement ok
+SELECT id, x INTO @tab FROM t WHERE id < 3; INSERT INTO l(n, s) SELECT COUNT(*), 'table' FROM @tab;
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+2
+table
+
+statement ok
+DELETE FROM l;
+
+statement error
+SELECT id, (SELECT id FROM t) FROM t;
+
+statement error
+SELECT 1 WHERE 1 = (SELECT id FROM t);
+
+statement error
+SELECT (SELECT id, x FROM t WHERE id = 1);
+
+query II
+SELECT id, (SELECT b.x FROM t b WHERE b.id = a.id + 1) FROM t a ORDER BY id
+----
+1
+NULL
+2
+30
+3
+40
+4
+NULL
+6
+NULL
+
+# RETURN ends the script, and GO n repeats a batch
+statement ok
+INSERT INTO l(n, s) VALUES (1, 'x'); IF 1 = 1 BEGIN RETURN; END; INSERT INTO l(n, s) VALUES (2, 'x');
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+
+statement ok
+DELETE FROM l;
+
+statement ok
+INSERT INTO l(n, s) VALUES (1, 'x');
+GO 3
+INSERT INTO l(n, s) VALUES (2, 'x');
+GO
+
+query IT
+SELECT n, s FROM l ORDER BY seq
+----
+1
+x
+1
+x
+1
+x
+2
+x
+
+statement ok
+DELETE FROM l;
+

@@ -30,7 +30,8 @@ SELECT [DISTINCT] [TOP n [PERCENT] [WITH TIES]]
 | Clause | Description |
 | :--- | :--- |
 | `INTO #temp` | Materializes the query result into engine memory as a temporary table. |
-| `INTO @variable` | Assigns a scalar query result (single row, single column) directly to a script variable. |
+| `INTO @variable` | Assigns the result to a variable that is declared with a type such as `INT`. The query must have one column and at most one row. Without a row the variable is `NULL`. If the variable is not declared, or is declared as `TABLE`, it holds the rows as a table. |
+| `SELECT @a = expr, @b = expr ...` | Sets declared variables. The query must return at most one row. Without a row the variables do not change. The same `SELECT` can't return other columns or have `INTO`. |
 | `WINDOW name AS (...)` | Defines a reusable named window clause for multiple `OVER name` function projections. |
 | `QUALIFY <cond>` | Filters calculated window function outputs without wrapping in a subquery or CTE. |
 | `ORDER BY ... NULLS FIRST \| NULLS LAST` | Places `NULL` first or last for one sort key, after `ASC` or `DESC`: `ORDER BY amount DESC NULLS LAST`. Without it `NULL` sorts lowest: first for `ASC` and last for `DESC`. Also valid in a window `ORDER BY` and in `WITHIN GROUP (ORDER BY ...)`. |
@@ -76,6 +77,15 @@ SELECT SUM(amount)   INTO @total_revenue FROM #staged_orders;
 PRINT 'Max Order ID: ' + CAST(@max_order_id AS VARCHAR);
 PRINT 'Total Staged Revenue: $' + CAST(@total_revenue AS VARCHAR);
 ```
+
+One query can set more than one variable:
+
+```sql
+SELECT @max_order_id = MAX(order_id), @total_revenue = SUM(amount) FROM #staged_orders;
+```
+
+A query that returns more than one row is an error. Use an aggregate, or `TOP 1` with `ORDER BY`. This is also the rule for
+a subquery that is used as one value, such as `SET @x = (SELECT ...)`. To join text from many rows, use `STRING_AGG`.
 
 ### 3. Named Window Specifications & `QUALIFY`
 

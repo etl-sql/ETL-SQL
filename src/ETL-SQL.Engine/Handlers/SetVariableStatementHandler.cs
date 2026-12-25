@@ -20,6 +20,20 @@ public class SetVariableStatementHandler : IStatementHandler
         _logger = logger;
     }
 
+    /// <summary>Sets a declared variable to a value that a query returned, in the type of the variable.</summary>
+    internal static void Assign(IExecutionContext context, string name, object? value)
+    {
+        if (SystemVariableProvider.IsSystemVariable(name))
+            throw new ExecutionException($"System variable {name} is read-only and cannot be assigned.");
+        if (!context.VarContext.ContainsVariable(name))
+            throw new ExecutionException($"Variable {name} must be declared before it can be assigned.");
+
+        context.VarContext.TryGetVariableMetadata(name, out var metadata);
+        if (metadata?.IsProtected == true) value = ProtectedValue.Protect(DeclareStatementHandler.RevealSealedValue(context, name, value));
+        else if (metadata?.DataType is { Length: > 0 } type) value = context.EvaluationContext.CastToType(value, type);
+        context.VarContext.SetVariable(name, value);
+    }
+
     /// <summary>Executes the SET statement, evaluating the expression and updating the variable value.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)
     {

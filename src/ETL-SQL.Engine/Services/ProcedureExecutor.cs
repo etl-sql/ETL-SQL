@@ -32,7 +32,7 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
                 throw FunctionNames.Unknown(f);
             }
 
-            var localVars = BuildParameterDictionary(funcStmt.Parameters, args.Select(v => ((string?)null, v, (string?)null)).ToList());
+            var localVars = BuildParameterDictionary($"Function {funcStmt.FunctionName}", funcStmt.Parameters, args.Select(v => ((string?)null, v, (string?)null)).ToList());
             _context.VarContext.PushScope(localVars);
             scopePushed = true;
             object? result = null;
@@ -70,7 +70,7 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
                 throw new ExecutionException($"Procedure not found: {name}");
             }
 
-            var localVars = BuildParameterDictionary(procStmt.Parameters, args);
+            var localVars = BuildParameterDictionary($"Procedure {procStmt.ProcedureName}", procStmt.Parameters, args);
             var outputs = OutputBindings(procStmt.Parameters, args);
             _context.VarContext.PushScope(localVars);
             scopePushed = true;
@@ -121,12 +121,15 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
     /// Builds a name-to-value dictionary from a parameter list and argument values (positional or named).
     /// </summary>
     private static Dictionary<string, object?> BuildParameterDictionary(
-        IReadOnlyList<ParameterDefinition> parameters, IReadOnlyList<(string? Name, object? Value, string? OutputVariable)> args)
+        string routine, IReadOnlyList<ParameterDefinition> parameters, IReadOnlyList<(string? Name, object? Value, string? OutputVariable)> args)
     {
         var vars = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        // Initialize with nulls or default values
-        foreach (var p in parameters) vars[p.Name] = null;
+        // COMPAT_BREAK: 0.24 — a wrong number of arguments and unknown names were ignored, and a missing one was NULL (#421).
+        if (args.Count(a => a.Name == null) > parameters.Count)
+            throw new ExecutionException($"{routine} has {parameters.Count} parameters, but the call has {args.Count} arguments.");
+        if (args.FirstOrDefault(a => a.Name != null && !parameters.Any(p => p.Name.Equals(a.Name, StringComparison.OrdinalIgnoreCase))).Name is { } unknown)
+            throw new ExecutionException($"{routine} has no parameter {unknown}.");
 
         // 1. First, apply positional arguments
         int pos = 0;
@@ -144,6 +147,9 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
         {
             vars[arg.Name!] = arg.Value;
         }
+
+        if (parameters.FirstOrDefault(p => !vars.ContainsKey(p.Name)) is { } missing)
+            throw new ExecutionException($"{routine} needs a value for the parameter {missing.Name}. Pass NULL if there is none.");
 
         return vars;
     }

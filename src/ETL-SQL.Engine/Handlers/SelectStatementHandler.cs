@@ -47,6 +47,13 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             statement = WatermarkManager.InjectWatermarkFilter(selInitial, wmConfig, currentWm);
         }
 
+        if (SelectAssignment.TryRead(statement, context, out var assigned, out var variables))
+        {
+            await SelectColumnBinder.ValidateAsync((SelectStatement)assigned, context);
+            await SelectAssignment.RunAsync((SelectStatement)statement, EvaluateQuery(assigned, context), variables, context);
+            return;
+        }
+
         if (statement is SelectStatement selBind)
             await SelectColumnBinder.ValidateAsync(selBind, context);
 

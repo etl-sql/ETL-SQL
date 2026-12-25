@@ -891,6 +891,7 @@ public class ExpressionEvaluator
     private async ValueTask<object?> EvaluateSubquery(SubqueryExpression subq, Row context)
     {
         object? result = null;
+        var found = false;
         var cacheKey = BuildSubqueryCacheKey(subq.Query, context, SubqueryResultType.Scalar);
 
         if (_context.SubqueryCache.TryGetValue(cacheKey, out var cachedResult))
@@ -906,11 +907,14 @@ public class ExpressionEvaluator
         {
             await foreach (var batch in _context.ExecuteQuery(subq.Query))
             {
-                if (batch.Rows.Count > 0 && batch.ColumnNames.Count > 0)
-                {
-                    result = batch.Rows[0][0];
-                }
-                break;
+                if (batch.Rows.Count == 0 || batch.ColumnNames.Count == 0) continue;
+                // COMPAT_BREAK: 0.24 — the first row and the first column were used (#423).
+                if (batch.ColumnNames.Count > 1)
+                    throw new ExecutionException("A subquery that is used as one value returned more than one column.");
+                if (found || batch.Rows.Count > 1)
+                    throw new ExecutionException("A subquery that is used as one value returned more than one row. Use an aggregate such as MAX, or TOP 1 with ORDER BY.");
+                result = batch.Rows[0][0];
+                found = true;
             }
         }
         finally
