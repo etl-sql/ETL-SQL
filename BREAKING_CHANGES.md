@@ -17,6 +17,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Text: Spaces at the end do not count in a comparison (#463, #465)
+- **What changed**: `'ab  ' = 'ab'` is true now, in every comparison: `=`, `<`, `IN`, `LIKE`, `ORDER BY`, joins, `COUNT(DISTINCT)`, `UNIQUE`, foreign keys and data quality rules. `GROUP BY`, `DISTINCT`, `UNION` and `PARTITION BY` already ignored them. These four also ignored tabs, and spaces at the start; they count them now.
+- **Who is affected**: Scripts that tell `'ab '` and `'ab'` apart, and scripts that rely on `GROUP BY` to merge `' ab'` and `'ab'`. A `UNIQUE` column refuses the second of `'ab'` and `'ab '`.
+- **Migration**: To tell them apart, compare `DATALENGTH` too. To merge spaces at the start, use `GROUP BY TRIM(v)`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — MERGE: Every equal key matches (#466)
+- **What changed**: `MERGE` matches each target row for which `ON` is true. When one target row had exactly the key of the source row, other rows with an equal key were left out, such as `'AB'` for `'ab'`. `WHEN NOT MATCHED BY SOURCE THEN DELETE` deleted them.
+- **Who is affected**: A `MERGE` into a table where keys differ only in case, in spaces at the end, or in how a number is written.
+- **Migration**: None. To match exact text only, run `SET CASE_SENSITIVE = ON` first.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — MERGE: A table without an alias has its own name (#464)
 - **What changed**: `MERGE INTO #a USING #b` knew the tables only as `T` and `S`, which was not documented. It knows them as `#a` and `#b` now, as `SELECT` does. A `MERGE` whose target and source have the same name is an error now. Before, `ON x.id = x.id` compared a column with itself, so every row matched.
 - **Who is affected**: Scripts that use `T` and `S` in a `MERGE` without aliases. They get an error for an unknown column. Also a `MERGE` with the same alias for both tables.

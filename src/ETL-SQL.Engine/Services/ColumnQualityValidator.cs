@@ -346,7 +346,7 @@ public sealed class ColumnQualityValidator
         if (rule.CompositeColumns is not { Count: > 0 } composite)
         {
             var single = projected[ruleSet.OutputIndex];
-            return single is null or DBNull ? null : Stringify(single);
+            return single is null or DBNull ? null : CompareText(single);
         }
 
         return BuildKeyTuple(composite, column => projected[column]);
@@ -953,7 +953,7 @@ public sealed class ColumnQualityValidator
     {
         var probe = rule.SourceColumns is { Count: > 0 } sources
             ? BuildKeyTuple(sources, column => projected[column])
-            : Stringify(value);
+            : CompareText(value);
         if (probe == null) return true;
 
         // Probe the HashSet's own comparer. Enumerable.Contains with an explicit comparer bypasses
@@ -975,7 +975,7 @@ public sealed class ColumnQualityValidator
             var part = read(columns[i]);
             if (part is null or DBNull) return null;
             if (i > 0) builder.Append(KeyPartSeparator);
-            builder.Append(Stringify(part));
+            builder.Append(CompareText(part));
         }
         return builder.ToString();
     }
@@ -1198,7 +1198,7 @@ public sealed class ColumnQualityValidator
         var isNumericLiteral = new bool[values.Length];
         for (var i = 0; i < values.Length; i++)
         {
-            text[i] = Stringify(values[i]);
+            text[i] = CompareText(values[i]);
             numbers[i] = TryToDecimal(values[i], out var number) ? number : null;
             isNumericLiteral[i] = values[i] is decimal || IsNumeric(values[i]);
         }
@@ -1244,7 +1244,7 @@ public sealed class ColumnQualityValidator
                 continue;
             }
 
-            valueText ??= Stringify(value);
+            valueText ??= CompareText(value);
             if (string.Equals(candidates.Text[i], valueText, comparison)) return true;
         }
         return false;
@@ -1266,6 +1266,8 @@ public sealed class ColumnQualityValidator
             default: result = 0; return false;
         }
     }
+
+    private static string CompareText(object? value) => ValueComparison.Comparable(Stringify(value));
 
     private static string Stringify(object? value) => value switch
     {

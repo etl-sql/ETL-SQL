@@ -1492,6 +1492,7 @@ public class ExternalSortEngine
 
     private static ulong PrefixFromText(string text, bool caseSensitive)
     {
+        text = ValueComparison.Comparable(text);
         ulong payload = 0UL;
         int count = Math.Min(text.Length, 3);
         for (int k = 0; k < count; k++)

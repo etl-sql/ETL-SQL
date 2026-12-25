@@ -117,7 +117,7 @@ public sealed class ColumnBatchGroupingTests
         });
         using var first = new ColumnBatch(schema, new IColumnBuffer[]
         {
-            Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", null })
+            Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", null })
         }, 4);
         using var second = new ColumnBatch(schema, new IColumnBuffer[]
         {
@@ -146,7 +146,7 @@ public sealed class ColumnBatchGroupingTests
         });
         using var first = new ColumnBatch(schema, new IColumnBuffer[]
         {
-            Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", null }),
+            Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", null }),
             new ColumnBuffer<int>(new[] { 10, 0, 3, 7 }, 4, new byte[] { 0b0000_0010 })
         }, 4);
         using var second = new ColumnBatch(schema, new IColumnBuffer[]

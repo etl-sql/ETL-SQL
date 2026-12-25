@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 
 namespace ETL_SQL.Data;
 /// <summary>
@@ -93,7 +94,7 @@ public class InMemoryTableIndex
         if (value == null) return new List<Row>();
         if (_indexes.TryGetValue(indexKey, out var index))
         {
-            if (index.TryGetValue(value, out var rows)) return rows;
+            if (index.TryGetValue(ValueComparison.ComparableKey(value)!, out var rows)) return rows;
             return new List<Row>();
         }
         return null;
@@ -122,13 +123,13 @@ public class InMemoryTableIndex
         if (sortedCols.Count == 1)
         {
             var single = row[sortedCols[0]];
-            return single == DBNull.Value ? null : single;
+            return single == DBNull.Value ? null : ValueComparison.ComparableKey(single);
         }
 
         var values = new object?[sortedCols.Count];
         for (int i = 0; i < sortedCols.Count; i++)
         {
-            values[i] = row[sortedCols[i]];
+            values[i] = ValueComparison.ComparableKey(row[sortedCols[i]]);
             if (values[i] == null || values[i] == DBNull.Value) return null;
         }
         return new CompositeKey(values);
@@ -238,7 +239,7 @@ public class InMemoryTableIndex
                 bool allMatch = true;
                 foreach (var col in cols)
                 {
-                    if (!object.Equals(r[col], row[col])) { allMatch = false; break; }
+                    if (!object.Equals(ValueComparison.ComparableKey(r[col]), ValueComparison.ComparableKey(row[col]))) { allMatch = false; break; }
                 }
                 if (allMatch) return true;
             }

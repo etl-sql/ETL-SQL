@@ -250,7 +250,7 @@ public sealed class ColumnBatchJoinTests
             fixedLeft, new[] { "Key" }, fixedRight, new[] { "Key" }, ColumnarJoinKind.Inner);
         Assert.Equal(new[] { 1 }, fixedPairs.LeftRows.ToArray());
 
-        using var stringLeft = CreateStringBatch(new string?[] { " A ", "x" });
+        using var stringLeft = CreateStringBatch(new string?[] { "A  ", "x" });
         using var stringRight = CreateStringBatch(new string?[] { "A", "y" });
         using var stringPairs = ColumnBatchJoinKernels.JoinAuto(
             stringLeft, new[] { "Key" }, stringRight, new[] { "Key" }, ColumnarJoinKind.Inner);

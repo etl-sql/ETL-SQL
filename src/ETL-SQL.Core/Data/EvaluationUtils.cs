@@ -71,6 +71,9 @@ public static class EvaluationUtils
             if (listA != null || listB != null)
                 return listA != null && listB != null && ListsAreEqual(listA, listB, logger, caseSensitive);
 
+            if (a is string textA) a = ValueComparison.Comparable(textA);
+            if (b is string textB) b = ValueComparison.Comparable(textB);
+
             // Support ON/OFF boolean literals vs string equivalents
             if (a is bool ba && b is string sb1 && (sb1.Equals("ON", StringComparison.OrdinalIgnoreCase) || sb1.Equals("OFF", StringComparison.OrdinalIgnoreCase)))
                 return ba == sb1.Equals("ON", StringComparison.OrdinalIgnoreCase);
@@ -92,8 +95,7 @@ public static class EvaluationUtils
             if (logger != null) logger.Debug($"[EvaluationUtils.IsSoftEqual] Type coercion failed, falling back to string compare: {ex.Message}");
         }
 
-        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        return a?.ToString()?.Equals(b?.ToString(), comparison) ?? false;
+        return a is not null && b is not null && ValueComparison.TextEquals(a.ToString(), b.ToString(), caseSensitive);
     }
 
     private static bool IsSameFlagText(object? value, bool flag) =>
@@ -163,8 +165,7 @@ public static class EvaluationUtils
         if (aDate && bDate) return dta.CompareTo(dtb);
         if (aDate != bDate) return aDate ? -1 : 1;
 
-        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        return string.Compare(a?.ToString() ?? "", b?.ToString() ?? "", comparison);
+        return ValueComparison.CompareText(a?.ToString(), b?.ToString(), caseSensitive);
     }
 
     private static bool TryOrderAsNumber(object? value, out decimal number)
@@ -390,6 +391,15 @@ public static class EvaluationUtils
         if (input == null || pattern == null || input is DBNull || pattern is DBNull) return false;
         string s = TypeConverter.ToInvariantText(input) ?? "";
         string p = TypeConverter.ToInvariantText(pattern) ?? "";
+
+        // Spaces at the end of the pattern count. Those of the text may match it, but don't have to.
+        if (MatchesLike(s, p, escapeChar, caseSensitive, cancellation)) return true;
+        var compared = ValueComparison.Comparable(s);
+        return compared.Length != s.Length && MatchesLike(compared, p, escapeChar, caseSensitive, cancellation);
+    }
+
+    private static bool MatchesLike(string s, string p, string? escapeChar, bool caseSensitive, System.Threading.CancellationToken cancellation)
+    {
 
         var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 

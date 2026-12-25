@@ -1930,6 +1930,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 return false; // A value that the type of the key can't hold is not in the table.
             }
             if (parts[i] == null) return false;
+            parts[i] = ValueComparison.ComparableKey(parts[i]);
         }
         return _index.ContainsKey(indexKey, parts.Length == 1 ? parts[0]! : new CompositeKey(parts));
     }
@@ -1960,8 +1961,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     {
         if (a == null || a == DBNull.Value) return b == null || b == DBNull.Value;
         if (b == null || b == DBNull.Value) return false;
-        if (a.Equals(b)) return true;
-        return a.ToString() == b.ToString();
+        return a.Equals(b) || ValueComparison.TextEquals(a.ToString(), b.ToString(), caseSensitive: true);
     }
 
     public async Task<List<Row>> DeleteRows(Func<Row, Task<bool>> predicate)

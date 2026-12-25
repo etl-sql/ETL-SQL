@@ -95,7 +95,7 @@ public class CanonicalEqualityComparer : IEqualityComparer<object?>
         if (ValueComparison.TryToInstant(obj, out var dt2)) return dt2.GetHashCode();
 
         // Text that equals a BIT must land where the BIT does.
-        return obj.ToString()?.ToLowerInvariant() switch
+        return obj.ToString()?.TrimEnd(' ').ToLowerInvariant() switch
         {
             null => 0,
             "on" or "true" => 1m.GetHashCode(),

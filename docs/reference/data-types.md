@@ -126,6 +126,19 @@ The same rules apply to `=`, `<`, `IN`, `BETWEEN`, `ORDER BY`, `GROUP BY`, `DIST
 - **`FLOAT`:** values that `DECIMAL` can't hold, such as `1e-40` or `1e300`, are compared as `FLOAT`. They are not
   rounded to 0.
 
+### Spaces at the End of a Text
+
+Spaces at the end of a text do not count when it is compared, as in SQL Server and MySQL: `'ab  ' = 'ab'` is true. This holds
+for `=`, `<`, `IN`, `LIKE`, `ORDER BY`, `GROUP BY`, `DISTINCT`, joins, `UNIQUE` and foreign keys. The text keeps its spaces.
+
+- Spaces at the start, tabs and line ends count.
+- A group returns the first of its texts, with the spaces of that text.
+- In `LIKE`, spaces at the end of the pattern count.
+- `COMPARE DATASETS` and `ASSERT TABLE` report a difference of only these spaces in a value. They do not count in a key of
+  `COMPARE DATASETS`.
+- A query that runs in a database follows the rule of that database. PostgreSQL, Oracle and SQLite count these spaces in
+  `VARCHAR`.
+
 ## Statements That Need More Memory
 
 A statement that needs more memory than it may use stores part of its data on disk. This never changes a value or its

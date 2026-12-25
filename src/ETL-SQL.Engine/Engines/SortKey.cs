@@ -196,10 +196,7 @@ internal readonly struct SortKey
                         var sb = (string)b._obj!;
                         if (!HasDigit(sa) && !HasDigit(sb))
                         {
-                            return string.Compare(
-                                sa,
-                                sb,
-                                caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+                            return ValueComparison.CompareText(sa, sb, caseSensitive);
                         }
                         return EvaluationUtils.CompareConstants(sa, sb, caseSensitive);
                     }

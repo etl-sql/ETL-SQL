@@ -716,7 +716,7 @@ public sealed class ColumnarSelectRoutingTests
         {
             new ColumnBatch(schema, new IColumnBuffer[]
             {
-                Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", null })
+                Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", null })
             }, 4),
             new ColumnBatch(schema, new IColumnBuffer[]
             {
@@ -741,7 +741,7 @@ public sealed class ColumnarSelectRoutingTests
         rowSource.SetSchema(new[] { new ColumnDefinition("Category", "VARCHAR(20)", false) });
         var rowBatch = new DataTable();
         rowBatch.SetColumns(new[] { "Category" });
-        foreach (var value in new string?[] { "A", " A ", "1", null, "1.0", "a", null })
+        foreach (var value in new string?[] { "A", "A  ", "1", null, "1.0", "a", null })
         {
             var row = rowBatch.NewRow();
             row["Category"] = value;
@@ -1247,7 +1247,7 @@ public sealed class ColumnarSelectRoutingTests
         });
         await using var left = new NativeOnlyDataSource(new[]
         {
-            Batch(new string?[] { " A ", "a", null }, new[] { 1, 1, 1 }, new[] { "left-a", "left-lower", "left-null" })
+            Batch(new string?[] { "A  ", "a", null }, new[] { 1, 1, 1 }, new[] { "left-a", "left-lower", "left-null" })
         }, true);
         await using var right = new NativeOnlyDataSource(new[]
         {

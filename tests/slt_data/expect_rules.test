@@ -46,7 +46,7 @@ SELECT id FROM #q2 ORDER BY id
 4
 6
 
-# every row of a double value fails, and NULL is skipped
+# every row of a double value fails, and NULL is skipped. '   ' and '' are the same value (#463)
 statement ok
 SELECT id, name EXPECT UNIQUE ON FAILURE QUARANTINE, name AS nm, amt AS am, region AS rg INTO #g3 FROM p ON FAILURE QUARANTINE TO #q3 WITH (HANDLING = SCRIPT)
 
@@ -55,14 +55,14 @@ SELECT id FROM #g3 ORDER BY id
 ----
 2
 3
-4
-6
 
 query I nosort
 SELECT id FROM #q3 ORDER BY id
 ----
 1
+4
 5
+6
 
 statement ok
 SELECT id, name EXPECT UNIQUE WITH (id) ON FAILURE QUARANTINE, name AS nm, amt AS am, region AS rg INTO #g4 FROM p ON FAILURE QUARANTINE TO #q4 WITH (HANDLING = SCRIPT)
@@ -92,12 +92,12 @@ SELECT id FROM #g5 ORDER BY id
 2
 3
 4
-6
 
 query I nosort
 SELECT id FROM #q5 ORDER BY id
 ----
 5
+6
 
 statement ok
 SELECT id, name EXPECT UNIQUE_LAST BY id ON FAILURE QUARANTINE, name AS nm, amt AS am, region AS rg INTO #g6 FROM p ON FAILURE QUARANTINE TO #q6 WITH (HANDLING = SCRIPT)
@@ -107,7 +107,6 @@ SELECT id FROM #g6 ORDER BY id
 ----
 2
 3
-4
 5
 6
 
@@ -115,6 +114,7 @@ query I nosort
 SELECT id FROM #q6 ORDER BY id
 ----
 1
+4
 
 statement ok
 SELECT id, name EXPECT MATCHES '^a' ON FAILURE QUARANTINE, name AS nm, amt AS am, region AS rg INTO #g7 FROM p ON FAILURE QUARANTINE TO #q7 WITH (HANDLING = SCRIPT)

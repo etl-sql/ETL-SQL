@@ -224,12 +224,16 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         foreach (var col in compareColumns)
         {
             // COMPAT_BREAK: 0.24 — a change of only upper or lower case was not reported (#415).
-            if (!EvaluationUtils.IsSoftEqual(sRow[col], bRow[col], caseSensitive: true))
+            // Spaces at the end don't count in a comparison, but losing them is a change of the data (#463).
+            if (!EvaluationUtils.IsSoftEqual(sRow[col], bRow[col], caseSensitive: true)
+                || sRow[col] is string source && bRow[col] is string baseline && EndSpaces(source) != EndSpaces(baseline))
                 changed.Add(col);
         }
 
         return changed;
     }
+
+    private static int EndSpaces(string text) => text.Length - ValueComparison.Comparable(text).Length;
 
     private static async Task AddDiffRowAsync(
         DataTable diffBatch,

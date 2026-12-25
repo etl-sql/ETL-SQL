@@ -234,7 +234,7 @@ public readonly struct CompoundKey : IEquatable<CompoundKey>, IComparable<Compou
             if (EvaluationUtils.SafeTryParseDate(s, out var dt2))
                 return dt2;
 
-            return s.Trim();
+            return ValueComparison.Comparable(s);
         }
 
         return ListValue.Of(val)?.Normalized() ?? val;

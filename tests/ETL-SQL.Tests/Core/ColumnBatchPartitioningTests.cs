@@ -75,7 +75,7 @@ public sealed class ColumnBatchPartitioningTests
         });
         using var batch = new ColumnBatch(schema, new IColumnBuffer[]
         {
-            Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", "1.0", null, "a" })
+            Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", "1.0", null, "a" })
         }, 6);
         using var routing = ColumnBatchPartitionKernels.HashPartitionNormalizedUtf8(
             batch, "Key", 7, hashSalt: 3);
@@ -103,7 +103,7 @@ public sealed class ColumnBatchPartitioningTests
         });
         using var batch = new ColumnBatch(schema, new IColumnBuffer[]
         {
-            Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", "1.0", null }),
+            Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", "1.0", null }),
             new ColumnBuffer<int>(new[] { 5, 5, 7, 7, 5 }, 5)
         }, 5);
         using var routing = ColumnBatchPartitionKernels.HashPartitionNormalized(

@@ -10,6 +10,27 @@ namespace ETL_SQL.Core.Data;
 /// </summary>
 public static class ValueComparison
 {
+    /// <summary>
+    /// The part of a text that counts when it is compared. Spaces at the end don't, so that a CHAR(4) 'ab  ' equals 'ab'
+    /// (#463). Spaces at the start, tabs and line ends do.
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — '=' and joins used to count spaces at the end; GROUP BY ignored white space on both sides.
+    public static string Comparable(string text) => text.Length > 0 && text[^1] == ' ' ? text.TrimEnd(' ') : text;
+
+    /// <inheritdoc cref="Comparable(string)"/>
+    public static ReadOnlySpan<byte> Comparable(ReadOnlySpan<byte> utf8) => utf8.TrimEnd((byte)' ');
+
+    /// <summary>The value as a key of its own type: a text without its spaces at the end.</summary>
+    public static object? ComparableKey(object? value) => value is string text ? Comparable(text) : value;
+
+    /// <summary>Compares two texts without their spaces at the end.</summary>
+    public static int CompareText(string? left, string? right, bool caseSensitive) =>
+        left.AsSpan().TrimEnd(' ').CompareTo(right.AsSpan().TrimEnd(' '), caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when two texts are the same without their spaces at the end.</summary>
+    public static bool TextEquals(string? left, string? right, bool caseSensitive) =>
+        left.AsSpan().TrimEnd(' ').Equals(right.AsSpan().TrimEnd(' '), caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
     // Decimal has 28 decimal places. A FLOAT below this loses some of its 15 digits there, and far below it becomes 0.
     private const double SmallestExact = 1e-13;
     private const double LargestDecimal = 7.9228162514264e28;

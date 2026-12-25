@@ -1116,7 +1116,7 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
                 var type when type == typeof(DateTime) => CoerceDateTime(converted),
                 var type when type == typeof(TimeSpan) => converted is TimeSpan span ? span : TimeSpan.Parse(converted.ToString()!),
                 var type when type == typeof(Guid) => converted is Guid guid ? guid : Guid.Parse(converted.ToString()!),
-                _ => converted.ToString() ?? string.Empty
+                _ => ValueComparison.Comparable(converted.ToString() ?? string.Empty)
             };
         }
 

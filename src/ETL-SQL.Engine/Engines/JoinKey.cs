@@ -158,7 +158,7 @@ internal readonly struct JoinKey
         if (EvaluationUtils.SafeTryParseDate(trimmed, out var parsedDt))
             return FromDateTime(parsedDt);
 
-        return FromString(trimmed);
+        return FromString(ValueComparison.Comparable(s));
     }
 
     public void AddToHash(ref HashCode hash, bool caseSensitive)

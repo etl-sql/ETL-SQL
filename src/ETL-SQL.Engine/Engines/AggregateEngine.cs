@@ -1157,6 +1157,7 @@ public class AggregateEngine
             bool flag => flag ? 1m : 0m,
             double number => ValueComparison.TryToDecimal(number, out var wide) ? wide : number,
             float number => ValueComparison.TryToDecimal(number, out var narrow) ? narrow : (double)number,
+            string text => ValueComparison.Comparable(text),
             _ => value
         };
     }
@@ -1346,7 +1347,7 @@ public class AggregateEngine
         {
             if (value == null || value == DBNull.Value) return;
 
-            ulong hash = HashValue(value);
+            ulong hash = HashValue(ValueComparison.ComparableKey(value)!);
             int index = (int)(hash >> (64 - Precision));
             ulong remaining = hash << Precision;
             int rank = CountLeadingZeros(remaining, 64 - Precision) + 1;

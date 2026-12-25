@@ -372,5 +372,8 @@ SET CASE_SENSITIVE = ON;   -- comparisons become case-sensitive
 SET CASE_SENSITIVE = OFF;  -- restore default
 ```
 
+Spaces at the end of a text do not count (#463). `ValueComparison` has the one rule for this: comparisons use `TextEquals` or
+`CompareText`, and a key uses `Comparable`. A new kind of key must use it too, or a join and a `GROUP BY` disagree.
+
 See the Administrators Guide §8.1 for the full interaction with connectors and `ORDER BY` collation.
 

@@ -94,15 +94,13 @@ namespace ETL_SQL.Engine.Engines
         {
             if (partitionBy.Count == 0) return new List<List<Row>> { rows };
 
-            var groups = new Dictionary<string, List<Row>>(StringComparer.Ordinal);
+            var groups = new Dictionary<CompoundKey, List<Row>>();
             foreach (var row in rows)
             {
-                var keyParts = new List<string>();
-                foreach (var expr in partitionBy)
-                {
-                    keyParts.Add((await _context.EvaluateValue(expr, row))?.ToString() ?? "<NULL>");
-                }
-                var key = string.Join('\u001f', keyParts);
+                var keyParts = new object?[partitionBy.Count];
+                for (var i = 0; i < keyParts.Length; i++)
+                    keyParts[i] = await _context.EvaluateValue(partitionBy[i], row);
+                var key = new CompoundKey(0, keyParts);
                 if (!groups.TryGetValue(key, out var list))
                 {
                     list = new List<Row>();

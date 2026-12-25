@@ -1471,7 +1471,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             string text = val switch
             {
-                string s => caseSensitive ? s : s.ToUpperInvariant(),
+                string s => ValueComparison.Comparable(caseSensitive ? s : s.ToUpperInvariant()),
                 byte[] bytes => Convert.ToBase64String(bytes),
                 decimal dec => (dec / 1.00000000000000000000000000000m).ToString(CultureInfo.InvariantCulture),
                 DateTime dt => dt.Ticks.ToString(CultureInfo.InvariantCulture),

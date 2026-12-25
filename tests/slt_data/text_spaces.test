@@ -1,0 +1,430 @@
+# Spaces at the end of a text don't count when it is compared (#463). Spaces at the start and tabs do (#465).
+
+statement ok
+CREATE TABLE a(id INT, v VARCHAR(10))
+
+statement ok
+INSERT INTO a VALUES (1, ' ab'), (2, 'ab'), (3, 'ab  '), (4, 'ab' || CHAR(9)), (5, 'b'), (6, ''), (7, '  ')
+
+# The text itself keeps its spaces
+
+query II nosort
+SELECT id, DATALENGTH(v) FROM a WHERE id IN (1, 2, 3, 7) ORDER BY id
+----
+1
+6
+2
+4
+3
+8
+7
+4
+
+# Comparison
+
+query I nosort
+SELECT id FROM a WHERE v = 'ab' ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v = 'ab   ' ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE 'ab ' = v ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v <> 'ab' ORDER BY id
+----
+1
+4
+5
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v > 'ab ' ORDER BY id
+----
+4
+5
+
+query I nosort
+SELECT id FROM a WHERE v <= 'ab ' ORDER BY id
+----
+1
+2
+3
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v < 'ab' ORDER BY id
+----
+1
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v BETWEEN 'ab ' AND 'ab' ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v IN ('x', 'ab ') ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v NOT IN ('x', 'ab ') ORDER BY id
+----
+1
+4
+5
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v = '' ORDER BY id
+----
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v IN (SELECT 'ab   ') ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v NOT IN (SELECT 'ab   ') ORDER BY id
+----
+1
+4
+5
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v = ANY (SELECT 'ab   ') ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v IS NOT DISTINCT FROM 'ab ' ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM a b WHERE b.v = a.v AND b.id <> a.id) ORDER BY id
+----
+2
+3
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE CASE v WHEN 'ab ' THEN 1 ELSE 0 END = 1 ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE NULLIF(v, 'ab ') IS NULL ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v LIKE 'ab' ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v LIKE '%b' ORDER BY id
+----
+1
+2
+3
+5
+
+query I nosort
+SELECT id FROM a WHERE v LIKE 'a_' ORDER BY id
+----
+2
+3
+
+query I nosort
+SELECT id FROM a WHERE v NOT LIKE '%b' ORDER BY id
+----
+4
+6
+7
+
+query I nosort
+SELECT id FROM a WHERE v LIKE 'ab  ' ORDER BY id
+----
+3
+
+query I nosort
+SELECT id FROM a WHERE v LIKE 'ab%' ORDER BY id
+----
+2
+3
+4
+
+# Groups, and the text that a group returns is the first one
+
+query II nosort
+SELECT MIN(id) AS f, COUNT(*) FROM a GROUP BY v ORDER BY f
+----
+1
+1
+2
+2
+4
+1
+5
+1
+6
+2
+
+query I nosort
+SELECT COUNT(*) FROM (SELECT DISTINCT v FROM a) x
+----
+5
+
+query I nosort
+SELECT COUNT(DISTINCT v) FROM a
+----
+5
+
+query I nosort
+SELECT APPROX_COUNT_DISTINCT(v) FROM a
+----
+5
+
+query I nosort
+SELECT COUNT(*) FROM (SELECT v FROM a UNION SELECT v FROM a) x
+----
+5
+
+query I nosort
+SELECT COUNT(*) FROM (SELECT v FROM a INTERSECT SELECT 'ab ') x
+----
+1
+
+query I nosort
+SELECT COUNT(*) FROM (SELECT v FROM a EXCEPT SELECT 'ab ') x
+----
+4
+
+query II nosort
+SELECT id, COUNT(*) OVER (PARTITION BY v) FROM a ORDER BY id
+----
+1
+1
+2
+2
+3
+2
+4
+1
+5
+1
+6
+2
+7
+2
+
+query II nosort
+SELECT id, RANK() OVER (ORDER BY v) FROM a ORDER BY id
+----
+1
+3
+2
+4
+3
+4
+4
+6
+5
+7
+6
+1
+7
+1
+
+# Order
+
+query I nosort
+SELECT id FROM a ORDER BY v, id DESC
+----
+7
+6
+1
+3
+2
+4
+5
+
+query I nosort
+SELECT id FROM a ORDER BY v DESC, id
+----
+5
+4
+2
+3
+1
+6
+7
+
+# Joins
+
+query II nosort
+SELECT x.id, y.id FROM a x JOIN a y ON x.v = y.v WHERE x.id < y.id ORDER BY x.id
+----
+2
+3
+6
+7
+
+query II nosort
+SELECT x.id, y.id FROM a x JOIN a y ON x.v = y.v AND x.id < y.id ORDER BY x.id
+----
+2
+3
+6
+7
+
+query I nosort
+SELECT COUNT(*) FROM a x LEFT JOIN (SELECT 'ab ' AS k) y ON x.v = y.k WHERE y.k IS NULL
+----
+5
+
+# Rules of a table
+
+statement ok
+CREATE TABLE u(v VARCHAR(10) UNIQUE)
+
+statement ok
+INSERT INTO u VALUES ('ab'), (' ab')
+
+statement error constraint
+INSERT INTO u VALUES ('ab ')
+
+statement error constraint
+INSERT INTO u VALUES ('c'), ('c ')
+
+statement ok
+CREATE TABLE p(k VARCHAR(10), n INT, PRIMARY KEY (k, n))
+
+statement ok
+INSERT INTO p VALUES ('ab', 1), ('ab ', 2)
+
+statement error violat
+INSERT INTO p VALUES ('ab  ', 1)
+
+statement ok
+CREATE TABLE ch(v VARCHAR(10), FOREIGN KEY (v) REFERENCES u(v))
+
+statement ok
+INSERT INTO ch VALUES ('ab  ')
+
+statement error Foreign key violation
+INSERT INTO ch VALUES ('  ab')
+
+# Changes
+
+statement ok
+MERGE INTO a AS t USING (SELECT 'ab ' AS k) AS s ON t.v = s.k WHEN MATCHED THEN UPDATE SET id = t.id + 100
+
+query I nosort
+SELECT id FROM a WHERE id > 100 ORDER BY id
+----
+102
+103
+
+statement ok
+DELETE FROM a WHERE v = 'ab '
+
+query I nosort
+SELECT COUNT(*) FROM a
+----
+5
+
+# Many rows
+
+statement ok
+CREATE TABLE m(id INT, v VARCHAR(20))
+
+statement ok
+INSERT INTO m SELECT value, 'k' || CAST(value % 500 AS VARCHAR(5)) || CASE WHEN value % 2 = 0 THEN '  ' ELSE '' END || CASE WHEN value % 3 = 0 THEN ' ' ELSE '' END FROM GENERATE_SERIES(1, 20000)
+
+query III nosort
+SELECT COUNT(*), MIN(n), MAX(n) FROM (SELECT v, COUNT(*) AS n FROM m GROUP BY v) x
+----
+500
+40
+40
+
+query I nosort
+SELECT COUNT(DISTINCT v) FROM m
+----
+500
+
+query I nosort
+SELECT COUNT(*) FROM m x JOIN (SELECT DISTINCT v FROM m) y ON x.v = y.v
+----
+20000
+
+query I nosort
+SELECT COUNT(*) FROM m WHERE v = 'k7'
+----
+40
+
+query II nosort
+SELECT MIN(n), MAX(n) FROM (SELECT COUNT(*) OVER (PARTITION BY v) AS n FROM m) x
+----
+40
+40
+
+query I nosort
+SELECT COUNT(*) FROM (SELECT id, v, LAG(v) OVER (ORDER BY v, id) AS p, LAG(id) OVER (ORDER BY v, id) AS q FROM m) x WHERE v = p AND id < q
+----
+0
+
+query I nosort
+SELECT COUNT(*) FROM (SELECT v FROM m EXCEPT SELECT 'k7') x
+----
+499
+
+# MERGE matches every row for which ON is true, also when one key is exactly the same (#466)
+statement ok
+CREATE TABLE mk(k VARCHAR(5), n INT)
+
+statement ok
+INSERT INTO mk VALUES ('ab', 1), ('AB', 2), ('ab  ', 3), ('1', 4), ('1.0', 5), (' ab', 6)
+
+statement ok
+MERGE INTO mk AS t USING (SELECT 'ab' AS k UNION ALL SELECT '1') AS s ON t.k = s.k WHEN MATCHED THEN UPDATE SET n = t.n + 100 WHEN NOT MATCHED BY SOURCE THEN DELETE
+
+query I nosort
+SELECT n FROM mk ORDER BY n
+----
+101
+102
+103
+104
+105

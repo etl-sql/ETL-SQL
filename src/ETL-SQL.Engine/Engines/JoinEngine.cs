@@ -49,6 +49,7 @@ public class JoinEngine
         if (a == null && b == null) return 0;
         if (a == null) return -1;
         if (b == null) return 1;
+        if (a is string left && b is string right) return ValueComparison.CompareText(left, right, caseSensitive: true);
         if (a.GetType() == b.GetType() && a is IComparable cmp) return cmp.CompareTo(b);
         if (NumberText.TryToDecimal(a, out var da) && NumberText.TryToDecimal(b, out var db)) return da.CompareTo(db);
         return string.Compare(a.ToString(), b.ToString(), StringComparison.Ordinal);

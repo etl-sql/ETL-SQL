@@ -173,17 +173,19 @@ public class MergeStatementHandler : IStatementHandler
         if (isEquality)
         {
             _logger.Debug("Optimizing merge with O(S+T) Hash Join on columns: [{Columns}]", string.Join(", ", targetCols!));
-            var targetIndex = new Dictionary<CompositeKey, List<Row>>();
+            // COMPAT_BREAK: 0.24 — the keys had to be exactly the same, so 'AB' was left out when 'ab' matched (#466).
+            // Equal values have the same hash, and the ON condition decides about each row that has it.
+            var targetIndex = new Dictionary<int, List<Row>>();
             foreach (var tr in targetRows)
             {
-                var key = new CompositeKey(targetCols!.Select(c => tr[c]).ToArray());
+                var key = KeyHash(tr, targetCols!);
                 if (!targetIndex.TryGetValue(key, out var list)) targetIndex[key] = list = new List<Row>();
                 list.Add(tr);
             }
 
             foreach (var sRow in sourceRows)
             {
-                var sKey = new CompositeKey(sourceCols!.Select(c => sRow[c]).ToArray());
+                var sKey = KeyHash(sRow, sourceCols!);
                 var examined = new HashSet<Row>();
                 var rowMatched = false;
                 if (targetIndex.TryGetValue(sKey, out var tMatches))
@@ -201,10 +203,8 @@ public class MergeStatementHandler : IStatementHandler
                     }
                 }
 
-                // CompositeKey is intentionally type-strict, while SQL equality is soft across
-                // compatible connector representations (for example CSV "2" and engine decimal
-                // 2). A strict hash miss must not become NOT MATCHED and silently insert a duplicate.
-                // Probe the remaining target rows with the authoritative expression evaluator.
+                // Some values are equal without the same hash, such as a TIME and its text. A miss here must not
+                // become NOT MATCHED and insert a second row, so the other target rows are compared too.
                 if (!rowMatched)
                 {
                     foreach (var tRow in targetRows)
@@ -386,6 +386,13 @@ public class MergeStatementHandler : IStatementHandler
         }
     }
 
+
+    private static int KeyHash(Row row, List<string> columns)
+    {
+        var hash = new HashCode();
+        foreach (var column in columns) hash.Add(CanonicalEqualityComparer.Instance.GetHashCode(row[column]));
+        return hash.ToHashCode();
+    }
 
     private record MergeOutputRow(Row? Inserted, Row? Deleted, string Action);
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Data;
 
 namespace ETL_SQL.Data;
 /// <summary>
@@ -836,7 +837,7 @@ public class DataTable
             if (x is not Row rx || y is not Row ry) return object.Equals(x, y);
             foreach (var idx in _colIndices)
             {
-                if (!object.Equals(rx[idx], ry[idx])) return false;
+                if (!object.Equals(ValueComparison.ComparableKey(rx[idx]), ValueComparison.ComparableKey(ry[idx]))) return false;
             }
             return true;
         }
@@ -845,7 +846,7 @@ public class DataTable
         {
             if (obj is not Row r) return obj.GetHashCode();
             var hash = new HashCode();
-            foreach (var idx in _colIndices) hash.Add(r[idx]);
+            foreach (var idx in _colIndices) hash.Add(ValueComparison.ComparableKey(r[idx]));
             return hash.ToHashCode();
         }
     }
