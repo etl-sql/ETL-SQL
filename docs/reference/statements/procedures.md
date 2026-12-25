@@ -42,6 +42,9 @@ The name of a built-in function, such as `ABS` or `MEDIAN`, is an error.
 A call must give a value for each parameter of a procedure or function. Too many arguments, a missing argument and an unknown
 parameter name are errors. Pass `NULL` if there is no value.
 
+Arguments are converted to the types of the parameters, and the result of a function to its `RETURNS` type. A value that can't be
+converted is an error.
+
 ---
 
 ## `CREATE OR ALTER` / `DROP`

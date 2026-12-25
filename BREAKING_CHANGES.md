@@ -38,6 +38,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: parameters, function results and OUTPUT values are converted to their type
+- **What changed**: A parameter, the result of a function and a variable that got an `OUTPUT` value kept the type of the value. Now the value is converted to the declared type, and a value that can't be converted is an error. This also applies to `USE SETS`, and to `OUTPUT` from `RUN SCRIPT` and database procedures.
+- **Who is affected**: Scripts that rely on another type, for example a function that `RETURNS INT` and returned 3.5. It now returns 3.
+- **Migration**: Declare the type that the value needs, such as `DECIMAL` or `VARCHAR`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: SET converts the value to the type of the variable
 - **What changed**: `SET @x = value` stored the value with its own type. Now it is converted to the declared type of the variable, as `DECLARE` does, and a value that can't be converted is an error.
 - **Who is affected**: Scripts that set a variable to a value of another type, for example `DECLARE @x INT; SET @x = 2.7`, which gave 2.7 and now gives 2.

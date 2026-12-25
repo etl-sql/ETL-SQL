@@ -30,9 +30,13 @@ public class SetVariableStatementHandler : IStatementHandler
 
         context.VarContext.TryGetVariableMetadata(name, out var metadata);
         if (metadata?.IsProtected == true) value = ProtectedValue.Protect(DeclareStatementHandler.RevealSealedValue(context, name, value));
-        else if (metadata?.DataType is { Length: > 0 } type) value = context.EvaluationContext.CastToType(value, type);
-        context.VarContext.SetVariable(name, value);
+        context.VarContext.SetVariable(name, ToDeclaredType(context, name, value));
     }
+
+    /// <summary>Converts a value to the declared type of a variable, if it has one. A protected value stays protected, also in the error.</summary>
+    internal static object? ToDeclaredType(IExecutionContext context, string name, object? value) =>
+        context.VarContext.TryGetVariableMetadata(name, out var metadata) && metadata.DataType is { Length: > 0 } type
+            ? context.EvaluationContext.CastToType(value, type) : value;
 
     /// <summary>Executes the SET statement, evaluating the expression and updating the variable value.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)

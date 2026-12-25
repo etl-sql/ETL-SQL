@@ -40,7 +40,8 @@ Use HELP RELDATE for the full relative-date expression syntax.
 ## Conversion to the type
 
 `DECLARE`, `SET`, `SELECT @name = ...` and `SELECT ... INTO @name` convert the value to the type of the variable. A value that
-can't be converted is an error, and the variable does not change.
+can't be converted is an error, and the variable does not change. The parameters and results of procedures and functions, and
+variables that get an `OUTPUT` value, are converted in the same way.
 
 ```sql
 DECLARE @count INT = 1;

@@ -116,9 +116,10 @@ public class ExecuteStatementHandler : IStatementHandler
         _logger.Debug("Calling procedure {ProcedureName} on {ConnectionName}", procedureName, connectionName);
         var result = await MutationGuard.ExecuteProcedureAsync(procedures, procedureName, arguments, context.CancellationToken);
 
+        var outputValues = outputVariables.Select(o => (Variable: o.Value,
+            Value: SetVariableStatementHandler.ToDeclaredType(context, o.Value, result.OutputValues.GetValueOrDefault(o.Key)))).ToList();
         await NativeCapture.LoadAsync(stmt.IntoTables, result.ResultSets, context, stmt);
-        foreach (var (position, variable) in outputVariables)
-            context.VarContext.SetVariable(variable, result.OutputValues.GetValueOrDefault(position));
+        foreach (var (variable, value) in outputValues) context.VarContext.SetVariable(variable, value);
 
         context.LastResultSets.Clear();
         context.LastResultSets.AddRange(result.ResultSets);
@@ -190,6 +191,7 @@ public class ExecuteStatementHandler : IStatementHandler
         // The child has its own script password, as with RUN SCRIPT.
         var callerPassword = context.ScriptPassword;
         context.ScriptPassword = null;
+        ExecutionException? conversionError = null;
         try
         {
             await context.Evaluate(script);
@@ -208,7 +210,15 @@ public class ExecuteStatementHandler : IStatementHandler
 
                 foreach (var kvp in outputs)
                 {
-                    context.VarContext.SetVariable(kvp.Key, kvp.Value.Value);
+                    try
+                    {
+                        context.VarContext.SetVariable(kvp.Key, SetVariableStatementHandler.ToDeclaredType(context, kvp.Key, kvp.Value.Value));
+                    }
+                    catch (ExecutionException ex)
+                    {
+                        // Reported below, unless the child failed: its own error says more.
+                        conversionError ??= ex;
+                    }
                 }
             }
             finally
@@ -216,6 +226,8 @@ public class ExecuteStatementHandler : IStatementHandler
                 context.CurrentScriptPath = previousScriptPath;
             }
         }
+
+        if (conversionError != null) throw conversionError;
     }
 }
 

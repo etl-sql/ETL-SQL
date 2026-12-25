@@ -84,6 +84,7 @@ public class RunScriptStatementHandler : IStatementHandler
             // the caller's. Each script now has its own; pass one with a protected parameter and USE PASSWORD @p.
             var callerPassword = context.ScriptPassword;
             context.ScriptPassword = null;
+            ExecutionException? conversionError = null;
             try
             {
                 await context.Evaluate(script);
@@ -116,7 +117,7 @@ public class RunScriptStatementHandler : IStatementHandler
                         }
 
                         if (targetVar != null)
-                            CopyBack(context, targetVar, result.Value, result.Metadata);
+                            CopyBack(context, targetVar, result.Value, result.Metadata, ref conversionError);
                     }
                 }
 
@@ -126,7 +127,7 @@ public class RunScriptStatementHandler : IStatementHandler
                     if (kvp.Value.IsOutput)
                     {
                         if (allVars.TryGetValue(kvp.Key, out var val))
-                            CopyBack(context, kvp.Key, val.Value, kvp.Value);
+                            CopyBack(context, kvp.Key, val.Value, kvp.Value, ref conversionError);
                     }
                 }
 
@@ -142,6 +143,9 @@ public class RunScriptStatementHandler : IStatementHandler
                     }
                 }
             }
+
+            // Not in the finally block: if the child failed, its own error says more.
+            if (conversionError != null) throw conversionError;
         }
         finally
         {
@@ -156,9 +160,11 @@ public class RunScriptStatementHandler : IStatementHandler
     /// (<c>ENCRYPTED</c>, <c>SECRET</c>, <c>SENSITIVE</c>, <c>PASSWORD</c>) stays protected in the caller:
     /// a new caller variable is declared protected with the child's type, and an existing one is made
     /// protected and keeps its own type. A parameter the child did not declare carries the caller's own
-    /// value back, so it changes no protection.
+    /// value back, so it changes no protection. The value gets the type of the caller's variable. If that is not possible the
+    /// variable does not change, and <paramref name="error"/> keeps the first error.
     /// </summary>
-    private static void CopyBack(IExecutionContext context, string target, object? value, VariableMetadata childMetadata)
+    private static void CopyBack(IExecutionContext context, string target, object? value, VariableMetadata childMetadata,
+        ref ExecutionException? error)
     {
         // COMPAT_BREAK: 0.24 — explicit OUTPUT mappings declared the caller variable unprotected.
         bool isProtected = childMetadata.IsDeclared && childMetadata.IsProtected;
@@ -174,6 +180,15 @@ public class RunScriptStatementHandler : IStatementHandler
             return;
         }
 
+        try
+        {
+            value = SetVariableStatementHandler.ToDeclaredType(context, target, value);
+        }
+        catch (ExecutionException ex)
+        {
+            error ??= ex;
+            return;
+        }
         context.VarContext.SetVariable(target, value);
         if (isProtected
             && !(context.VarContext.TryGetVariableMetadata(target, out var existing) && existing.IsProtected))
