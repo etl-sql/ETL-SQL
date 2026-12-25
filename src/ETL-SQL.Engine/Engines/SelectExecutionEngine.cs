@@ -1709,7 +1709,7 @@ public class SelectExecutionEngine
 
         if (take < 0) return rows;
 
-        if (stmt.WithTies && stmt.OrderBy != null && colNames != null && finalColumns != null && take < rows.Count)
+        if (stmt.WithTies && stmt.OrderBy != null && colNames != null && finalColumns != null && take > 0 && take < rows.Count)
         {
             var taken = rows.Take(take).ToList();
             var tieExtractor = BuildSortKeyExtractor(stmt.OrderBy, colNames, finalColumns, hasPreEvaluatedColumns);

@@ -185,6 +185,12 @@ public class Parser : IParser
                 token.Value.Equals("INTERSECT", StringComparison.OrdinalIgnoreCase))
                 return false;
 
+            // MINUS before a query is the set operation. As an alias, it made two statements of a MINUS SELECT b.
+            if (token.Value.Equals("MINUS", StringComparison.OrdinalIgnoreCase)
+                && (Peek.Type is TokenType.SELECT or TokenType.ALL or TokenType.DISTINCT
+                    || (Peek.Type == TokenType.LPAREN && Peek2.Type is TokenType.SELECT or TokenType.LPAREN or TokenType.WITH)))
+                return false;
+
             // Join modifiers (INNER, LEFT, etc.) can be aliases if they are not followed
             // by tokens that unambiguously start a JOIN clause.
             var next = Peek;
@@ -463,28 +469,28 @@ public class Parser : IParser
             bool byName = false;
             if (Match(TokenType.UNION))
             {
-                op = Match(TokenType.ALL) ? SetOpType.UNION_ALL : SetOpType.UNION;
+                op = MatchSetQuantifier() ? SetOpType.UNION_ALL : SetOpType.UNION;
                 if (Current.Type == TokenType.BY) { Advance(); ConsumeWord("NAME", "Expected 'NAME' after 'BY'"); byName = true; }
             }
             else if (Match(TokenType.EXCEPT))
             {
-                op = SetOpType.EXCEPT;
+                op = MatchSetQuantifier() ? SetOpType.EXCEPT_ALL : SetOpType.EXCEPT;
             }
             else if (Match(TokenType.INTERSECT))
             {
-                op = SetOpType.INTERSECT;
+                op = MatchSetQuantifier() ? SetOpType.INTERSECT_ALL : SetOpType.INTERSECT;
             }
             else // MINUS — Oracle/DuckDB alias for EXCEPT
             {
                 Advance();
-                op = SetOpType.EXCEPT;
+                op = MatchSetQuantifier() ? SetOpType.EXCEPT_ALL : SetOpType.EXCEPT;
             }
 
             var right = ParseLaterTerm();
             // COMPAT_BREAK: 0.24 — INTERSECT runs before UNION and EXCEPT. All of them used to run from left to right (#378).
-            while (op != SetOpType.INTERSECT && Match(TokenType.INTERSECT))
+            while (op is not (SetOpType.INTERSECT or SetOpType.INTERSECT_ALL) && Match(TokenType.INTERSECT))
             {
-                right = new SetOperationStatement(right, SetOpType.INTERSECT, ParseLaterTerm());
+                right = new SetOperationStatement(right, MatchSetQuantifier() ? SetOpType.INTERSECT_ALL : SetOpType.INTERSECT, ParseLaterTerm());
                 steps++;
             }
             if (run.Count > 0 && (run[^1].Operation != op || byName))
@@ -493,7 +499,7 @@ public class Parser : IParser
                 run.Clear();
             }
             var operation = new SetOperationStatement(left, op, right) { ByName = byName };
-            if (byName || op is SetOpType.EXCEPT or SetOpType.INTERSECT) steps++;
+            if (byName || op is not (SetOpType.UNION or SetOpType.UNION_ALL)) steps++;
             else if (run.Count == 0) steps++;
             if (steps > MaxQueryNestingDepth)
                 throw new SyntaxException(
@@ -531,6 +537,14 @@ public class Parser : IParser
         }
     }
 
+    /// <summary>Reads the optional <c>ALL</c> or <c>DISTINCT</c> of a set operation. True for <c>ALL</c>.</summary>
+    private bool MatchSetQuantifier()
+    {
+        if (Match(TokenType.ALL)) return true;
+        Match(TokenType.DISTINCT);
+        return false;
+    }
+
     private bool AtSetOperator() =>
         Current.Type is TokenType.UNION or TokenType.EXCEPT or TokenType.INTERSECT || IsMinusKeyword();
 
@@ -544,12 +558,12 @@ public class Parser : IParser
     private (Statement Select, QueryTail? Tail) TakeTail(SelectStatement last)
     {
         if (last is { OrderBy: null, OrderByAll: false, LimitCount: null, Offset: null }) return (last, null);
-        if (last.WithTies)
+        if (last.WithTies && last.TopCount != null)
             throw new SyntaxException("TOP ... WITH TIES needs its own ORDER BY. Put this SELECT in parentheses.", last.Line, last.Column);
         if (last.Sample != null)
             throw new SyntaxException("USING SAMPLE after ORDER BY, LIMIT or OFFSET needs parentheses around this SELECT.", last.Line, last.Column);
-        return (last with { OrderBy = null, OrderByAll = false, OrderByAllDescending = false, LimitCount = null, Offset = null },
-            new QueryTail(last.OrderBy, last.OrderByAll, last.OrderByAllDescending, last.LimitCount, last.Offset));
+        return (last with { OrderBy = null, OrderByAll = false, OrderByAllDescending = false, LimitCount = null, Offset = null, WithTies = false },
+            new QueryTail(last.OrderBy, last.OrderByAll, last.OrderByAllDescending, last.LimitCount, last.Offset, last.WithTies));
     }
 
     private Statement ParseQueryTerm()
@@ -819,6 +833,8 @@ public class Parser : IParser
         var tail = ParseQueryTail();
         var orderBy = tail.OrderBy;
         var (limitCount, offset) = (tail.LimitCount, tail.Offset);
+        if (topCount != null && tail.WithTies)
+            throw new SyntaxException("Cannot combine TOP and FETCH ... WITH TIES in the same SELECT", startToken.Line, startToken.Column);
 
         // USING SAMPLE n PERCENT|% | n ROWS  [REPEATABLE (seed)]
         SampleClause? sample = null;
@@ -856,7 +872,7 @@ public class Parser : IParser
             IsDistinct = isDistinct,
             TopCount = topCount,
             IsTopPercent = isTopPercent,
-            WithTies = withTies,
+            WithTies = withTies || tail.WithTies,
             LimitCount = limitCount,
             Offset = offset,
             GroupingSet = groupingSet,
@@ -960,18 +976,33 @@ public class Parser : IParser
             if (!Match(TokenType.ROWS)) Match(TokenType.ROW);
         }
 
+        bool withTies = false;
         if (Match(TokenType.FETCH))
         {
             if (limitCount != null)
                 throw new SyntaxException("Cannot combine LIMIT and FETCH in the same SELECT", Current.Line, Current.Column);
 
             if (!Match(TokenType.FIRST)) Consume(TokenType.NEXT, "Expected FIRST or NEXT after FETCH");
-            limitCount = ParseExpression();
+            // FETCH FIRST ROW ONLY takes one row.
+            limitCount = Current.Type is TokenType.ROW or TokenType.ROWS
+                ? new LiteralExpression(1m, TokenType.NUMBER) { Line = Current.Line, Column = Current.Column }
+                : ParseExpression();
             if (!Match(TokenType.ROWS)) Consume(TokenType.ROW, "Expected ROW or ROWS after FETCH count");
-            Consume(TokenType.ONLY, "Expected ONLY after FETCH ROWS");
+            if (Current.Type == TokenType.WITH && Peek.Type == TokenType.TIES)
+            {
+                if (orderBy == null && !orderByAll)
+                    throw new SyntaxException("FETCH ... WITH TIES needs ORDER BY", Current.Line, Current.Column);
+                Advance();
+                Advance();
+                withTies = true;
+            }
+            else
+            {
+                Consume(TokenType.ONLY, "Expected ONLY or WITH TIES after FETCH ROWS");
+            }
         }
 
-        return new QueryTail(orderBy, orderByAll, orderByAllDesc, limitCount, offset);
+        return new QueryTail(orderBy, orderByAll, orderByAllDesc, limitCount, offset, withTies);
     }
 
     /// <summary>

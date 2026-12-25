@@ -19,7 +19,7 @@ SELECT [DISTINCT] [TOP n [PERCENT] [WITH TIES]]
   [QUALIFY <window_filter_predicate>]
   [ORDER BY ALL [ASC | DESC] | <sort_expression> [ASC | DESC] [NULLS FIRST | NULLS LAST] [, ...]]
   [OFFSET n ROWS]
-  [FETCH NEXT n ROWS ONLY | LIMIT n]
+  [FETCH {FIRST | NEXT} [n] {ROW | ROWS} {ONLY | WITH TIES} | LIMIT n]
   [ON FAILURE <failure_action>];
 ```
 
@@ -35,6 +35,7 @@ SELECT [DISTINCT] [TOP n [PERCENT] [WITH TIES]]
 | `WINDOW name AS (...)` | Defines a reusable named window clause for multiple `OVER name` function projections. |
 | `QUALIFY <cond>` | Filters calculated window function outputs without wrapping in a subquery or CTE. |
 | `ORDER BY ... NULLS FIRST \| NULLS LAST` | Places `NULL` first or last for one sort key, after `ASC` or `DESC`: `ORDER BY amount DESC NULLS LAST`. Without it `NULL` sorts lowest: first for `ASC` and last for `DESC`. Also valid in a window `ORDER BY` and in `WITHIN GROUP (ORDER BY ...)`. |
+| `WITH TIES` | After `TOP n` or `FETCH FIRST n ROWS`: also returns the rows that have the same `ORDER BY` values as the last one, so the result can have more than `n` rows. `FETCH ... WITH TIES` needs `ORDER BY`. |
 | `ON FAILURE ...` | Routes records violating inline `EXPECT` data quality rules (e.g. `QUARANTINE` or `WARN`). |
 
 ---

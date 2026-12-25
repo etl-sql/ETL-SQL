@@ -1,0 +1,266 @@
+# EXCEPT ALL, INTERSECT ALL and FETCH ... WITH TIES (#410). The expected values are worked out by hand.
+
+statement ok
+CREATE TABLE a(x INT, y VARCHAR(5))
+
+statement ok
+CREATE TABLE b(x INT, y VARCHAR(5))
+
+statement ok
+INSERT INTO a VALUES (1,'p'),(1,'p'),(1,'p'),(2,'q'),(3,'r'),(3,'r'),(NULL,NULL),(NULL,NULL)
+
+statement ok
+INSERT INTO b VALUES (1,'p'),(3,'r'),(3,'r'),(3,'r'),(NULL,NULL),(4,'s')
+
+# each row of b removes one equal row of a
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a EXCEPT ALL SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+2
+2
+1
+
+# MINUS is the same
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a MINUS ALL SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+2
+2
+1
+
+# MINUS straight after the table name
+query I
+SELECT x FROM a MINUS SELECT x FROM b
+----
+2
+
+# MINUS with parentheses
+query I
+SELECT x FROM a MINUS (SELECT x FROM b)
+----
+2
+
+# without ALL there are no duplicates
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a EXCEPT SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+2
+1
+
+# a row is in the result as often as in the side with fewer
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a INTERSECT ALL SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+1
+3
+2
+
+# the other way round
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM b INTERSECT ALL SELECT x, y FROM a) s GROUP BY x ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+1
+3
+2
+
+# the other way round
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM b EXCEPT ALL SELECT x, y FROM a) s GROUP BY x ORDER BY x NULLS FIRST
+----
+3
+1
+4
+1
+
+# without ALL
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a INTERSECT SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+1
+3
+1
+
+# DISTINCT is the default
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a EXCEPT DISTINCT SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+2
+1
+
+# DISTINCT is the default
+query II
+SELECT x, COUNT(*) FROM (SELECT x, y FROM a INTERSECT DISTINCT SELECT x, y FROM b) s GROUP BY x ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+1
+3
+1
+
+# DISTINCT is the default
+query I
+SELECT COUNT(*) FROM (SELECT x FROM a UNION DISTINCT SELECT x FROM b) s
+----
+5
+
+# an empty right side keeps all rows
+query I
+SELECT COUNT(*) FROM (SELECT x FROM a EXCEPT ALL SELECT x FROM b WHERE x > 9) s
+----
+8
+
+# an empty right side has nothing in common
+query I
+SELECT COUNT(*) FROM (SELECT x FROM a INTERSECT ALL SELECT x FROM b WHERE x > 9) s
+----
+0
+
+# an empty left side
+query I
+SELECT COUNT(*) FROM (SELECT x FROM a WHERE x > 9 EXCEPT ALL SELECT x FROM b) s
+----
+0
+
+# INTERSECT ALL runs first
+query I
+SELECT x FROM a EXCEPT ALL SELECT x FROM a INTERSECT ALL SELECT x FROM b ORDER BY x NULLS FIRST
+----
+NULL
+1
+1
+2
+
+# several from left to right
+query I
+SELECT x FROM a EXCEPT ALL SELECT x FROM b EXCEPT ALL SELECT x FROM b ORDER BY x NULLS FIRST
+----
+1
+2
+
+# mixed with and without ALL
+query I
+SELECT x FROM a EXCEPT ALL SELECT x FROM b EXCEPT SELECT x FROM b ORDER BY x
+----
+2
+
+statement error
+SELECT x, y FROM a EXCEPT ALL SELECT x FROM b
+
+statement error
+SELECT x FROM a INTERSECT ALL BY NAME SELECT x FROM b
+
+statement ok
+CREATE TABLE r(id INT, s INT)
+
+statement ok
+INSERT INTO r VALUES (1,50),(2,40),(3,40),(4,40),(5,30),(6,NULL),(7,NULL)
+
+# rows that are equal to the last one come too
+query I
+SELECT id FROM (SELECT id, s FROM r ORDER BY s DESC FETCH FIRST 2 ROWS WITH TIES) t ORDER BY id
+----
+1
+2
+3
+4
+
+# ONLY takes exactly that many
+query I
+SELECT COUNT(*) FROM (SELECT id, s FROM r ORDER BY s DESC FETCH FIRST 2 ROWS ONLY) t
+----
+2
+
+# no equal rows
+query I
+SELECT id FROM (SELECT id, s FROM r ORDER BY s DESC FETCH NEXT 1 ROW WITH TIES) t ORDER BY id
+----
+1
+
+# after OFFSET
+query I
+SELECT id FROM (SELECT id, s FROM r ORDER BY s DESC OFFSET 1 ROWS FETCH NEXT 1 ROWS WITH TIES) t ORDER BY id
+----
+2
+3
+4
+
+# NULL is equal to NULL
+query I
+SELECT id FROM (SELECT id, s FROM r ORDER BY s DESC NULLS LAST OFFSET 5 ROWS FETCH NEXT 1 ROWS WITH TIES) t ORDER BY id
+----
+6
+7
+
+# ORDER BY ALL
+query I
+SELECT COUNT(*) FROM (SELECT s FROM r ORDER BY ALL DESC FETCH FIRST 2 ROWS WITH TIES) t
+----
+4
+
+# more than there are
+query I
+SELECT COUNT(*) FROM (SELECT id, s FROM r ORDER BY s FETCH FIRST 99 ROWS WITH TIES) t
+----
+7
+
+# zero rows
+query I
+SELECT COUNT(*) FROM (SELECT id, s FROM r ORDER BY s FETCH FIRST 0 ROWS WITH TIES) t
+----
+0
+
+# zero rows with TOP
+query I
+SELECT COUNT(*) FROM (SELECT TOP 0 WITH TIES id, s FROM r ORDER BY s) t
+----
+0
+
+# one row is the default
+query I
+SELECT id FROM (SELECT id, s FROM r ORDER BY s DESC FETCH FIRST ROW ONLY) t
+----
+1
+
+# groups
+query II
+SELECT s, COUNT(*) FROM r WHERE s IS NOT NULL GROUP BY s ORDER BY COUNT(*) DESC FETCH FIRST 1 ROW WITH TIES
+----
+40
+3
+
+# a key that is not in the result
+query I
+SELECT COUNT(*) FROM (SELECT id FROM r ORDER BY s DESC FETCH FIRST 2 ROWS WITH TIES) t
+----
+4
+
+# the whole result of a set operation
+query I
+SELECT COUNT(*) FROM (SELECT s FROM r UNION ALL SELECT s FROM r ORDER BY s DESC FETCH FIRST 3 ROWS WITH TIES) t
+----
+8
+
+statement error
+SELECT TOP 1 id FROM r ORDER BY s FETCH FIRST 2 ROWS WITH TIES
+
+statement error
+SELECT id FROM r FETCH FIRST 2 ROWS WITH TIES
+
+statement error
+SELECT s FROM r UNION ALL SELECT s FROM r FETCH FIRST 3 ROWS WITH TIES

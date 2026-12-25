@@ -341,6 +341,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         {
             LimitCount = tail.LimitCount,
             Offset = tail.Offset,
+            WithTies = tail.WithTies,
         };
         var output = new SelectExecutionEngine(context, logger).ExecuteHeavyPipeline(
             statement, new StreamingQueryEngine(context, logger).ReplayBatches(first, enumerator), columns, names, names);

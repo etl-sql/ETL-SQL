@@ -414,6 +414,7 @@ public sealed record SelectStatement : Statement
     public bool IsDistinct { get; init; }
     public Expression? TopCount { get; init; }
     public bool IsTopPercent { get; init; }
+    /// <summary><c>TOP n WITH TIES</c> or <c>FETCH FIRST n ROWS WITH TIES</c>: also the rows with the same sort key as the last one.</summary>
     public bool WithTies { get; init; }
     public Expression? LimitCount { get; init; }
     public Expression? Offset { get; init; }
@@ -509,14 +510,15 @@ public sealed record FailureActionClause(
     public TableReference? TargetTable { get; init; }
 }
 
-public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT }
+public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT, EXCEPT_ALL, INTERSECT_ALL }
 
 /// <summary>
 /// The <c>ORDER BY</c>, <c>LIMIT</c> and <c>OFFSET</c> after a set operation. They apply to its whole result. A number in
 /// <see cref="OrderBy"/> is the position of a column.
 /// </summary>
 public sealed record QueryTail(
-    List<OrderByClause>? OrderBy, bool OrderByAll, bool OrderByAllDescending, Expression? LimitCount, Expression? Offset) : AstNode;
+    List<OrderByClause>? OrderBy, bool OrderByAll, bool OrderByAllDescending, Expression? LimitCount, Expression? Offset,
+    bool WithTies = false) : AstNode;
 
 public sealed record SetOperationStatement : Statement
 {

@@ -144,6 +144,7 @@ public class QueryCompiler(Evaluator evaluator)
     private static (Expression? Top, Expression? Limit) RowLimit(SelectStatement sel, ISqlDialect dialect)
     {
         var (top, limit) = (sel.TopCount, sel.LimitCount);
+        if (sel.WithTies && top == null && (sel.Offset != null || !dialect.SupportsTop)) throw CannotSend("FETCH ... WITH TIES");
         if (dialect.SupportsTop)
         {
             if (sel.Offset == null && top == null) return (limit, null);
@@ -218,6 +219,7 @@ public class QueryCompiler(Evaluator evaluator)
         if (s is SetOperationStatement setOp)
         {
             if (setOp.ByName) throw CannotSend("UNION BY NAME");
+            if (setOp.Operation is SetOpType.EXCEPT_ALL or SetOpType.INTERSECT_ALL) throw CannotSend("EXCEPT ALL or INTERSECT ALL");
             // Without parentheses, which not every database allows here, these clauses and nested parts would apply to
             // other rows than in the engine.
             if (setOp.Tail != null || HasRowLimitOrOrder(setOp.Left) || HasRowLimitOrOrder(setOp.Right))

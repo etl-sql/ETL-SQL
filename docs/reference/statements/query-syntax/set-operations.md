@@ -25,6 +25,11 @@ SELECT id FROM #full_list
 MINUS
 SELECT id FROM #processed;
 
+-- EXCEPT ALL and INTERSECT ALL keep duplicates
+SELECT id FROM #full_list
+EXCEPT ALL
+SELECT id FROM #processed;
+
 -- UNION [ALL] BY NAME aligns inputs by column name (not position); missing columns become NULL
 SELECT 1 AS a, 2 AS b
 UNION BY NAME
@@ -37,6 +42,17 @@ SELECT 3 AS a;                    -- (1,2), (3, NULL)
 
 `UNION`, `UNION ALL`, `EXCEPT` and `INTERSECT` match columns by position, and the result has the names of the first
 query. Each query must return the same number of columns. `BY NAME` matches by name instead.
+
+`UNION`, `EXCEPT` and `INTERSECT` return each row once. With `ALL` they count the rows. For a row that is `m` times in the
+first query and `n` times in the second:
+
+| Operation | Times in the result |
+| :--- | :--- |
+| `UNION ALL` | `m + n` |
+| `EXCEPT ALL` | `m - n`, or 0 when `n` is larger |
+| `INTERSECT ALL` | the smaller of `m` and `n` |
+
+`DISTINCT` after the operation is the default and can be written: `UNION DISTINCT`. Two `NULL` values are equal here.
 
 ## Order of Evaluation
 

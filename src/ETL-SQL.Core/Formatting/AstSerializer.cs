@@ -579,14 +579,13 @@ public static class AstSerializer
         var order = s.OrderByAll ? $" ORDER BY ALL{(s.OrderByAllDescending ? " DESC" : "")}"
                      : s.OrderBy != null && s.OrderBy.Count > 0
                            ? $" ORDER BY {string.Join(", ", s.OrderBy.Select(o => o.ToSql()))}" : "";
-        var limit = s.LimitCount != null ? $" LIMIT {s.LimitCount.ToSql()}" : "";
-        var offset = s.Offset != null ? $" OFFSET {s.Offset.ToSql()} ROWS" : "";
+        var limit = FormatRowLimit(s.LimitCount, s.Offset, s.WithTies);
         var forCl = s.ForClause != null ? $" {s.ForClause.ToSql()}" : "";
         var sample = s.Sample != null
             ? $" USING SAMPLE {s.Sample.Count}{(s.Sample.IsPercent ? " PERCENT" : " ROWS")}" + (s.Sample.Seed.HasValue ? $" REPEATABLE ({s.Sample.Seed})" : "")
             : "";
         var onFailure = FormatOnFailureClauses(s.OnFailureActions);
-        return $"{with}SELECT {distinct}{top}{cols}{into}{from}{joins}{where}{group}{having}{window}{qualify}{order}{limit}{offset}{sample}{forCl}{onFailure};";
+        return $"{with}SELECT {distinct}{top}{cols}{into}{from}{joins}{where}{group}{having}{window}{qualify}{order}{limit}{sample}{forCl}{onFailure};";
     }
 
     /// <summary>
@@ -661,6 +660,8 @@ public static class AstSerializer
             SetOpType.UNION_ALL => "UNION ALL",
             SetOpType.EXCEPT => "EXCEPT",
             SetOpType.INTERSECT => "INTERSECT",
+            SetOpType.EXCEPT_ALL => "EXCEPT ALL",
+            SetOpType.INTERSECT_ALL => "INTERSECT ALL",
             _ => "UNION"
         };
         if (s.ByName) op += " BY NAME";
@@ -672,9 +673,14 @@ public static class AstSerializer
         if (tail == null) return "";
         var order = tail.OrderByAll ? $" ORDER BY ALL{(tail.OrderByAllDescending ? " DESC" : "")}"
             : tail.OrderBy is { Count: > 0 } ? $" ORDER BY {string.Join(", ", tail.OrderBy.Select(o => o.ToSql()))}" : "";
-        var limit = tail.LimitCount != null ? $" LIMIT {tail.LimitCount.ToSql()}" : "";
-        var offset = tail.Offset != null ? $" OFFSET {tail.Offset.ToSql()} ROWS" : "";
-        return order + limit + offset;
+        return order + FormatRowLimit(tail.LimitCount, tail.Offset, tail.WithTies);
+    }
+
+    private static string FormatRowLimit(Expression? count, Expression? offset, bool withTies)
+    {
+        var skip = offset != null ? $" OFFSET {offset.ToSql()} ROWS" : "";
+        if (count == null) return skip;
+        return withTies ? $"{skip} FETCH FIRST {count.ToSql()} ROWS WITH TIES" : $" LIMIT {count.ToSql()}{skip}";
     }
 
     private static string FormatInsert(InsertStatement s)
