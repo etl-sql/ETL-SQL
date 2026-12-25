@@ -1,0 +1,77 @@
+# XMLTABLE and JSON_TABLE with a COLUMNS list (#439)
+
+query IT rowsort
+SELECT * FROM XMLTABLE('<root><row><id>1</id><name>A</name></row><row><id>2</id></row></root>', '/root/row' COLUMNS (id INT PATH 'id', name VARCHAR(100) PATH 'name'))
+----
+1
+A
+2
+NULL
+
+# attributes, FOR ORDINALITY, EXISTS, DEFAULT and a value of the row itself
+query IIRITI rowsort
+SELECT * FROM XMLTABLE('<r><i n="5"><v>1.50</v></i><i n="x">t</i></r>', '/r/i' COLUMNS (k FOR ORDINALITY, n INT PATH '@n' DEFAULT -1 ON ERROR, v DECIMAL(5,2) PATH 'v' DEFAULT 9 ON EMPTY, e INT EXISTS PATH 'v', t VARCHAR(10) PATH 'text()', c INT PATH 'count(v)'))
+----
+1
+5
+1.500
+1
+NULL
+1
+2
+-1
+9.000
+0
+t
+0
+
+query I nosort
+SELECT COUNT(*) FROM XMLTABLE(NULL, '/r/i' COLUMNS (n INT PATH '@n'))
+----
+0
+
+query I nosort
+SELECT COUNT(*) FROM XMLTABLE('<r/>', '/r/i' COLUMNS (n INT PATH '@n'))
+----
+0
+
+# a type that does not fit gives NULL without DEFAULT ... ON ERROR, as in JSON_TABLE
+query I nosort
+SELECT n FROM XMLTABLE('<r><i>abc</i></r>', '/r/i' COLUMNS (n INT PATH '.'))
+----
+NULL
+
+query II nosort
+SELECT SUM(t.n) AS s, COUNT(*) AS c FROM XMLTABLE('<r><i>1</i><i>2</i><i>3</i></r>', '/r/i' COLUMNS (n INT PATH '.')) AS t WHERE t.n > 1
+----
+5
+2
+
+query II rowsort
+SELECT o.id, x.n FROM (VALUES (1, '<r><i>10</i><i>11</i></r>'), (2, '<r/>'), (3, NULL)) AS o(id, doc) CROSS APPLY XMLTABLE(o.doc, '/r/i' COLUMNS (n INT PATH '.')) AS x
+----
+1
+10
+1
+11
+
+statement error
+SELECT * FROM XMLTABLE('<r><i>', '/r/i' COLUMNS (n INT PATH '.'))
+
+statement error
+SELECT * FROM XMLTABLE('<r><i>', '/r/i')
+
+statement error
+SELECT * FROM XMLTABLE('<r/>', '/r/[' COLUMNS (n INT PATH '.'))
+
+query IITT rowsort
+SELECT * FROM JSON_TABLE('[{"id":1,"o":{"k":[1,2]}},{"id":"x"}]', '$[*]' COLUMNS (k FOR ORDINALITY, id INT PATH '$.id' DEFAULT -1 ON ERROR, o VARCHAR(50) PATH '$.o' DEFAULT 'none' ON EMPTY, e INT EXISTS PATH '$.o.k[1]'))
+----
+1
+1
+{"k":[1,2]}
+1
+2
+-1
+none
+0

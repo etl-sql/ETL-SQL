@@ -410,3 +410,4 @@ history. Review coordinated file and manifest edits together. Run
 | window.test | 4 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | window_ignore_nulls.test | 8 | 28 | I | Memory and spill | Arrow and JSON eligible | Local |
 | with_in_query_expression.test | 3 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
+| xmltable_columns.test | 3 | 8 | IRT | Memory and spill | Arrow and JSON eligible | Local |

@@ -233,7 +233,7 @@ namespace ETL_SQL.Tests.Engine
             await eval.Evaluate(Parse(@"
                 GENERATE 3 ROWS INTO #G WITH (SEED = 42) AS (
                     Id = 'SEQUENCE(1,1)',
-                    Val = 'INTEGER(1,100)'
+                    Val = 'RANDOM_INT(1,100)'
                 );
                 SELECT COUNT(*) AS N FROM #G;
             "));

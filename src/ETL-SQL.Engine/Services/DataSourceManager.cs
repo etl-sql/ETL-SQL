@@ -221,7 +221,7 @@ public class DataSourceManager(
             }
 
             bool isGlobalBuiltin = table.FunctionCall.FunctionName.Equals("LINEAGE", StringComparison.OrdinalIgnoreCase)
-                || table.FunctionCall.FunctionName.Equals("JSON_TABLE", StringComparison.OrdinalIgnoreCase);
+                || table.FunctionCall.FunctionName.ToUpperInvariant() is "JSON_TABLE" or "XMLTABLE";
 
             if (!isGlobalBuiltin && (table.ConnectionName != null || table.SchemaName != null))
             {
@@ -248,8 +248,7 @@ public class DataSourceManager(
                 return new LineageDataSource(_evaluator.LineageTracker, targetTbl, targetCol);
             }
 
-            if (table.FunctionCall.FunctionName.Equals("JSON_TABLE", StringComparison.OrdinalIgnoreCase) &&
-                table.FunctionCall.JsonTable != null)
+            if (table.FunctionCall.JsonTable != null)
             {
                 return await BuildJsonTableDataSourceAsync(table.FunctionCall);
             }
@@ -629,7 +628,12 @@ public class DataSourceManager(
         }
 
         DataTable dt;
-        try { dt = await JsonFunctions.BuildJsonTableWithColumns(json, rowPath, columns); }
+        try
+        {
+            dt = functionCall.FunctionName.Equals("XMLTABLE", StringComparison.OrdinalIgnoreCase)
+                ? await XmlFunctions.BuildXmlTableWithColumns(json, rowPath, columns)
+                : await JsonFunctions.BuildJsonTableWithColumns(json, rowPath, columns);
+        }
         catch (Exception ex) when (scope.MustReplace(ex)) { throw ProtectedValueException.Failed(ex); }
         if (scope.IsProtected) ProtectCells(dt);
         var mem = new InMemoryDataSource();

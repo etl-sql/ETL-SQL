@@ -70,6 +70,7 @@ namespace ETL_SQL.Tests.Statements
         }
 
         [Fact]
+        [Trait("CompatBreak", "0.24")]
         public async Task TestBulkInsertWithMaxErrors()
         {
             // 1. Setup Data
@@ -106,7 +107,7 @@ namespace ETL_SQL.Tests.Statements
                 // More write attempts than the old row-by-row (which was 3), but far fewer for low-error-rate
                 // large batches (O(N + M·log N) vs O(N)).
                 Assert.Equal(6, failingDs.FailedWrites);
-                Assert.Equal(5, (int)_evaluator.Telemetry.RowsProcessed);
+                Assert.Equal(3, (int)_evaluator.Telemetry.LastStatementRowsProcessed); // @@ROWCOUNT (#436)
             }
             finally
             {

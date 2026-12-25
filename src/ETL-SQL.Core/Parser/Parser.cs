@@ -1616,7 +1616,7 @@ public class Parser : IParser
             if (allowFunction && Match(TokenType.LPAREN))
             {
                 var funcName = parts[^1];
-                var funcCall = funcName.Equals("JSON_TABLE", StringComparison.OrdinalIgnoreCase)
+                var funcCall = funcName.ToUpperInvariant() is "JSON_TABLE" or "XMLTABLE"
                     ? ParseJsonTableFunctionCall(funcName, t)
                     : ParseTableFunctionCall(funcName, t);
 
@@ -1762,6 +1762,7 @@ public class Parser : IParser
         return new FunctionCallExpression(funcName, args) { Line = startToken.Line, Column = startToken.Column };
     }
 
+    /// <summary>Parses the arguments of JSON_TABLE or XMLTABLE, with an optional COLUMNS list.</summary>
     private FunctionCallExpression ParseJsonTableFunctionCall(string funcName, Token startToken)
     {
         var args = new List<Expression>();
@@ -1777,17 +1778,17 @@ public class Parser : IParser
 
             if (Match(TokenType.COLUMNS))
             {
-                Consume(TokenType.LPAREN, "Expected '(' after JSON_TABLE COLUMNS");
+                Consume(TokenType.LPAREN, $"Expected '(' after {funcName} COLUMNS");
                 var columns = new List<JsonTableColumnSpec>();
                 if (Current.Type != TokenType.RPAREN)
                 {
-                    columns.Add(ParseJsonTableColumnSpec());
+                    columns.Add(ParseJsonTableColumnSpec(funcName));
                     while (Match(TokenType.COMMA))
                     {
-                        columns.Add(ParseJsonTableColumnSpec());
+                        columns.Add(ParseJsonTableColumnSpec(funcName));
                     }
                 }
-                Consume(TokenType.RPAREN, "Expected ')' after JSON_TABLE COLUMNS list");
+                Consume(TokenType.RPAREN, $"Expected ')' after {funcName} COLUMNS list");
                 spec = new JsonTableSpec(columns);
             }
             else
@@ -1798,26 +1799,26 @@ public class Parser : IParser
                 }
             }
 
-            Consume(TokenType.RPAREN, "Expected ')' after JSON_TABLE arguments");
+            Consume(TokenType.RPAREN, $"Expected ')' after {funcName} arguments");
         }
 
         return new FunctionCallExpression(funcName, args) { Line = startToken.Line, Column = startToken.Column, JsonTable = spec };
     }
 
-    private JsonTableColumnSpec ParseJsonTableColumnSpec()
+    private JsonTableColumnSpec ParseJsonTableColumnSpec(string funcName)
     {
-        string name = ConsumeIdentifier("Expected JSON_TABLE column name").Value;
+        string name = ConsumeIdentifier($"Expected {funcName} column name").Value;
 
         if (Match(TokenType.FOR))
         {
-            ConsumeWord("ORDINALITY", "Expected ORDINALITY after FOR in JSON_TABLE column");
+            ConsumeWord("ORDINALITY", $"Expected ORDINALITY after FOR in {funcName} column");
             return new JsonTableColumnSpec(name, "INT", null, ForOrdinality: true);
         }
 
         string? typeName = null;
         if (Current.Type != TokenType.PATH && Current.Type != TokenType.EXISTS)
         {
-            typeName = ConsumeIdentifier("Expected JSON_TABLE column type").Value;
+            typeName = ConsumeIdentifier($"Expected {funcName} column type").Value;
             if (Match(TokenType.LPAREN))
             {
                 var parts = new List<string>();
@@ -1826,13 +1827,13 @@ public class Parser : IParser
                     parts.Add(Advance().Value);
                     while (Match(TokenType.COMMA)) parts.Add(Advance().Value);
                 }
-                Consume(TokenType.RPAREN, "Expected ')' after JSON_TABLE type arguments");
+                Consume(TokenType.RPAREN, $"Expected ')' after {funcName} type arguments");
                 typeName += $"({string.Join(", ", parts)})";
             }
         }
 
         bool exists = Match(TokenType.EXISTS);
-        Consume(TokenType.PATH, "Expected PATH in JSON_TABLE column");
+        Consume(TokenType.PATH, $"Expected PATH in {funcName} column");
         var path = _expressionParser.ParseExpression();
 
         Expression? defaultOnEmpty = null;
@@ -1840,10 +1841,10 @@ public class Parser : IParser
         while (Match(TokenType.DEFAULT))
         {
             var defaultValue = _expressionParser.ParseExpression();
-            Consume(TokenType.ON, "Expected ON after JSON_TABLE DEFAULT value");
+            Consume(TokenType.ON, $"Expected ON after {funcName} DEFAULT value");
             if (MatchWord("EMPTY")) defaultOnEmpty = defaultValue;
             else if (MatchWord("ERROR")) defaultOnError = defaultValue;
-            else throw new SyntaxException("Expected EMPTY or ERROR after JSON_TABLE DEFAULT ... ON", Current.Line, Current.Column);
+            else throw new SyntaxException($"Expected EMPTY or ERROR after {funcName} DEFAULT ... ON", Current.Line, Current.Column);
         }
 
         return new JsonTableColumnSpec(name, typeName, path, Exists: exists, DefaultOnEmpty: defaultOnEmpty, DefaultOnError: defaultOnError);

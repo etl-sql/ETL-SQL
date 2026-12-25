@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 
 namespace ETL_SQL.Core;
 
@@ -14,56 +17,79 @@ public class DataGenerator
         _random = seed.HasValue ? new Random(seed.Value) : new Random();
     }
 
+    /// <summary>Generates the rows. A wrong rule is an error here, before the first row is asked for.</summary>
+    /// <exception cref="ExecutionException">A rule names an unknown generator or has a wrong argument.</exception>
     public IEnumerable<Dictionary<string, object?>> GenerateRows(int rowCount, List<GenerateRule> rules)
     {
-        var generators = rules.Select(r => new { r.ColumnName, Generator = CreateGenerator(r.Rule) }).ToList();
+        // COMPAT_BREAK: 0.24 — a wrong rule wrote its own text, or NULL, into every row (#435).
+        var generators = rules.Select(r => (r.ColumnName, Next: CreateGenerator(r.Rule.Trim()))).ToList();
+        return Rows();
 
-        for (int i = 0; i < rowCount; i++)
+        IEnumerable<Dictionary<string, object?>> Rows()
         {
-            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var g in generators)
+            for (int i = 0; i < rowCount; i++)
             {
-                try
-                {
-                    row[g.ColumnName] = g.Generator(i);
-                }
-                catch
-                {
-                    row[g.ColumnName] = null;
-                }
+                var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (column, next) in generators) row[column] = next(i);
+                yield return row;
             }
-            yield return row;
         }
     }
 
     private Func<int, object?> CreateGenerator(string rule)
     {
-        var match = Regex.Match(rule.Trim(), @"^(\w+)\((.*)\)$");
-        if (!match.Success)
-        {
-            // Literal fallback — handles raw strings or values
-            return _ => rule.Trim('\'', '\"');
-        }
+        if (rule.Equals("SEQUENCE", StringComparison.OrdinalIgnoreCase)) rule = "SEQUENCE()";
+        var match = Regex.Match(rule, @"^(\w+)\((.*)\)$", RegexOptions.Singleline);
+        if (!match.Success) return _ => rule.Trim('\'', '\"');
 
-        string funcName = match.Groups[1].Value.ToUpperInvariant();
         string[] args = ParseArgs(match.Groups[2].Value);
-
-        switch (funcName)
+        switch (match.Groups[1].Value.ToUpperInvariant())
         {
             case "SEQUENCE":
-                return CreateSequenceGenerator(args);
+                return CreateSequenceGenerator(rule, args);
             case "RANDOM_INT":
-                return CreateRandomIntGenerator(args);
+                var (low, high) = Range(rule, args, text => (int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n), n));
+                return _ => high == int.MaxValue ? (int)_random.NextInt64(low, (long)high + 1) : _random.Next(low, high + 1);
             case "RANDOM_DECIMAL":
-                return CreateRandomDecimalGenerator(args);
-            case "RANDOM":
-                return CreateRandomValueGenerator(args);
+                var (min, max) = Range(rule, args.Length == 0 ? ["0", "100"] : args,
+                    text => (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var n), n));
+                return _ => (decimal)(_random.NextDouble() * ((double)max - (double)min) + (double)min);
+            case "RANDOM_DATE":
+                var (from, to) = Range(rule, args, text => (EvaluationUtils.SafeTryParseDate(text, out var d), d));
+                // Two dates without a time give whole days.
+                var unit = from.TimeOfDay == TimeSpan.Zero && to.TimeOfDay == TimeSpan.Zero ? TimeSpan.TicksPerDay : TimeSpan.TicksPerSecond;
+                return _ => from.AddTicks(_random.NextInt64((to - from).Ticks / unit + 1) * unit);
+            case "RANDOM" when args.Length == 1 && int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var length):
+                return _ => string.Create(length, _random, (text, random) =>
+                {
+                    const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+                    for (var i = 0; i < text.Length; i++) text[i] = letters[random.Next(letters.Length)];
+                });
+            case "RANDOM" or "CHOICE":
+                if (args.Length == 0) throw Wrong(rule, "it needs at least one value");
+                var values = args.Select(Unquote).ToArray();
+                return _ => values[_random.Next(values.Length)];
+            case "VALUE":
+                if (args.Length != 1) throw Wrong(rule, "it needs one value; put quotes around a value with a comma");
+                return _ => Unquote(args[0]);
             default:
-                return _ => rule; // Fallback
+                throw Wrong(rule, "the generators are SEQUENCE, RANDOM, RANDOM_INT, RANDOM_DECIMAL, RANDOM_DATE, CHOICE and VALUE. Use VALUE('...') for a fixed text");
         }
     }
 
-    private string[] ParseArgs(string argsContent)
+    private static ExecutionException Wrong(string rule, string reason) => new($"GENERATE cannot use the rule '{rule}': {reason}.");
+
+    private static string Unquote(string text) => text.Trim('\'', '\"');
+
+    private static (T Low, T High) Range<T>(string rule, string[] args, Func<string, (bool Ok, T Value)> parse) where T : IComparable<T>
+    {
+        if (args.Length != 2) throw Wrong(rule, "it needs a lowest and a highest value");
+        T Read(string text) => parse(Unquote(text)) is (true, var value) ? value : throw Wrong(rule, $"{text} is not a value of the right type");
+        var (low, high) = (Read(args[0]), Read(args[1]));
+        return low.CompareTo(high) <= 0 ? (low, high) : throw Wrong(rule, "the lowest value is greater than the highest");
+    }
+
+    private static string[] ParseArgs(string argsContent)
     {
         if (string.IsNullOrWhiteSpace(argsContent)) return Array.Empty<string>();
 
@@ -85,60 +111,34 @@ public class DataGenerator
         return args.ToArray();
     }
 
-    private Func<int, object?> CreateSequenceGenerator(string[] args)
+    // SEQUENCE(start, step, unit)
+    private static Func<int, object?> CreateSequenceGenerator(string rule, string[] args)
     {
-        // SEQUENCE(start, step, unit)
-        if (args.Length == 0) return index => index;
+        if (args.Length > 3) throw Wrong(rule, "it takes a start, a step and a unit");
+        string start = args.Length > 0 ? Unquote(args[0]) : "1";
+        decimal step = 1;
+        if (args.Length > 1 && !decimal.TryParse(args[1], NumberStyles.Number, CultureInfo.InvariantCulture, out step))
+            throw Wrong(rule, $"the step {args[1]} is not a number");
+        string unit = args.Length > 2 ? Unquote(args[2]).ToUpperInvariant().TrimEnd('S') : "DAY";
 
-        string startStr = args[0].Trim('\'', '\"');
-        decimal step = args.Length > 1 && decimal.TryParse(args[1], System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var s) ? s : 1;
-        string unit = args.Length > 2 ? args[2].ToUpperInvariant().Trim('\'', '\"') : "";
-
-        if (ETL_SQL.Core.Data.EvaluationUtils.SafeTryParseDate(startStr, out var startDate))
+        if (EvaluationUtils.SafeTryParseDate(start, out var date))
         {
-            return index =>
+            Func<double, DateTime> add = unit switch
             {
-                double currentOffset = (double)(index * step);
-                switch (unit)
-                {
-                    case "DAY": case "DAYS": return startDate.AddDays(currentOffset);
-                    case "MONTH": case "MONTHS": return startDate.AddMonths((int)currentOffset);
-                    case "YEAR": case "YEARS": return startDate.AddYears((int)currentOffset);
-                    case "HOUR": case "HOURS": return startDate.AddHours(currentOffset);
-                    case "MINUTE": case "MINUTES": return startDate.AddMinutes(currentOffset);
-                    case "SECOND": case "SECONDS": return startDate.AddSeconds(currentOffset);
-                    default: return startDate.AddDays(currentOffset);
-                }
+                "DAY" => date.AddDays,
+                "MONTH" => n => date.AddMonths((int)n),
+                "YEAR" => n => date.AddYears((int)n),
+                "HOUR" => date.AddHours,
+                "MINUTE" => date.AddMinutes,
+                "SECOND" => date.AddSeconds,
+                _ => throw Wrong(rule, $"the unit {args[2]} is not DAY, MONTH, YEAR, HOUR, MINUTE or SECOND"),
             };
+            return index => add((double)(index * step));
         }
 
-        if (decimal.TryParse(startStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var startNum))
-        {
-            return index => startNum + (index * step);
-        }
-
-        return index => index;
-    }
-
-    private Func<int, object?> CreateRandomIntGenerator(string[] args)
-    {
-        int min = args.Length > 0 && int.TryParse(args[0], out var low) ? low : 0;
-        int max = args.Length > 1 && int.TryParse(args[1], out var high) ? high : int.MaxValue;
-        return _ => _random.Next(min, max + 1);
-    }
-
-    private Func<int, object?> CreateRandomDecimalGenerator(string[] args)
-    {
-        double min = args.Length > 0 && double.TryParse(args[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var low) ? low : 0;
-        double max = args.Length > 1 && double.TryParse(args[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var high) ? high : 100;
-        return _ => (decimal)(_random.NextDouble() * (max - min) + min);
-    }
-
-    private Func<int, object?> CreateRandomValueGenerator(string[] args)
-    {
-        var values = args.Select(v => v.Trim('\'', '\"')).ToArray();
-        if (values.Length == 0) return _ => null;
-        return _ => values[_random.Next(0, values.Length)];
+        if (!decimal.TryParse(start, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
+            throw Wrong(rule, $"the start {args[0]} is not a number or a date");
+        return index => number + (index * step);
     }
 
     // Support for stress tests

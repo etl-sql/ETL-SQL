@@ -17,6 +17,27 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `XMLTABLE` refuses XML that is not well formed (#439)
+- **What changed**: It gave an empty table. It is an error now.
+- **Who is affected**: Scripts that use `XMLTABLE` on text that may not be XML.
+- **Migration**: Use `TRY ... CATCH`, or test the text first.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: `@@ROWCOUNT` after `BULK INSERT` counts loaded rows (#436)
+- **What changed**: Rows that `MAXERRORS` skipped were counted too. They are no longer counted.
+- **Who is affected**: Scripts that read `@@ROWCOUNT` after a `BULK INSERT` with `MAXERRORS`.
+- **Migration**: Remove a correction for the skipped rows, if the script has one.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: a wrong `GENERATE` rule is an error (#435)
+- **What changed**: An unknown generator wrote its own text into every row, and a wrong argument gave `NULL`. Both are errors now. `SEQUENCE`, `VALUE`, `CHOICE` and `RANDOM_DATE` now give values, `RANDOM(12)` gives a text of 12 characters, and `SEQUENCE()` starts at 1 instead of 0.
+- **Who is affected**: Scripts whose `GENERATE` rules look like a function that does not exist, use one of these generators, or have a wrong argument.
+- **Migration**: Use a generator from the reference page, or `VALUE('...')` for a fixed text.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `GENERATE CALENDAR` writes English names (#434)
 - **What changed**: `MonthName`, `MonthShortName`, `DayName` and `DayShortName` were in the language of the server. They are now always English, as in the other date functions.
 - **Who is affected**: Scripts that use `GENERATE CALENDAR` on a server with another language than English.

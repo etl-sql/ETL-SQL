@@ -51,6 +51,8 @@ PRINT 'Loaded: ' + @@ROWCOUNT;
 
 Use a FLATFILE connection for additional parsing controls such as encoding and fixed-width layouts.
 
+`@@ROWCOUNT` is the number of loaded rows, without the rows that `MAXERRORS` skipped.
+
 ## References
 
 - [File Operations](README.md)

@@ -43,7 +43,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.Options != null && stmt.Options.TryGetValue("SEED", out var seedExpr))
         {
             var seedVal = await context.EvaluationContext.EvaluateOperand(seedExpr, new Row());
-            if (seedVal != null && int.TryParse(seedVal.ToString(), out int s)) seed = s;
+            seed = int.TryParse(seedVal?.ToString(), out int s) ? s : throw new ExecutionException($"GENERATE: SEED must be a whole number, not '{seedVal}'.");
         }
 
         // 3. Generate Data
