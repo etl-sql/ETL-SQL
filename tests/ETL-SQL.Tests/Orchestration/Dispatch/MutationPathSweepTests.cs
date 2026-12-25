@@ -79,10 +79,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
                 ["File.Move("] = (1, "RestoreBackup, called only inside the guarded commit"),
                 ["File.Delete("] = (1, "SafeDelete: staging and backup cleanup, or inside the guarded restore"),
             }),
-            ["ETL-SQL.Engine/Handlers/DatasetTransport.cs"] = new(0, new Dictionary<string, (int, string)>(StringComparer.Ordinal)
-            {
-                ["Directory.Delete("] = (1, "removes the engine temp directory of the plaintext re-encryption copy; not an effect"),
-            }),
+            ["ETL-SQL.Engine/Handlers/DatasetTransport.cs"] = new(0, NoneUnguarded),
             // durable dispatch: report objects, subscriptions and lineage export files (route REPORT-OBJECT).
             ["ETL-SQL.Engine/Handlers/AlterPortalSubscriptionHandler.cs"] = new(1, NoneUnguarded),
             ["ETL-SQL.Engine/Handlers/AlterReportObjectStatementHandler.cs"] = new(1, NoneUnguarded),

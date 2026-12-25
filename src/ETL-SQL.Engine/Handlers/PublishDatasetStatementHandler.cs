@@ -134,7 +134,7 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
             using var datasetKey = await DatasetKeyResolution.ResolveAsync(context);
             var atRest = new EncryptionOptions(BuildAtRestOptions(datasetKey.Password));
 
-            var tempPlain = DatasetTransport.CreatePlaintextStagingPath("__ds_publish");
+            var tempPlain = FileConnectorPathHelper.CreatePrivateWorkPath();
             try
             {
                 // Decrypt the portable file once with the transport credential, then re-encrypt at rest.
@@ -144,7 +144,7 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
             }
             finally
             {
-                DatasetTransport.CleanupPlaintextStaging(tempPlain);
+                TempFileHelper.SafeDelete(tempPlain, _logger);
             }
 
             metadata.Id = id;
