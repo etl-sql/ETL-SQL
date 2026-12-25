@@ -229,11 +229,13 @@ public sealed partial class StudioPaginatedJourneyTests
 
     /// <summary>Puts the caret at the start of the one line that reads <paramref name="text"/>; returns its number.</summary>
     private static Task<int> GoToLineAsync(IPage page, string text) => page.EvaluateAsync<int>("""
-        text => {
+        async text => {
           const lines = window.__STUDIO__.state.editorInstance.getValue().split(/\r?\n/);
           const matches = lines.map((line, index) => line === text ? index + 1 : 0).filter(Boolean);
           if (matches.length !== 1) throw new Error(`${matches.length} lines read: ${text}`);
           window.__STUDIO__.state.editorInstance.gotoLine(matches[0], 1);
+          // The editor scrolls in the next frame, also sideways when a line is wide. A key before that moves from the old position.
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
           return matches[0];
         }
         """, text);

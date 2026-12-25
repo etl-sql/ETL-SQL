@@ -170,6 +170,7 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
 }
 
 /// <summary>Every connector that replaces or changes data takes part in the suite, or has a reason not to.</summary>
+[Trait("Category", "Integration")]
 public class ConnectorContractCoverageTests
 {
     private static readonly Dictionary<string, string> Excused = new(StringComparer.OrdinalIgnoreCase)
