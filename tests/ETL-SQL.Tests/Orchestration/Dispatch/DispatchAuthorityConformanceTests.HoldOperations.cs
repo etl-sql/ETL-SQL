@@ -90,7 +90,7 @@ public abstract partial class DispatchAuthorityConformanceTests
         using var events = SecurityEventRuntime.UseSinkForScope(sink);
 
         Refused(await holds.AttestAsync(Operator("reconciler"), hold, producer, RetirementPart.Both, "r", "a", "op-1"), HoldOperations.NotPermitted);
-        foreach (var who in new[] { Operator("passer-by"), null, Operator("") with { RealUser = " " } })
+        foreach (var who in new[] { Operator("passer-by"), null, Operator("") with { RealUser = "\t" } })
         {
             Refused(await holds.ListAsync(who), HoldOperations.NotPermitted);
             Refused(await holds.ReadAsync(who, hold), HoldOperations.NotPermitted);

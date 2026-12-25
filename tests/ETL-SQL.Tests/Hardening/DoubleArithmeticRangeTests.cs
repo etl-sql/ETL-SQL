@@ -34,8 +34,8 @@ namespace ETL_SQL.Tests.Hardening
             Assert.Equal(double.NaN, BinaryOperatorFactory.Execute(TokenType.PLUS, double.NaN, 1m));
 
         [Fact]
-        public void InRangeValues_KeepDecimalResults() =>
-            Assert.Equal(0.3m, BinaryOperatorFactory.Execute(TokenType.PLUS, 0.1, 0.2m));
+        public void InRangeValues_AreCalculatedInDecimal_AndStayFloat() =>
+            Assert.Equal(0.3d, BinaryOperatorFactory.Execute(TokenType.PLUS, 0.1, 0.2m));
 
         [Fact]
         public void TextStillConcatenates() =>
