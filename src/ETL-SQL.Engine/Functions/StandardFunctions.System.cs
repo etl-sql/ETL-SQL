@@ -36,11 +36,12 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("CONVERT", ConvertValue, "CONVERT(type, expr[, style]): Converts to type, optionally using a style code.");
             registry.RegisterWithHelp("TRY_CONVERT", TryConvertValue, "TRY_CONVERT(type, expr[, style]): Converts to type (optionally using a style code) or returns NULL on failure.");
 
-            registry.RegisterWithHelp("ERROR_NUMBER", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Number ?? 0, "ERROR_NUMBER(): Returns the error number of the error that caused the CATCH block to run.");
+            // COMPAT_BREAK: 0.24 — NULL outside a CATCH block. It was 0 (#429).
+            registry.RegisterWithHelp("ERROR_NUMBER", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Number, "ERROR_NUMBER(): Returns the error number of the error that caused the CATCH block to run.");
             registry.RegisterWithHelp("ERROR_MESSAGE", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Message, "ERROR_MESSAGE(): Returns the message text of the error that caused the CATCH block to run.");
-            registry.RegisterWithHelp("ERROR_SEVERITY", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Severity ?? 0, "ERROR_SEVERITY(): Returns the severity of the error that caused the CATCH block to run.");
-            registry.RegisterWithHelp("ERROR_STATE", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.State ?? 0, "ERROR_STATE(): Returns the state number of the error that caused the CATCH block to run.");
-            registry.RegisterWithHelp("ERROR_LINE", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Line ?? 0, "ERROR_LINE(): Returns the line number where the error occurred.");
+            registry.RegisterWithHelp("ERROR_SEVERITY", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Severity, "ERROR_SEVERITY(): Returns the severity of the error that caused the CATCH block to run.");
+            registry.RegisterWithHelp("ERROR_STATE", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.State, "ERROR_STATE(): Returns the state number of the error that caused the CATCH block to run.");
+            registry.RegisterWithHelp("ERROR_LINE", (args, ctx) => (ctx.ActiveException ?? ctx.LastError)?.Line, "ERROR_LINE(): Returns the line number where the error occurred.");
 
             registry.RegisterWithHelp("ENV", (args, ctx) =>
             {
@@ -147,18 +148,35 @@ namespace ETL_SQL.Engine.Functions
 
         private static object? AddToList(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 2 && args[0] is List<object?> alp ? new ListValue(alp.Concat(new[] { args[1] })) : args.FirstOrDefault();
+            // COMPAT_BREAK: 0.24 — a NULL list is an empty list. The value was lost (#429).
+            return args.Count < 2 ? args.FirstOrDefault() : new ListValue((ListOf(args[0], "APPEND_TO_LIST") ?? []).Append(args[1]));
         }
 
         private static object? RemoveFromList(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 2 && args[0] is List<object?> rfl ? new ListValue(rfl.Where(x => !EvaluationUtils.IsSoftEqual(x, args[1]))) : args.FirstOrDefault();
+            return args.Count >= 2 && ListOf(args[0], "REMOVE_FROM_LIST") is { } list
+                ? new ListValue(list.Where(x => !EvaluationUtils.IsSoftEqual(x, args[1]))) : args.FirstOrDefault();
         }
 
         private static object? SortList(List<object?> args, IExecutionContext ctx)
         {
-            return args.Count >= 1 && args[0] is List<object?> sl ? new ListValue(sl.OrderBy(x => x)) : args.FirstOrDefault();
+            if (args.Count == 0 || ListOf(args[0], "SORT_LIST") is not { } list) return null;
+            var order = Comparer<object?>.Create(ctx.CompareConstants);
+            // COMPAT_BREAK: 0.24 — the direction was ignored (#429).
+            return (args.ElementAtOrDefault(1)?.ToString() ?? "ASC").ToUpperInvariant() switch
+            {
+                "ASC" => new ListValue(list.OrderBy(x => x, order)),
+                "DESC" => new ListValue(list.OrderByDescending(x => x, order)),
+                var other => throw new ExecutionException($"SORT_LIST sorts 'ASC' or 'DESC', not '{other}'."),
+            };
         }
+
+        private static List<object?>? ListOf(object? value, string function) => value switch
+        {
+            null => null,
+            List<object?> list => list,
+            _ => throw new ExecutionException($"{function} needs a list, such as [1, 2]. The value is not a list."),
+        };
 
         private static object? Count(List<object?> args, IExecutionContext ctx)
         {

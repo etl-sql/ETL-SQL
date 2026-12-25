@@ -503,6 +503,10 @@ public class Lexer
                         lookAhead++;
                     }
 
+                    // [] is an empty list. A name can't be empty.
+                    if (lookAhead < _source.Length && _source[lookAhead] == ']' && string.IsNullOrWhiteSpace(_source[(_position + 1)..lookAhead]))
+                        isListLiteral = true;
+
                     if (isListLiteral)
                     {
                         tokens.Add(new Token(TokenType.LBRACKET, "[", startLine, startColumn, startLine, startColumn + 1, startOffset, startOffset + 1));

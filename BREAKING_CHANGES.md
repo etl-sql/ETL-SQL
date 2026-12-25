@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: list and ERROR functions do what their reference pages say
+- **What changed**: `SORT_LIST(list, 'DESC')` sorted ascending and now sorts descending. `APPEND_TO_LIST(NULL, x)` was `NULL` and is now a list with `x`. `ERROR_NUMBER()`, `ERROR_LINE()`, `ERROR_SEVERITY()` and `ERROR_STATE()` were 0 outside a `CATCH` block and are now `NULL`. The list functions refuse a value that is not a list, and `SORT_LIST` an unknown direction.
+- **Who is affected**: Scripts that relied on one of these results, such as `IF ERROR_NUMBER() = 0` outside `CATCH`.
+- **Migration**: Use `ERROR_NUMBER() IS NULL`. Pass a list to the list functions.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Syntax: NATURAL and MINUS are not a table alias without AS
 - **What changed**: `FROM a NATURAL JOIN b` is a natural join, and `FROM a MINUS SELECT ...` is a set operation. Both words were taken as the alias of `a`.
 - **Who is affected**: Scripts that use `natural` or `minus` as a table alias in those places.

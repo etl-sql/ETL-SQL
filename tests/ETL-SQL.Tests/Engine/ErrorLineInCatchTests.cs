@@ -99,10 +99,11 @@ END CATCH;");
         }
 
         [Fact]
-        public async Task ErrorLine_IsZeroOutsideCatch()
+        [Trait("CompatBreak", "0.24")]
+        public async Task ErrorLine_IsNullOutsideCatch()
         {
-            var eval = await Run(@"SELECT ERROR_LINE() AS l INTO #seen;");
-            Assert.Equal(0, await Line(eval));
+            var eval = await Run(@"SELECT CASE WHEN ERROR_LINE() IS NULL THEN -1 END AS l INTO #seen;");
+            Assert.Equal(-1, await Line(eval));
         }
     }
 }

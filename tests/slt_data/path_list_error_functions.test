@@ -1,0 +1,233 @@
+# Path, list and error functions. The expected values come from the reference pages.
+
+query TTT nosort
+SELECT PATH_CHANGE_EXTENSION('staging/orders.csv', '.bak'), PATH_CHANGE_EXTENSION('staging/orders.csv', 'parquet'), PATH_CHANGE_EXTENSION('staging/orders.csv', '')
+----
+staging/orders.bak
+staging/orders.parquet
+staging/orders
+
+query TT nosort
+SELECT PATH_CHANGE_EXTENSION(NULL, 'x'), PATH_CHANGE_EXTENSION('a.csv', NULL)
+----
+NULL
+NULL
+
+query TT nosort
+SELECT PATH_CHANGE_EXTENSION('a.tar.gz', 'zip'), PATH_CHANGE_EXTENSION('noext', 'csv')
+----
+a.tar.zip
+noext.csv
+
+query T nosort
+SELECT REPLACE(PATH_COMBINE('data', 'sub', 'f.txt'), CHAR(92), '/')
+----
+data/sub/f.txt
+
+query T nosort
+SELECT REPLACE(PATH_COMBINE('data', NULL, 'f.txt'), CHAR(92), '/')
+----
+data/f.txt
+
+query T nosort
+SELECT REPLACE(PATH_COMBINE(NULL, 'f.txt'), CHAR(92), '/')
+----
+f.txt
+
+query T nosort
+SELECT PATH_COMBINE(NULL, NULL)
+----
+NULL
+
+query TT nosort
+SELECT PATH_DIRECTORY('data/f.txt'), PATH_DIRECTORY(NULL)
+----
+data
+NULL
+
+query T nosort
+SELECT PATH_DIRECTORY('f.txt') || '.'
+----
+.
+
+query TTTT nosort
+SELECT PATH_EXTENSION('data/f.csv'), PATH_EXTENSION('f') || '.', PATH_EXTENSION(NULL), PATH_EXTENSION('a.tar.gz')
+----
+.csv
+.
+NULL
+.gz
+
+query TTT nosort
+SELECT PATH_FILENAME('data/f.csv'), PATH_FILENAME('f.csv'), PATH_FILENAME(NULL)
+----
+f.csv
+f.csv
+NULL
+
+query TTT nosort
+SELECT PATH_FILENAME_NO_EXT('data/f.csv'), PATH_FILENAME_NO_EXT('a.tar.gz'), PATH_FILENAME_NO_EXT(NULL)
+----
+f
+a.tar
+NULL
+
+query I nosort
+SELECT value FROM OPENJSON(CAST(SORT_LIST([10, 9, 100]) AS VARCHAR))
+----
+9
+10
+100
+
+query T nosort
+SELECT CAST(SORT_LIST([10, 9, 100], 'DESC') AS VARCHAR)
+----
+[100,10,9]
+
+query T nosort
+SELECT CAST(APPEND_TO_LIST([1, 2], 3) AS VARCHAR)
+----
+[1,2,3]
+
+query T nosort
+SELECT CAST(ADD_TO_LIST(NULL, 'a') AS VARCHAR)
+----
+["a"]
+
+query T nosort
+SELECT CAST(APPEND_TO_LIST(['a'], NULL) AS VARCHAR)
+----
+["a",null]
+
+query T nosort
+SELECT CAST(REMOVE_FROM_LIST(['a', 'b', 'a'], 'a') AS VARCHAR)
+----
+["b"]
+
+query T nosort
+SELECT CAST(REMOVE_FROM_LIST([1, 2, 1], 1.0) AS VARCHAR)
+----
+[2]
+
+query TT nosort
+SELECT REMOVE_FROM_LIST(NULL, 'a'), SORT_LIST(NULL)
+----
+NULL
+NULL
+
+query T nosort
+SELECT CAST(SORT_LIST(['b', 'a', NULL, 'c']) AS VARCHAR)
+----
+[null,"a","b","c"]
+
+query T nosort
+SELECT CAST(SORT_LIST([CAST('2024-02-01' AS DATE), CAST('2023-12-31' AS DATE)]) AS VARCHAR)
+----
+["2023-12-31","2024-02-01"]
+
+statement error
+SELECT SORT_LIST([1, 2], 'UPWARDS')
+
+query TT nosort
+SELECT CAST(SORT_LIST(['b', NULL, 'a'], 'desc') AS VARCHAR), CAST(SORT_LIST([], 'DESC') AS VARCHAR)
+----
+["b","a",null]
+[]
+
+query T nosort
+SELECT CAST(SORT_LIST([2, 1.5, CAST(3 AS INT)]) AS VARCHAR)
+----
+[1.5,2,3]
+
+statement error
+SELECT SORT_LIST('b,a')
+
+statement error
+SELECT APPEND_TO_LIST('a', 'b')
+
+statement error
+SELECT REMOVE_FROM_LIST('a', 'a')
+
+statement ok
+DECLARE @a = [3, 1]
+
+statement ok
+DECLARE @b = APPEND_TO_LIST(@a, 2)
+
+query TT nosort
+SELECT CAST(@a AS VARCHAR), CAST(SORT_LIST(@b) AS VARCHAR)
+----
+[3,1]
+[1,2,3]
+
+query I nosort
+SELECT value FROM GENERATE_SERIES(1, 5) WHERE value IN (@b) ORDER BY value
+----
+1
+2
+3
+
+statement ok
+DECLARE @c = []
+
+statement ok
+SET @c = ADD_TO_LIST(@c, 'finance')
+
+statement ok
+SET @c = ADD_TO_LIST(@c, 'reviewed')
+
+query T nosort
+SELECT CAST(@c AS VARCHAR)
+----
+["finance","reviewed"]
+
+query T nosort
+SELECT CAST([ ] AS VARCHAR)
+----
+[]
+
+query IIIIT nosort
+SELECT ERROR_LINE(), ERROR_SEVERITY(), ERROR_STATE(), ERROR_NUMBER(), ERROR_MESSAGE()
+----
+NULL
+NULL
+NULL
+NULL
+NULL
+
+statement ok
+CREATE TABLE e(line INT, severity INT, state INT, num INT, msg VARCHAR(200))
+
+statement ok
+BEGIN TRY THROW 50001, 'Bad row', 7; END TRY BEGIN CATCH INSERT INTO e VALUES (ERROR_LINE(), ERROR_SEVERITY(), ERROR_STATE(), ERROR_NUMBER(), ERROR_MESSAGE()); END CATCH
+
+query IIIIT nosort
+SELECT * FROM e
+----
+1
+16
+7
+50001
+Bad row
+
+query IIIIT nosort
+SELECT ERROR_LINE(), ERROR_SEVERITY(), ERROR_STATE(), ERROR_NUMBER(), ERROR_MESSAGE()
+----
+NULL
+NULL
+NULL
+NULL
+NULL
+
+query T nosort
+SELECT '<' || value || '>' FROM NGRAM_TOKENS('John') ORDER BY 1
+----
+< jo>
+<hn >
+<joh>
+<ohn>
+
+query I nosort
+SELECT COUNT(*) FROM NGRAM_TOKENS(NULL)
+----
+0

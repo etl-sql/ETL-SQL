@@ -167,7 +167,7 @@ namespace ETL_SQL.LSP
             // List
             { "APPEND_TO_LIST",   ("APPEND_TO_LIST(list, value)",  "Appends a value to a list.",                                   new[] { "list", "value" }) },
             { "REMOVE_FROM_LIST", ("REMOVE_FROM_LIST(list, value)","Removes a value from a list.",                                 new[] { "list", "value" }) },
-            { "SORT_LIST",        ("SORT_LIST(list)",               "Sorts the elements of a list.",                               new[] { "list" }) },
+            { "SORT_LIST",        ("SORT_LIST(list [, direction])", "Sorts the elements of a list, 'ASC' (default) or 'DESC'.",    new[] { "list", "direction" }) },
 
             // Crypto/ID
             { "HASHBYTES",        ("HASHBYTES('algorithm', expression)", "Returns the hash of the input.",                         new[] { "algorithm", "expression" }) },
