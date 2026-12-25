@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — MERGE: A table without an alias has its own name (#464)
+- **What changed**: `MERGE INTO #a USING #b` knew the tables only as `T` and `S`, which was not documented. It knows them as `#a` and `#b` now, as `SELECT` does.
+- **Who is affected**: Scripts that use `T` and `S` in a `MERGE` without aliases. They get an error for an unknown column.
+- **Migration**: Write the aliases: `MERGE INTO #a AS T USING #b AS S`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Types: `MONEY` rounds to 4 decimals (#462)
 - **What changed**: A `MONEY` value kept all of its decimals. `CAST`, columns and variables now round it to 4 decimals, and a half rounds away from zero.
 - **Who is affected**: Scripts that store more than 4 decimals as `MONEY`.

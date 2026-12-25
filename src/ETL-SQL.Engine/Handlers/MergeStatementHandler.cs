@@ -152,8 +152,9 @@ public class MergeStatementHandler : IStatementHandler
             targetRows = targetRows.Select(row => row.Clone()).ToList();
         }
 
-        var tAlias = stmt.TargetTable.Alias ?? "T";
-        var sAlias = stmt.SourceTable.Alias ?? "S";
+        // COMPAT_BREAK: 0.24 — a table without an alias was T or S (#464).
+        var tAlias = stmt.TargetTable.Alias ?? NameOf(stmt.TargetTable, "T");
+        var sAlias = stmt.SourceTable.Alias ?? NameOf(stmt.SourceTable, "S");
 
         // Optimization: Detect equality conditions for O(S+T) join
         var (isEquality, targetCols, sourceCols) = TryExtractEqualityJoin(stmt.OnCondition, tAlias, sAlias);
@@ -382,6 +383,10 @@ public class MergeStatementHandler : IStatementHandler
         }
     }
 
+
+    /// <summary>The name of a table without an alias (#464). A subquery has no name, so it keeps the old one.</summary>
+    private static string NameOf(TableReference table, string subqueryName) =>
+        table.Subquery != null || string.IsNullOrEmpty(table.TableName) ? subqueryName : table.TableName;
 
     private record MergeOutputRow(Row? Inserted, Row? Deleted, string Action);
 
