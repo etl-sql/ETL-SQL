@@ -14,7 +14,7 @@ ETL-SQL's built-in data types. For converting between them, see
 | `DECIMAL(P,S)` / `NUMERIC(P,S)` | 16 bytes | Up to 28-29 significant digits. P = total digits; S = digits after decimal |
 | `FLOAT` / `DOUBLE` | 8 bytes | Approximate (~15-17 significant digits) |
 | `REAL` | 4 bytes | Approximate (~6-9 significant digits) |
-| `MONEY` | 8 bytes | Fixed-precision currency (4 decimal places) |
+| `MONEY` | 16 bytes | Currency. A value is rounded to 4 decimals |
 
 A `DECIMAL(P,S)` value is rounded to `S` decimals in `CAST`, in variables and in temp-table columns. A number that needs
 more than `P - S` digits before the decimal point is an error. `DECIMAL` without a precision keeps the value as it is.

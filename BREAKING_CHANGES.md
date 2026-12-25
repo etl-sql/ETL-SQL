@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Types: `MONEY` rounds to 4 decimals (#462)
+- **What changed**: A `MONEY` value kept all of its decimals. `CAST`, columns and variables now round it to 4 decimals, and a half rounds away from zero.
+- **Who is affected**: Scripts that store more than 4 decimals as `MONEY`.
+- **Migration**: Use `DECIMAL(p, s)` with the number of decimals you need.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Types: `CAST` to `DATEONLY`, `TIMESPAN` and `BYTEA` converts the value (#461)
 - **What changed**: These names were accepted, but `CAST`, columns and variables kept the value as it was. They work as `DATE`, `TIME` and `VARBINARY` now, and a value of another type is an error.
 - **Who is affected**: Scripts that use these names.

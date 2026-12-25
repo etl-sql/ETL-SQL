@@ -164,6 +164,26 @@ public sealed class NumberTextTests
         }
     }
 
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("1.23456", 1.2346)]
+    [InlineData("1.00005", 1.0001)]
+    [InlineData("-1.00005", -1.0001)]
+    [InlineData("'2.00004'", 2)]
+    [InlineData("CAST(3.14159 AS FLOAT)", 3.1416)]
+    [InlineData("7", 7)]
+    public async Task Money_HasFourDecimals(string value, double expected)
+    {
+        foreach (var sql in new[]
+        {
+            $"SELECT CAST({value} AS MONEY);", $"SELECT TRY_CAST({value} AS MONEY);", $"DECLARE @v MONEY = {value}; SELECT @v;",
+            $"CREATE TABLE #c (v MONEY); INSERT INTO #c VALUES ({value}); SELECT v FROM #c;",
+            $"CREATE TABLE #c (v MONEY); INSERT INTO #c VALUES (0); UPDATE #c SET v = {value}; SELECT v FROM #c;"
+        })
+            foreach (var byColumn in new[] { false, true })
+                Assert.Equal((decimal)expected, await ScalarAsync(sql, byColumn));
+    }
+
     private static string? Text(object? value) => TypeConverter.ToInvariantText(value);
 
     private static async Task<object?> ScalarAsync(string sql, bool byColumn = false)
