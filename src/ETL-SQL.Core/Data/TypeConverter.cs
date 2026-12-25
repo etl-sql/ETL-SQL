@@ -16,7 +16,7 @@ public static class TypeConverter
         ["INTEGER"] = v => (int)ToInteger(v, "INTEGER", int.MinValue, int.MaxValue),
         ["DECIMAL"] = v => { var d = NumberText.ToDecimal(v); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
         // COMPAT_BREAK: 0.24 — MONEY kept each decimal (#462).
-        ["MONEY"] = v => Math.Round(NumberText.ToDecimal(v), 4, MidpointRounding.AwayFromZero),
+        ["MONEY"] = v => NumericResult.KeepPlace(Math.Round(NumberText.ToDecimal(v), 4, MidpointRounding.AwayFromZero)),
         ["NUMERIC"] = v => { var d = NumberText.ToDecimal(v); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
         ["FLOAT"] = v => NumberText.ToDouble(v),
         ["DOUBLE"] = v => NumberText.ToDouble(v),

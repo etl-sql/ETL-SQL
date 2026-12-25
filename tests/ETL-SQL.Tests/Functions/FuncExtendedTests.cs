@@ -86,8 +86,8 @@ namespace ETL_SQL.Tests.Functions
         public async Task TestTrigFunctions()
         {
             var ev = GetEvaluator();
-            await AssertEval(ev, "SIN(0)", 0m);
-            await AssertEval(ev, "COS(0)", 1m);
+            await AssertEval(ev, "SIN(0)", 0d);
+            await AssertEval(ev, "COS(0)", 1d);
             await AssertEval(ev, "SIGN(-123)", -1m);
             await AssertEval(ev, "SIGN(123)", 1m);
             await AssertEval(ev, "SIGN(0)", 0m);

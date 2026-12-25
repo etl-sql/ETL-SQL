@@ -213,7 +213,7 @@ namespace ETL_SQL.Engine.Functions
             {
                 int decimals = args.Count >= 2 && int.TryParse(args[1]?.ToString(), out var d) ? d : 0;
                 var factor = (decimal)Math.Pow(10, decimals);
-                return Math.Truncate(n * factor) / factor;
+                return NumericResult.Of(Math.Truncate(n * factor) / factor, NumericResult.IsFloat(args[0]));
             }
 
             if (EvaluationUtils.TryToDateTime(args[0], out var dt))

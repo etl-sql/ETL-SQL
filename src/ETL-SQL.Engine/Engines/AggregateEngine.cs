@@ -664,7 +664,7 @@ public class AggregateEngine
                         var sumVals = f.IsDistinct ? valsByArg[0].Distinct(DistinctValueComparer.Instance) : valsByArg[0];
                         var nonNulls = sumVals.Where(v => v is not null and not DBNull).ToList();
                         if (nonNulls.Count == 0) return null;
-                        return (decimal)nonNulls.Sum(v => SafeToDecimal(v, _context));
+                        return NumericResult.Of(nonNulls.Sum(v => SafeToDecimal(v, _context)), nonNulls.Exists(NumericResult.IsFloat));
                     }
                 case "AVG":
                     {
@@ -672,7 +672,7 @@ public class AggregateEngine
                         var nonNulls = avgVals.Where(v => v is not null and not DBNull).ToList();
                         if (nonNulls.Count == 0) return null;
                         // avg.md: AVG never applies integer division, whatever the input type.
-                        return nonNulls.Average(v => SafeToDecimal(v, _context));
+                        return NumericResult.Average(nonNulls.Sum(v => SafeToDecimal(v, _context)), nonNulls.Count, nonNulls.Exists(NumericResult.IsFloat));
                     }
                 case "MIN":
                     {
@@ -733,23 +733,23 @@ public class AggregateEngine
                     return await EvaluatePercentileDisc(f, rows, scope);
                 case "VAR":
                 case "VAR_SAMP":
-                    return CalculateVariance(valsByArg[0], false);
+                    return Float(CalculateVariance(valsByArg[0], false));
                 case "VARP":
                 case "VAR_POP":
-                    return CalculateVariance(valsByArg[0], true);
+                    return Float(CalculateVariance(valsByArg[0], true));
                 case "STDEV":
                 case "STDDEV_SAMP":
                 case "STDDEV":
-                    return CalculateStDev(valsByArg[0], false);
+                    return Float(CalculateStDev(valsByArg[0], false));
                 case "STDEVP":
                 case "STDDEV_POP":
-                    return CalculateStDev(valsByArg[0], true);
+                    return Float(CalculateStDev(valsByArg[0], true));
                 case "COVAR_SAMP":
-                    return CalculateCovariance(valsByArg[0], valsByArg[1], false);
+                    return Float(CalculateCovariance(valsByArg[0], valsByArg[1], false));
                 case "COVAR_POP":
-                    return CalculateCovariance(valsByArg[0], valsByArg[1], true);
+                    return Float(CalculateCovariance(valsByArg[0], valsByArg[1], true));
                 case "CORR":
-                    return CalculateCorrelation(valsByArg[0], valsByArg[1]);
+                    return Float(CalculateCorrelation(valsByArg[0], valsByArg[1]));
                 default:
                     throw new ExecutionException(
                         _context.FunctionRegistry.IsRegistered(name)
@@ -759,6 +759,8 @@ public class AggregateEngine
         }
         return null;
     }
+
+    private static object? Float(decimal? value) => value is { } number ? NumericResult.Of(number, isFloat: true) : null;
 
     private decimal? CalculateVariance(List<object?> vals, bool population)
     {
@@ -906,10 +908,13 @@ public class AggregateEngine
         // Collect and sort values from the WITHIN GROUP ORDER BY expression
         var sortExpr = f.WithinGroupOrderBy[0].Expression;
         var sortedVals = new List<decimal>();
+        var isFloat = false;
         foreach (var r in rows)
         {
             var v = scope.Open(await _context.EvaluateValue(sortExpr, r));
-            if (v is not null and not DBNull) sortedVals.Add(SafeToDecimal(v, _context));
+            if (v is null or DBNull) continue;
+            sortedVals.Add(SafeToDecimal(v, _context));
+            isFloat |= NumericResult.IsFloat(v);
         }
         if (sortedVals.Count == 0) return null;
 
@@ -917,15 +922,15 @@ public class AggregateEngine
         sortedVals.Sort();
         if (descending) sortedVals.Reverse();
 
-        if (sortedVals.Count == 1) return sortedVals[0];
+        if (sortedVals.Count == 1) return NumericResult.Of(sortedVals[0], isFloat);
 
         double rowNumber = p * (sortedVals.Count - 1);
         int lower = (int)Math.Floor(rowNumber);
         int upper = (int)Math.Ceiling(rowNumber);
-        if (lower == upper) return sortedVals[lower];
+        if (lower == upper) return NumericResult.Of(sortedVals[lower], isFloat);
 
         decimal fraction = (decimal)(rowNumber - lower);
-        return sortedVals[lower] + fraction * (sortedVals[upper] - sortedVals[lower]);
+        return NumericResult.Of(sortedVals[lower] + fraction * (sortedVals[upper] - sortedVals[lower]), isFloat);
     }
 
     /// <summary>
@@ -942,10 +947,13 @@ public class AggregateEngine
 
         var sortExpr = f.WithinGroupOrderBy[0].Expression;
         var sortedVals = new List<decimal>();
+        var isFloat = false;
         foreach (var r in rows)
         {
             var v = scope.Open(await _context.EvaluateValue(sortExpr, r));
-            if (v is not null and not DBNull) sortedVals.Add(SafeToDecimal(v, _context));
+            if (v is null or DBNull) continue;
+            sortedVals.Add(SafeToDecimal(v, _context));
+            isFloat |= NumericResult.IsFloat(v);
         }
         if (sortedVals.Count == 0) return null;
 
@@ -956,9 +964,9 @@ public class AggregateEngine
         for (int i = 0; i < sortedVals.Count; i++)
         {
             double cumDist = (double)(i + 1) / sortedVals.Count;
-            if (cumDist >= p) return sortedVals[i];
+            if (cumDist >= p) return NumericResult.Of(sortedVals[i], isFloat);
         }
-        return sortedVals[sortedVals.Count - 1];
+        return NumericResult.Of(sortedVals[sortedVals.Count - 1], isFloat);
     }
     private static decimal SafeToDecimal(object? v, IExecutionContext? context = null)
     {
@@ -1057,6 +1065,7 @@ public class AggregateEngine
     private class SumState : AggregateState
     {
         private decimal _sum = 0;
+        private bool _isFloat;
         private bool _hasValue = false;
         private HashSet<object?>? _distinctValues;
         private readonly bool _isDistinct;
@@ -1069,6 +1078,7 @@ public class AggregateEngine
             var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
+                _isFloat |= NumericResult.IsFloat(val);
                 if (_isDistinct)
                 {
                     if (_distinctValues!.Add(val))
@@ -1087,12 +1097,13 @@ public class AggregateEngine
             return 0;
         }
 
-        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_hasValue ? _sum : null);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_hasValue ? NumericResult.Of(_sum, _isFloat) : null);
     }
 
     private class TotalState : AggregateState
     {
         private decimal _sum = 0;
+        private bool _isFloat;
         private HashSet<object?>? _distinctValues;
         private readonly bool _isDistinct;
 
@@ -1108,6 +1119,7 @@ public class AggregateEngine
             var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
+                _isFloat |= NumericResult.IsFloat(val);
                 if (_isDistinct)
                 {
                     if (_distinctValues!.Add(val))
@@ -1124,7 +1136,7 @@ public class AggregateEngine
             return 0;
         }
 
-        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(_sum);
+        protected override ValueTask<object?> FinalizeCore(AggregateEngine engine) => new ValueTask<object?>(NumericResult.Of(_sum, _isFloat));
     }
 
     /// <summary>
@@ -1202,6 +1214,7 @@ public class AggregateEngine
     private class AvgState : AggregateState
     {
         private decimal _sum = 0;
+        private bool _isFloat;
         private long _count = 0;
         private HashSet<object?>? _distinctValues;
         private readonly bool _isDistinct;
@@ -1214,6 +1227,7 @@ public class AggregateEngine
             var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
+                _isFloat |= NumericResult.IsFloat(val);
                 if (_isDistinct)
                 {
                     if (_distinctValues!.Add(val))
@@ -1238,7 +1252,7 @@ public class AggregateEngine
             // COMPAT_BREAK: 0.24 — an integer AVG used to be truncated.
             // avg.md: AVG never applies integer division, whatever the input type (#233 made INT
             // columns and casts CLR integers, which this used to truncate).
-            return new ValueTask<object?>(_sum / _count);
+            return new ValueTask<object?>(NumericResult.Average(_sum, _count, _isFloat));
         }
     }
 
@@ -1478,6 +1492,7 @@ public class AggregateEngine
     private sealed class MedianState(bool distinct) : AggregateState
     {
         private readonly List<decimal> _values = new();
+        private bool _isFloat;
 
         protected override async ValueTask<long> UpdateCore(Row row, FunctionCallExpression f, IExecutionContext context)
         {
@@ -1485,6 +1500,7 @@ public class AggregateEngine
             var value = await Operand(context, f.Arguments[0], row);
             if (value is null or DBNull) return 0;
             _values.Add(SafeToDecimal(value, context));
+            _isFloat |= NumericResult.IsFloat(value);
             return 16L;
         }
 
@@ -1493,13 +1509,14 @@ public class AggregateEngine
             if (_values.Count == 0) return new ValueTask<object?>((object?)null);
             var sorted = (distinct ? _values.Distinct() : _values).Order().ToList();
             var (lower, upper) = (sorted[(sorted.Count - 1) / 2], sorted[sorted.Count / 2]);
-            return new ValueTask<object?>(lower + (upper - lower) / 2);
+            return new ValueTask<object?>(NumericResult.Average(lower + upper, 2, _isFloat));
         }
     }
 
     private sealed class PercentileState(bool continuous) : AggregateState
     {
         private readonly List<decimal> _values = new();
+        private bool _isFloat;
         private double? _percentile;
         private bool _descending;
 
@@ -1516,6 +1533,7 @@ public class AggregateEngine
             if (value is not null and not DBNull)
             {
                 _values.Add(SafeToDecimal(value, context));
+                _isFloat |= NumericResult.IsFloat(value);
                 return 16L;
             }
             return 0;
@@ -1530,16 +1548,16 @@ public class AggregateEngine
             {
                 for (var index = 0; index < _values.Count; index++)
                     if ((double)(index + 1) / _values.Count >= _percentile.Value)
-                        return new ValueTask<object?>(_values[index]);
-                return new ValueTask<object?>(_values[^1]);
+                        return new ValueTask<object?>(NumericResult.Of(_values[index], _isFloat));
+                return new ValueTask<object?>(NumericResult.Of(_values[^1], _isFloat));
             }
-            if (_values.Count == 1) return new ValueTask<object?>(_values[0]);
+            if (_values.Count == 1) return new ValueTask<object?>(NumericResult.Of(_values[0], _isFloat));
             var rowNumber = _percentile.Value * (_values.Count - 1);
             var lower = (int)Math.Floor(rowNumber);
             var upper = (int)Math.Ceiling(rowNumber);
-            if (lower == upper) return new ValueTask<object?>(_values[lower]);
+            if (lower == upper) return new ValueTask<object?>(NumericResult.Of(_values[lower], _isFloat));
             var fraction = (decimal)(rowNumber - lower);
-            return new ValueTask<object?>(_values[lower] + fraction * (_values[upper] - _values[lower]));
+            return new ValueTask<object?>(NumericResult.Of(_values[lower] + fraction * (_values[upper] - _values[lower]), _isFloat));
         }
     }
 
@@ -1582,7 +1600,7 @@ public class AggregateEngine
             double variance = _population ? _m2 / _n : _m2 / (_n - 1);
             if (variance < 0) variance = 0; // clamp tiny negative drift from floating-point rounding
             double result = _sqrt ? Math.Sqrt(variance) : variance;
-            return new ValueTask<object?>((object?)(decimal)result);
+            return new ValueTask<object?>(NumericResult.Float(result));
         }
     }
 
@@ -1635,11 +1653,11 @@ public class AggregateEngine
                 if (_n == 0) return new ValueTask<object?>((object?)null);
                 double denom = Math.Sqrt(_m2x * _m2y);
                 if (denom == 0 || double.IsNaN(denom)) return new ValueTask<object?>((object?)null);
-                return new ValueTask<object?>((object?)(decimal)(_c / denom));
+                return new ValueTask<object?>(NumericResult.Float(_c / denom));
             }
             if (_n == 0 || (!_population && _n == 1)) return new ValueTask<object?>((object?)null);
             double cov = _population ? _c / _n : _c / (_n - 1);
-            return new ValueTask<object?>((object?)(decimal)cov);
+            return new ValueTask<object?>(NumericResult.Float(cov));
         }
     }
 }

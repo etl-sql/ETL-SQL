@@ -462,14 +462,13 @@ public class ExpressionEvaluator
             if (inner == null || inner == DBNull.Value) return null;
             try
             {
-                if (ValueComparison.IsBeyondDecimal(inner)) return -NumberText.ToDouble(inner);
+                // 0 - x, because -x of zero is -0.
+                if (inner is double wide) return 0d - wide;
+                if (inner is float narrow) return 0f - narrow;
                 return -NumberText.ToDecimal(inner);
             }
             catch
             {
-                // A double outside decimal's range negates as a double rather than becoming NULL.
-                if (inner is double dbl && double.IsFinite(dbl)) return -dbl;
-                if (inner is float flt && float.IsFinite(flt)) return -flt;
                 return null;
             }
         }
@@ -479,7 +478,7 @@ public class ExpressionEvaluator
             if (inner == null || inner == DBNull.Value) return null;
             try
             {
-                return ValueComparison.IsBeyondDecimal(inner) ? inner : NumberText.ToDecimal(inner);
+                return NumericResult.IsFloat(inner) ? inner : NumberText.ToDecimal(inner);
             }
             catch
             {

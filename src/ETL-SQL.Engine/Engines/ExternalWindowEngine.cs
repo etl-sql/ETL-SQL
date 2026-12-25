@@ -852,6 +852,7 @@ public class ExternalWindowEngine
         private long _count;
         private long _nonNullCount;
         private decimal _sum;
+        private bool _isFloat;
         private object? _min;
         private object? _max;
 
@@ -873,6 +874,7 @@ public class ExternalWindowEngine
                 case "SUM":
                 case "AVG":
                     _sum += NumberText.ToDecimal(value);
+                    _isFloat |= NumericResult.IsFloat(value);
                     break;
                 case "MIN":
                     if (_min == null || context.CompareConstants(value, _min) < 0)
@@ -890,7 +892,7 @@ public class ExternalWindowEngine
             return functionName.ToUpperInvariant() switch
             {
                 "COUNT" => (decimal)_count,
-                "SUM" => _nonNullCount == 0 ? null : _sum,
+                "SUM" => _nonNullCount == 0 ? null : NumericResult.Of(_sum, _isFloat),
                 "AVG" => GetAverage(),
                 "MIN" => _min,
                 "MAX" => _max,
@@ -901,7 +903,7 @@ public class ExternalWindowEngine
         private object? GetAverage()
         {
             if (_nonNullCount == 0) return null;
-            return _sum / _nonNullCount;
+            return NumericResult.Average(_sum, _nonNullCount, _isFloat);
         }
     }
 
@@ -914,6 +916,7 @@ public class ExternalWindowEngine
         private long _count;
         private long _nonNullCount;
         private decimal _sum;
+        private bool _isFloat;
 
         public void Add(string functionName, object? value, bool included, bool countStar, int windowSize, IExecutionContext context)
         {
@@ -951,7 +954,7 @@ public class ExternalWindowEngine
             return functionName.ToUpperInvariant() switch
             {
                 "COUNT" => (decimal)_count,
-                "SUM" => _nonNullCount == 0 ? null : _sum,
+                "SUM" => _nonNullCount == 0 ? null : NumericResult.Of(_sum, _isFloat),
                 "AVG" => GetAverage(),
                 "MIN" => _minimums.First?.Value.Value,
                 "MAX" => _maximums.First?.Value.Value,
@@ -971,12 +974,13 @@ public class ExternalWindowEngine
             if (value is null or DBNull) return;
             _nonNullCount += direction;
             _sum += direction * NumberText.ToDecimal(value);
+            _isFloat |= NumericResult.IsFloat(value);
         }
 
         private object? GetAverage()
         {
             if (_nonNullCount == 0) return null;
-            return _sum / _nonNullCount;
+            return NumericResult.Average(_sum, _nonNullCount, _isFloat);
         }
     }
 

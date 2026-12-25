@@ -320,8 +320,10 @@ ETL-SQL implements SQL integer division (truncation toward zero) when both opera
 | `7.0 / 2` | `3.5` | Left has fractional scale → decimal |
 | `7 / 2.0` | `3.5` | Right has fractional scale → decimal |
 | `-7 / 2` | `-3` | Truncation is toward zero, not floor |
+| `100.00 / 10.00 / 4` | `2.5` | `100.00 / 10.00` is the decimal `10.0` → decimal |
+| `SQRT(9) / 2` | `1.5` | `SQRT` returns a `FLOAT` → `FLOAT` |
 
-**Implementation:** `BinaryOperatorFactory.MathOp` checks whether both operands convert to `decimal` with zero fractional scale. If so, it applies `Math.Truncate` before dividing. A literal `2` becomes `decimal` with scale 0; a literal `2.0` has scale 1 and stays real.
+**Implementation:** An integer is a CLR integer or a `decimal` with scale 0 (`NumericResult.IsInteger`). A literal `2` has scale 0; a literal `2.0` has scale 1. `NumericResult` gives calculated values their type: a calculation with `FLOAT` or `REAL` returns a `double`, and a `DECIMAL` quotient or a `MONEY` value keeps at least one decimal place. Aggregates use the same class, in row and in column storage.
 
 ### CAST Truncation
 

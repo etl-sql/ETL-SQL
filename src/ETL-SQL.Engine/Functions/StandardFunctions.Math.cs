@@ -28,7 +28,7 @@ namespace ETL_SQL.Engine.Functions
                 if (args[0] == null) return null;
                 if (!NumberText.TryToDouble(args[0], out var d)) return null;
                 if (d < 0) return null;
-                return (decimal)Math.Sqrt(d);
+                return NumericResult.Float(Math.Sqrt(d));
             }, "SQRT(n): Returns the square root of a number. Returns NULL for negative inputs.");
 
             registry.RegisterWithHelp("POWER", (args, ctx) =>
@@ -37,19 +37,19 @@ namespace ETL_SQL.Engine.Functions
                 if (!NumberText.TryToDouble(args[0], out var b)) return null;
                 if (!NumberText.TryToDouble(args[1], out var p)) return null;
                 if (b == 0 && p < 0) return null;
-                return (decimal)Math.Pow(b, p);
+                return NumericResult.IsInteger(args[0]) && NumericResult.IsInteger(args[1]) ? (decimal)Math.Pow(b, p) : NumericResult.Float(Math.Pow(b, p));
             }, "POWER(base, exp): Returns the result of a base raised to an exponent.");
 
             registry.RegisterAlias("POW", "POWER", "POW(base, exp): Alias for POWER.");
             registry.RegisterWithHelp("QUOTIENT", Quotient, "QUOTIENT(n, d): Returns the whole number of times that d goes into n.");
             registry.RegisterWithHelp("TRUNCATE", TruncateNumber, "TRUNCATE(n, decimals): Cuts a number to a number of decimal places, without rounding.");
 
-            registry.RegisterWithHelp("MOD", (args, ctx) => args.Count >= 2 && args[0] != null && args[1] != null ? (NumberText.TryToDecimal(args[0], out var n1) && NumberText.TryToDecimal(args[1], out var n2) && n2 != 0 ? n1 % n2 : null) : null, "MOD(n, d): Returns the remainder of a division.");
+            registry.RegisterWithHelp("MOD", (args, ctx) => args.Count >= 2 && args[0] != null && args[1] != null ? (NumberText.TryToDecimal(args[0], out var n1) && NumberText.TryToDecimal(args[1], out var n2) && n2 != 0 ? NumericResult.Of(n1 % n2, NumericResult.IsFloat(args[0]) || NumericResult.IsFloat(args[1])) : null) : null, "MOD(n, d): Returns the remainder of a division.");
 
-            registry.RegisterWithHelp("EXP", (args, ctx) => args[0] == null ? null : (decimal)Math.Exp(NumberText.ToDouble(args[0])), "EXP(n): Returns e raised to the power of n.");
-            registry.RegisterWithHelp("LOG", (args, ctx) => args.Count >= 2 ? (decimal)Math.Log(NumberText.ToDouble(args[0]), NumberText.ToDouble(args[1])) : (args[0] == null ? null : (decimal)Math.Log(NumberText.ToDouble(args[0]))), "LOG(n[, base]): Returns the logarithm of n.");
-            registry.RegisterWithHelp("LN", (args, ctx) => (decimal)Math.Log(NumberText.ToDouble(args[0])), "LN(n): Returns the natural logarithm of n.");
-            registry.RegisterWithHelp("LOG10", (args, ctx) => args[0] == null ? null : (decimal)Math.Log10(NumberText.ToDouble(args[0])), "LOG10(n): Returns the base-10 logarithm of n.");
+            registry.RegisterWithHelp("EXP", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Exp(NumberText.ToDouble(args[0]))), "EXP(n): Returns e raised to the power of n.");
+            registry.RegisterWithHelp("LOG", (args, ctx) => args.Count >= 2 ? NumericResult.Float(Math.Log(NumberText.ToDouble(args[0]), NumberText.ToDouble(args[1]))) : (args[0] == null ? null : NumericResult.Float(Math.Log(NumberText.ToDouble(args[0])))), "LOG(n[, base]): Returns the logarithm of n.");
+            registry.RegisterWithHelp("LN", (args, ctx) => NumericResult.Float(Math.Log(NumberText.ToDouble(args[0]))), "LN(n): Returns the natural logarithm of n.");
+            registry.RegisterWithHelp("LOG10", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Log10(NumberText.ToDouble(args[0]))), "LOG10(n): Returns the base-10 logarithm of n.");
             registry.RegisterWithHelp("RAND", Rand, "RAND([seed]): Returns a random number between 0 and 1. The same seed gives the same number.");
             registry.RegisterWithHelp("RANDOM", (args, ctx) => (decimal)Random.Shared.NextDouble(), "RANDOM(): Returns a random number from 0 up to, but not including, 1.");
             registry.RegisterWithHelp("RANDOM_INT", RandomInt, "RANDOM_INT(min, max): Returns a random whole number from min to max. Both can be returned.");
@@ -59,13 +59,13 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("AGE_BUCKET", AgeBucket, "AGE_BUCKET(days): Buckets days into '0-30', '31-60', '61-90', '91-120', or '120+'.");
             registry.RegisterWithHelp("VALUE_BUCKET", ValueBucket, "VALUE_BUCKET(val, thresholds, labels): Categorizes a value into buckets defined by comma-separated thresholds and labels.");
 
-            registry.RegisterWithHelp("SIN", (args, ctx) => args[0] == null ? null : (decimal)Math.Sin(NumberText.ToDouble(args[0])), "SIN(f): Sine (input in radians).");
-            registry.RegisterWithHelp("COS", (args, ctx) => args[0] == null ? null : (decimal)Math.Cos(NumberText.ToDouble(args[0])), "COS(f): Cosine (input in radians).");
-            registry.RegisterWithHelp("TAN", (args, ctx) => args[0] == null ? null : (decimal)Math.Tan(NumberText.ToDouble(args[0])), "TAN(f): Tangent (input in radians).");
-            registry.RegisterWithHelp("ASIN", (args, ctx) => args[0] == null ? null : (decimal)Math.Asin(NumberText.ToDouble(args[0])), "ASIN(f): Inverse Sine (returns radians).");
-            registry.RegisterWithHelp("ACOS", (args, ctx) => args[0] == null ? null : (decimal)Math.Acos(NumberText.ToDouble(args[0])), "ACOS(f): Inverse Cosine (returns radians).");
-            registry.RegisterWithHelp("ATAN", (args, ctx) => args[0] == null ? null : (decimal)Math.Atan(NumberText.ToDouble(args[0])), "ATAN(f): Inverse Tangent (returns radians).");
-            registry.RegisterWithHelp("ATAN2", (args, ctx) => args.Count >= 2 ? (decimal)Math.Atan2(NumberText.ToDouble(args[0]), NumberText.ToDouble(args[1])) : null, "ATAN2(y, x): Returns the angle in radians between the x-axis and (x, y).");
+            registry.RegisterWithHelp("SIN", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Sin(NumberText.ToDouble(args[0]))), "SIN(f): Sine (input in radians).");
+            registry.RegisterWithHelp("COS", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Cos(NumberText.ToDouble(args[0]))), "COS(f): Cosine (input in radians).");
+            registry.RegisterWithHelp("TAN", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Tan(NumberText.ToDouble(args[0]))), "TAN(f): Tangent (input in radians).");
+            registry.RegisterWithHelp("ASIN", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Asin(NumberText.ToDouble(args[0]))), "ASIN(f): Inverse Sine (returns radians).");
+            registry.RegisterWithHelp("ACOS", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Acos(NumberText.ToDouble(args[0]))), "ACOS(f): Inverse Cosine (returns radians).");
+            registry.RegisterWithHelp("ATAN", (args, ctx) => args[0] == null ? null : NumericResult.Float(Math.Atan(NumberText.ToDouble(args[0]))), "ATAN(f): Inverse Tangent (returns radians).");
+            registry.RegisterWithHelp("ATAN2", (args, ctx) => args.Count >= 2 ? NumericResult.Float(Math.Atan2(NumberText.ToDouble(args[0]), NumberText.ToDouble(args[1]))) : null, "ATAN2(y, x): Returns the angle in radians between the x-axis and (x, y).");
             registry.RegisterWithHelp("SIGN", (args, ctx) => args[0] == null ? null : (decimal)Math.Sign(NumberText.ToDecimal(args[0])), "SIGN(n): Returns the sign of a number (1, -1, or 0).");
 
             registry.RegisterWithHelp("SUM", Sum, "SUM(expression): Returns the sum of values in a collection.");
@@ -126,14 +126,14 @@ namespace ETL_SQL.Engine.Functions
             {
                 if (args.Count < 1 || args[0] == null) return null;
                 double rad = NumberText.ToDouble(args[0]);
-                return (decimal)(rad * (180.0 / Math.PI));
+                return NumericResult.Float(rad * (180.0 / Math.PI));
             }, "DEGREES(radians): Converts radians to degrees.");
 
             registry.RegisterWithHelp("RADIANS", (args, ctx) =>
             {
                 if (args.Count < 1 || args[0] == null) return null;
                 double deg = NumberText.ToDouble(args[0]);
-                return (decimal)(deg * (Math.PI / 180.0));
+                return NumericResult.Float(deg * (Math.PI / 180.0));
             }, "RADIANS(degrees): Converts degrees to radians.");
 
             registry.RegisterWithHelp("COT", (args, ctx) =>
@@ -142,7 +142,7 @@ namespace ETL_SQL.Engine.Functions
                 double val = NumberText.ToDouble(args[0]);
                 double tan = Math.Tan(val);
                 if (tan == 0) return null;
-                return (decimal)(1.0 / tan);
+                return NumericResult.Float(1.0 / tan);
             }, "COT(n): Returns the cotangent of a number.");
         }
 
@@ -182,7 +182,7 @@ namespace ETL_SQL.Engine.Functions
         /// <summary>The result for a number, which can be a FLOAT that DECIMAL cannot hold. NULL for any other value.</summary>
         private static object? OfNumber(object? value, Func<decimal, decimal> exact, Func<double, double> wide) =>
             ValueComparison.IsBeyondDecimal(value) ? wide(NumberText.ToDouble(value))
-            : NumberText.TryToDecimal(value, out var number) ? exact(number) : null;
+            : NumberText.TryToDecimal(value, out var number) ? NumericResult.Of(exact(number), NumericResult.IsFloat(value)) : null;
 
         // Such a number has no digits after the decimal point, or it is almost 0.
         private static double CutBeyondDecimal(double number) => Math.Abs(number) < 1 ? 0 : number;
@@ -233,7 +233,7 @@ namespace ETL_SQL.Engine.Functions
             if (nums.Count < 2) return (decimal)0;
             double avg = (double)nums.Average();
             double sum = nums.Sum(d => Math.Pow((double)d - avg, 2));
-            return (decimal)Math.Sqrt(sum / (nums.Count - 1));
+            return NumericResult.Float(Math.Sqrt(sum / (nums.Count - 1)));
         }
 
         private static object? Variance(List<object?> args, IExecutionContext ctx)
@@ -242,7 +242,7 @@ namespace ETL_SQL.Engine.Functions
             if (nums.Count < 2) return (decimal)0;
             double avg = (double)nums.Average();
             double sum = nums.Sum(d => Math.Pow((double)d - avg, 2));
-            return (decimal)(sum / (nums.Count - 1));
+            return NumericResult.Float(sum / (nums.Count - 1));
         }
 
         private static object? SafeDivide(List<object?> args, IExecutionContext ctx)
@@ -252,7 +252,7 @@ namespace ETL_SQL.Engine.Functions
             if (args[0] == null || args[1] == null) return fallback;
             if (!NumberText.TryToDecimal(args[0], out var num) || !NumberText.TryToDecimal(args[1], out var den)) return fallback;
             if (den == 0m) return fallback;
-            return num / den;
+            return NumericResult.Quotient(args[0], args[1], num / den);
         }
 
         private static object? AgeBucket(List<object?> args, IExecutionContext ctx)

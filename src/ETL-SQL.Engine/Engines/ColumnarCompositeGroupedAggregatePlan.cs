@@ -158,7 +158,8 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
             for (var index = 0; index < values.Length; index++)
             {
                 if (values[index].IsNull(row)) continue;
-                state.Values[index].Add(Convert.ToDecimal(values[index].GetBoxedValue(row)));
+                var value = values[index].GetBoxedValue(row);
+                state.Values[index].Add(Convert.ToDecimal(value), NumericResult.IsFloat(value));
             }
         }
 
@@ -204,8 +205,8 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
                 row[index] = slot.Kind switch
                 {
                     SlotKind.Count => (decimal)aggregate.Count,
-                    SlotKind.Sum => aggregate.Count == 0 ? null : aggregate.Sum,
-                    SlotKind.Average => aggregate.Count == 0 ? null : aggregate.Sum / aggregate.Count,
+                    SlotKind.Sum => aggregate.Count == 0 ? null : NumericResult.Of(aggregate.Sum, aggregate.IsFloat),
+                    SlotKind.Average => aggregate.Count == 0 ? null : NumericResult.Average(aggregate.Sum, aggregate.Count, aggregate.IsFloat),
                     SlotKind.Min => aggregate.Count == 0 ? null : _restoreValues![slot.ValueIndex](aggregate.Min),
                     SlotKind.Max => aggregate.Count == 0 ? null : _restoreValues![slot.ValueIndex](aggregate.Max),
                     _ => null
@@ -279,9 +280,11 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
         public decimal Sum;
         public decimal Min;
         public decimal Max;
+        public bool IsFloat;
 
-        public void Add(decimal value)
+        public void Add(decimal value, bool isFloat)
         {
+            IsFloat |= isFloat;
             if (Count == 0) Min = Max = value;
             else { if (value < Min) Min = value; if (value > Max) Max = value; }
             Count++;

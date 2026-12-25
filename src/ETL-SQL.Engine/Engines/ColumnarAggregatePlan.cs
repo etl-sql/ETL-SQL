@@ -99,6 +99,7 @@ internal sealed class ColumnarAggregatePlan
                 {
                     slot.Sum = checked(slot.Sum + sum.Value);
                     slot.Count += count;
+                    slot.IsFloat |= column.ElementType == typeof(float) || column.ElementType == typeof(double);
                 }
             }
             if (slot.Name is "MIN" or "MAX")
@@ -130,8 +131,8 @@ internal sealed class ColumnarAggregatePlan
             row[i] = slot.Name switch
             {
                 "COUNT" => (decimal)slot.Count,
-                "SUM" => slot.Count == 0 ? null : slot.Sum,
-                "AVG" => slot.Count == 0 ? null : slot.Sum / slot.Count,
+                "SUM" => slot.Count == 0 ? null : NumericResult.Of(slot.Sum, slot.IsFloat),
+                "AVG" => slot.Count == 0 ? null : NumericResult.Average(slot.Sum, slot.Count, slot.IsFloat),
                 "MIN" or "MAX" => slot.HasExtremum ? slot.Extremum : null,
                 _ => null
             };
@@ -180,6 +181,7 @@ internal sealed class ColumnarAggregatePlan
         public bool CountStar { get; } = countStar;
         public long Count { get; set; }
         public decimal Sum { get; set; }
+        public bool IsFloat { get; set; }
         public bool HasExtremum { get; set; }
         public object? Extremum { get; set; }
         public string? LogicalType { get; set; }

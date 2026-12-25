@@ -406,8 +406,8 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
                     row[index] = slot.Kind switch
                     {
                         SlotKind.Count => (decimal)state.NonNullCount,
-                        SlotKind.Sum => state.NonNullCount == 0 ? null : state.Sum,
-                        SlotKind.Average => state.Average,
+                        SlotKind.Sum => state.NonNullCount == 0 ? null : NumericResult.Of(state.Sum, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
+                        SlotKind.Average => state.NonNullCount == 0 ? null : NumericResult.Average(state.Sum, state.NonNullCount, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
                         SlotKind.Min => state.NonNullCount == 0 ? null : _restoreValue(state.Min),
                         SlotKind.Max => state.NonNullCount == 0 ? null : _restoreValue(state.Max),
                         _ => null
@@ -530,8 +530,8 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
                     row[index] = slot.Kind switch
                     {
                         SlotKind.Count => (decimal)state.NonNullCount,
-                        SlotKind.Sum => state.NonNullCount == 0 ? null : state.Sum,
-                        SlotKind.Average => state.Average,
+                        SlotKind.Sum => state.NonNullCount == 0 ? null : NumericResult.Of(state.Sum, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
+                        SlotKind.Average => state.NonNullCount == 0 ? null : NumericResult.Average(state.Sum, state.NonNullCount, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
                         SlotKind.Min => state.NonNullCount == 0 ? null : _restoreValue(state.Min),
                         SlotKind.Max => state.NonNullCount == 0 ? null : _restoreValue(state.Max),
                         _ => null

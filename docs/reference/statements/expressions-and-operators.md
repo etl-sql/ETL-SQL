@@ -32,7 +32,7 @@ Standard mathematical operators support integer, decimal, and floating-point num
 - **`+` (Addition / String Concatenation)** — Adds two numbers, or concatenates strings.
 - **`-` (Subtraction)** — Subtracts right operand from left.
 - **`*` (Multiplication)** — Multiplies two numbers.
-- **`/` (Division)** — Divides left operand by right.
+- **`/` (Division)** — Divides left operand by right. If both are integers, the result has no fraction: `7 / 2` is `3`, and `7 / 2.0` is `3.5`.
 - **`%` (Modulo)** — Returns the remainder of integer division.
 
 ```sql

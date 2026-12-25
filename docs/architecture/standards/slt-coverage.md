@@ -173,6 +173,7 @@ history. Review coordinated file and manifest edits together. Run
 | date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct_from.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| division_types.test | 4 | 13 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | dml.test | 19 | 16 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | dml_output_cte.test | 10 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
 | evidence/in1.test | 29 | 187 | I | Memory and spill | Arrow and JSON eligible | Mirror |

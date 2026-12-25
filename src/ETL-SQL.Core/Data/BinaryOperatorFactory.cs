@@ -66,7 +66,7 @@ public static class BinaryOperatorFactory
             // COMPAT_BREAK: 0.22.0 — a double outside decimal's range (1e30, NaN, ±Infinity) is still a
             // number: compute it as a double instead of concatenating the two values as text for "+"
             // and returning NULL for the other operators.
-            if (IsFloatingPoint(a) || IsFloatingPoint(b))
+            if (NumericResult.IsFloat(a) || NumericResult.IsFloat(b))
                 return DoubleOp(a, b, op);
             // `+` on text is concatenation; no other operator has a meaning for text.
             if (op == "+") return TypeConverter.ToInvariantText(a) + TypeConverter.ToInvariantText(b);
@@ -74,24 +74,27 @@ public static class BinaryOperatorFactory
         }
         try
         {
-            return op switch
+            if (op == "/" && db != 0 && !(NumericResult.IsInteger(a) && NumericResult.IsInteger(b)))
+                return NumericResult.Quotient(a, b, da / db);
+            decimal? result = op switch
             {
                 "+" => da + db,
                 "-" => da - db,
                 "*" => da * db,
                 "/" => db == 0 ? throw new ExecutionException("Divide by zero error encountered.")
-                           : (IsIntegerType(a) && IsIntegerType(b) ? Math.Truncate(da / db) : da / db),
+                           : Math.Truncate(da / db),
                 "%" => db == 0 ? throw new ExecutionException("Divide by zero error encountered.") : da % db,
                 _ => null
             };
+            return result is { } number ? NumericResult.Of(number, NumericResult.IsFloat(a) || NumericResult.IsFloat(b)) : null;
         }
         catch (OverflowException)
         {
+            if (NumericResult.IsFloat(a) || NumericResult.IsFloat(b)) return DoubleOp(a, b, op);
             throw Overflow(a, b, op);
         }
     }
 
-    private static bool IsFloatingPoint(object? value) => value is double or float;
 
     private static object? DoubleOp(object a, object b, string op)
     {
@@ -137,20 +140,6 @@ public static class BinaryOperatorFactory
 
         // Shifting a long cannot overflow: bits fall off the end.
         return op == "<<" ? valA << (int)(valB & 63) : valA >> (int)(valB & 63);
-    }
-
-    private static bool IsIntegerType(object? val)
-    {
-        if (val == null) return false;
-        if (val is int || val is long || val is short || val is byte || val is sbyte || val is uint || val is ulong || val is ushort)
-            return true;
-        if (val is decimal dec)
-        {
-            if (dec != Math.Truncate(dec)) return false;
-            string s = dec.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return !s.Contains('.') && !s.Contains('e') && !s.Contains('E');
-        }
-        return false;
     }
 
     private static bool TryGetDateDiffDays(DateTime dtA, object b, out decimal diffDays)

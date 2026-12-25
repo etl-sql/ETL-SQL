@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Numbers: A whole `FLOAT`, `MONEY` or `DECIMAL` result is not an integer (#467)
+- **What changed**: A division drops the fraction when both sides are integers. A `FLOAT`, `MONEY` or `DECIMAL` result that was a whole number counted as an integer, so `SUM(money) / 7` was `2` and not `2.857` when the sum was `20`. Such a result keeps its type now. Functions such as `SQRT`, `EXP` and `STDEV` return `FLOAT`, as their pages say.
+- **Who is affected**: Scripts that divide such a result. The text of some results is different too: `100.00 / 10.00` is `10.0` and was `10`, and a very small or very large `FLOAT` result has an exponent, such as `1E-05`, as a stored `FLOAT` has.
+- **Migration**: Use `CAST(... AS INT)` where the division must drop the fraction, and `CAST(... AS DECIMAL(18, 6))` or `FORMAT` where the text must have no exponent.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — SELECT: `RIGHT JOIN` and `FULL JOIN` after a comma are an error (#469)
 - **What changed**: `FROM a, b RIGHT JOIN c ON ...` joined `a` and `b` first. SQL Server and PostgreSQL join `b` and `c` first, which gives other rows. It is an error now.
 - **Who is affected**: Scripts with a comma in `FROM` and a `RIGHT` or `FULL` join after it.

@@ -89,7 +89,7 @@ namespace ETL_SQL.Tests.Functions
             await AssertEval(evaluator, "ROUND(10.55, 1)", 10.6m);
             await AssertEval(evaluator, "CEILING(10.1)", 11m);
             await AssertEval(evaluator, "FLOOR(10.9)", 10m);
-            await AssertEval(evaluator, "SQRT(16)", 4m);
+            await AssertEval(evaluator, "SQRT(16)", 4d);
             await AssertEval(evaluator, "MOD(10, 3)", 1m);
         }
 
