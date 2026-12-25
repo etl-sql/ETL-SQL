@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
@@ -131,12 +132,10 @@ namespace ETL_SQL.Connectors.FlatFile
             {
                 if (options.TryGetValue("HEADER", out var h))
                 {
-                    string hv = h.ToUpperInvariant();
-                    if (hv == "OFF" || hv == "FALSE") _hasHeader = false;
-                    else if (hv == "ON" || hv == "TRUE") _hasHeader = true;
+                    if (FileOptionValues.Switch(h) is { } hasHeader) _hasHeader = hasHeader;
                     else
                     {
-                        if (h.Contains('\n') || h.Contains('\r') || h.Contains(',') || h.Contains('|') || h.Contains('\t'))
+                        if (h.Contains('\n') || h.Contains('\r') || h.Contains(',') || h.Contains('|') || h.Contains('\t') || h.Contains(';'))
                         {
                             _headerFile = h;
                         }
@@ -151,7 +150,7 @@ namespace ETL_SQL.Connectors.FlatFile
                             }
                             else
                             {
-                                _headerFile = h;
+                                throw FileOptionValues.Refused("HEADER", h, "ON, OFF, a line with the column names, or a file that has this line");
                             }
                         }
                         else
@@ -166,12 +165,12 @@ namespace ETL_SQL.Connectors.FlatFile
                     _delimiter = d.ToUpperInvariant() switch
                     {
                         "PIPE" => '|',
-                        "TAB" => '\t',
+                        "TAB" or "\\T" => '\t',
                         "COMMA" => ',',
                         "SEMICOLON" => ';',
                         "COLON" => ':',
                         "TILDE" => '~',
-                        _ => d.Length == 1 ? d[0] : ','
+                        _ => d.Length == 1 ? d[0] : throw FileOptionValues.Refused("DELIMITER", d, "COMMA, PIPE, TAB, SEMICOLON, COLON, TILDE, or one character")
                     };
                 }
 
@@ -189,13 +188,14 @@ namespace ETL_SQL.Connectors.FlatFile
                         "COMMA" => ",",
                         "TAB" => "\t",
                         "PIPE" => "|",
-                        _ => rd
+                        "" => throw FileOptionValues.Refused("ROW_DELIMITER", rd, "LF, CR, CRLF, or a text"),
+                        _ => rd.Replace("\\r", "\r").Replace("\\n", "\n").Replace("\\t", "\t")
                     };
                 }
 
                 if (options.TryGetValue("ESCAPE_CHAR", out var esc))
                 {
-                    if (esc.Length == 1) _escapeChar = esc[0];
+                    _escapeChar = esc.Length == 1 ? esc[0] : throw FileOptionValues.Refused("ESCAPE_CHAR", esc, "one character");
                 }
 
                 if (options.TryGetValue("NULL_AS", out var nullas))
@@ -209,44 +209,17 @@ namespace ETL_SQL.Connectors.FlatFile
                     _dateFormat = df;
                 }
 
-                if (options.TryGetValue("STRICT_SCHEMA", out var ss))
-                {
-                    _strictSchema = ss.ToUpperInvariant() == "ON" || ss.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("IGNORE_EXTRA_COLUMNS", out var iec))
-                {
-                    _ignoreExtraColumns = iec.ToUpperInvariant() == "ON" || iec.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("NULL_MISSING_COLUMNS", out var nmc))
-                {
-                    _nullMissingColumns = nmc.ToUpperInvariant() == "ON" || nmc.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("MAP_BY_HEADER_NAME", out var mbh))
-                {
-                    _mapByHeaderName = mbh.ToUpperInvariant() == "ON" || mbh.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("ENCODING", out var enc))
-                {
-                    _encoding = enc.ToUpperInvariant() switch
-                    {
-                        "ANSI" or "LATIN1" => Encoding.GetEncoding("ISO-8859-1"),
-                        "UTF8" => Encoding.UTF8,
-                        "UTF16" or "UNICODE" => Encoding.Unicode,
-                        "UTF32" => Encoding.UTF32,
-                        "ASCII" => Encoding.ASCII,
-                        _ => Encoding.GetEncoding(enc)
-                    };
-                }
+                _strictSchema = FileOptionValues.IsOn(options, "STRICT_SCHEMA", _strictSchema);
+                _ignoreExtraColumns = FileOptionValues.IsOn(options, "IGNORE_EXTRA_COLUMNS", _ignoreExtraColumns);
+                _nullMissingColumns = FileOptionValues.IsOn(options, "NULL_MISSING_COLUMNS", _nullMissingColumns);
+                _mapByHeaderName = FileOptionValues.IsOn(options, "MAP_BY_HEADER_NAME", _mapByHeaderName);
+                _encoding = FileOptionValues.Encoding(options, _encoding);
 
                 // Culture is already initialized to InvariantCulture
                 if (options.TryGetValue("CULTURE", out var cult))
                 {
-                    try { _culture = new CultureInfo(cult); _cultureNamed = true; }
-                    catch { _logger?.Debug("[FlatFileDataSource] Invalid culture '{Culture}', falling back to Invariant.", cult); }
+                    try { _culture = CultureInfo.GetCultureInfo(cult, predefinedOnly: true); _cultureNamed = true; }
+                    catch (CultureNotFoundException) { throw FileOptionValues.Refused("CULTURE", cult, "the name of a culture, such as de-DE"); }
                 }
 
                 if (options.TryGetValue("TEXT_QUALIFIER", out var tq))
@@ -259,27 +232,33 @@ namespace ETL_SQL.Connectors.FlatFile
                         "SINGLEQUOTE" => '\'',
                         "SINGLEQUOTES" => '\'',
                         "\'" => '\'',
-                        _ => tq.Length == 1 ? tq[0] : (char?)null
+                        "" or "NONE" => null,
+                        _ => tq.Length == 1 ? tq[0] : throw FileOptionValues.Refused("TEXT_QUALIFIER", tq, "DOUBLEQUOTE, SINGLEQUOTE, NONE, or one character")
                     };
                 }
 
                 // A quote that escapes itself is what a quoted field does without the option.
                 if (_escapeChar == _textQualifier) _escapeChar = null;
 
-                if (options.TryGetValue("START_AT", out var sa) && int.TryParse(sa, out var sav))
-                    _startAtRows = sav;
-
-                if (options.TryGetValue("END_AT", out var ea) && int.TryParse(ea, out var eav))
-                    _endAtRows = eav;
+                _startAtRows = FileOptionValues.Count(options, "START_AT");
+                _endAtRows = FileOptionValues.Count(options, "END_AT");
 
                 if (options.TryGetValue("COUNT_AT_END", out var cae))
+                {
+                    if (FileOptionValues.Switch(cae) == false) cae = null;
+                    else if (!cae.Contains("COUNT", StringComparison.Ordinal))
+                        throw FileOptionValues.Refused("COUNT_AT_END", cae, "OFF, or the text of the last line with the word COUNT, such as 'Total: COUNT'");
                     _countAtEndPattern = cae;
+                }
 
-                if (options.TryGetValue("COMPRESS", out var comp))
-                    _compress = comp.ToUpperInvariant() == "ON" || comp.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _trim = FileOptionValues.IsOn(options, "TRIM", _trim);
+                var writesByteOrderMark = FileOptionValues.IsOn(options, "BOM", true);
+                FileOptionValues.IsOn(options, "TRUNCATE_STRING", false);
+                FileOptionValues.IsOn(options, "SKIP_ERROR", false);
 
-                if (options.TryGetValue("TRIM", out var tr))
-                    _trim = tr.ToUpperInvariant() == "ON" || tr.ToUpperInvariant() == "TRUE";
+                if (options.TryGetValue("FORMAT", out var format) && format.Trim().ToUpperInvariant() is not ("FIXED" or "DELIMITED" or "CSV"))
+                    throw FileOptionValues.Refused("FORMAT", format, "DELIMITED or FIXED");
 
                 if (options.TryGetValue("FORMAT", out var fmt) && fmt.ToUpperInvariant() == "FIXED")
                 {
@@ -309,7 +288,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 // GitHub #165: BOM=OFF writes UTF-8, UTF-16 and UTF-32 without a byte order mark, for
                 // strict readers that would otherwise see it in the first header name. The default
                 // stays ON. Reading is unchanged: a byte order mark is still recognized and skipped.
-                if (options.TryGetValue("BOM", out var bom) && bom.ToUpperInvariant() is "OFF" or "FALSE")
+                if (!writesByteOrderMark)
                 {
                     _encoding = WithoutByteOrderMark(_encoding);
                 }
@@ -562,7 +541,15 @@ namespace ETL_SQL.Connectors.FlatFile
                 value = value.Replace(escape.ToString(), new string(escape, 2));
 
             if (_textQualifier == null)
-                return _escapeChar == null ? value : value.Replace(_delimiter.ToString(), $"{_escapeChar}{_delimiter}");
+            {
+                // Without quotes, these characters would start a new row or column in the file (#446).
+                if (value.Contains('\n') || value.Contains('\r') || value.Contains(_rowDelimiter, StringComparison.Ordinal))
+                    throw new ExecutionException("A value has a line break or a ROW_DELIMITER, which a file without a TEXT_QUALIFIER cannot hold.");
+                if (_escapeChar != null) return value.Replace(_delimiter.ToString(), $"{_escapeChar}{_delimiter}");
+                return value.Contains(_delimiter)
+                    ? throw new ExecutionException($"A value has the delimiter '{_delimiter}', which a file without a TEXT_QUALIFIER or ESCAPE_CHAR cannot hold.")
+                    : value;
+            }
 
             char q = _textQualifier.Value;
             bool needsQuoting = value.Contains(_delimiter) || value.Contains(q) || value.Contains('\n') || value.Contains('\r')
@@ -1057,7 +1044,10 @@ namespace ETL_SQL.Connectors.FlatFile
             if (string.IsNullOrEmpty(_countAtEndPattern)) return;
             var pattern = _countAtEndPattern.Replace("COUNT", "(\\d+)");
             var match = Regex.Match(footerLine, pattern);
-            if (match.Success)
+            // COMPAT_BREAK: 0.24 — a last row without a count was dropped without a message (#448).
+            if (!match.Success)
+                throw new ExecutionException($"The last line of the file does not have the form of COUNT_AT_END '{_countAtEndPattern}'.");
+            else
             {
                 if (int.TryParse(match.Groups[1].Value, out var expected) && expected != actualCount)
                 {
@@ -1416,7 +1406,7 @@ namespace ETL_SQL.Connectors.FlatFile
         {
             if (_options != null && _options.TryGetValue("TRUNCATE_STRING", out var tsStr))
             {
-                return tsStr.Equals("ON", StringComparison.OrdinalIgnoreCase) || tsStr.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+                return FileOptionValues.Switch(tsStr) == true;
             }
             return _context?.TruncateString ?? false;
         }
@@ -1425,7 +1415,7 @@ namespace ETL_SQL.Connectors.FlatFile
         {
             if (_options != null && _options.TryGetValue("SKIP_ERROR", out var seStr))
             {
-                return seStr.Equals("ON", StringComparison.OrdinalIgnoreCase) || seStr.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+                return FileOptionValues.Switch(seStr) == true;
             }
             return _context?.SkipError ?? false;
         }

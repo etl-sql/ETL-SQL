@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: File connections refuse option values that they do not know (#448)
+- **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL` and `PARQUET` ignored such a value and used another setting: `DELIMITER = ';;'` became a comma, and `COMPRESS = 'maybe'` meant `OFF`. It is an error now. `COMPRESS = TRUE` works like `ON` in each of them. `COUNT_AT_END` needs the word `COUNT`, and a last line of another form is an error; that row used to be dropped. A `FLATFILE` without a `TEXT_QUALIFIER` refuses values that would break the row.
+- **Who is affected**: Scripts with a wrong option value, and `JSON`, `XML` or `EXCEL` connections with `COMPRESS = TRUE`, which wrote an uncompressed file.
+- **Migration**: Correct the value that the error names. For `HEADER` with the name of a single column, use `HEADER = OFF` and rename `Col1`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `BULK INSERT` refuses options that it cannot use (#447)
 - **What changed**: An unknown option, such as `LASTROW` or a misspelled name, and a value that cannot be read were ignored; they are errors now. `HEADER = FALSE` is no longer ignored when `FIRSTROW` is above 1. With `FIRSTROW = 3` or higher, the names in line 1 are used when the line above the data does not have them; the columns used to be paired by position.
 - **Who is affected**: Scripts with such options, and loads that skip data rows of a file whose columns are in another order than the table.

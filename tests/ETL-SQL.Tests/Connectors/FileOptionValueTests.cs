@@ -1,0 +1,117 @@
+using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Engine;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace ETL_SQL.Tests.Connectors;
+
+/// <summary>A file connector ignored an option value that it did not know, and used another setting (#448).</summary>
+public sealed class FileOptionValueTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("etlsql-448-").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [Theory]
+    [Trait("CompatBreak", "0.24")]
+    [InlineData("FLATFILE", "f.csv", "DELIMITER=';;'")]
+    [InlineData("FLATFILE", "f.csv", "DELIMITER='SEMICOLN'")]
+    [InlineData("FLATFILE", "f.csv", "DELIMITER=''")]
+    [InlineData("FLATFILE", "f.csv", "ROW_DELIMITER=''")]
+    [InlineData("FLATFILE", "f.csv", "TEXT_QUALIFIER='DUBLEQUOTE'")]
+    [InlineData("FLATFILE", "f.csv", "ESCAPE_CHAR='//'")]
+    [InlineData("FLATFILE", "f.csv", "HEADER='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "TRIM='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "STRICT_SCHEMA='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "IGNORE_EXTRA_COLUMNS='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "NULL_MISSING_COLUMNS='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "MAP_BY_HEADER_NAME='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "COMPRESS='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "BOM='maybe'")]
+    [InlineData("FLATFILE", "f.csv", "START_AT='x'")]
+    [InlineData("FLATFILE", "f.csv", "END_AT=-1")]
+    [InlineData("FLATFILE", "f.csv", "CULTURE='not a culture'")]
+    [InlineData("FLATFILE", "f.csv", "ENCODING='UTF9'")]
+    [InlineData("FLATFILE", "f.csv", "FORMAT='FIXD'")]
+    [InlineData("FLATFILE", "f.csv", "COUNT_AT_END=ON")]
+    [InlineData("JSON", "f.json", "COMPRESS='maybe'")]
+    [InlineData("JSON", "f.json", "TRIM='maybe'")]
+    [InlineData("JSON", "f.json", "ENCODING='UTF9'")]
+    [InlineData("XML", "f.xml", "COMPRESS='maybe'")]
+    [InlineData("XML", "f.xml", "TRIM='maybe'")]
+    [InlineData("EXCEL", "f.xlsx", "COMPRESS='maybe'")]
+    [InlineData("EXCEL", "f.xlsx", "HEADER='maybe'")]
+    [InlineData("EXCEL", "f.xlsx", "OVERWRITE_WORKBOOK='maybe'")]
+    [InlineData("PARQUET", "f.parquet", "COMPRESSION='SNAPY'")]
+    public async Task AnUnknownValue_IsAnError_ThatNamesTheOption(string type, string file, string option)
+    {
+        await using var evaluator = New();
+        var error = await Assert.ThrowsAnyAsync<ExecutionException>(() =>
+            RunAsync(evaluator, $"CREATE CONNECTION f AS {type}('{PathOf(file)}', {option}); SELECT 'a' AS x INTO f;"));
+        Assert.Contains(option.Split('=')[0], error.Message);
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Theory]
+    [InlineData("JSON", "f.json")]
+    [InlineData("XML", "f.xml")]
+    [InlineData("EXCEL", "f.xlsx")]
+    [InlineData("FLATFILE", "f.csv")]
+    public async Task CompressTrue_CompressesLikeOn(string type, string file)
+    {
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION f AS {type}('{PathOf(file)}', COMPRESS=TRUE); SELECT 'a' AS x INTO f;");
+        Assert.EndsWith(".zip", Assert.Single(Directory.GetFiles(_root)));
+    }
+
+    [Theory]
+    [InlineData("HEADER=TRUE")]
+    [InlineData("HEADER='yes'")]
+    [InlineData("HEADER=1")]
+    [InlineData("HEADER=ON")]
+    public async Task AnExcelHeader_CanBeTurnedOnInEachWay(string option)
+    {
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION f AS EXCEL('{PathOf("f.xlsx")}', {option}); SELECT 'a' AS x INTO f; SELECT x FROM f;");
+        Assert.Equal("a", Assert.Single(evaluator.LastResult!.Rows)[0]?.ToString());
+    }
+
+    [Theory]
+    [InlineData("x\ty\n1\t2\n", @"DELIMITER='\t'")]
+    [InlineData("x\ty\n1\t2\n", "DELIMITER='tab'")]
+    [InlineData("x,y\n1,2\n", @"ROW_DELIMITER='\n'")]
+    [InlineData("x,y\r\n1,2\r\n", @"ROW_DELIMITER='\r\n'")]
+    [InlineData("x,y\n1,2\n", "TEXT_QUALIFIER='NONE'")]
+    [InlineData("x,y\n1,2\n", "TEXT_QUALIFIER=''")]
+    [InlineData("x,y\n1,2\n", "FORMAT='DELIMITED', TRIM='yes', CULTURE='de-DE', ENCODING='windows-1252'")]
+    [InlineData("x,y\n1,2\nTotal: 1\n", "COUNT_AT_END='Total: COUNT'")]
+    public async Task AKnownValue_Works(string content, string options)
+    {
+        await File.WriteAllTextAsync(PathOf("f.csv"), content);
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION f AS FLATFILE('{PathOf("f.csv")}', {options}); SELECT CONCAT(x, '/', y) AS v FROM f;");
+        Assert.Equal("1/2", Assert.Single(evaluator.LastResult!.Rows)[0]?.ToString());
+    }
+
+    [Fact]
+    public async Task ALastRowThatIsNoCount_IsNotDropped()
+    {
+        await File.WriteAllTextAsync(PathOf("f.csv"), "x,y\n1,2\n3,4\n");
+        await using var evaluator = New();
+        var error = await Assert.ThrowsAnyAsync<ExecutionException>(() =>
+            RunAsync(evaluator, $"CREATE CONNECTION f AS FLATFILE('{PathOf("f.csv")}', COUNT_AT_END='Total: COUNT'); SELECT x FROM f;"));
+        Assert.Contains("COUNT_AT_END", error.Message);
+    }
+
+    private string PathOf(string file) => Path.Combine(_root, file).Replace('\\', '/');
+
+    private Evaluator New()
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.SecurityService.ApprovedSafeZones.Add(_root);
+        return evaluator;
+    }
+
+    private static Task RunAsync(Evaluator evaluator, string sql) => evaluator.Evaluate(new Lexer(sql).TokenizeToScript());
+}

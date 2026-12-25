@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -49,18 +50,9 @@ namespace ETL_SQL.Connectors.Json
             if (options != null)
             {
                 if (options.TryGetValue("ROOT_PATH", out var rp)) _rootPath = rp;
-                if (options.TryGetValue("COMPRESS", out var comp)) _compress = comp.ToUpperInvariant() == "ON";
-                if (options.TryGetValue("ENCODING", out var enc))
-                {
-                    _encoding = enc.ToUpperInvariant() switch
-                    {
-                        "ANSI" or "LATIN1" => Encoding.GetEncoding("ISO-8859-1"),
-                        "UTF8" => Encoding.UTF8,
-                        "UTF16" or "UNICODE" => Encoding.Unicode,
-                        _ => Encoding.GetEncoding(enc)
-                    };
-                }
-                if (options.TryGetValue("TRIM", out var tr)) _trim = tr.ToUpperInvariant() == "ON" || tr.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _encoding = FileOptionValues.Encoding(options, _encoding);
+                _trim = FileOptionValues.IsOn(options, "TRIM", _trim);
             }
 
             _encryption = new EncryptionOptions(options);

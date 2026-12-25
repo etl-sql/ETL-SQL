@@ -109,8 +109,6 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         foreach (var opt in options)
         {
             if (ffOptions.ContainsKey(opt.Key) || StatementOptions.Contains(opt.Key)) continue;
-            // T-SQL's FORMAT = 'CSV' is what the reader does without it.
-            if (opt.Key.Equals("FORMAT", StringComparison.OrdinalIgnoreCase) && opt.Value.Trim().Equals("CSV", StringComparison.OrdinalIgnoreCase)) continue;
             ffOptions[opt.Key] = opt.Value;
         }
 
@@ -231,11 +229,12 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                         else if (headerPresent && !forcePositional)
                         {
                             mappingWarningCount++;
+                            // That line can be data, so the message does not show its values.
                             _logger.Warning(
                                 "Bulk insert into '{Target}': the file's header does not name every target column, "
-                                + "so columns were paired by position instead. Header: [{Header}]; target: [{Target2}]. "
+                                + "so columns were paired by position instead. Columns in the file: {FileColumns}; target: [{Target2}]. "
                                 + "Positional pairing loads a reordered file transposed without error.",
-                                stmt.TargetTable.TableName, string.Join(", ", headerNames), string.Join(", ", mapping));
+                                stmt.TargetTable.TableName, headerNames.Count, string.Join(", ", mapping));
                         }
 
                         if (batch.ColumnNames.Count != mapping.Count)

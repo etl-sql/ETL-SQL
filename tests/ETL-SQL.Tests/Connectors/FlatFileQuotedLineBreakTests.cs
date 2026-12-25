@@ -75,6 +75,19 @@ public sealed class FlatFileQuotedLineBreakTests : IDisposable
     }
 
     [Theory]
+    [InlineData("a\nb", "")]
+    [InlineData("a\rb", ", ESCAPE_CHAR='\\'")]
+    [InlineData("a~b", ", ROW_DELIMITER='TILDE', ESCAPE_CHAR='\\'")]
+    [InlineData("a,b", "")]
+    public async Task AValueThatNeedsQuotes_IsAnError_WithoutATextQualifier(string value, string options)
+    {
+        await using var evaluator = New();
+        await Assert.ThrowsAnyAsync<ExecutionException>(() => RunAsync(evaluator, $@"CREATE CONNECTION f AS FLATFILE('{PathOf("out.csv")}',
+            TEXT_QUALIFIER='NONE'{options}); SELECT 1 AS id, '{value}' AS name INTO f;"));
+        Assert.False(File.Exists(PathOf("out.csv")));
+    }
+
+    [Theory]
     [InlineData("id,name\n1,a", "")]
     [InlineData("id,name\n1,a\n", "")]
     [InlineData("id,name\r1,a\r", "")]

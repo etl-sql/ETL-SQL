@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Xml.Linq;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
@@ -92,13 +93,13 @@ namespace ETL_SQL.Connectors.Excel
                         throw new ExecutionException($"EXCEL option START_ROW must be a positive 1-based integer, not '{sr}'.");
                     _startRow = parsedStartRow;
                 }
-                if (options.TryGetValue("HEADER", out var h)) _hasHeader = h.ToUpperInvariant() == "ON";
+                _hasHeader = FileOptionValues.IsOn(options, "HEADER", _hasHeader);
                 if (options.TryGetValue("RANGE", out var r)) _range = r;
-                if (options.TryGetValue("COMPRESS", out var comp)) _compress = comp.ToUpperInvariant() == "ON";
-                if (options.TryGetValue("IGNORE_EXTRA_COLUMNS", out var iec)) _ignoreExtraColumns = iec.ToUpperInvariant() == "ON" || iec.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("NULL_MISSING_COLUMNS", out var nmc)) _nullMissingColumns = nmc.ToUpperInvariant() == "ON" || nmc.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("MAP_BY_HEADER_NAME", out var mbh)) _mapByHeaderName = mbh.ToUpperInvariant() == "ON" || mbh.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("OVERWRITE_WORKBOOK", out var ow)) _overwriteWorkbook = ow.ToUpperInvariant() == "ON" || ow.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _ignoreExtraColumns = FileOptionValues.IsOn(options, "IGNORE_EXTRA_COLUMNS", _ignoreExtraColumns);
+                _nullMissingColumns = FileOptionValues.IsOn(options, "NULL_MISSING_COLUMNS", _nullMissingColumns);
+                _mapByHeaderName = FileOptionValues.IsOn(options, "MAP_BY_HEADER_NAME", _mapByHeaderName);
+                _overwriteWorkbook = FileOptionValues.IsOn(options, "OVERWRITE_WORKBOOK", _overwriteWorkbook);
             }
 
             _encryption = new EncryptionOptions(options);
@@ -177,11 +178,7 @@ namespace ETL_SQL.Connectors.Excel
             var sourceMapping = new List<int>();
             var sourceColumnCount = excelCols.Count;
 
-            bool strictSchema = false;
-            if (_options != null && _options.TryGetValue("STRICT_SCHEMA", out var ss))
-            {
-                strictSchema = ss.ToUpperInvariant() == "ON" || ss.ToUpperInvariant() == "TRUE";
-            }
+            bool strictSchema = FileOptionValues.IsOn(_options, "STRICT_SCHEMA", false);
 
             if (_templateSchema != null && (_mapByHeaderName || _ignoreExtraColumns || _nullMissingColumns || strictSchema))
             {

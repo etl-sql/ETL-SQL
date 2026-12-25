@@ -386,13 +386,12 @@ namespace ETL_SQL.Tests.Connectors
         }
 
         [Fact]
-        public async Task FlatFile_InvalidCulture_FallsBackGracefully()
+        public void FlatFile_InvalidCulture_IsAnError()
         {
             var path = Write("badculture.csv", "id,name\n1,Alice");
             var opts = new Dictionary<string, string> { ["CULTURE"] = "xx-INVALID" };
-            var ds = new FlatFileDataSource(Ctx, path, opts);
-            var batches = await Read(ds);
-            Assert.Equal(new string?[] { "Alice" }, Column(batches, "name"));
+            var error = Assert.Throws<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() => new FlatFileDataSource(Ctx, path, opts));
+            Assert.Contains("CULTURE", error.Message);
         }
 
         [Fact]

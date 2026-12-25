@@ -24,7 +24,7 @@ Aliases: `CSV`, `TSV`
 | `START_AT` | Number of lines to skip before the header | No |
 | `END_AT` | Number of rows to skip at the end of the file | No |
 | `TRIM` | `ON`/`OFF` — remove leading/trailing whitespace from fields, also from quoted ones (default: `ON`) | No |
-| `COUNT_AT_END` | `ON`/`OFF` — validate row count against a trailer record (default: `OFF`) | No |
+| `COUNT_AT_END` | Text of a last line that holds the row count, with the word `COUNT` in place of the number, such as `'Total: COUNT'`. It is written, and checked when reading: another count is a warning, and a last line of another form is an error | No |
 | `STRICT_SCHEMA` | `ON`/`OFF` — enforce column count matching (default: `OFF`) | No |
 | `IGNORE_EXTRA_COLUMNS` | `ON`/`OFF` — omit source columns not present in the template schema instead of appending them | No |
 | `NULL_MISSING_COLUMNS` | `ON`/`OFF` — include template columns missing from the source and fill with `NULL` | No |
@@ -55,11 +55,17 @@ connector emits a diagnostic with ignored extra-column count, null-filled missin
 affected row count. Use `EXPECT SCHEMA` after loading into `#temp` when the downstream contract must be
 asserted against the accepted temp-table shape.
 
+An option value that cannot be used, such as a misspelled `DELIMITER`, is an error. A switch takes `ON`, `TRUE`, `YES`
+or `1`, and `OFF`, `FALSE`, `NO` or `0`.
+
 ## Quoted fields
 
 A field in quotes can contain delimiters and line breaks. A quote inside a quoted field is written twice (`""`). A quote
 only has this meaning at the start of a field, so `5" pipe` is ordinary text. A quote that never closes is an error that
 names the line. A quoted row can have at most 16 million characters.
+
+With `TEXT_QUALIFIER='NONE'`, a value that has the delimiter or a line break cannot be written, and is an error. A
+delimiter can be written if there is an `ESCAPE_CHAR`.
 
 ## NULL_AS defaults and multi-value syntax
 

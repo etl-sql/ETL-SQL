@@ -7,12 +7,12 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
-
 using Parquet;
 using Parquet.Data;
 using Parquet.Schema;
@@ -26,7 +26,7 @@ namespace ETL_SQL.Connectors.Parquet
     public class ParquetDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
-        private readonly string _compression;
+        private readonly CompressionMethod _compression;
         private readonly EncryptionOptions _encryption;
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
@@ -45,7 +45,10 @@ namespace ETL_SQL.Connectors.Parquet
             _logger = context.Logger;
 
             _options = options;
-            _compression = options != null && options.TryGetValue("COMPRESSION", out var c) ? c.ToUpperInvariant() : "SNAPPY";
+            var compression = options != null && options.TryGetValue("COMPRESSION", out var c) ? c.Trim() : "SNAPPY";
+            _compression = compression.Equals("UNCOMPRESSED", StringComparison.OrdinalIgnoreCase) ? CompressionMethod.None
+                : !int.TryParse(compression, out _) && Enum.TryParse<CompressionMethod>(compression, true, out var method) ? method
+                : throw FileOptionValues.Refused("COMPRESSION", compression, "SNAPPY, GZIP, LZO, BROTLI, LZ4, ZSTD or UNCOMPRESSED");
             _encryption = new EncryptionOptions(options);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
@@ -236,8 +239,7 @@ namespace ETL_SQL.Connectors.Parquet
                 }
 
                 var options = new ParquetOptions();
-                if (Enum.TryParse<CompressionMethod>(_compression, true, out var comp))
-                    options.CompressionMethod = comp;
+                options.CompressionMethod = _compression;
 
                 using (var stream = appendToExisting
                     ? new FileStream(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
@@ -329,8 +331,7 @@ namespace ETL_SQL.Connectors.Parquet
                 }
 
                 var options = new ParquetOptions();
-                if (Enum.TryParse<CompressionMethod>(_compression, true, out var comp))
-                    options.CompressionMethod = comp;
+                options.CompressionMethod = _compression;
                 using (var stream = System.IO.File.Create(stagedFile))
                 await using (await ParquetWriter.CreateAsync(schema, stream, options, append: false, cancellationToken))
                 {
