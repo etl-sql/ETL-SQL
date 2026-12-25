@@ -42,6 +42,14 @@ public sealed class TextSpacesTests
     public void AColumnOfTypeChar_HasAFixedLength(string value, string type, string expected) =>
         Assert.Equal(expected, TypeConverter.Cast(value, type));
 
+    /// <summary>The spaces take memory, and a schema from a connector does not go through the check of a script.</summary>
+    [Fact]
+    public void AColumnOfTypeChar_HasAMaximumLength()
+    {
+        Assert.Equal(8000, Assert.IsType<string>(TypeConverter.Cast("a", "CHAR(8000)")).Length);
+        Assert.Contains("at most 8000", Assert.ThrowsAny<Exception>(() => TypeConverter.Cast("a", "CHAR(8001)")).Message);
+    }
+
     [Fact]
     public void ABit_StillEqualsItsText_WithSpaces()
     {

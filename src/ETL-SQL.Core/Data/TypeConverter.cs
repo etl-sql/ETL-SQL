@@ -216,6 +216,9 @@ public static class TypeConverter
         if (string.IsNullOrWhiteSpace(typeName)) return;
         var length = typeName.IndexOf('(');
         var name = (length < 0 ? typeName : typeName[..length]).Trim();
+        if (length >= 0 && (name.Equals("CHAR", StringComparison.OrdinalIgnoreCase) || name.Equals("NCHAR", StringComparison.OrdinalIgnoreCase))
+            && LengthOf(typeName) is { } size)
+            RequireFixedLength(size);
         if (_converters.ContainsKey(name) || TypeCatalog.Find(name) != null || TypeCatalog.IsUntyped(name)) return;
         throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Unknown type '{typeName}'.");
     }
@@ -227,9 +230,17 @@ public static class TypeConverter
     // COMPAT_BREAK: 0.24 — CHAR(n) was the same as VARCHAR(n) (#463).
     private static string FixedLength(string text, int size)
     {
+        RequireFixedLength(size);
         var length = Characters.Count(text);
         if (length < size) return text + new string(' ', size - length);
         return length > size && Characters.Count(ValueComparison.Comparable(text)) <= size ? Characters.First(text, size) : text;
+    }
+
+    /// <summary>The spaces of a CHAR(n) take memory in each value, so n has the maximum of SQL Server.</summary>
+    private static void RequireFixedLength(int size)
+    {
+        if (size > 8000)
+            throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"CHAR and NCHAR hold at most 8000 characters, not {size}. Use VARCHAR.");
     }
 
     /// <summary>The 3 of VARCHAR(3). Null for VARCHAR(MAX).</summary>

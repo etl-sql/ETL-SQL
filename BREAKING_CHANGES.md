@@ -18,7 +18,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ---
 
 ### v0.24.0 — Types: `CHAR(n)` always has `n` characters (#463)
-- **What changed**: `CHAR(n)` and `NCHAR(n)` add spaces at the end of a shorter value, in `CAST`, in table columns and in variables. They did the same as `VARCHAR(n)` before. A column accepts a value that is too long only by spaces at the end, and cuts these.
+- **What changed**: `CHAR(n)` and `NCHAR(n)` add spaces at the end of a shorter value, in `CAST`, in table columns and in variables. They did the same as `VARCHAR(n)` before. A column accepts a value that is too long only by spaces at the end, and cuts these. The largest `n` is 8000.
 - **Who is affected**: Scripts that join a `CHAR(n)` value to other text, take its `LEN`, or write it to a file: the spaces are part of it. Comparisons, joins and groups do not change.
 - **Migration**: Use `VARCHAR(n)`, or `RTRIM(v)` where the spaces are not wanted.
 - **Diagnostic**: N/A
