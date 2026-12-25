@@ -996,7 +996,7 @@ public class ExpressionEvaluator
                     rowCount++;
                     // `SELECT *` has no width until it runs; the explicit lists are checked before.
                     if (rowCount == 1 && row.Schema?.ColumnCount > 1 && HasAnyStarColumn(query))
-                        throw new ExecutionException($"A subquery used with IN must return one column; this one returns {row.Schema.ColumnCount}.");
+                        throw new ExecutionException($"A subquery used with {(subq.Quantifier == SubqueryQuantifier.None ? "IN" : "ANY or ALL")} must return one column; this one returns {row.Schema.ColumnCount}.");
                     var val = row.Schema?.ColumnCount > 0 ? row[0] : null;
 
                     if (spillStore != null)
@@ -1330,6 +1330,9 @@ public class ExpressionEvaluator
             return false;
         }
 
+        if (bin.Right is SubqueryExpression { Quantifier: not SubqueryQuantifier.None } quantified)
+            return await EvaluateQuantified(bin, quantified, context, scope);
+
         var leftVal = await Operand(bin.Left, context, scope);
         var rightVal = await Operand(bin.Right, context, scope);
 
@@ -1347,6 +1350,33 @@ public class ExpressionEvaluator
             return leftText + rightText;
         }
 
+        return ApplyOperator(bin, leftVal, rightVal);
+    }
+
+    /// <summary>
+    /// <c>x &gt; ANY (SELECT ...)</c> is true when one comparison is true, and <c>x &gt; ALL (SELECT ...)</c> is false when one
+    /// is false. Without such a value the answer is NULL if a comparison was NULL.
+    /// </summary>
+    private async ValueTask<object?> EvaluateQuantified(BinaryExpression bin, SubqueryExpression subquery, Row context, ProtectionScope scope)
+    {
+        if (GetExplicitMultiColumnCount(subquery.Query) is int columnCount)
+            throw new ExecutionException($"A subquery used with ANY or ALL must return one column; this one returns {columnCount}.", null, subquery.Line, subquery.Column);
+
+        var left = await Operand(bin.Left, context, scope);
+        bool all = subquery.Quantifier == SubqueryQuantifier.All;
+        bool unknown = false;
+        await foreach (var streamed in EvaluateStreamSubquery(subquery, context))
+        {
+            var right = scope.Open(streamed);
+            var answer = left.IsNull() || right.IsNull() ? null : ApplyOperator(bin, left, right);
+            if (answer.IsNull()) unknown = true;
+            else if (Convert.ToBoolean(answer) != all) return !all;
+        }
+        return unknown ? null : all;
+    }
+
+    private object? ApplyOperator(BinaryExpression bin, object? leftVal, object? rightVal)
+    {
         // Use the registry for arithmetic and simple logical operators
         var result = BinaryOperatorFactory.Execute(bin.Operator, leftVal, rightVal);
         if (result != null) return result;

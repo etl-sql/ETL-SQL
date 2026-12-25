@@ -384,6 +384,7 @@ history. Review coordinated file and manifest edits together. Run
 | obscure_features.test | 13 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | pivot_unpivot.test | 4 | 2 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | qualify.test | 4 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
+| quantified_subquery.test | 7 | 26 | I | Memory and spill | Arrow and JSON eligible | Local |
 | query_clause_coverage.test | 16 | 62 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | scalar_function_coverage.test | 6 | 52 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | script_statement_coverage.test | 157 | 73 | IT | Memory and spill | Arrow and JSON eligible | Local |

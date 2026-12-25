@@ -2092,9 +2092,15 @@ public sealed record MemberAccessExpression : Expression
     public override IEnumerable<string> GetSourceColumns() => new[] { MemberName };
 }
 
+public enum SubqueryQuantifier { None, Any, All }
+
 public sealed record SubqueryExpression : Expression
 {
     public Statement Query { get; }
+    /// <summary>
+    /// <c>ANY</c> (or <c>SOME</c>) and <c>ALL</c>, as in <c>x &gt; ALL (SELECT ...)</c>. Only the right side of a comparison has it.
+    /// </summary>
+    public SubqueryQuantifier Quantifier { get; init; }
 
     public SubqueryExpression(Statement query)
     {

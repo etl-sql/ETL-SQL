@@ -370,7 +370,7 @@ public static class AstSerializer
         IdentifierExpression e => s_quotesNames ? QuotedName(Renamed(e.Name)) : e.Name,
         StarExpression e => FormatStar(e),
         MemberAccessExpression e => $"{e.Expression.ToSql()}.{e.MemberName}",
-        SubqueryExpression e => $"({e.Query.ToSql().TrimEnd(';')})",
+        SubqueryExpression e => $"{(e.Quantifier == SubqueryQuantifier.None ? "" : e.Quantifier.ToString().ToUpperInvariant() + " ")}({e.Query.ToSql().TrimEnd(';')})",
         VariableExpression e => e.Name,
         ListExpression e => "(" + string.Join(", ", e.Items.Select(i => i.ToSql())) + ")",
         IsNullExpression e => $"{e.Expression.ToSql()} IS {(e.Not ? "NOT " : "")}NULL",

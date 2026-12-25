@@ -59,6 +59,7 @@ Comparison operators evaluate expressions and return boolean values (`TRUE`, `FA
 - **`>` / `>=`** — Greater than / Greater than or equal to.
 - **`BETWEEN start AND end`** — Inclusive range test (`val >= start AND val <= end`).
 - **`NOT BETWEEN start AND end`** — Outside range test.
+- **`ANY (subquery)`, `SOME (subquery)`, `ALL (subquery)`** — After a comparison operator: compares with every row of a subquery. See [ANY, SOME and ALL](query-syntax/any-all.md).
 - **`IN (val1, val2, ...)` / `IN (subquery)`** — Set membership test.
 - **`LIKE pattern` / `ILIKE pattern`** — Wildcard matching (`%` for any text, `_` for one character). `LIKE` follows `SET CASE_SENSITIVE`, which is `OFF` by default. `ILIKE` always ignores case.
 - **`~ pattern` / `~* pattern`** — Regular expression matching. `~*` is case-insensitive regex.

@@ -215,6 +215,31 @@ public partial class ExpressionParser
         return ParseComparison();
     }
 
+    /// <summary>Reads <c>ANY (SELECT ...)</c>, <c>SOME (SELECT ...)</c> or <c>ALL (SELECT ...)</c> after a comparison operator.</summary>
+    private SubqueryExpression? ParseQuantifiedSubquery(TokenType op)
+    {
+        var word = _parser.Current;
+        if (op is TokenType.REGEX_MATCH or TokenType.REGEX_IMATCH || _parser.Peek.Type != TokenType.LPAREN) return null;
+        if (word.Type is not (TokenType.ANY or TokenType.ALL) && !IsWord(word, "SOME")) return null;
+        // SOME (x) and ANY (x) without a query can be a call of a function that the script defines.
+        if (_parser.Peek2.Type is not (TokenType.SELECT or TokenType.WITH or TokenType.LPAREN)) return null;
+
+        _parser.Advance();
+        _parser.Consume(TokenType.LPAREN, "Expected '(' after ANY, SOME or ALL");
+        if (!_parser.IsQueryStart())
+            throw new SyntaxException("ANY, SOME and ALL need a subquery", _parser.Current.Line, _parser.Current.Column);
+        var query = _parser.ParseQuery();
+        _parser.Consume(TokenType.RPAREN, "Expected ')' after subquery");
+        return new SubqueryExpression(query)
+        {
+            Quantifier = word.Type == TokenType.ALL ? SubqueryQuantifier.All : SubqueryQuantifier.Any,
+            Line = word.Line,
+            Column = word.Column,
+            EndLine = _parser.LastTokenEndLine,
+            EndColumn = _parser.LastTokenEndColumn
+        };
+    }
+
     private bool PeekAtTimeZone()
     {
         if (_parser.Current.Type != TokenType.AT) return false;
@@ -362,7 +387,7 @@ public partial class ExpressionParser
             {
                 // Coalesce level so `x = amount ?? 0` parses as `x = (amount ?? 0)` — ?? binds
                 // tighter than comparison on both sides. Strictly more accepting than ParseTerm.
-                var right = ParseCoalesce();
+                var right = ParseQuantifiedSubquery(op) ?? ParseCoalesce();
                 left = new BinaryExpression(left, op, right) { Line = opToken.Line, Column = opToken.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
             }
         }

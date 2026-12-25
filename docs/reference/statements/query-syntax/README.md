@@ -4,6 +4,7 @@
 
 | Page | Description |
 | :--- | :--- |
+| [ANY, SOME and ALL](any-all.md) | Compares a value with every row of a subquery that returns one column. |
 | [ASOF JOIN](asof-join.md) | A nearest-match join designed for temporal and fuzzy continuous alignments. For each row on the left side, `ASOF JOIN` returns the single closest r... |
 | [CASE](case.md) | Conditional value expression that evaluates a list of conditions and returns one of multiple possible result expressions. Usable anywhere an expres... |
 | [FILTER](filter.md) | Restricts the rows considered by an aggregate function or aggregate window function. |
