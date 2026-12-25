@@ -30,6 +30,8 @@ namespace ETL_SQL.Connectors.FlatFile
         private readonly int _endAtRows;
         private readonly string? _countAtEndPattern;
         private readonly string? _headerFile;
+        /// <summary>Whether HEADER names a checked file. Other text is the header line, also if a file has that name.</summary>
+        private readonly bool _headerIsFile;
         private readonly string _rowDelimiter;
         private readonly bool _writesRowDelimiter;
         private readonly char? _escapeChar;
@@ -147,6 +149,7 @@ namespace ETL_SQL.Connectors.FlatFile
                                 context.SecurityService.ValidatePath(resolved);
                                 context.SecurityService.ValidateFileType(resolved, context.AllowUnknownFileTypes);
                                 _headerFile = resolved;
+                                _headerIsFile = true;
                             }
                             else
                             {
@@ -535,6 +538,13 @@ namespace ETL_SQL.Connectors.FlatFile
             return fields.ToArray();
         }
 
+        /// <summary>Without quotes, these characters would start a new row in the file (#446).</summary>
+        private void RequireOneRow(string value)
+        {
+            if (value.Contains('\n') || value.Contains('\r') || value.Contains(_rowDelimiter, StringComparison.Ordinal))
+                throw new ExecutionException("A value has a line break or a ROW_DELIMITER, which a file without a TEXT_QUALIFIER, or with a fixed width, cannot hold.");
+        }
+
         private string FormatField(string value)
         {
             if (_escapeChar is { } escape && value.Contains(escape))
@@ -542,9 +552,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
             if (_textQualifier == null)
             {
-                // Without quotes, these characters would start a new row or column in the file (#446).
-                if (value.Contains('\n') || value.Contains('\r') || value.Contains(_rowDelimiter, StringComparison.Ordinal))
-                    throw new ExecutionException("A value has a line break or a ROW_DELIMITER, which a file without a TEXT_QUALIFIER cannot hold.");
+                RequireOneRow(value);
                 if (_escapeChar != null) return value.Replace(_delimiter.ToString(), $"{_escapeChar}{_delimiter}");
                 return value.Contains(_delimiter)
                     ? throw new ExecutionException($"A value has the delimiter '{_delimiter}', which a file without a TEXT_QUALIFIER or ESCAPE_CHAR cannot hold.")
@@ -588,7 +596,7 @@ namespace ETL_SQL.Connectors.FlatFile
             string? headerLine = null;
             if (_headerFile != null)
             {
-                if (System.IO.File.Exists(_headerFile))
+                if (_headerIsFile)
                 {
                     FileConnectorPathHelper.AuthorizeRead(_context, _headerFile);
                     headerLine = (await System.IO.File.ReadAllTextAsync(_headerFile, effectiveCancellationToken)).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
@@ -1106,7 +1114,7 @@ namespace ETL_SQL.Connectors.FlatFile
                         effectiveCancellationToken.ThrowIfCancellationRequested();
                         if (!headersWritten && batch.ColumnNames.Count > 0)
                         {
-                            if (!string.IsNullOrEmpty(_headerFile) && System.IO.File.Exists(_headerFile))
+                            if (_headerIsFile && _headerFile != null)
                             {
                                 FileConnectorPathHelper.AuthorizeRead(_context, _headerFile);
                                 await writer.WriteLineAsync(
@@ -1161,6 +1169,7 @@ namespace ETL_SQL.Connectors.FlatFile
                                 foreach (var col in _fixedColumns)
                                 {
                                     var raw = FormatCell(row[col.Name]);
+                                    RequireOneRow(raw);
 
                                     // A sign constraint is a domain rule, not a width rule, so it is
                                     // checked before overflow: INT(N,+) rejects negatives outright
@@ -1315,7 +1324,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 string? headerLine = null;
                 if (_headerFile != null)
                 {
-                    if (System.IO.File.Exists(_headerFile))
+                    if (_headerIsFile)
                     {
                         FileConnectorPathHelper.AuthorizeRead(_context, _headerFile);
                         headerLine = (await System.IO.File.ReadAllTextAsync(_headerFile, effectiveCancellationToken)).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();

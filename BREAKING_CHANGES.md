@@ -18,8 +18,8 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ---
 
 ### v0.24.0 — Runtime: File connections refuse option values that they do not know (#448)
-- **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL` and `PARQUET` ignored such a value and used another setting: `DELIMITER = ';;'` became a comma, and `COMPRESS = 'maybe'` meant `OFF`. It is an error now. `COMPRESS = TRUE` works like `ON` in each of them. `COUNT_AT_END` needs the word `COUNT`, and a last line of another form is an error; that row used to be dropped. A `FLATFILE` without a `TEXT_QUALIFIER` refuses values that would break the row.
-- **Who is affected**: Scripts with a wrong option value, and `JSON`, `XML` or `EXCEL` connections with `COMPRESS = TRUE`, which wrote an uncompressed file.
+- **What changed**: `FLATFILE`, `JSON`, `XML`, `EXCEL` and `PARQUET` ignored such a value and used another setting: `DELIMITER = ';;'` became a comma, and `COMPRESS = 'maybe'` meant `OFF`. It is an error now. `COMPRESS = TRUE` works like `ON` in each of them. `COUNT_AT_END` needs the word `COUNT`, and a last line of another form is an error; that row used to be dropped. A `FLATFILE` without a `TEXT_QUALIFIER` or with a fixed width refuses values that would break the row. A character that the `ENCODING` does not have is an error; it was written as `?` or as a similar character.
+- **Who is affected**: Scripts with a wrong option value, exports to `ANSI` or `ASCII` with other characters, and `JSON`, `XML` or `EXCEL` connections with `COMPRESS = TRUE`, which wrote an uncompressed file.
 - **Migration**: Correct the value that the error names. For `HEADER` with the name of a single column, use `HEADER = OFF` and rename `Col1`.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A

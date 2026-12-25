@@ -58,6 +58,9 @@ asserted against the accepted temp-table shape.
 An option value that cannot be used, such as a misspelled `DELIMITER`, is an error. A switch takes `ON`, `TRUE`, `YES`
 or `1`, and `OFF`, `FALSE`, `NO` or `0`.
 
+A character that the `ENCODING` does not have, such as `€` in `ANSI`, cannot be written, and is an error. Use `UTF8`, or
+`windows-1252`.
+
 ## Quoted fields
 
 A field in quotes can contain delimiters and line breaks. A quote inside a quoted field is written twice (`""`). A quote

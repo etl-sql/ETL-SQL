@@ -94,6 +94,66 @@ public sealed class FileOptionValueTests : IDisposable
         Assert.Equal("1/2", Assert.Single(evaluator.LastResult!.Rows)[0]?.ToString());
     }
 
+    [Theory]
+    [InlineData("FLATFILE", "ENCODING='ANSI'", "\uFF0C")] // was written as a comma
+    [InlineData("FLATFILE", "ENCODING='windows-1252'", "\uFF02")] // was written as a quote
+    [InlineData("FLATFILE", "ENCODING='ANSI'", "\u20AC")] // was written as a question mark
+    [InlineData("FLATFILE", "ENCODING='ASCII'", "\u00E9")]
+    public async Task ACharacterThatTheEncodingDoesNotHave_IsAnError(string type, string option, string character)
+    {
+        await using var evaluator = New();
+        var error = await Assert.ThrowsAnyAsync<ExecutionException>(() =>
+            RunAsync(evaluator, $"CREATE CONNECTION f AS {type}('{PathOf("f.csv")}', {option}); SELECT 'a{character}b' AS x INTO f;"));
+        Assert.Contains($"U+{(int)character[0]:X4}", error.Message);
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Theory]
+    [InlineData("JSON", "f.json")]
+    [InlineData("XML", "f.xml")]
+    public async Task JsonAndXml_WriteSuchACharacterAsACode(string type, string file)
+    {
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION f AS {type}('{PathOf(file)}', ENCODING='ANSI'); SELECT 'a\u20ACb' AS x INTO f; SELECT x FROM f;");
+        Assert.Equal("a\u20ACb", Assert.Single(evaluator.LastResult!.Rows)[0]);
+    }
+
+    [Fact]
+    public async Task AHeaderText_IsNotReadAsAFile_WhenAFileHasThatName()
+    {
+        await File.WriteAllTextAsync(PathOf("x,y"), "secret,other");
+        await File.WriteAllTextAsync(PathOf("f.csv"), "1,2\n");
+        await using var evaluator = New();
+        var folder = Directory.GetCurrentDirectory();
+        var name = Path.GetRelativePath(folder, PathOf("x,y"));
+        await RunAsync(evaluator, $"CREATE CONNECTION f AS FLATFILE('{PathOf("f.csv")}', HEADER='{name}'); SELECT * FROM f;");
+        Assert.DoesNotContain("secret", evaluator.LastResult!.ColumnNames);
+    }
+
+    [Theory]
+    [InlineData("ANSI", "\u00E9")]
+    [InlineData("windows-1252", "\u20AC")]
+    [InlineData("UTF8", "\uFF0C")]
+    [InlineData("UTF16", "\u20AC")]
+    public async Task ACharacterThatTheEncodingHas_ReadsBack(string encoding, string character)
+    {
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION f AS FLATFILE('{PathOf("f.csv")}', ENCODING='{encoding}'); SELECT 'a{character}b' AS x INTO f; SELECT x FROM f;");
+        Assert.Equal($"a{character}b", Assert.Single(evaluator.LastResult!.Rows)[0]);
+    }
+
+    [Theory]
+    [InlineData("CONCAT('a', CHAR(10), 'b')")]
+    [InlineData("CONCAT('a', CHAR(13), 'b')")]
+    public async Task AFixedWidthFile_RefusesALineBreak(string value)
+    {
+        await using var evaluator = New();
+        var error = await Assert.ThrowsAnyAsync<ExecutionException>(() => RunAsync(evaluator, $@"CREATE TABLE #layout (x VARCHAR(5));
+            CREATE CONNECTION f AS FLATFILE('{PathOf("f.dat")}', FORMAT='FIXED', TEMPLATE=#layout, HEADER=OFF); SELECT {value} AS x INTO f;"));
+        Assert.Contains("line break", error.Message);
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
     [Fact]
     public async Task ALastRowThatIsNoCount_IsNotDropped()
     {
