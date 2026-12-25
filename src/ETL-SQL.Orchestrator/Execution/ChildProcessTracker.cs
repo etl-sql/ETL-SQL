@@ -23,9 +23,12 @@ namespace ETL_SQL.Orchestrator.Execution
     public class ChildProcessTracker : IDisposable
     {
         private readonly string _persistPath;
+        private readonly string _lockPath;
         private readonly ILogger<ChildProcessTracker> _logger;
         private readonly ConcurrentDictionary<int, PersistedPid> _active = new();
         private readonly ITrackedChildProcessFactory _processes;
+        private readonly OrchestratorProcessIdentity _orchestratorIdentity;
+        private readonly Func<int, long, bool> _isOrchestratorAlive;
         private readonly object _storeLock = new();
         private readonly object _sweepLock = new();
         private readonly string _owner = $"{Environment.MachineName}/{Environment.UserDomainName}/{Environment.UserName}";
@@ -45,12 +48,46 @@ namespace ETL_SQL.Orchestrator.Execution
 
         public ChildProcessTracker(ILogger<ChildProcessTracker> logger, string? persistPath = null,
             ITrackedChildProcessFactory? processes = null, TimeSpan? sweepCoalesceInterval = null)
+            : this(logger, persistPath, processes, sweepCoalesceInterval, orchestratorIdentity: null, isOrchestratorAlive: null)
+        {
+        }
+
+        internal ChildProcessTracker(
+            ILogger<ChildProcessTracker> logger,
+            string? persistPath,
+            ITrackedChildProcessFactory? processes,
+            TimeSpan? sweepCoalesceInterval,
+            OrchestratorProcessIdentity? orchestratorIdentity,
+            Func<int, long, bool>? isOrchestratorAlive)
         {
             _logger = logger;
             _persistPath = Path.GetFullPath(persistPath ?? Path.Combine("logs", "child-pids.json"));
+            _lockPath = _persistPath + ".lock";
             _processes = processes ?? new TrackedChildProcessFactory();
+            _orchestratorIdentity = orchestratorIdentity ?? CurrentOrchestratorProcess();
+            _isOrchestratorAlive = isOrchestratorAlive ?? IsOrchestratorProcessRunning;
             if (sweepCoalesceInterval.HasValue)
                 SweepCoalesceInterval = sweepCoalesceInterval.Value;
+        }
+
+        internal static OrchestratorProcessIdentity CurrentOrchestratorProcess()
+        {
+            using var self = Process.GetCurrentProcess();
+            return new OrchestratorProcessIdentity(self.Id, self.StartTime.ToUniversalTime().Ticks);
+        }
+
+        internal static bool IsOrchestratorProcessRunning(int pid, long startedUtcTicks)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                if (process.HasExited) return false;
+                return Math.Abs(process.StartTime.ToUniversalTime().Ticks - startedUtcTicks) <= TimeSpan.TicksPerSecond;
+            }
+            catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            catch (System.ComponentModel.Win32Exception) { return true; }
+            catch (NotSupportedException) { return true; }
         }
 
         /// <summary>
@@ -69,61 +106,84 @@ namespace ETL_SQL.Orchestrator.Execution
 
         private void KillOrphans()
         {
-            if (!File.Exists(_persistPath)) return;
-
-            List<PersistedPid>? entries;
             try
             {
-                var json = File.ReadAllText(_persistPath);
-                entries = JsonSerializer.Deserialize<List<PersistedPid>>(json);
+                ExecuteWithStoreLock(() =>
+                {
+                    if (!File.Exists(_persistPath)) return;
+
+                    var entries = ReadPersistedEntriesLocked(out var unreadable);
+                    if (unreadable || entries.Count == 0) return;
+
+                    _logger.LogInformation("Checking {Count} potentially orphaned child processes from previous run.", entries.Count);
+
+                    var retained = new List<PersistedPid>();
+                    foreach (var entry in entries)
+                    {
+                        if (IsOwnedByThisOrchestrator(entry) && _active.ContainsKey(entry.Pid))
+                            continue;
+
+                        if (entry.OrchestratorPid is int orchPid
+                            && entry.OrchestratorStartedUtcTicks is long orchStarted
+                            && _isOrchestratorAlive(orchPid, orchStarted))
+                        {
+                            _logger.LogInformation(
+                                "Leaving child process PID={Pid} running because owning orchestrator PID={OrchPid} is still alive.",
+                                entry.Pid, orchPid);
+                            retained.Add(entry);
+                            continue;
+                        }
+
+                        try
+                        {
+                            if (entry.Identity == null || entry.Owner != _owner)
+                            {
+                                _logger.LogWarning("Skipping stale child metadata PID={Pid}: missing creation identity or different service owner.", entry.Pid);
+                                continue;
+                            }
+                            using var p = _processes.Open(entry.Pid);
+                            if (!p.HasExited)
+                            {
+                                var identity = p.Identity;
+                                if (identity.StartedUtcTicks != entry.Identity.StartedUtcTicks
+                                    || !string.Equals(identity.ExecutablePath, entry.Identity.ExecutablePath,
+                                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                                {
+                                    _logger.LogWarning("Skipping stale child metadata PID={Pid}: creation time or executable changed.", entry.Pid);
+                                    continue;
+                                }
+                                _logger.LogWarning("Killing orphaned child process PID={Pid} (script={Script})", entry.Pid, entry.ScriptPath);
+                                p.Kill();
+                            }
+                        }
+                        catch (ArgumentException)
+                        {
+                            _logger.LogDebug("Orphaned child process PID={Pid} no longer exists.", entry.Pid);
+                        }
+                        catch (Exception ex)
+                        {
+                            retained.Add(entry);
+                            _logger.LogWarning(ex, "Could not kill orphan PID={Pid}", entry.Pid);
+                        }
+                    }
+
+                    // Retain live sibling orchestrators' entries and failed cleanup records for the next restart.
+                    var updated = new List<PersistedPid>(retained);
+                    var seen = new HashSet<(int Pid, int? OrchPid, long? OrchStarted)>();
+                    foreach (var entry in retained)
+                        seen.Add((entry.Pid, entry.OrchestratorPid, entry.OrchestratorStartedUtcTicks));
+                    foreach (var entry in _active.Values)
+                    {
+                        if (seen.Add((entry.Pid, entry.OrchestratorPid, entry.OrchestratorStartedUtcTicks)))
+                            updated.Add(entry);
+                    }
+                    WritePersistedEntriesLocked(updated);
+                });
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Could not read child PID store at {Path} — skipping orphan cleanup.", _persistPath);
-                return;
+                _logger.LogWarning(ex, "Could not inspect child PID store at {Path} — skipping orphan cleanup.", _persistPath);
             }
-
-            if (entries == null || entries.Count == 0) return;
-
-            _logger.LogInformation("Checking {Count} potentially orphaned child processes from previous run.", entries.Count);
-
-            foreach (var entry in entries)
-            {
-                try
-                {
-                    if (entry.Identity == null || entry.Owner != _owner)
-                    {
-                        _logger.LogWarning("Skipping stale child metadata PID={Pid}: missing creation identity or different service owner.", entry.Pid);
-                        continue;
-                    }
-                    using var p = _processes.Open(entry.Pid);
-                    if (!p.HasExited)
-                    {
-                        var identity = p.Identity;
-                        if (identity.StartedUtcTicks != entry.Identity.StartedUtcTicks
-                            || !string.Equals(identity.ExecutablePath, entry.Identity.ExecutablePath,
-                                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                        {
-                            _logger.LogWarning("Skipping stale child metadata PID={Pid}: creation time or executable changed.", entry.Pid);
-                            continue;
-                        }
-                        _logger.LogWarning("Killing orphaned child process PID={Pid} (script={Script})", entry.Pid, entry.ScriptPath);
-                        p.Kill();
-                    }
-                }
-                catch (ArgumentException)
-                {
-                    // Process no longer exists — that's fine
-                }
-                catch (Exception ex)
-                {
-                    _active[entry.Pid] = entry;
-                    _logger.LogWarning(ex, "Could not kill orphan PID={Pid}", entry.Pid);
-                }
-            }
-
-            // Retain failed cleanup records for the next restart.
-            Persist();
         }
 
         /// <summary>Records a newly spawned child process.</summary>
@@ -141,7 +201,9 @@ namespace ETL_SQL.Orchestrator.Execution
                     process.Identity,
                     _owner,
                     Math.Max(0L, reservedMemoryBytes),
-                    backedByBufferManager);
+                    backedByBufferManager,
+                    _orchestratorIdentity.Pid,
+                    _orchestratorIdentity.StartedUtcTicks);
                 Persist();
             }
             catch (ArgumentException) { /* Child exited before registration. */ }
@@ -223,24 +285,118 @@ namespace ETL_SQL.Orchestrator.Execution
 
         private void Persist()
         {
+            try
+            {
+                ExecuteWithStoreLock(() =>
+                {
+                    var existing = ReadPersistedEntriesLocked(out _);
+                    WritePersistedEntriesLocked(MergeEntries(existing, _active.Values));
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to persist child PID store.");
+            }
+        }
+
+        private bool IsOwnedByThisOrchestrator(PersistedPid entry) =>
+            entry.OrchestratorPid == _orchestratorIdentity.Pid
+            && entry.OrchestratorStartedUtcTicks == _orchestratorIdentity.StartedUtcTicks;
+
+        private List<PersistedPid> MergeEntries(IEnumerable<PersistedPid> existing, IEnumerable<PersistedPid> active)
+        {
+            var merged = new List<PersistedPid>();
+            var seen = new HashSet<(int Pid, int? OrchPid, long? OrchStarted)>();
+            foreach (var entry in existing)
+            {
+                if (IsOwnedByThisOrchestrator(entry))
+                    continue;
+                if (seen.Add((entry.Pid, entry.OrchestratorPid, entry.OrchestratorStartedUtcTicks)))
+                    merged.Add(entry);
+            }
+            foreach (var entry in active)
+            {
+                if (seen.Add((entry.Pid, entry.OrchestratorPid, entry.OrchestratorStartedUtcTicks)))
+                    merged.Add(entry);
+            }
+            return merged;
+        }
+
+        private void ExecuteWithStoreLock(Action action)
+        {
             lock (_storeLock)
             {
-                try
+                Directory.CreateDirectory(Path.GetDirectoryName(_persistPath) ?? "logs");
+                var deadline = Stopwatch.StartNew();
+                FileStream? lockStream = null;
+                while (lockStream is null)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(_persistPath) ?? "logs");
-                    var entries = new List<PersistedPid>();
-                    foreach (var kv in _active)
-                        entries.Add(kv.Value);
+                    try
+                    {
+                        lockStream = new FileStream(_lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    }
+                    catch (IOException) when (deadline.Elapsed < TimeSpan.FromSeconds(5))
+                    {
+                        Thread.Sleep(15);
+                    }
+                }
 
-                    var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = false });
-                    var temporaryPath = _persistPath + ".tmp";
-                    File.WriteAllText(temporaryPath, json);
-                    File.Move(temporaryPath, _persistPath, overwrite: true);
-                }
-                catch (Exception ex)
+                using (lockStream)
                 {
-                    _logger.LogWarning(ex, "Failed to persist child PID store.");
+                    action();
                 }
+            }
+        }
+
+        private List<PersistedPid> ReadPersistedEntriesLocked(out bool unreadable)
+        {
+            unreadable = false;
+            if (!File.Exists(_persistPath))
+                return new List<PersistedPid>();
+
+            try
+            {
+                var json = File.ReadAllText(_persistPath);
+                return JsonSerializer.Deserialize<List<PersistedPid>>(json) ?? new List<PersistedPid>();
+            }
+            catch (Exception ex)
+            {
+                unreadable = true;
+                _logger.LogWarning(ex, "Could not read child PID store at {Path}.", _persistPath);
+                return new List<PersistedPid>();
+            }
+        }
+
+        private void WritePersistedEntriesLocked(IReadOnlyCollection<PersistedPid> entries)
+        {
+            var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = false });
+            var temporaryPath = $"{_persistPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(temporaryPath, json);
+            try
+            {
+                var deadline = Stopwatch.StartNew();
+                while (true)
+                {
+                    try
+                    {
+                        File.Move(temporaryPath, _persistPath, overwrite: true);
+                        return;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                        && deadline.Elapsed < TimeSpan.FromSeconds(1))
+                    {
+                        Thread.Sleep(15);
+                    }
+                }
+            }
+            catch
+            {
+                try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogDebug(ex, "Could not delete temporary child PID store file {Path}.", temporaryPath);
+                }
+                throw;
             }
         }
 
@@ -415,12 +571,16 @@ namespace ETL_SQL.Orchestrator.Execution
             }
         }
 
+        internal readonly record struct OrchestratorProcessIdentity(int Pid, long StartedUtcTicks);
+
         private record PersistedPid(
             int Pid,
             string ScriptPath,
             ChildProcessIdentity? Identity = null,
             string? Owner = null,
             long ReservedMemoryBytes = 0,
-            bool BackedByBufferManager = false);
+            bool BackedByBufferManager = false,
+            int? OrchestratorPid = null,
+            long? OrchestratorStartedUtcTicks = null);
     }
 }

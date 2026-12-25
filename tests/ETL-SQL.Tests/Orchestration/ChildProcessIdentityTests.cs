@@ -9,9 +9,26 @@ public class ChildProcessIdentityTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "etlsql-child-identity-" + Guid.NewGuid().ToString("N"));
     private string Store => Path.Combine(_directory, "children.json");
+    private static readonly ChildProcessTracker.OrchestratorProcessIdentity DeadOrchestrator = new(999_999, 100L);
     private readonly FakeFactory _factory = new();
 
     private ChildProcessTracker Tracker() => new(NullLogger<ChildProcessTracker>.Instance, Store, _factory);
+
+    private ChildProcessTracker DeadOwnerTracker() => new(
+        NullLogger<ChildProcessTracker>.Instance,
+        Store,
+        _factory,
+        sweepCoalesceInterval: null,
+        orchestratorIdentity: DeadOrchestrator,
+        isOrchestratorAlive: (_, _) => false);
+
+    private ChildProcessTracker RestartTracker() => new(
+        NullLogger<ChildProcessTracker>.Instance,
+        Store,
+        _factory,
+        sweepCoalesceInterval: null,
+        orchestratorIdentity: new ChildProcessTracker.OrchestratorProcessIdentity(Environment.ProcessId, 200L),
+        isOrchestratorAlive: (_, _) => false);
 
     [Theory]
     [InlineData("start")]
@@ -20,7 +37,7 @@ public class ChildProcessIdentityTests : IDisposable
     [InlineData("legacy")]
     public void RestartDoesNotKillUnverifiedProcess(string mismatch)
     {
-        Tracker().Register(123, "owned-script.etlsql");
+        DeadOwnerTracker().Register(123, "owned-script.etlsql");
         switch (mismatch)
         {
             case "start": _factory.Process.Identity = new(456, "worker"); break;
@@ -32,7 +49,7 @@ public class ChildProcessIdentityTests : IDisposable
                 break;
             case "legacy": File.WriteAllText(Store, "[{\"Pid\":123,\"ScriptPath\":\"legacy\"}]"); break;
         }
-        Tracker().CleanupOrphans();
+        RestartTracker().CleanupOrphans();
         Assert.Equal(0, _factory.Process.Kills);
         Assert.Equal("[]", File.ReadAllText(Store));
     }
@@ -40,8 +57,8 @@ public class ChildProcessIdentityTests : IDisposable
     [Fact]
     public void RestartKillsOnlyMatchingRegisteredChild()
     {
-        Tracker().Register(123, "owned-script.etlsql");
-        Tracker().CleanupOrphans();
+        DeadOwnerTracker().Register(123, "owned-script.etlsql");
+        RestartTracker().CleanupOrphans();
         Assert.Equal(1, _factory.Process.Kills);
         Assert.Equal("[]", File.ReadAllText(Store));
     }
@@ -49,13 +66,134 @@ public class ChildProcessIdentityTests : IDisposable
     [Fact]
     public void FailedTerminationRetainsIdentityForRetry()
     {
-        Tracker().Register(123, "owned-script.etlsql");
+        DeadOwnerTracker().Register(123, "owned-script.etlsql");
         _factory.Process.FailKill = true;
-        Tracker().CleanupOrphans();
+        RestartTracker().CleanupOrphans();
         Assert.Contains("StartedUtcTicks", File.ReadAllText(Store));
         _factory.Process.FailKill = false;
-        Tracker().CleanupOrphans();
+        RestartTracker().CleanupOrphans();
         Assert.Equal(1, _factory.Process.Kills);
+    }
+
+    [Fact]
+    public void CleanupOrphans_LeavesJobsOfRunningOrchestratorAlone_AndKeepsEntries()
+    {
+        var orchA = new ChildProcessTracker.OrchestratorProcessIdentity(1001, 100L);
+        var orchB = new ChildProcessTracker.OrchestratorProcessIdentity(1002, 200L);
+        using var trackerA = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, _factory, null, orchA,
+            isOrchestratorAlive: (pid, start) => pid == orchA.Pid && start == orchA.StartedUtcTicks);
+        using var trackerB = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, _factory, null, orchB,
+            isOrchestratorAlive: (pid, start) => pid == orchA.Pid && start == orchA.StartedUtcTicks);
+
+        trackerA.Register(123, "running-job.etlsql");
+        trackerB.CleanupOrphans();
+
+        Assert.Equal(0, _factory.Process.Kills);
+        var entries = JsonNode.Parse(File.ReadAllText(Store))!.AsArray();
+        Assert.Single(entries);
+        Assert.Equal(123, entries[0]!["Pid"]!.GetValue<int>());
+        Assert.Equal(orchA.Pid, entries[0]!["OrchestratorPid"]!.GetValue<int>());
+        Assert.Equal(orchA.StartedUtcTicks, entries[0]!["OrchestratorStartedUtcTicks"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public void CleanupOrphans_KillsDeadOrchestratorOrphan_WhileLeavingLiveSiblingOrchestratorAlone()
+    {
+        var orchDead = new ChildProcessTracker.OrchestratorProcessIdentity(2001, 100L);
+        var orchLive = new ChildProcessTracker.OrchestratorProcessIdentity(2002, 200L);
+        var orchStarting = new ChildProcessTracker.OrchestratorProcessIdentity(2003, 300L);
+        var factory = new MultiFactory();
+        var deadChild = factory.Add(123);
+        var liveChild = factory.Add(456);
+
+        bool IsAlive(int pid, long start) => pid == orchLive.Pid && start == orchLive.StartedUtcTicks;
+
+        using var deadTracker = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, null, orchDead, IsAlive);
+        using var liveTracker = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, null, orchLive, IsAlive);
+        using var startingTracker = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, null, orchStarting, IsAlive);
+
+        deadTracker.Register(123, "orphaned.etlsql");
+        liveTracker.Register(456, "active.etlsql");
+
+        startingTracker.CleanupOrphans();
+
+        Assert.Equal(1, deadChild.Kills);
+        Assert.Equal(0, liveChild.Kills);
+        var entries = JsonNode.Parse(File.ReadAllText(Store))!.AsArray();
+        Assert.Single(entries);
+        Assert.Equal(456, entries[0]!["Pid"]!.GetValue<int>());
+        Assert.Equal(orchLive.Pid, entries[0]!["OrchestratorPid"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void CleanupOrphans_TreatsReusedOrchestratorPidWithDifferentStartTimeAsDead()
+    {
+        var self = ChildProcessTracker.CurrentOrchestratorProcess();
+        var staleIdentity = new ChildProcessTracker.OrchestratorProcessIdentity(
+            self.Pid, self.StartedUtcTicks - TimeSpan.FromMinutes(10).Ticks);
+        using var staleTracker = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, _factory, null, staleIdentity,
+            isOrchestratorAlive: null);
+        staleTracker.Register(123, "reused-pid-orphan.etlsql");
+
+        using var starter = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, _factory, null, self,
+            isOrchestratorAlive: null);
+        starter.CleanupOrphans();
+
+        Assert.Equal(1, _factory.Process.Kills);
+        Assert.Equal("[]", File.ReadAllText(Store));
+    }
+
+    [Fact]
+    public async Task TwoOrchestratorsInSameFolder_DoNotOverwriteEachOthersEntries()
+    {
+        var orchA = new ChildProcessTracker.OrchestratorProcessIdentity(3001, 100L);
+        var orchB = new ChildProcessTracker.OrchestratorProcessIdentity(3002, 200L);
+        var factory = new MultiFactory();
+        for (int pid = 1000; pid < 1040; pid++)
+            factory.Add(pid);
+
+        using var trackerA = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchA, isOrchestratorAlive: (_, _) => true);
+        using var trackerB = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchB, isOrchestratorAlive: (_, _) => true);
+
+        await Task.WhenAll(
+            Task.Run(() =>
+            {
+                for (int pid = 1000; pid < 1020; pid++)
+                    trackerA.Register(pid, $"a-{pid}.etlsql");
+            }),
+            Task.Run(() =>
+            {
+                for (int pid = 1020; pid < 1040; pid++)
+                    trackerB.Register(pid, $"b-{pid}.etlsql");
+            }));
+
+        var afterRegister = JsonNode.Parse(File.ReadAllText(Store))!.AsArray();
+        Assert.Equal(40, afterRegister.Count);
+
+        await Task.WhenAll(
+            Task.Run(() =>
+            {
+                for (int pid = 1000; pid < 1020; pid++)
+                    trackerA.Unregister(pid);
+            }),
+            Task.Run(() =>
+            {
+                for (int pid = 1020; pid < 1040; pid++)
+                    trackerB.Unregister(pid);
+            }));
+
+        Assert.Equal("[]", File.ReadAllText(Store));
     }
 
     [Fact]
@@ -149,6 +287,18 @@ public class ChildProcessIdentityTests : IDisposable
             public void Kill() { }
             public void Dispose() { }
         }
+    }
+
+    private sealed class MultiFactory : ITrackedChildProcessFactory
+    {
+        private readonly Dictionary<int, FakeProcess> _map = new();
+        public FakeProcess Add(int pid)
+        {
+            var process = new FakeProcess { Identity = new(pid, $"worker-{pid}.exe") };
+            _map[pid] = process;
+            return process;
+        }
+        public ITrackedChildProcess Open(int pid) => _map[pid];
     }
 
     private sealed class FakeFactory : ITrackedChildProcessFactory

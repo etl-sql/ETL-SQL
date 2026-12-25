@@ -165,7 +165,13 @@ public class ProcessJobExecutorChaosTests
         try
         {
             var trackerLogger = new Mock<ILogger<ChildProcessTracker>>();
-            var firstTracker = new ChildProcessTracker(trackerLogger.Object, pidStore);
+            var firstTracker = new ChildProcessTracker(
+                trackerLogger.Object,
+                pidStore,
+                processes: null,
+                sweepCoalesceInterval: null,
+                orchestratorIdentity: new ChildProcessTracker.OrchestratorProcessIdentity(int.MaxValue, 1L),
+                isOrchestratorAlive: (_, _) => false);
             firstTracker.Register(child.Id, $"orphaned-chaos-{attempt}.etlsql");
 
             var diagnostics = string.Join(Environment.NewLine, trackerLogger.Invocations
@@ -190,6 +196,109 @@ public class ProcessJobExecutorChaosTests
             }
             TryDelete(tempDir);
         }
+    }
+
+    [Fact]
+    public void CleanupOrphans_DoesNotKillChildOwnedByRunningOrchestrator()
+    {
+        var tempDir = NewTempDir();
+        var pidStore = Path.Combine(tempDir, "child-pids.json");
+        var (exePath, arguments) = SleepCommand(seconds: 30);
+        using var child = StartProcess(exePath, arguments);
+
+        try
+        {
+            var liveTracker = new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, pidStore);
+            liveTracker.Register(child.Id, "sibling-live.etlsql");
+            Assert.Equal(1, liveTracker.ActiveCount);
+
+            var siblingTracker = new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, pidStore);
+            siblingTracker.CleanupOrphans();
+
+            Assert.False(child.HasExited);
+            var stored = File.ReadAllText(pidStore);
+            Assert.Contains($"\"Pid\":{child.Id}", stored, StringComparison.Ordinal);
+            Assert.Contains($"\"OrchestratorPid\":{Environment.ProcessId}", stored, StringComparison.Ordinal);
+            Assert.Contains("\"OrchestratorStartedUtcTicks\":", stored, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                try { child.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException ex) { Debug.WriteLine($"Child exited during cleanup: {ex.Message}"); }
+            }
+            TryDelete(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalTermination_ReportsMoreThanExitCodeMinusOne()
+    {
+        var tempDir = NewTempDir();
+        var pidStore = Path.Combine(tempDir, "child-pids.json");
+        var tracker = new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, pidStore);
+        var (exePath, argumentsTemplate) = SleepCommand(seconds: 120);
+        var executor = new ProcessJobExecutor(
+            Options.Create(new ProcessJobExecutorOptions
+            {
+                ExecutablePath = exePath,
+                ArgumentsTemplate = argumentsTemplate,
+                TimeoutSeconds = 0
+            }),
+            tracker,
+            new Mock<ILogger<ProcessJobExecutor>>().Object);
+
+        try
+        {
+            var runTask = executor.ExecuteTextAsync("WAITFOR DELAY '00:02:00';", jobName: "ExternalKillJob");
+
+            int childPid = 0;
+            await LoadAwareWait.UntilAsync(
+                "child PID to be persisted in child-pids.json",
+                _ =>
+                {
+                    if (!File.Exists(pidStore)) return Task.FromResult(0);
+                    var doc = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(pidStore))?.AsArray();
+                    if (doc is null || doc.Count == 0) return Task.FromResult(0);
+                    childPid = doc[0]?["Pid"]?.GetValue<int>() ?? 0;
+                    return Task.FromResult(childPid);
+                },
+                pid => pid > 0,
+                TimeSpan.FromSeconds(15),
+                describe: pid => $"pid={pid}");
+
+            using (var victim = Process.GetProcessById(childPid))
+                victim.Kill(entireProcessTree: true);
+
+            var result = await runTask;
+            Assert.False(result.Success);
+            Assert.NotNull(result.ErrorMessage);
+            Assert.Contains("without returning a result", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("terminated externally", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"PID {childPid}", result.ErrorMessage, StringComparison.Ordinal);
+            Assert.NotEqual("Process exited with code -1.", result.ErrorMessage);
+        }
+        finally
+        {
+            TryDelete(tempDir);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, "terminated externally")]
+    [InlineData(137, "SIGKILL")]
+    [InlineData(143, "SIGTERM")]
+    [InlineData(unchecked((int)0xC000013A), "STATUS_CONTROL_C_EXIT")]
+    [InlineData(42, "without returning a result or output")]
+    public void ParseResult_UnexpectedExitCodesExplainTermination(int exitCode, string expectedFragment)
+    {
+        var result = ProcessJobExecutor.ParseResult(exitCode, string.Empty, string.Empty, 0, 0, out var envelopeRead, processId: 4321);
+        Assert.False(envelopeRead);
+        Assert.False(result.Success);
+        Assert.Contains("PID 4321", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(exitCode.ToString(), result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(expectedFragment, result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
