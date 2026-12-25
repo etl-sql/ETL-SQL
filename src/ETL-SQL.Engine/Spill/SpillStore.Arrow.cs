@@ -616,14 +616,15 @@ public partial class SpillStore
             return new DictionaryArray(dictType, idxBuilder.Build(), dictBuilder.Build());
         }
 
-        private static Int64Array BuildInt64<T>(ColumnBuffer<T> column, int startRow, int length) where T : unmanaged
+        private static Int64Array BuildInt64<T>(ColumnBuffer<T> column, int startRow, int length)
+            where T : unmanaged, System.Numerics.IBinaryInteger<T>
         {
-            var builder = new Int64Array.Builder();
+            var builder = new Int64Array.Builder().Reserve(length);
             var span = column.Values.Span;
             for (var i = 0; i < length; i++)
             {
                 var idx = startRow + i;
-                if (column.IsNull(idx)) builder.AppendNull(); else builder.Append(Convert.ToInt64(span[idx]));
+                if (column.IsNull(idx)) builder.AppendNull(); else builder.Append(long.CreateChecked(span[idx]));
             }
             return builder.Build();
         }

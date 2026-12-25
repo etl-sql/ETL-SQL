@@ -832,15 +832,20 @@ public class ExpressionEvaluator
     /// </summary>
     private SubqueryCacheKey BuildSubqueryCacheKey(Statement query, Row context, SubqueryResultType resultType)
     {
-        var names = new List<string>();
-        var values = new List<object?>();
+        var known = OuterReadsOf(query).Names;
+        List<string>? found = null; // only when a known name is not in scope
+        var values = new List<object?>(known.Count);
         _context.OuterRowStack.Push(context);
         try
         {
-            foreach (var name in OuterReadsOf(query).Names)
+            foreach (var name in known)
             {
-                if (!TryResolveIdentifier(name, null, out var value)) continue;
-                names.Add(name);
+                if (!TryResolveIdentifier(name, null, out var value))
+                {
+                    found ??= known.Take(values.Count).ToList();
+                    continue;
+                }
+                found?.Add(name);
                 values.Add(value);
             }
         }
@@ -849,7 +854,7 @@ public class ExpressionEvaluator
             _context.OuterRowStack.Pop();
         }
 
-        var capture = names.Count == 0 && _context.CteScopeId == 0 ? null : new SubqueryCapture(_context.CteScopeId, names, values);
+        var capture = values.Count == 0 && _context.CteScopeId == 0 ? null : new SubqueryCapture(_context.CteScopeId, found ?? (IReadOnlyList<string>)known, values);
         return new SubqueryCacheKey(query, new CompoundKey(values.ToArray()), resultType, capture);
     }
 

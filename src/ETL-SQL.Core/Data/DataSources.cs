@@ -726,7 +726,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             // 3. Column-level FK
             if (col.ForeignKey != null && Validator != null)
             {
-                if (!await HasParentAsync(col.ForeignKey, [col.ColumnName], row, () => $"Foreign key violation on column {col.ColumnName} (value: {val})"))
+                if (!await HasParentAsync(col.ForeignKey, [col.ColumnName], row, $"Foreign key violation on column {col.ColumnName} (value: {val})"))
                 {
                     if (SkipsInvalidRows)
                     {
@@ -776,7 +776,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             else if (tc is TableForeignKeyConstraint fk && Validator != null)
             {
                 var vals = string.Join(", ", fk.Columns.Select(col => row[col]?.ToString() ?? "NULL"));
-                if (!await HasParentAsync(fk.Reference, fk.Columns, row, () => $"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})"))
+                if (!await HasParentAsync(fk.Reference, fk.Columns, row, $"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})"))
                 {
                     if (SkipsInvalidRows)
                     {
@@ -1928,7 +1928,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     // Rows that refer to a row of this table that is not there yet. A later row of the statement can bring it.
     private List<(List<string> Columns, List<object?> Values, string Message)>? _openReferences;
 
-    private async Task<bool> HasParentAsync(ForeignKeyReference reference, List<string> columns, Row row, Func<string> message)
+    private async Task<bool> HasParentAsync(ForeignKeyReference reference, List<string> columns, Row row, string message)
     {
         if (!Validator!.IsForeignKeyTo(reference, this)) return await Validator.ValidateForeignKey(reference, columns, row);
 
@@ -1940,7 +1940,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 $"A foreign key to its own table needs a PRIMARY KEY or UNIQUE rule on ({string.Join(", ", reference.Columns)}).");
         if (found || HasValues(row, reference.Columns, values)) return true;
         if (SkipsInvalidRows) return false;
-        (_openReferences ??= []).Add((reference.Columns, values, message()));
+        (_openReferences ??= []).Add((reference.Columns, values, message));
         return true;
     }
 

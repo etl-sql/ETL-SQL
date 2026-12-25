@@ -174,14 +174,15 @@ namespace ETL_SQL.Tests.Hardening.Performance
 
             var sorted = await engine.SortExternal(rows, orderBy);
 
+            // The values keep their type, also when the sort stores them on disk (#344).
             // Row 0: A=1, B=20, C=50
             // Row 1: A=1, B=10, C=100
             // Row 2: A=1, B=10, C=300
             // Row 3: A=2, B=10, C=200
-            Assert.Equal((decimal)20, sorted[0]["B"]);
-            Assert.Equal((decimal)100, sorted[1]["C"]);
-            Assert.Equal((decimal)300, sorted[2]["C"]);
-            Assert.Equal((decimal)2, sorted[3]["A"]);
+            Assert.Equal(20, sorted[0]["B"]);
+            Assert.Equal(100, sorted[1]["C"]);
+            Assert.Equal(300, sorted[2]["C"]);
+            Assert.Equal(2, sorted[3]["A"]);
         }
 
         // ─── ExternalAggregateEngine Hardening ────────────────────────────────────

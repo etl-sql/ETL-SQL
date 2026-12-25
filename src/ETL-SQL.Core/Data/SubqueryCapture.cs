@@ -31,9 +31,11 @@ public sealed class SubqueryCapture(long cteScopeId, IReadOnlyList<string> names
     {
         var hash = new HashCode();
         hash.Add(_cteScopeId);
-        foreach (var name in _names) hash.Add(name, StringComparer.OrdinalIgnoreCase);
-        foreach (var value in _values)
+        // By index: this runs for every outer row, and foreach makes an object for each list.
+        for (int i = 0; i < _names.Count; i++)
         {
+            hash.Add(_names[i], StringComparer.OrdinalIgnoreCase);
+            var value = _values[i];
             if (value is byte[] bytes) hash.AddBytes(bytes);
             else hash.Add(value);
         }

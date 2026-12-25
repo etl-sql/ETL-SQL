@@ -78,13 +78,16 @@ public static class TypeCatalog
         if (value is byte bit && type.ValueType == typeof(bool)) return bit != 0;
         if (value is double wide && type.ValueType == typeof(float)) return (float)wide;
         // A session saved by an older version holds every whole number as a long.
-        if (value is long number)
-        {
-            if (type.ValueType == typeof(int) && number is >= int.MinValue and <= int.MaxValue) return (int)number;
-            if (type.ValueType == typeof(short) && number is >= short.MinValue and <= short.MaxValue) return (short)number;
-            if (type.ValueType == typeof(byte) && number is >= byte.MinValue and <= byte.MaxValue) return (byte)number;
-        }
-        return value;
+        return value is long number ? FromWhole(number, type) : value;
+    }
+
+    /// <summary>A whole number held as a long, in the type of its column. It stays a long if the type can't hold it.</summary>
+    public static object FromWhole(long number, CatalogType type)
+    {
+        if (type.ValueType == typeof(int) && number is >= int.MinValue and <= int.MaxValue) return (int)number;
+        if (type.ValueType == typeof(short) && number is >= short.MinValue and <= short.MaxValue) return (short)number;
+        if (type.ValueType == typeof(byte) && number is >= byte.MinValue and <= byte.MaxValue) return (byte)number;
+        return number;
     }
 
     private static CatalogType Define(string name, Type value, Type buffer, params string[] otherNames) =>

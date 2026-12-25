@@ -22,6 +22,9 @@ public static class ColumnBatchValues
     /// <inheritdoc cref="Read(ColumnBatch, int, int)"/>
     public static object? Read(IColumnBuffer column, CatalogType? type, int row)
     {
+        // A spill holds every whole number as a long. This makes one object for the value, not two.
+        if (column is ColumnBuffer<long> whole && type != null)
+            return whole.IsNull(row) ? null : TypeCatalog.FromWhole(whole.Values.Span[row], type);
         var value = column.GetBoxedValue(row);
         return type == MixedType && value is string text ? SpillCell.FromText(text) : TypeCatalog.FromBuffer(value, type);
     }
