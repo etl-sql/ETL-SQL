@@ -59,6 +59,22 @@ public sealed class FlatFileQuotedLineBreakTests : IDisposable
     }
 
     [Theory]
+    [InlineData("\\", ", ESCAPE_CHAR='\\'")]
+    [InlineData("C:\\a, b\\", ", ESCAPE_CHAR='\\'")]
+    [InlineData("a\\\"", ", ESCAPE_CHAR='\\'")]
+    [InlineData("\"\\,", ", ESCAPE_CHAR='\\'")]
+    [InlineData("\"\\\n,\\\\", ", ESCAPE_CHAR='\\'")]
+    [InlineData("a, \"b\"", ", ESCAPE_CHAR='\"'")]
+    [InlineData("a,b\\", ", ESCAPE_CHAR='\\', TEXT_QUALIFIER='NONE'")]
+    public async Task AnEscapeCharacterInAValue_DoesNotChangeTheRow(string value, string options)
+    {
+        await using var evaluator = New();
+        await RunAsync(evaluator, $@"CREATE CONNECTION f AS FLATFILE('{PathOf("out.csv")}', HEADER=TRUE{options});
+            SELECT 1 AS id, '{value}' AS name, 'next' AS other INTO f; INSERT INTO f VALUES (2, 'b', 'c'); SELECT id, name, other FROM f;");
+        Assert.Equal([$"1|{value}|next", "2|b|c"], evaluator.LastResult!.Rows.Select(row => $"{row[0]}|{row[1]}|{row[2]}"));
+    }
+
+    [Theory]
     [InlineData("id,name\n1,a", "")]
     [InlineData("id,name\n1,a\n", "")]
     [InlineData("id,name\r1,a\r", "")]

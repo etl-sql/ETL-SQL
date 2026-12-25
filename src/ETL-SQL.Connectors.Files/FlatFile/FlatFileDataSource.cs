@@ -263,6 +263,9 @@ namespace ETL_SQL.Connectors.FlatFile
                     };
                 }
 
+                // A quote that escapes itself is what a quoted field does without the option.
+                if (_escapeChar == _textQualifier) _escapeChar = null;
+
                 if (options.TryGetValue("START_AT", out var sa) && int.TryParse(sa, out var sav))
                     _startAtRows = sav;
 
@@ -555,8 +558,11 @@ namespace ETL_SQL.Connectors.FlatFile
 
         private string FormatField(string value)
         {
+            if (_escapeChar is { } escape && value.Contains(escape))
+                value = value.Replace(escape.ToString(), new string(escape, 2));
+
             if (_textQualifier == null)
-                return value;
+                return _escapeChar == null ? value : value.Replace(_delimiter.ToString(), $"{_escapeChar}{_delimiter}");
 
             char q = _textQualifier.Value;
             bool needsQuoting = value.Contains(_delimiter) || value.Contains(q) || value.Contains('\n') || value.Contains('\r')
