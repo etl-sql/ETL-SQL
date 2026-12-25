@@ -48,6 +48,7 @@ public class TransactionManager
                 if (kvp.Value is InMemoryDataSource imds)
                 {
                     snapshot.DataSnapshots[kvp.Key] = imds.Snapshot();
+                    snapshot.SavedTables[kvp.Key] = imds;
                 }
                 else if (kvp.Value is AppendOnlyColumnDataSource columnar)
                 {
@@ -59,6 +60,7 @@ public class TransactionManager
         }
         catch
         {
+            foreach (var table in snapshot.SavedTables.Values) table.ReleaseSnapshot();
             for (var index = snapshot.EnlistedDataSources.Count - 1; index >= 0; index--)
                 await MutationGuard.RollbackAsync(snapshot.EnlistedDataSources[index], cancellationToken);
             throw;
@@ -159,6 +161,7 @@ public class TransactionManager
                 {
                     foreach (var replacement in snapshot.DataSourceReplacements)
                         if (replacement.Original != null) await replacement.Original.DisposeAsync();
+                    foreach (var table in snapshot.SavedTables.Values) table.ReleaseSnapshot();
                 }
                 _snapshots.Clear();
             }
@@ -246,10 +249,17 @@ public class TransactionManager
                     // Restore in-memory data
                     foreach (var kvp in root.DataSnapshots)
                     {
-                        if (connections.TryGetValue(kvp.Key, out var ds))
+                        var saved = root.SavedTables[kvp.Key];
+                        try
                         {
-                            ds.Restore(kvp.Value);
+                            if (connections.TryGetValue(kvp.Key, out var ds) && ds is InMemoryDataSource table)
+                                await table.RestoreAsync(saved, kvp.Value, CancellationToken.None);
                         }
+                        catch (Exception ex)
+                        {
+                            failures.Add(new ExecutionException($"ROLLBACK could not restore table '{kvp.Key}': {ex.Message}", ex));
+                        }
+                        saved.ReleaseSnapshot();
                     }
                 }
             }
@@ -283,6 +293,8 @@ public class TransactionSnapshot
 {
     public Dictionary<string, object?> Variables { get; set; } = new();
     public Dictionary<string, object?> DataSnapshots { get; set; } = new();
+    /// <summary>The tables whose rows are in <see cref="DataSnapshots"/>, under the same names.</summary>
+    public Dictionary<string, InMemoryDataSource> SavedTables { get; } = [];
     public List<ITransactionalDataSource> EnlistedDataSources { get; set; } = new();
     public List<DataSourceReplacement> DataSourceReplacements { get; set; } = new();
 }

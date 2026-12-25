@@ -31,6 +31,8 @@ COMMIT;
 PRINT 'Committed ' + @@ROWCOUNT + ' rows.';
 ```
 
+A table that is dropped in the transaction does not come back with `ROLLBACK`.
+
 Use TRY/CATCH to handle errors inside transactions:
 
 ```sql

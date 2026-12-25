@@ -1034,10 +1034,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
             if (ExecutionContext != null)
             {
-                foreach (var chunk in _spillChunkNames)
-                {
-                    ExecutionContext.SpillStore.DeleteChunk(chunk);
-                }
+                DeleteChunks(_spillChunkNames);
             }
             _spillChunkNames.Clear();
         }
@@ -1894,19 +1891,65 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
     public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult(_columnOrder.Count > 0 ? (IEnumerable<string>)_columnOrder : (_batches.Any() ? _batches.First().ColumnNames : Enumerable.Empty<string>()));
 
+    /// <summary>What a transaction saves of a table: a copy of the rows in memory, and the names of the chunks on disk.</summary>
+    private sealed record SavedRows(List<DataTable> Batches, List<string> Chunks, long RowCount);
+
+    // The chunks that an open transaction needs for ROLLBACK. Chunks never change, so keeping them is enough (#424).
+    private HashSet<string>? _heldChunks;
+
+    private void DeleteChunks(IEnumerable<string> chunks)
+    {
+        foreach (var chunk in chunks)
+            if (_heldChunks?.Contains(chunk) != true) ExecutionContext?.SpillStore.DeleteChunk(chunk);
+    }
+
+    /// <summary>
+    /// Saves the rows for ROLLBACK. The chunks on disk stay until <see cref="ReleaseSnapshot"/>, also when the table is
+    /// emptied or dropped.
+    /// </summary>
     public object? Snapshot()
     {
-        return _batches.Select(b => b.Clone()).ToList();
+        var saved = new SavedRows(_batches.Select(b => b.Clone()).ToList(), _spillChunkNames.ToList(), _totalRowCount);
+        _heldChunks = saved.Chunks.ToHashSet(StringComparer.Ordinal);
+        return saved;
+    }
+
+    /// <summary>Ends the transaction for this table: deletes the saved chunks that it does not use any more.</summary>
+    public void ReleaseSnapshot()
+    {
+        var unused = _heldChunks?.Except(_spillChunkNames).ToList();
+        _heldChunks = null;
+        if (unused != null) DeleteChunks(unused);
+    }
+
+    /// <summary>
+    /// Puts back the rows that <paramref name="source"/> saved. It is another table when this one was dropped and created
+    /// again in the transaction; the chunks then belong to this table.
+    /// </summary>
+    public async Task RestoreAsync(InMemoryDataSource source, object? snapshot, CancellationToken cancellationToken)
+    {
+        Restore(snapshot);
+        source._heldChunks = null;
+        if (_spillChunkNames.IsEmpty || _index.UniqueIndexCount == 0) return;
+
+        // The unique keys of the rows on disk are not in the saved copy, so they are read again.
+        var unique = _index.IndexedColumnSets.Where(columns => _index.IsUnique(_index.GetIndexKey(columns))).ToList();
+        foreach (var columns in unique) _index.RebuildIndex(columns, []);
+        await foreach (var batch in ReadBatches(10000, cancellationToken))
+            foreach (var columns in unique) _index.UpdateIndexWithBatch(columns, batch);
+        RecalculateResidentMemoryReservation();
     }
 
     public void Restore(object? snapshot)
     {
-        if (snapshot is List<DataTable> s)
+        if (snapshot is SavedRows saved)
         {
-            var spilledRows = Math.Max(0, _totalRowCount - _batches.Sum(batch => (long)batch.Rows.Count));
+            DeleteChunks(_spillChunkNames.Except(saved.Chunks).ToList());
+            _spillChunkNames.Clear();
+            foreach (var chunk in saved.Chunks) _spillChunkNames.Enqueue(chunk);
             _batches.Clear();
-            _batches.AddRange(s);
-            _totalRowCount = spilledRows + _batches.Sum(batch => (long)batch.Rows.Count);
+            _batches.AddRange(saved.Batches);
+            _totalRowCount = saved.RowCount;
             ResetMemoryReservation();
             _residentEstimatedBytes = _batches.Sum(EstimateResidentMemoryBytes);
             RebaseMemoryReservation();
@@ -1932,13 +1975,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         _memoryLease?.Dispose();
         _memoryLease = null;
 
-        if (ExecutionContext != null && !ExecutionContext.IsPersistentSession)
-        {
-            foreach (var chunk in _spillChunkNames)
-            {
-                ExecutionContext.SpillStore.DeleteChunk(chunk);
-            }
-        }
+        if (ExecutionContext != null && !ExecutionContext.IsPersistentSession) DeleteChunks(_spillChunkNames);
         _spillChunkNames.Clear();
     }
 
