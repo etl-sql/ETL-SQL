@@ -35,12 +35,20 @@ CREATE TABLE #stage (
 );
 ```
 
+### Text as a Number
+
+Text is a number in the format `1234.5`. This does not depend on the language of the computer. A comma can only separate
+groups of three digits, as in `1,234,567.8`. Other text with a comma, such as `1,5`, is not a number: `CAST` gives an
+error and `TRY_CAST` gives `NULL`. To read a file that uses a decimal comma, write `CAST(REPLACE(v, ',', '.') AS FLOAT)`.
+
+A number that is too large for `FLOAT` or `REAL` is an error.
+
 ## Temporal Types
 
 | Type | Precision |
 | :--- | :--- |
 | `DATE` | Date only (year/month/day) |
-| `TIME` | Time of day (hour/min/sec/subsecond) |
+| `TIME` | Time of day (hour/min/sec/subsecond). Text has hours below 24. A longer duration is written with its days, as in `1.02:03:04` |
 | `DATETIME` | Date and time |
 | `DATETIME2` | High-precision date/time (100 nanoseconds) |
 | `DATETIMEOFFSET` | `DATETIME2` with time zone offset |
@@ -78,7 +86,7 @@ DECLARE @days INT = date2 - date1;      -- Difference in days (decimal)
 
 | Type | Notes |
 | :--- | :--- |
-| `VARBINARY` / `BINARY` | Raw byte sequences |
+| `VARBINARY(N)` / `BINARY(N)` | Raw byte sequences. A column refuses a value of more than N bytes, and `CAST` cuts it |
 | `BLOB` / `IMAGE` | Alias for `VARBINARY`; typically from file connectors |
 
 Casts to string yield Base64 or hex (e.g. `0x48656C6C6F`).

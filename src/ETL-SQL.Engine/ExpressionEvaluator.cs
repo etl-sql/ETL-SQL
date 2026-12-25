@@ -462,8 +462,8 @@ public class ExpressionEvaluator
             if (inner == null || inner == DBNull.Value) return null;
             try
             {
-                decimal d = Convert.ToDecimal(inner, System.Globalization.CultureInfo.InvariantCulture);
-                return -d;
+                if (ValueComparison.IsBeyondDecimal(inner)) return -NumberText.ToDouble(inner);
+                return -NumberText.ToDecimal(inner);
             }
             catch
             {
@@ -479,7 +479,7 @@ public class ExpressionEvaluator
             if (inner == null || inner == DBNull.Value) return null;
             try
             {
-                return Convert.ToDecimal(inner, System.Globalization.CultureInfo.InvariantCulture);
+                return ValueComparison.IsBeyondDecimal(inner) ? inner : NumberText.ToDecimal(inner);
             }
             catch
             {

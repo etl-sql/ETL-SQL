@@ -25,7 +25,7 @@ internal readonly record struct NumericLoop(long Start, long End, long Step)
             if (value is null or DBNull) throw Refused($"the {name} cannot be NULL");
             try
             {
-                var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                var number = NumberText.ToDecimal(value);
                 if (number == decimal.Truncate(number)) return decimal.ToInt64(number);
             }
             catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)

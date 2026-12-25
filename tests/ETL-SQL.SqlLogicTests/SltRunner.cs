@@ -285,6 +285,10 @@ SET TELEMETRY = OFF;";
                 || _evaluator.Connections.ContainsKey(target.TableName))
             {
                 await _evaluator.Evaluate(script, token);
+                if (UseColumnStorage)
+                    foreach (var made in script.Statements.OfType<CreateTableStatement>())
+                        if (_evaluator.Connections.TryGetValue(made.TargetTable.TableName, out var source) && source is AppendOnlyColumnDataSource)
+                            System.Threading.Interlocked.Increment(ref _columnStoredTables);
                 return;
             }
 

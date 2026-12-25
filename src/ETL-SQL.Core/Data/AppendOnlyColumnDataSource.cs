@@ -766,6 +766,8 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
             throw new ExecutionException($"Column '{definition.ColumnName}' is trying to insert a string with length {Characters.Count(text)} "
                 + $"into a {length} character column (Value: '{text}')");
         }
+        if (value is byte[] bytes && InMemoryDataSource.GetMaxLen(definition.DataType) is { } limit && bytes.Length > limit)
+            throw new ExecutionException(InMemoryDataSource.BinaryTooLong(definition, bytes.Length, limit));
         return value is int or long or short or byte && IntegerConstraint.For(definition.DataType) is { } digits
             ? digits.Check(value, definition.DataType) : value;
     }

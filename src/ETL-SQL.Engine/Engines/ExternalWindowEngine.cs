@@ -872,7 +872,7 @@ public class ExternalWindowEngine
             {
                 case "SUM":
                 case "AVG":
-                    _sum += Convert.ToDecimal(value);
+                    _sum += NumberText.ToDecimal(value);
                     break;
                 case "MIN":
                     if (_min == null || context.CompareConstants(value, _min) < 0)
@@ -970,7 +970,7 @@ public class ExternalWindowEngine
             }
             if (value is null or DBNull) return;
             _nonNullCount += direction;
-            _sum += direction * Convert.ToDecimal(value);
+            _sum += direction * NumberText.ToDecimal(value);
         }
 
         private object? GetAverage()

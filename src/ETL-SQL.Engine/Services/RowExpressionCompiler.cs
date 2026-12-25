@@ -264,13 +264,15 @@ internal static class RowExpressionCompiler
             TokenType.MINUS => value =>
             {
                 if (value == null || value == DBNull.Value) return null;
-                try { return -Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture); } catch { return null; }
+                if (ValueComparison.IsBeyondDecimal(value)) return -NumberText.ToDouble(value);
+                try { return -NumberText.ToDecimal(value); } catch { return null; }
             }
             ,
             TokenType.PLUS => value =>
             {
                 if (value == null || value == DBNull.Value) return null;
-                try { return Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture); } catch { return value; }
+                if (ValueComparison.IsBeyondDecimal(value)) return value;
+                try { return NumberText.ToDecimal(value); } catch { return value; }
             }
             ,
             _ => static _ => null

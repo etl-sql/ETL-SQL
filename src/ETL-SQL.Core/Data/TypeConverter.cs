@@ -14,18 +14,18 @@ public static class TypeConverter
     {
         ["INT"] = v => (int)ToInteger(v, "INT", int.MinValue, int.MaxValue),
         ["INTEGER"] = v => (int)ToInteger(v, "INTEGER", int.MinValue, int.MaxValue),
-        ["DECIMAL"] = v => { var d = Convert.ToDecimal(v, CultureInfo.InvariantCulture); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
-        ["MONEY"] = v => Convert.ToDecimal(v, CultureInfo.InvariantCulture),
-        ["NUMERIC"] = v => { var d = Convert.ToDecimal(v, CultureInfo.InvariantCulture); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
-        ["FLOAT"] = v => Convert.ToDouble(v, CultureInfo.InvariantCulture),
-        ["DOUBLE"] = v => Convert.ToDouble(v, CultureInfo.InvariantCulture),
+        ["DECIMAL"] = v => { var d = NumberText.ToDecimal(v); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
+        ["MONEY"] = v => NumberText.ToDecimal(v),
+        ["NUMERIC"] = v => { var d = NumberText.ToDecimal(v); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
+        ["FLOAT"] = v => NumberText.ToDouble(v),
+        ["DOUBLE"] = v => NumberText.ToDouble(v),
         ["BIT"] = v => Convert.ToBoolean(v),
         ["BOOLEAN"] = v => Convert.ToBoolean(v),
         ["BOOL"] = v => Convert.ToBoolean(v),
         ["TINYINT"] = v => (byte)ToInteger(v, "TINYINT", byte.MinValue, byte.MaxValue),
         ["SMALLINT"] = v => (short)ToInteger(v, "SMALLINT", short.MinValue, short.MaxValue),
         ["BIGINT"] = v => (long)ToInteger(v, "BIGINT", long.MinValue, long.MaxValue),
-        ["REAL"] = v => Convert.ToSingle(v, CultureInfo.InvariantCulture),
+        ["REAL"] = v => NumberText.ToSingle(v),
         ["DATETIME"] = ConvertToDateTime,
         // COMPAT_BREAK: 0.24 — these two names had no rule, so CAST returned the value unchanged.
         ["DATETIME2"] = ConvertToDateTime,
@@ -110,7 +110,7 @@ public static class TypeConverter
     /// </summary>
     private static decimal ToInteger(object value, string type, decimal min, decimal max)
     {
-        var truncated = Math.Truncate(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+        var truncated = Math.Truncate(NumberText.ToDecimal(value));
         // COMPAT_BREAK: 0.24 — an out-of-range value used to pass through unchanged.
         if (truncated < min || truncated > max)
             throw new OverflowException(
@@ -141,7 +141,7 @@ public static class TypeConverter
                 if (converted != null)
                 {
                     if (parameterStart >= 0 && converted is decimal number) return DecimalLimits.Of(typeName).Apply(number, typeName);
-                    if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" && typeName.Contains('('))
+                    if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" or "TIME" && typeName.Contains('('))
                     {
                         var idx = typeName.IndexOf('(');
                         var endIdx = typeName.IndexOf(')', idx);
@@ -161,6 +161,10 @@ public static class TypeConverter
                                 long ticksPerUnit = (long)Math.Pow(10, 7 - precision);
                                 long truncatedTicks = (dto.Ticks / ticksPerUnit) * ticksPerUnit;
                                 return new DateTimeOffset(truncatedTicks, dto.Offset);
+                            }
+                            else if (converted is TimeSpan time)
+                            {
+                                return new TimeSpan(time.Ticks - time.Ticks % (long)Math.Pow(10, 7 - precision));
                             }
                         }
                     }
@@ -319,6 +323,11 @@ public static class TypeConverter
         var text = ToInvariantText(v) ?? "";
         // COMPAT_BREAK: 0.24.0 — .NET reads '11' as 11 days (#394).
         if (!text.Contains(':')) throw new FormatException($"'{text}' is not a time. Write hours and minutes, such as 11:30.");
+        // COMPAT_BREAK: 0.24 — .NET reads 24:00:00 as 24 days (#457). A longer time is written as 1.02:03:04.
+        var hours = text.AsSpan().Trim().TrimStart('-');
+        hours = hours[..hours.IndexOf(':')];
+        if (int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 23)
+            throw new FormatException($"'{text}' is not a time. The hours must be below 24.");
         return TimeSpan.Parse(text, CultureInfo.InvariantCulture);
     }
 

@@ -1563,7 +1563,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
         if (v is string s)
         {
-            if (decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d))
+            if (NumberText.TryParse(s, NumberStyles.Any, out var d))
             {
                 return d;
             }

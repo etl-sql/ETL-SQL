@@ -1259,7 +1259,7 @@ public sealed class ColumnQualityValidator
         {
             case decimal d: result = d; return true;
             case null or DBNull: result = 0; return false;
-            case string s: return decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out result);
+            case string s: return NumberText.TryParse(s, NumberStyles.Number, out result);
             case IConvertible:
                 try { result = Convert.ToDecimal(value, CultureInfo.InvariantCulture); return true; }
                 catch { result = 0; return false; }

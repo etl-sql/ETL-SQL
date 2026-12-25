@@ -1529,11 +1529,7 @@ public class ExternalSortEngine
         if (value is int i) { number = i; return true; }
         number = 0;
         if (value is string text && !HasDigit(text)) return false;
-        return decimal.TryParse(
-            Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
-            System.Globalization.NumberStyles.Any,
-            System.Globalization.CultureInfo.InvariantCulture,
-            out number);
+        return NumberText.TryToDecimal(value, out number, System.Globalization.NumberStyles.Any);
     }
 
     private static bool TryOrderAsTemporal(object value, out TemporalOrder order)

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Engines;
@@ -270,7 +271,7 @@ public class PivotEngine
             if (x == null && y == null) continue;
             if (x == null) return -1;
             if (y == null) return 1;
-            int cmp = decimal.TryParse(x.ToString(), out var dx) && decimal.TryParse(y.ToString(), out var dy)
+            int cmp = NumberText.TryToDecimal(x, out var dx) && NumberText.TryToDecimal(y, out var dy)
                 ? dx.CompareTo(dy)
                 : string.Compare(x.ToString(), y.ToString(), StringComparison.Ordinal);
             if (cmp != 0) return cmp;

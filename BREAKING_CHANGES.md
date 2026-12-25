@@ -17,6 +17,41 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Types: `1,5` is not the number 15 (#455)
+- **What changed**: A comma in text was ignored when the text was read as a number, so `CAST('1,5' AS FLOAT)` was 15. Now a comma can only separate groups of three digits, as in `1,234`. `CAST` of other text with a comma is an error, `TRY_CAST` gives NULL, and `'1,5' = 15` is false.
+- **Who is affected**: Scripts that read numbers with a decimal comma. They got wrong values.
+- **Migration**: Write `CAST(REPLACE(v, ',', '.') AS FLOAT)`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Types: A number too large for `FLOAT` or `REAL` is an error (#456)
+- **What changed**: `CAST('1e309' AS FLOAT)` and `CAST(1e39 AS REAL)` gave infinity. They are errors now, and `TRY_CAST` gives NULL.
+- **Who is affected**: Scripts that load such numbers.
+- **Migration**: Use `TRY_CAST`, or `FLOAT` in place of `REAL`. The text `Infinity` still gives infinity.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Types: `24:00:00` is not a `TIME` (#457)
+- **What changed**: `CAST('24:00:00' AS TIME)` was 24 days. Text with 24 hours or more is an error now. `TIME(n)` cuts the fraction to `n` digits; it was ignored.
+- **Who is affected**: Scripts that load durations of a day or more as `hh:mm:ss`. They got days in place of hours.
+- **Migration**: Write the days, as in `1.02:03:04` for 26 hours, 3 minutes and 4 seconds.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Tables: A `VARBINARY(n)` column refuses a longer value (#458)
+- **What changed**: A `VARBINARY(2)` column stored 3 bytes. That is an error now, as with `VARCHAR(2)`.
+- **Who is affected**: Scripts that insert more bytes than the column has.
+- **Migration**: Declare the length you need, or `VARBINARY(MAX)`. To cut the value, write `CAST(v AS VARBINARY(2))`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Functions: Small `FLOAT` values keep their value (#459)
+- **What changed**: For a `FLOAT` below 0.0001, `ROUND`, `ABS`, `FLOOR`, `CEILING`, `MOD` and `TRUNCATE` gave NULL, `SAFE_DIVIDE` gave 0, and `=` was false. They give the right result now. Math functions also read text such as `'1.5'` the same way on each computer.
+- **Who is affected**: Scripts that use these functions on small `FLOAT` values.
+- **Migration**: None.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Parser: A number, a variable or `!` is not a name (#454)
 - **What changed**: `SELECT a 1` returned `a` in a column named `1`, and `SELECT a @b` a column named `@b`. These are errors now, also with `AS`. A name directly after a number, such as `0b101` or `5abc`, is an error too.
 - **Who is affected**: Scripts with such names, and scripts where a comma or an operator is missing. Those returned a wrong result.

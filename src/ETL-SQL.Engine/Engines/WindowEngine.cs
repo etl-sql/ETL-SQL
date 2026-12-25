@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Engines;
@@ -485,7 +486,7 @@ public class WindowEngine
         if (value is null or DBNull) return null;
         try
         {
-            return Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+            return NumberText.ToDecimal(value);
         }
         catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException)
         {

@@ -270,7 +270,7 @@ namespace ETL_SQL.Engine.Functions
         private static long WholeArgument(object? value, string name)
         {
             // COMPAT_BREAK: 0.24 — a fraction was rounded, so a step of 1.5 counted by 2 (#444).
-            var number = Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+            var number = NumberText.ToDecimal(value);
             if (number != decimal.Truncate(number))
                 throw new ExecutionException($"GENERATE_SERIES: the {name} must be a whole number.");
             return Convert.ToInt64(number);

@@ -426,6 +426,7 @@ history. Review coordinated file and manifest edits together. Run
 | text_and_document_functions.test | 20 | 81 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| type_limits.test | 60 | 40 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | wait_and_while.test | 10 | 3 | I | Memory and spill | Arrow and JSON eligible | Local |
 | watermark.test | 6 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |

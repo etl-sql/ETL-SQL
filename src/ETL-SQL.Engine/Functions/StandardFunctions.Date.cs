@@ -209,7 +209,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 1 || args[0] == null) return null;
 
-            if (decimal.TryParse(args[0]?.ToString(), out var n))
+            if (NumberText.TryToDecimal(args[0], out var n))
             {
                 int decimals = args.Count >= 2 && int.TryParse(args[1]?.ToString(), out var d) ? d : 0;
                 var factor = (decimal)Math.Pow(10, decimals);
@@ -228,7 +228,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 3 || args[2] == null) return null;
             string part = DatePartOf("DATEADD", args[0]);
-            if (!double.TryParse(args[1]?.ToString(), out var val)) return null;
+            if (!NumberText.TryToDouble(args[1], out var val)) return null;
             if (!EvaluationUtils.TryToDateTime(args[2], out var dt)) return null;
 
             DateTime result = part switch
@@ -259,7 +259,7 @@ namespace ETL_SQL.Engine.Functions
 
             try
             {
-                double seconds = Convert.ToDouble(args[0], System.Globalization.CultureInfo.InvariantCulture);
+                double seconds = NumberText.ToDouble(args[0]);
                 var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
                 return epoch.AddSeconds(seconds);
             }

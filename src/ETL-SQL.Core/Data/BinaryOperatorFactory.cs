@@ -52,11 +52,14 @@ public static class BinaryOperatorFactory
                 return AddDays(dA, b, op, sign: op == "+" ? 1 : -1);
         }
 
+        // COMPAT_BREAK: 0.24 — a FLOAT that is too small for DECIMAL was 0, so 1e-30 * 1e20 was 0 (#459).
+        if (ValueComparison.IsBeyondDecimal(a) || ValueComparison.IsBeyondDecimal(b)) return DoubleOp(a, b, op);
+
         decimal da, db;
         try
         {
-            da = Convert.ToDecimal(a, System.Globalization.CultureInfo.InvariantCulture);
-            db = Convert.ToDecimal(b, System.Globalization.CultureInfo.InvariantCulture);
+            da = NumberText.ToDecimal(a);
+            db = NumberText.ToDecimal(b);
         }
         catch
         {
@@ -95,8 +98,8 @@ public static class BinaryOperatorFactory
         double da, db;
         try
         {
-            da = Convert.ToDouble(a, System.Globalization.CultureInfo.InvariantCulture);
-            db = Convert.ToDouble(b, System.Globalization.CultureInfo.InvariantCulture);
+            da = NumberText.ToDouble(a);
+            db = NumberText.ToDouble(b);
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
         {
@@ -162,7 +165,7 @@ public static class BinaryOperatorFactory
     {
         try
         {
-            double days = sign * Convert.ToDouble(b, System.Globalization.CultureInfo.InvariantCulture);
+            double days = sign * NumberText.ToDouble(b);
             if (a is DateTime dt) return dt.AddDays(days);
             if (a is DateOnly dateOnly)
             {

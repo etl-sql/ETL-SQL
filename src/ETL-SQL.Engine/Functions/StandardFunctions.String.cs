@@ -263,7 +263,7 @@ namespace ETL_SQL.Engine.Functions
         private static object? Str(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 1) return null;
-            double val = Convert.ToDouble(args[0]);
+            double val = NumberText.ToDouble(args[0]);
             int length = args.Count >= 2 ? Convert.ToInt32(args[1]) : 10;
             int decimals = args.Count >= 3 ? Convert.ToInt32(args[2]) : 0;
 

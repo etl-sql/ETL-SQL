@@ -573,6 +573,9 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         }
     }
 
+    internal static string BinaryTooLong(ColumnDefinition column, int length, int limit) =>
+        $"Column '{column.ColumnName}' is trying to insert {length} bytes into a {limit} byte column.";
+
     internal static int? GetMaxLen(string dataType)
     {
         if (string.IsNullOrEmpty(dataType)) return null;
@@ -641,6 +644,10 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     }
                 }
             }
+
+            // COMPAT_BREAK: 0.24 — a binary column took any length (#458).
+            if (val is byte[] bytes && GetMaxLen(col.DataType) is { } maxBytes && bytes.Length > maxBytes)
+                (errors ??= new List<string>()).Add(BinaryTooLong(col, bytes.Length, maxBytes));
 
             // 0c. Integer Precision & Sign Constraint Check (e.g. INT(5,+), INT(5,-), INT(5))
             if (val != null && val != DBNull.Value)

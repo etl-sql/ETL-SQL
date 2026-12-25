@@ -89,7 +89,7 @@ public class CanonicalEqualityComparer : IEqualityComparer<object?>
         if (obj is float f) return ValueComparison.TryToDecimal(f, out var narrow) ? narrow.GetHashCode() : ((double)f).GetHashCode();
         if (obj is bool b) return (b ? 1m : 0m).GetHashCode();
 
-        if (decimal.TryParse(Convert.ToString(obj, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m)) return m.GetHashCode();
+        if (NumberText.TryToDecimal(obj, out var m)) return m.GetHashCode();
 
         if (obj is DateTime dt) return dt.GetHashCode();
         if (ValueComparison.TryToInstant(obj, out var dt2)) return dt2.GetHashCode();

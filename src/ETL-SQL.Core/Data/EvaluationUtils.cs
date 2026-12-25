@@ -83,7 +83,7 @@ public static class EvaluationUtils
 
             if (ValueComparison.TryCompareBeyondDecimal(a, b, out var beyondDecimal)) return beyondDecimal == 0;
 
-            if (decimal.TryParse(Convert.ToString(a, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m1) && decimal.TryParse(Convert.ToString(b, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m2)) return m1 == m2;
+            if (NumberText.TryToDecimal(a, out var m1) && NumberText.TryToDecimal(b, out var m2)) return m1 == m2;
 
             if (ValueComparison.TryToInstant(a, out var dt1) && ValueComparison.TryToInstant(b, out var dt2)) return dt1.Ticks == dt2.Ticks;
         }
@@ -173,8 +173,7 @@ public static class EvaluationUtils
         if (value is string text && !HasDigit(text)) return false;
         // Its place among numbers is settled by TryCompareBeyondDecimal. Here it only has to count as a number.
         if (ValueComparison.IsBeyondDecimal(value)) return true;
-        return decimal.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
-            System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out number);
+        return NumberText.TryToDecimal(value, out number, System.Globalization.NumberStyles.Any);
     }
 
     /// <summary>

@@ -1,0 +1,412 @@
+# The limits of each type (#348, #455 to #459). CAST and a table column refuse the same values.
+
+query I
+SELECT CAST(255 AS TINYINT)
+----
+255
+
+statement ok
+CREATE TABLE #ok1 (v TINYINT); INSERT INTO #ok1 VALUES (255)
+
+query I
+SELECT v FROM #ok1
+----
+255
+
+query I
+SELECT CAST(-32768 AS SMALLINT)
+----
+-32768
+
+statement ok
+CREATE TABLE #ok2 (v SMALLINT); INSERT INTO #ok2 VALUES (-32768)
+
+query I
+SELECT v FROM #ok2
+----
+-32768
+
+query I
+SELECT CAST(2147483647 AS INT)
+----
+2147483647
+
+statement ok
+CREATE TABLE #ok3 (v INT); INSERT INTO #ok3 VALUES (2147483647)
+
+query I
+SELECT v FROM #ok3
+----
+2147483647
+
+query I
+SELECT CAST(-9223372036854775808 AS BIGINT)
+----
+-9223372036854775808
+
+statement ok
+CREATE TABLE #ok4 (v BIGINT); INSERT INTO #ok4 VALUES (-9223372036854775808)
+
+query I
+SELECT v FROM #ok4
+----
+-9223372036854775808
+
+query I
+SELECT CAST('1,234,567' AS INT)
+----
+1234567
+
+statement ok
+CREATE TABLE #ok5 (v INT); INSERT INTO #ok5 VALUES ('1,234,567')
+
+query I
+SELECT v FROM #ok5
+----
+1234567
+
+statement error
+SELECT CAST(256 AS TINYINT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(256 AS TINYINT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad6 (v TINYINT)
+
+statement error
+INSERT INTO #bad6 VALUES (256)
+
+statement error
+SELECT CAST(-1 AS TINYINT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(-1 AS TINYINT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad7 (v TINYINT)
+
+statement error
+INSERT INTO #bad7 VALUES (-1)
+
+statement error
+SELECT CAST(32768 AS SMALLINT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(32768 AS SMALLINT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad8 (v SMALLINT)
+
+statement error
+INSERT INTO #bad8 VALUES (32768)
+
+statement error
+SELECT CAST(2147483648 AS INT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(2147483648 AS INT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad9 (v INT)
+
+statement error
+INSERT INTO #bad9 VALUES (2147483648)
+
+statement error
+SELECT CAST(9223372036854775808 AS BIGINT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(9223372036854775808 AS BIGINT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad10 (v BIGINT)
+
+statement error
+INSERT INTO #bad10 VALUES (9223372036854775808)
+
+statement error
+SELECT CAST(999.995 AS DECIMAL(5,2))
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(999.995 AS DECIMAL(5,2)) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad11 (v DECIMAL(5,2))
+
+statement error
+INSERT INTO #bad11 VALUES (999.995)
+
+statement error
+SELECT CAST(1000000 AS INT(6))
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(1000000 AS INT(6)) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad12 (v INT(6))
+
+statement error
+INSERT INTO #bad12 VALUES (1000000)
+
+statement error
+SELECT CAST('1,5' AS FLOAT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('1,5' AS FLOAT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad13 (v FLOAT)
+
+statement error
+INSERT INTO #bad13 VALUES ('1,5')
+
+statement error
+SELECT CAST('5,' AS INT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('5,' AS INT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad14 (v INT)
+
+statement error
+INSERT INTO #bad14 VALUES ('5,')
+
+statement error
+SELECT CAST('1e309' AS FLOAT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('1e309' AS FLOAT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad15 (v FLOAT)
+
+statement error
+INSERT INTO #bad15 VALUES ('1e309')
+
+statement error
+SELECT CAST(1e39 AS REAL)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST(1e39 AS REAL) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad16 (v REAL)
+
+statement error
+INSERT INTO #bad16 VALUES (1e39)
+
+statement error
+SELECT CAST('24:00:00' AS TIME)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('24:00:00' AS TIME) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad17 (v TIME)
+
+statement error
+INSERT INTO #bad17 VALUES ('24:00:00')
+
+statement error
+SELECT CAST('2026-02-29' AS DATE)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('2026-02-29' AS DATE) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad18 (v DATE)
+
+statement error
+INSERT INTO #bad18 VALUES ('2026-02-29')
+
+statement error
+SELECT CAST('no' AS BIT)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('no' AS BIT) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad19 (v BIT)
+
+statement error
+INSERT INTO #bad19 VALUES ('no')
+
+statement error
+SELECT CAST('{a' AS JSON)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('{a' AS JSON) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad20 (v JSON)
+
+statement error
+INSERT INTO #bad20 VALUES ('{a')
+
+statement error
+SELECT CAST('<a>' AS XML)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('<a>' AS XML) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad21 (v XML)
+
+statement error
+INSERT INTO #bad21 VALUES ('<a>')
+
+statement error
+SELECT CAST('x' AS UUID)
+
+query T
+SELECT COALESCE(CAST(TRY_CAST('x' AS UUID) AS VARCHAR(50)), 'none')
+----
+none
+
+statement ok
+CREATE TABLE #bad22 (v UUID)
+
+statement error
+INSERT INTO #bad22 VALUES ('x')
+
+statement ok
+CREATE TABLE #bin (v VARBINARY(2)); INSERT INTO #bin VALUES ('AQI=')
+
+statement error
+INSERT INTO #bin VALUES ('AQID')
+
+query T
+SELECT CAST(v AS VARCHAR(20)) FROM #bin
+----
+0x0102
+
+# A FLOAT below 0.0001
+
+statement ok
+CREATE TABLE #f (id INT, f FLOAT); INSERT INTO #f VALUES (1, 0.00005), (2, 0.5), (3, -0.00002)
+
+query I
+SELECT id FROM #f WHERE f = 0.00005
+----
+1
+
+query I rowsort
+SELECT id FROM #f WHERE f <> 0.00005
+----
+2
+3
+
+query I rowsort
+SELECT id FROM #f WHERE f IN (0.00005, 0.5)
+----
+1
+2
+
+query III rowsort
+SELECT id, FLOOR(f), CEILING(f) FROM #f
+----
+1
+0
+1
+2
+0
+1
+3
+-1
+0
+
+query II rowsort
+SELECT id, ABS(f) * 1000000 FROM #f
+----
+1
+50
+2
+500000
+3
+20
+
+query II rowsort
+SELECT id, SAFE_DIVIDE(f, 2) * 1000000 FROM #f
+----
+1
+25
+2
+250000
+3
+-10
+
+query II rowsort
+SELECT id, ROUND(f, 4) * 10000 FROM #f
+----
+1
+1
+2
+5000
+3
+0
+
+# The same with a table that SELECT INTO makes
+
+statement ok
+SELECT id, f INTO #g FROM #f
+
+query I
+SELECT id FROM #g WHERE f = 0.00005
+----
+1
+
+query I rowsort
+SELECT id FROM #g WHERE f <> 0.00005
+----
+2
+3
+
+query I rowsort
+SELECT id FROM #g WHERE f IN (0.00005, 0.5)
+----
+1
+2
+
+query I rowsort
+SELECT id FROM #g WHERE f * 2 = 0.0001
+----
+1
+
+query I
+SELECT COUNT(*) FROM #g JOIN #f ON #g.f = #f.f
+----
+3

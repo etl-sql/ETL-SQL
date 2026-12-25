@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Spill;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Planning;
 
@@ -49,7 +50,7 @@ public class JoinEngine
         if (a == null) return -1;
         if (b == null) return 1;
         if (a.GetType() == b.GetType() && a is IComparable cmp) return cmp.CompareTo(b);
-        if (decimal.TryParse(a.ToString(), out var da) && decimal.TryParse(b.ToString(), out var db)) return da.CompareTo(db);
+        if (NumberText.TryToDecimal(a, out var da) && NumberText.TryToDecimal(b, out var db)) return da.CompareTo(db);
         return string.Compare(a.ToString(), b.ToString(), StringComparison.Ordinal);
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -25,7 +26,7 @@ public class RaiseErrorStatementHandler : IStatementHandler
 
         var msg = (await context.EvaluateValue(stmt.Message, new Row()))?.ToString() ?? "NULL";
         int severity = 2;
-        if (decimal.TryParse((await context.EvaluateValue(stmt.Severity, new Row()))?.ToString(), out var s)) severity = (int)s;
+        if (NumberText.TryToDecimal(await context.EvaluateValue(stmt.Severity, new Row()), out var s)) severity = (int)s;
         var fullMsg = $"[{(severity >= 4 ? "ERROR" : "INFO")}] {msg}";
         _logger.WriteLine(fullMsg, severity >= 4 ? ConsoleColor.Red : ConsoleColor.White);
         // The thrown error carries the bare text, as THROW's does: ERROR_MESSAGE() in a CATCH block
