@@ -123,16 +123,16 @@ Veg
 statement ok
 CREATE TABLE t445(code INTEGER, name VARCHAR(5))
 
-statement error
+statement error Unknown column 'nmae' in INSERT INTO t445
 INSERT INTO t445 (code, nmae) VALUES (1, 'a')
 
-statement error
+statement error Unknown column 'nmae' in INSERT INTO t445
 INSERT INTO t445 (code, nmae) SELECT 1, 'a'
 
-statement error
+statement error Column 'code' is named more than once in INSERT INTO t445
 INSERT INTO t445 (code, code) VALUES (1, 2)
 
-statement error
+statement error Unknown column 'nmae' in the INSERT of MERGE INTO t445
 MERGE INTO t445 AS t USING (SELECT 1 AS code) AS s ON t.code = s.code WHEN NOT MATCHED THEN INSERT (code, nmae) VALUES (s.code, 'a')
 
 query I nosort

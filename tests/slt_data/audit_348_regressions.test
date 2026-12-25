@@ -157,10 +157,10 @@ SELECT id, a, b FROM p
 20
 
 # UPDATE with FROM is refused (#368), and so is a MERGE that changes a row twice (#377)
-statement error
+statement error UPDATE does not support FROM or JOIN. Use MERGE to update a table from another one
 UPDATE p SET a = 0 FROM u WHERE p.id = u.k
 
-statement error
+statement error MERGE would change the same target row more than once, because several source rows match it.
 MERGE INTO p AS x USING (SELECT 1 AS k, 7 AS v UNION ALL SELECT 1, 8) AS y ON x.id = y.k WHEN MATCHED THEN UPDATE SET a = y.v
 
 query I rowsort

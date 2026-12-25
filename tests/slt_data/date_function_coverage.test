@@ -355,10 +355,10 @@ SELECT FORMAT(DATETIMEOFFSETSFROMPARTS(2026, 6, 12, 14, 30, 0, 0, -5, 0, 0), 'yy
 ----
 2026-06-12 14:30:00 -05:00
 
-statement error
+statement error Year, Month, and Day parameters describe an un-representable DateTime
 SELECT DATETIMEFROMPARTS(2026, 2, 30, 0, 0, 0, 0);
 
-statement error
+statement error TIMEFROMPARTS(24, 0, 0, 0, 0) is not a time: a part is out of range
 SELECT TIMEFROMPARTS(24, 0, 0, 0, 0);
 
 query IIIII
@@ -1178,25 +1178,25 @@ SELECT id, FORMAT(DATE_TRUNC(WEEK, v), 'yyyy-MM-dd HH:mm:ss') FROM d ORDER BY id
 5
 NULL
 
-statement error
+statement error DATEPART does not know the date part 'NONSENSE'. See the date parts in the reference, such as
 SELECT DATEPART(NONSENSE, v) FROM d;
 
-statement error
+statement error DATENAME does not know the date part 'NONSENSE'. See the date parts in the reference, such as
 SELECT DATENAME(NONSENSE, v) FROM d;
 
-statement error
+statement error DATEADD does not know the date part 'DAYS'. See the date parts in the reference, such as YEAR,
 SELECT DATEADD(DAYS, 1, v) FROM d;
 
-statement error
+statement error DATEDIFF does not know the date part 'NONSENSE'. See the date parts in the reference, such as
 SELECT DATEDIFF(NONSENSE, v, v) FROM d;
 
-statement error
+statement error DATE_TRUNC does not know the date part 'NONSENSE'. See the date parts in the reference, such
 SELECT DATE_TRUNC(NONSENSE, v) FROM d;
 
-statement error
+statement error DATE_TRUNC does not know the date part 'WEEKDAY'. See the date parts in the reference, such as
 SELECT DATE_TRUNC(WEEKDAY, v) FROM d;
 
-statement error
+statement error TRUNC does not know the date part 'NONSENSE'. See the date parts in the reference, such as
 SELECT TRUNC(v, 'NONSENSE') FROM d;
 
 query III

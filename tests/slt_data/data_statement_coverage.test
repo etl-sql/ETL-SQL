@@ -199,7 +199,7 @@ SELECT id, g FROM #e
 1
 z
 
-statement error
+statement error Divide by zero error encountered
 SELECT id / (id - 30) AS z INTO #d FROM t;
 
 query II
@@ -431,10 +431,10 @@ c
 NULL
 9
 
-statement error
+statement error INSERT INTO #c: the query returns 2 column(s), but 3 are needed. Columns are matched by
 INSERT INTO #c SELECT 1, 2;
 
-statement error
+statement error Unknown INSERT target '#nothere'. Nothing has created it; check the spelling, or create it
 INSERT INTO #nothere SELECT 1;
 
 statement ok
@@ -704,7 +704,7 @@ SELECT SUM(x) FROM #c
 ----
 8
 
-statement error
+statement error Divide by zero error encountered
 UPDATE #c SET x = 1 / (id - 1);
 
 query I
@@ -879,7 +879,7 @@ INSERT INTO a VALUES (1, 'one', 10), (2, 'two', 20), (3, 'three', 30), (NULL, 'n
 statement ok
 INSERT INTO b VALUES (2, 'dup', 7);
 
-statement error
+statement error MERGE would change the same target row more than once, because several source rows match it.
 MERGE INTO a AS t USING b AS s ON t.k = s.k WHEN MATCHED THEN UPDATE SET n = s.n;
 
 query ITI
@@ -1987,7 +1987,7 @@ CREATE TABLE m2(k DECIMAL(9, 2), v INT);
 statement ok
 INSERT INTO m2 VALUES ('1.00', 5), ('2.00', 7);
 
-statement error
+statement error INTO #diff2: the table exists and has no column 'k'. Drop the table first
 COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff2;
 
 statement ok
@@ -2006,10 +2006,10 @@ UPDATE
 statement ok
 INSERT INTO m1 VALUES (2, 8);
 
-statement error
+statement error COMPARE DATASETS: m1 has more than one row with the same key (k). Each key must be there only
 COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff;
 
-statement error
+statement error COMPARE DATASETS: m1 has more than one row with the same key (k). Each key must be there only
 COMPARE DATASETS m2 WITH m1 KEY (k) INTO #diff;
 
 query TII
@@ -2025,7 +2025,7 @@ INSERT INTO m1 VALUES (9, 1), (9, 1);
 statement ok
 DELETE FROM m1 WHERE k = 2;
 
-statement error
+statement error COMPARE DATASETS: m1 has more than one row with the same key (k). Each key must be there only
 COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff;
 
 query I
@@ -2370,20 +2370,20 @@ b
 DOWN
 4
 
-statement error
+statement error MATCH_RECOGNIZE cannot read PATTERN (( UP DOWN ) +). Use variables with +, *, ?, {n}, {n,},
 SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN ((UP DOWN)+) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
 
-statement error
+statement error MATCH_RECOGNIZE cannot read PATTERN (UP | DOWN). Use variables with +, *, ?, {n}, {n,}, {n,m}
 SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP | DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
 
-statement error
+statement error MATCH_RECOGNIZE cannot read PATTERN (UP + ? DOWN). Use variables with +, *, ?, {n}, {n,},
 SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP+? DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
 
-statement error
+statement error MATCH_RECOGNIZE cannot read PATTERN (UP { 3 , 2 } DOWN). Use variables with +, *, ?, {n},
 SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP{3,2} DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
 
-statement error
+statement error MATCH_RECOGNIZE cannot read PATTERN (UP DOWN {). Use variables with +, *, ?, {n}, {n,}, {n,m}
 SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n PATTERN (UP DOWN {) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;
 
-statement error
+statement error AFTER MATCH SKIP TO LAST UP is not supported. Use PAST LAST ROW or TO NEXT ROW
 SELECT * FROM #p MATCH_RECOGNIZE (ORDER BY d MEASURES COUNT(*) AS n AFTER MATCH SKIP TO LAST UP PATTERN (UP DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m;

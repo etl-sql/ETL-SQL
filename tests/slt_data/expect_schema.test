@@ -12,26 +12,26 @@ INSERT INTO es VALUES (1,'ann',1.5,'2024-01-01','10:00:00',NEWID(),1),(2,NULL,2.
 statement ok
 EXPECT SCHEMA es (B BIT, u UNIQUEIDENTIFIER, t TIME, d DATE, amt DECIMAL(18,4), name VARCHAR, id BIGINT NOT NULL)
 
-statement error
+statement error NULL VALUE: name (expected NOT NULL)
 EXPECT SCHEMA es (id INT, name VARCHAR NOT NULL)
 
 statement ok
 EXPECT SCHEMA es (id INT, name VARCHAR NOT NULL) ON DRIFT WARN
 
-statement error
+statement error MISSING
 EXPECT SCHEMA es (id INT, missing INT)
 
 statement ok
 EXPECT SCHEMA es (missing INT) ON DRIFT WARN
 
-statement error
+statement error TYPE DRIFT: id — expected VARCHAR, found INT
 EXPECT SCHEMA es (id VARCHAR)
 
-statement error
+statement error TYPE DRIFT: t — expected UNIQUEIDENTIFIER, found TIME
 EXPECT SCHEMA es (t UNIQUEIDENTIFIER)
 
-statement error
+statement error TYPE DRIFT: d — expected TIME, found DATE
 EXPECT SCHEMA es (d TIME)
 
-statement error
+statement error EXPECT SCHEMA: target 'nothing_here' not found. Declare it with CREATE TABLE or CREATE
 EXPECT SCHEMA nothing_here (id INT)

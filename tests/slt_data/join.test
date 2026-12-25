@@ -152,7 +152,7 @@ Sales
 LA
 
 # RIGHT JOIN: preserves right rows when left has no match (order 13 has user_id 4)
-query ITTI
+query ITI
 SELECT o.id, u.name, o.amount
 FROM users u
 RIGHT JOIN orders o ON u.id = o.user_id
@@ -172,7 +172,7 @@ NULL
 300
 
 # FULL OUTER JOIN: preserves unmatched rows on both left (Charlie) and right (order 13)
-query TITI
+query TII
 SELECT u.name, o.id, o.amount
 FROM users u
 FULL OUTER JOIN orders o ON u.id = o.user_id

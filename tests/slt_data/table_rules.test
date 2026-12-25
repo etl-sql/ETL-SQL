@@ -30,7 +30,7 @@ pad
 12
 nib
 
-statement error
+statement error Column 'id' does not allow nulls
 INSERT INTO o (id, item) VALUES (NULL, 'x')
 
 statement ok
@@ -75,13 +75,13 @@ SELECT id, v FROM sn ORDER BY v
 -2
 2
 
-statement error
+statement error A table can have only one IDENTITY column
 CREATE TABLE bad1(id INT IDENTITY, j INT IDENTITY)
 
-statement error
+statement error IDENTITY column 'id' needs a whole-number type, such as INT or BIGINT, not VARCHAR(5)
 CREATE TABLE bad2(id VARCHAR(5) IDENTITY)
 
-statement error
+statement error Column 'id' cannot have both IDENTITY and DEFAULT
 CREATE TABLE bad3(id INT IDENTITY DEFAULT 4)
 
 # the numbers of a rolled back transaction are not given again
@@ -109,16 +109,16 @@ SELECT id, v FROM tr ORDER BY id
 statement ok
 CREATE TABLE nn(a INT NOT NULL, b INT)
 
-statement error
+statement error Column 'a' does not allow
 INSERT INTO nn VALUES (NULL, 1)
 
-statement error
+statement error Column 'a' does not allow
 INSERT INTO nn(b) VALUES (1)
 
 statement ok
 INSERT INTO nn VALUES (1, NULL)
 
-statement error
+statement error Column 'a' does not allow
 UPDATE nn SET a = NULL
 
 query II nosort
@@ -128,7 +128,7 @@ SELECT * FROM nn
 NULL
 
 # a refused INSERT adds no rows
-statement error
+statement error Column 'a' does not allow
 INSERT INTO nn VALUES (5, 5), (NULL, 6)
 
 query I nosort
@@ -143,13 +143,13 @@ CREATE TABLE ck(a INT CHECK (a > 0), b INT, CONSTRAINT ab CHECK (a < b))
 statement ok
 INSERT INTO ck VALUES (1, 2), (NULL, 5), (3, NULL)
 
-statement error
+statement error Check constraint violation on column a
 INSERT INTO ck VALUES (0, 5)
 
-statement error
+statement error Check constraint violation: ab
 INSERT INTO ck VALUES (5, 5)
 
-statement error
+statement error Check constraint violation: ab
 UPDATE ck SET b = 0 WHERE a = 1
 
 statement ok
@@ -165,10 +165,10 @@ NULL
 3
 NULL
 
-statement error
+statement error Check constraint violation: ab
 INSERT INTO ck SELECT 7, 7
 
-statement error
+statement error Check constraint violation: ab
 MERGE INTO ck USING (SELECT 1 AS a, 0 AS b) s ON ck.a = s.a WHEN MATCHED THEN UPDATE SET b = s.b
 
 query I nosort
@@ -183,19 +183,19 @@ CREATE TABLE un(id INT PRIMARY KEY, code VARCHAR(5) UNIQUE)
 statement ok
 INSERT INTO un VALUES (1, 'a'), (2, 'b')
 
-statement error
+statement error constraint
 INSERT INTO un VALUES (1, 'c')
 
-statement error
+statement error constraint
 INSERT INTO un VALUES (3, 'a')
 
-statement error
+statement error Column 'id' does not allow
 INSERT INTO un VALUES (NULL, 'd')
 
-statement error
+statement error constraint
 INSERT INTO un VALUES (4, 'x'), (4, 'y')
 
-statement error
+statement error constraint
 UPDATE un SET id = 1 WHERE id = 2
 
 query I nosort
@@ -204,7 +204,7 @@ SELECT COUNT(*) FROM un
 2
 
 # a query that fails in a later part adds nothing
-statement error
+statement error constraint
 INSERT INTO un SELECT value, 'n' || value FROM GENERATE_SERIES(10, 40) UNION ALL SELECT 2, 'z'
 
 query I nosort
@@ -249,10 +249,10 @@ CREATE UNIQUE INDEX ix ON ui (a, b)
 statement ok
 INSERT INTO ui VALUES (1, 1), (1, 2)
 
-statement error
+statement error Unique index violation on columns (a,b) for value (1, 2)
 INSERT INTO ui VALUES (3, 3), (1, 2)
 
-statement error
+statement error Unique index violation on columns (a,b) for value (4, 4)
 INSERT INTO ui VALUES (4, 4), (4, 4)
 
 query II nosort
@@ -278,13 +278,13 @@ SELECT COUNT(*) FROM ui
 ----
 5
 
-statement error
+statement error Unique index violation on columns (a,b) for value (1, 1)
 CREATE UNIQUE INDEX ix ON ui (a, b)
 
 statement ok
 INSERT INTO ui VALUES (1, 1)
 
-statement error
+statement error Column nosuch not found
 CREATE UNIQUE INDEX ix ON ui (a, nosuch)
 
 # DROP INDEX keeps the rule of the table
@@ -294,7 +294,7 @@ CREATE UNIQUE INDEX ixu ON uu (a)
 statement ok
 DROP INDEX ixu ON uu
 
-statement error
+statement error Unique constraint violation on column a (value: 1)
 INSERT INTO uu VALUES (1)
 
 # FOREIGN KEY
@@ -310,10 +310,10 @@ CREATE TABLE ch(id INT, pid INT REFERENCES pa(id))
 statement ok
 INSERT INTO ch VALUES (1, 1), (2, 2), (3, NULL)
 
-statement error
+statement error Foreign key violation on column pid (value: 9)
 INSERT INTO ch VALUES (4, 1), (5, 9)
 
-statement error
+statement error Foreign key violation on column pid (value: 9)
 UPDATE ch SET pid = 9 WHERE id = 1
 
 statement ok
@@ -336,7 +336,7 @@ CREATE TABLE cb(pid BIGINT, FOREIGN KEY (pid) REFERENCES pa(id))
 statement ok
 INSERT INTO cb VALUES (1)
 
-statement error
+statement error Foreign key violation: unnamed (values: 9999999999)
 INSERT INTO cb VALUES (9999999999)
 
 # a key of two columns: the order counts, and one NULL is enough to pass
@@ -352,7 +352,7 @@ CREATE TABLE ct(x INT, y INT, FOREIGN KEY (x, y) REFERENCES pt(b, a))
 statement ok
 INSERT INTO ct VALUES (1, 2)
 
-statement error
+statement error Foreign key violation: unnamed (values: 2, 1)
 INSERT INTO ct VALUES (2, 1)
 
 statement ok
@@ -370,7 +370,7 @@ CREATE TABLE cv(pid VARCHAR(9) REFERENCES pa(id))
 statement ok
 INSERT INTO cv VALUES ('2')
 
-statement error
+statement error Foreign key violation on column pid (value: two)
 INSERT INTO cv VALUES ('two')
 
 # a failed statement leaves the rows of the statements before it
@@ -380,10 +380,10 @@ CREATE TABLE big(id INT PRIMARY KEY)
 statement ok
 INSERT INTO big SELECT value FROM GENERATE_SERIES(1, 3000)
 
-statement error
+statement error constraint
 INSERT INTO big SELECT value FROM GENERATE_SERIES(5000, 1, -1)
 
-statement error
+statement error constraint
 INSERT INTO big SELECT CASE WHEN value = 90000 THEN 1 ELSE value END FROM GENERATE_SERIES(3001, 90000)
 
 query III nosort
@@ -396,7 +396,7 @@ SELECT COUNT(*), MIN(id), MAX(id) FROM big
 statement ok
 INSERT INTO big SELECT value FROM GENERATE_SERIES(3001, 5000)
 
-statement error
+statement error constraint
 INSERT INTO big VALUES (5000)
 
 query II nosort
@@ -418,7 +418,7 @@ CREATE TABLE cn(pid INT REFERENCES pn(id))
 statement ok
 INSERT INTO cn VALUES (1)
 
-statement error
+statement error Foreign key violation on column pid (value: 2)
 INSERT INTO cn VALUES (2)
 
 # a table that refers to itself. The rows of one statement can be in any order
@@ -431,16 +431,16 @@ INSERT INTO emp VALUES (1, NULL)
 statement ok
 INSERT INTO emp VALUES (3, 2), (2, 1), (4, 4)
 
-statement error
+statement error Foreign key violation on column boss (value: 9)
 INSERT INTO emp VALUES (5, 1), (6, 9)
 
-statement error
+statement error Foreign key violation on column boss (value: 8)
 UPDATE emp SET boss = 8 WHERE id = 3
 
 statement ok
 UPDATE emp SET boss = 1 WHERE id = 3
 
-statement error
+statement error Foreign key violation on column boss (value: 1)
 DELETE FROM emp WHERE id = 1
 
 query II nosort
@@ -462,13 +462,13 @@ CREATE TABLE cx(pid INT REFERENCES nosuch(id))
 statement ok
 INSERT INTO cx VALUES (NULL)
 
-statement error
+statement error The foreign key refers to nosuch, but there is no such table
 INSERT INTO cx VALUES (5)
 
 statement ok
 CREATE TABLE cy(pid INT REFERENCES pa(nosuch))
 
-statement error
+statement error The foreign key refers to column nosuch, but pa has no such column
 INSERT INTO cy VALUES (5)
 
 # all keys move together, so no key is there twice at the end
@@ -495,10 +495,10 @@ CREATE TABLE pk2(a INT, b INT, PRIMARY KEY (a, b))
 statement ok
 INSERT INTO pk2 VALUES (1, 1), (1, 2), (2, 1)
 
-statement error
+statement error violat
 INSERT INTO pk2 VALUES (1, 2)
 
-statement error
+statement error cannot
 INSERT INTO pk2 VALUES (1, NULL)
 
 query I nosort
@@ -570,25 +570,25 @@ NULL
 statement ok
 ALTER TABLE df DROP d
 
-statement error
+statement error Unknown column 'd'
 SELECT d FROM df
 
-statement error
+statement error Column a can't be dropped: another rule of the table uses it
 ALTER TABLE ck DROP a
 
 statement ok
 ALTER TABLE ck RENAME COLUMN a TO a2
 
-statement error
+statement error Check constraint violation on column a2
 INSERT INTO ck(a2, b) VALUES (0, 5)
 
-statement error
+statement error Column b already exists
 ALTER TABLE ck ADD b INT
 
-statement error
+statement error Column nope not found
 ALTER TABLE ck DROP nope
 
-statement error
+statement error Unexpected token type NOT ('NOT') at start of statement
 ALTER TABLE un ADD z INT NOT NULL
 
 statement ok
@@ -599,24 +599,24 @@ SELECT COUNT(*) FROM un WHERE w = 1.5 AND w <> 1.51
 ----
 2
 
-statement error
+statement error Unique constraint violation on column id (value: 2)
 INSERT INTO un(id, code) VALUES (2, 'q')
 
-statement error
+statement error Column 'y' (value 'x') cannot be converted to target type INT
 ALTER TABLE un ADD y INT DEFAULT 'x'
 
-statement error
+statement error Unknown column 'y'
 SELECT y FROM un
 
 # foreign key
 statement ok
 CREATE TABLE fk(id INT, un_id INT REFERENCES un(id))
 
-statement error
+statement error Foreign key violation on column un_id (value: 99)
 INSERT INTO fk VALUES (1, 99)
 
 # CREATE again
-statement error
+statement error The table df exists. Use DROP TABLE first, or CREATE OR REPLACE TABLE to replace it and its
 CREATE TABLE df(a INT)
 
 statement ok

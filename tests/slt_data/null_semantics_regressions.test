@@ -98,10 +98,10 @@ SELECT id, FIRST_VALUE(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURREN
 3
 
 # Arithmetic on text that is not a number fails; it was NULL. + on text still concatenates.
-statement error
+statement error Cannot apply '-' to 'abc' and '5': both operands must be numbers
 SELECT 'abc' - 5;
 
-statement error
+statement error Cannot apply '*' to 'abc' and '5': both operands must be numbers
 SELECT 'abc' * 5;
 
 query T
@@ -116,7 +116,7 @@ SELECT CASE WHEN 5 + NULL IS NULL AND NULL * 2 IS NULL THEN 'null' ELSE 'value' 
 null
 
 # EXTRACT of an unknown field fails; it was NULL.
-statement error
+statement error EXTRACT does not know the field 'fortnight'
 SELECT EXTRACT(fortnight FROM CAST('2024-01-01' AS DATETIME));
 
 # Timestamp equality keeps fractions of a second, as < and > do.
@@ -141,11 +141,11 @@ statement error Unknown column
 SELECT nn FROM r;
 
 # A bare name with no row in scope fails; it read as its own text.
-statement error
+statement error Unknown column 'bogus'
 SELECT bogus;
 
 # An undeclared variable fails.
-statement error
+statement error Unknown variable '@never_declared'. Declare it with DECLARE before it is read
 SELECT @never_declared;
 
 # A temp table nothing created fails on read; it was an empty table.
@@ -160,5 +160,5 @@ statement error Unknown INSERT target
 INSERT INTO #never_created SELECT 1 AS a;
 
 # GENERATE_SERIES with a zero step fails; it returned a million rows.
-statement error
+statement error GENERATE_SERIES: the step cannot be 0
 SELECT * FROM GENERATE_SERIES(1, 3, 0);

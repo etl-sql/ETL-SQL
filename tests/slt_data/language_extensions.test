@@ -360,13 +360,13 @@ JOIN (SELECT id FROM items USING SAMPLE 2 ROWS REPEATABLE (7)) b ON a.id = b.id;
 ----
 2
 
-statement error
+statement error USING SAMPLE 150 PERCENT is above 100 percent
 SELECT * FROM items USING SAMPLE 150 PERCENT;
 
-statement error
+statement error Expected a number after SAMPLE
 SELECT * FROM items USING SAMPLE -1 ROWS;
 
-statement error
+statement error Expected PERCENT or ROWS after the USING SAMPLE size
 SELECT * FROM items USING SAMPLE 2;
 
 # GROUP BY ALL with only aggregates groups the whole table into one row.

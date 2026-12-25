@@ -384,6 +384,10 @@ SET TELEMETRY = OFF;";
                 return;
             }
 
+            // Without a code for each column, the values of a wrong number of columns could still match.
+            if (!UseSqliteFormat && !string.IsNullOrEmpty(record.ColumnTypes) && record.ColumnTypes.Length != actual.ColumnNames.Count)
+                throw new Exception($"Line {record.LineNumber}: The query returns {actual.ColumnNames.Count} column(s), but the record has {record.ColumnTypes.Length} result code(s): {record.ColumnTypes}.");
+
             // Build rows as string arrays using SLT-canonical formatting
             var rows = new List<string[]>();
             var textAsInteger = false;
@@ -405,6 +409,8 @@ SET TELEMETRY = OFF;";
                     }
                     else
                     {
+                        if (!UseSqliteFormat && typeChar == 'I' && HasFraction(r[c]))
+                            throw new Exception($"Line {record.LineNumber}: Column {c + 1} has a fraction, which result code I would hide: {r[c]}. Use D, R or T.");
                         rowVals[c] = FormatSltValue(r[c], typeChar);
                     }
                 }
@@ -460,6 +466,14 @@ SET TELEMETRY = OFF;";
                     throw new Exception($"Line {record.LineNumber}: Value mismatch at index {i}. Expected '{expectedValues[i]}', got '{flat[i]}'.");
             }
         }
+
+        private static bool HasFraction(object? value) => value switch
+        {
+            decimal number => number != decimal.Truncate(number),
+            double number => double.IsFinite(number) && number != Math.Truncate(number),
+            float number => float.IsFinite(number) && number != MathF.Truncate(number),
+            _ => false
+        };
 
         /// <summary>
         /// Formats one result value the way the record's column type asks for. A value the type

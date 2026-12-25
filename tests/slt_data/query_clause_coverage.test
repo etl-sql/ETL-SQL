@@ -383,7 +383,7 @@ B
 statement ok
 SELECT 1;
 
-statement error
+statement error GROUPING needs a column or expression of GROUP BY
 SELECT g FROM t GROUP BY ROLLUP (g) HAVING GROUPING(x) = 1;
 
 # ORDER BY something that is not selected (#412).
@@ -551,13 +551,13 @@ NULL
 b
 11
 
-statement error
+statement error Column 'x' is not in GROUP BY and not inside an aggregate function, so it has no single value
 SELECT g, COUNT(*) FROM t GROUP BY g ORDER BY x;
 
-statement error
+statement error Column 'x' is not in GROUP BY and not inside an aggregate function, so it has no single value
 SELECT g, COUNT(*) FROM t GROUP BY g ORDER BY x + 1;
 
-statement error
+statement error Unknown column 'id'
 SELECT DISTINCT h FROM t GROUP BY g, h ORDER BY MAX(id);
 
 query II

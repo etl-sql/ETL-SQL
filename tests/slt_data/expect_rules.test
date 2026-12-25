@@ -481,10 +481,10 @@ u
 quarantined
 
 # THROW stops the statement
-statement error
+statement error Data quality rule failed: column 'name' is NULL but the rule is NOT NULL
 SELECT id, name EXPECT NOT NULL ON FAILURE THROW FROM p
 
-statement error
+statement error Data quality rule failed: column 'name' is NULL but the rule is NOT NULL
 SELECT id, name EXPECT NOT NULL ON FAILURE THROW INTO #gt FROM p
 
 statement ok
@@ -547,23 +547,23 @@ SELECT COUNT(*) FROM #qg
 2
 
 # a clause that nothing uses, or a missing one, is an error
-statement error
+statement error EXPECT … ON FAILURE QUARANTINE requires a matching ON FAILURE QUARANTINE TO <table> clause on
 SELECT id, name EXPECT NOT NULL ON FAILURE QUARANTINE INTO #ge1 FROM p
 
-statement error
+statement error No column uses the clause ON FAILURE QUARANTINE of the statement. Add a rule with this action
 SELECT id, name INTO #ge2 FROM p ON FAILURE QUARANTINE TO #qe WITH (HANDLING = SCRIPT)
 
-statement error
+statement error LENGTH rule has a minimum above its maximum, so no value can satisfy it
 SELECT id, name EXPECT LENGTH BETWEEN 10 AND 5 FROM p
 
-statement error
+statement error Data-quality rule "UNIQUE WITH (nope)": UNIQUE WITH names column 'nope', which this statement
 SELECT id, name EXPECT UNIQUE WITH (nope) INTO #ge3 FROM p
 
-statement error
+statement error EXPECT … ON FAILURE QUARANTINE requires a matching ON FAILURE QUARANTINE TO <table> clause on
 SELECT * FROM (SELECT id, name EXPECT NOT NULL ON FAILURE QUARANTINE FROM p) s ON FAILURE QUARANTINE TO #qe WITH (HANDLING = SCRIPT)
 
-statement error
+statement error A comparison rule requires a numeric bound (compares are decimal at runtime). For a
 SELECT id, amt EXPECT >= TRUE FROM p
 
-statement error
+statement error MATCHES pattern '(a)\1' is not valid
 SELECT id, name EXPECT MATCHES '(a)\1' FROM p

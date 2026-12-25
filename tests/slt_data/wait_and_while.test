@@ -9,19 +9,19 @@ WAITFOR DELAY '00:00:00.010'
 statement ok
 WAITFOR DELAY '00:00'
 
-statement error
+statement error WAITFOR DELAY: invalid time format '3'. Expected 'hh:mm:ss' or 'hh:mm:ss.fff', less than 24
 WAITFOR DELAY '3'
 
-statement error
+statement error WAITFOR DELAY: invalid time format '24:00:00'. Expected 'hh:mm:ss' or 'hh:mm:ss.fff', less
 WAITFOR DELAY '24:00:00'
 
-statement error
+statement error WAITFOR DELAY: the time must be non-negative
 WAITFOR DELAY '-00:00:01'
 
-statement error
+statement error WAITFOR DELAY: invalid time format 'NULL'. Expected 'hh:mm:ss' or 'hh:mm:ss.fff', less than 24
 WAITFOR DELAY NULL
 
-statement error
+statement error WAITFOR TIME: invalid time format '24:00:00'. Expected 'hh:mm:ss' or 'hh:mm:ss.fff', less than
 WAITFOR TIME '24:00:00'
 
 statement ok

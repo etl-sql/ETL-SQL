@@ -65,7 +65,7 @@ SELECT v FROM #ok5
 ----
 1234567
 
-statement error
+statement error Failed to cast value '256' to type 'TINYINT': 256 is outside the TINYINT range 0 to 255
 SELECT CAST(256 AS TINYINT)
 
 query T
@@ -76,10 +76,10 @@ none
 statement ok
 CREATE TABLE #bad6 (v TINYINT)
 
-statement error
+statement error Failed to cast value '256' to type 'TINYINT': 256 is outside the TINYINT range 0 to 255
 INSERT INTO #bad6 VALUES (256)
 
-statement error
+statement error Failed to cast value '-1' to type 'TINYINT': -1 is outside the TINYINT range 0 to 255
 SELECT CAST(-1 AS TINYINT)
 
 query T
@@ -90,10 +90,10 @@ none
 statement ok
 CREATE TABLE #bad7 (v TINYINT)
 
-statement error
+statement error Failed to cast value '-1' to type 'TINYINT': -1 is outside the TINYINT range 0 to 255
 INSERT INTO #bad7 VALUES (-1)
 
-statement error
+statement error Failed to cast value '32768' to type 'SMALLINT': 32768 is outside the SMALLINT range -32768 to
 SELECT CAST(32768 AS SMALLINT)
 
 query T
@@ -104,10 +104,10 @@ none
 statement ok
 CREATE TABLE #bad8 (v SMALLINT)
 
-statement error
+statement error Failed to cast value '32768' to type 'SMALLINT': 32768 is outside the SMALLINT range -32768 to
 INSERT INTO #bad8 VALUES (32768)
 
-statement error
+statement error Failed to cast value '2147483648' to type 'INT': 2147483648 is outside the INT range
 SELECT CAST(2147483648 AS INT)
 
 query T
@@ -118,10 +118,10 @@ none
 statement ok
 CREATE TABLE #bad9 (v INT)
 
-statement error
+statement error Failed to cast value '2147483648' to type 'INT': 2147483648 is outside the INT range
 INSERT INTO #bad9 VALUES (2147483648)
 
-statement error
+statement error Failed to cast value '9223372036854775808' to type 'BIGINT': 9223372036854775808 is outside
 SELECT CAST(9223372036854775808 AS BIGINT)
 
 query T
@@ -132,10 +132,10 @@ none
 statement ok
 CREATE TABLE #bad10 (v BIGINT)
 
-statement error
+statement error Failed to cast value '9223372036854775808' to type 'BIGINT': 9223372036854775808 is outside
 INSERT INTO #bad10 VALUES (9223372036854775808)
 
-statement error
+statement error Failed to cast value '999.995' to type 'DECIMAL(5,2)': The value has more than 3 digit(s)
 SELECT CAST(999.995 AS DECIMAL(5,2))
 
 query T
@@ -146,10 +146,10 @@ none
 statement ok
 CREATE TABLE #bad11 (v DECIMAL(5,2))
 
-statement error
+statement error Failed to cast value '999.995' to type 'DECIMAL(5,2)': The value has more than 3 digit(s)
 INSERT INTO #bad11 VALUES (999.995)
 
-statement error
+statement error Failed to cast value '1000000' to type 'INT(6)': the type does not allow it
 SELECT CAST(1000000 AS INT(6))
 
 query T
@@ -160,10 +160,10 @@ none
 statement ok
 CREATE TABLE #bad12 (v INT(6))
 
-statement error
+statement error Failed to cast value '1000000' to type 'INT(6)': the type does not allow it
 INSERT INTO #bad12 VALUES (1000000)
 
-statement error
+statement error Failed to cast value '1,5' to type 'FLOAT': '1,5' is not a number. A comma can only separate
 SELECT CAST('1,5' AS FLOAT)
 
 query T
@@ -174,10 +174,10 @@ none
 statement ok
 CREATE TABLE #bad13 (v FLOAT)
 
-statement error
+statement error Failed to cast value '1,5' to type 'FLOAT': '1,5' is not a number. A comma can only separate
 INSERT INTO #bad13 VALUES ('1,5')
 
-statement error
+statement error Failed to cast value '5,' to type 'INT': '5,' is not a number. A comma can only separate
 SELECT CAST('5,' AS INT)
 
 query T
@@ -188,10 +188,10 @@ none
 statement ok
 CREATE TABLE #bad14 (v INT)
 
-statement error
+statement error Failed to cast value '5,' to type 'INT': '5,' is not a number. A comma can only separate
 INSERT INTO #bad14 VALUES ('5,')
 
-statement error
+statement error Failed to cast value '1e309' to type 'FLOAT': 1e309 is too large for FLOAT
 SELECT CAST('1e309' AS FLOAT)
 
 query T
@@ -202,10 +202,10 @@ none
 statement ok
 CREATE TABLE #bad15 (v FLOAT)
 
-statement error
+statement error Failed to cast value '1e309' to type 'FLOAT': 1e309 is too large for FLOAT
 INSERT INTO #bad15 VALUES ('1e309')
 
-statement error
+statement error Failed to cast value '1E+39' to type 'REAL': 1E+39 is too large for REAL
 SELECT CAST(1e39 AS REAL)
 
 query T
@@ -216,10 +216,10 @@ none
 statement ok
 CREATE TABLE #bad16 (v REAL)
 
-statement error
+statement error Failed to cast value '1E+39' to type 'REAL': 1E+39 is too large for REAL
 INSERT INTO #bad16 VALUES (1e39)
 
-statement error
+statement error Failed to cast value '24:00:00' to type 'TIME': '24:00:00' is not a time. The hours must be
 SELECT CAST('24:00:00' AS TIME)
 
 query T
@@ -230,10 +230,10 @@ none
 statement ok
 CREATE TABLE #bad17 (v TIME)
 
-statement error
+statement error Failed to cast value '24:00:00' to type 'TIME': '24:00:00' is not a time. The hours must be
 INSERT INTO #bad17 VALUES ('24:00:00')
 
-statement error
+statement error Failed to cast value '2026-02-29' to type 'DATE'
 SELECT CAST('2026-02-29' AS DATE)
 
 query T
@@ -244,10 +244,10 @@ none
 statement ok
 CREATE TABLE #bad18 (v DATE)
 
-statement error
+statement error Failed to cast value '2026-02-29' to type 'DATE'
 INSERT INTO #bad18 VALUES ('2026-02-29')
 
-statement error
+statement error Failed to cast value 'no' to type 'BIT'
 SELECT CAST('no' AS BIT)
 
 query T
@@ -258,10 +258,10 @@ none
 statement ok
 CREATE TABLE #bad19 (v BIT)
 
-statement error
+statement error Failed to cast value 'no' to type 'BIT'
 INSERT INTO #bad19 VALUES ('no')
 
-statement error
+statement error Failed to cast value '{a' to type 'JSON': 'a' is an invalid start of a property name. Expected
 SELECT CAST('{a' AS JSON)
 
 query T
@@ -272,10 +272,10 @@ none
 statement ok
 CREATE TABLE #bad20 (v JSON)
 
-statement error
+statement error Failed to cast value '{a' to type 'JSON': 'a' is an invalid start of a property name. Expected
 INSERT INTO #bad20 VALUES ('{a')
 
-statement error
+statement error Failed to cast value '<a>' to type 'XML'
 SELECT CAST('<a>' AS XML)
 
 query T
@@ -286,10 +286,10 @@ none
 statement ok
 CREATE TABLE #bad21 (v XML)
 
-statement error
+statement error Failed to cast value '<a>' to type 'XML'
 INSERT INTO #bad21 VALUES ('<a>')
 
-statement error
+statement error Failed to cast value 'x' to type 'UUID'
 SELECT CAST('x' AS UUID)
 
 query T
@@ -300,13 +300,13 @@ none
 statement ok
 CREATE TABLE #bad22 (v UUID)
 
-statement error
+statement error Failed to cast value 'x' to type 'UUID'
 INSERT INTO #bad22 VALUES ('x')
 
 statement ok
 CREATE TABLE #bin (v VARBINARY(2)); INSERT INTO #bin VALUES ('AQI=')
 
-statement error
+statement error Column 'v' is trying to insert 3 bytes into a 2 byte column
 INSERT INTO #bin VALUES ('AQID')
 
 query T
@@ -410,3 +410,18 @@ query I
 SELECT COUNT(*) FROM #g JOIN #f ON #g.f = #f.f
 ----
 3
+
+# MONEY has 4 decimals
+
+query T
+SELECT CAST(CAST(1.00005 AS MONEY) AS VARCHAR(20))
+----
+1.0001
+
+statement ok
+CREATE TABLE #m (v MONEY); INSERT INTO #m VALUES (-2.34567)
+
+query T
+SELECT CAST(v AS VARCHAR(20)) FROM #m
+----
+-2.3457

@@ -75,5 +75,5 @@ SELECT * FROM sc;
 6
 2
 
-statement error
+statement error INSERT INTO sc: the query returns 1 column(s), but 2 are needed. Columns are matched by
 INSERT INTO sc SELECT id FROM sa;

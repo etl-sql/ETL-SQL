@@ -93,7 +93,7 @@ SELECT COUNT(*) FROM #items;
 3
 
 # Nested CTE names do not leak after statement completes
-statement error
+statement error Unknown source: inner_cte
 SELECT x FROM inner_cte;
 
 # 8. WITH RECURSIVE in derived table

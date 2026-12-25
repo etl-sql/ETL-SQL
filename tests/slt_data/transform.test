@@ -417,7 +417,7 @@ USING ROLLING_AGGREGATE (
   AGGREGATE = 'AVG'
 );
 
-query II
+query III
 SELECT * FROM #empty_roll;
 ----
 
@@ -503,7 +503,7 @@ NULL
 NULL
 NULL
 
-statement error
+statement error Unknown option 'UNKNOWN_OPTION' for TRANSFORM NORMALIZE. Allowed options: VALUE_COL,
 TRANSFORM #err_opt
 FROM #t_null_norm
 USING NORMALIZE (
@@ -511,7 +511,7 @@ USING NORMALIZE (
   UNKNOWN_OPTION = 'X'
 );
 
-statement error
+statement error SHARE_OF_TOTAL BY_GROUP column 'NoSuchCol' was not found in #t_null_norm
 TRANSFORM #err_grp
 FROM #t_null_norm
 USING SHARE_OF_TOTAL (
@@ -519,7 +519,7 @@ USING SHARE_OF_TOTAL (
   BY_GROUP = 'NoSuchCol'
 );
 
-statement error
+statement error ROLLING_AGGREGATE WINDOW_SIZE must be >= 1, got 0
 TRANSFORM #err_win
 FROM #t_roll
 USING ROLLING_AGGREGATE (
@@ -594,7 +594,7 @@ Q1
 Q2
 25
 
-statement error
+statement error UNPIVOT INCLUDE_NULLS must be ON or OFF, got 'BAD'
 TRANSFORM #err_unpivot_opt
 FROM #t_wide
 USING UNPIVOT (
@@ -603,7 +603,7 @@ USING UNPIVOT (
   INCLUDE_NULLS = 'BAD'
 );
 
-statement error
+statement error UNPIVOT VALUE_COLS column 'MissingCol' was not found in #t_wide
 TRANSFORM #err_unpivot_col
 FROM #t_wide
 USING UNPIVOT (
@@ -685,13 +685,13 @@ NULL
 +1-555-987-6543
 K1A 0B1
 
-statement error
+statement error Unsupported CLEAN_TEXT rule 'UNKNOWN_RULE'. Supported rules: TRIM, COLLAPSE_WHITESPACE,
 SELECT CLEAN_TEXT('abc', 'UNKNOWN_RULE');
 
-statement error
+statement error Unsupported STANDARDIZE format 'UNKNOWN_FORMAT'. Supported formats: PHONE, EMAIL, POSTAL_CODE
 SELECT STANDARDIZE('abc', 'UNKNOWN_FORMAT');
 
-statement error
+statement error CLEAN column 'DoesNotExist' does not exist in source table '#t_clean_src'
 TRANSFORM #err_clean_col
 FROM #t_clean_src
 USING CLEAN (
@@ -820,7 +820,7 @@ SELECT Id FROM #t_out_filter;
 4
 6
 
-statement error
+statement error BIN METHOD must be EQUAL_WIDTH, QUANTILE, or THRESHOLDS, got 'NO_SUCH_METHOD'
 TRANSFORM #err_bin_method
 FROM #t_bin_src
 USING BIN (
@@ -828,7 +828,7 @@ USING BIN (
   METHOD = 'NO_SUCH_METHOD'
 );
 
-statement error
+statement error OUTLIERS ACTION must be CLIP, FLAG, FILTER, or NULL, got 'NO_SUCH_ACTION'
 TRANSFORM #err_out_action
 FROM #t_out_src
 USING OUTLIERS (
@@ -980,7 +980,7 @@ A1
 B2
 5
 
-statement error
+statement error IMPUTE with METHOD = 'CONSTANT' requires VALUE option
 TRANSFORM #err_imp_const
 FROM #t_imp_src
 USING IMPUTE (
@@ -988,7 +988,7 @@ USING IMPUTE (
   METHOD = 'CONSTANT'
 );
 
-statement error
+statement error SPLIT options DELIMITER and JSON_PATH are mutually exclusive
 TRANSFORM #err_split_both
 FROM #t_split_src
 USING SPLIT (
@@ -1066,7 +1066,7 @@ USING SCD2 (
   EFFECTIVE_DATE = '2026-02-01'
 );
 
-query ITTTII rowsort
+query ITTTI rowsort
 SELECT CustomerId, Tier, CAST(EffectiveFrom AS STRING), COALESCE(CAST(EffectiveTo AS STRING), 'NULL'), IsCurrent
 FROM #t_dim_cust;
 ----
@@ -1091,7 +1091,7 @@ Bronze
 NULL
 1
 
-statement error
+statement error MASK_PII METHOD must be REDACT_EMAIL, MASK_LAST_4, HASH_SHA256, or PERTURB_DATE, got
 TRANSFORM #err_pii_method
 FROM #t_pii_src
 USING MASK_PII (
@@ -1099,7 +1099,7 @@ USING MASK_PII (
   METHOD = 'NO_SUCH_MASK'
 );
 
-statement error
+statement error SCD2 requires a FROM <source_table> distinct from target '#err_scd_self'
 TRANSFORM #err_scd_self
 USING SCD2 (
   KEY_COLS = 'CustomerId',

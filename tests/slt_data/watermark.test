@@ -41,14 +41,14 @@ BEGIN TRANSACTION; SELECT id INTO #p FROM wm WITH (WATERMARK='id', KEY='wm6'); R
 2
 3
 
-statement error
+statement error The WATERMARK column 'id' must be in the select list, as the column itself, as MAX(id) or
 SELECT k FROM wm WITH (WATERMARK='id', KEY='wm7')
 
-statement error
+statement error The WATERMARK column 'id' must be in the select list, as the column itself, as MAX(id) or
 SELECT id*100 AS id FROM wm WITH (WATERMARK='id', KEY='wm7')
 
-statement error
+statement error A query with a WATERMARK and TOP or LIMIT needs ORDER BY id. It can't have OFFSET or a sample.
 SELECT TOP 1 id FROM wm WITH (WATERMARK='id', KEY='wm7')
 
-statement error
+statement error WATERMARK works only on the first table of a FROM clause, not on a joined table
 SELECT a.id FROM wm a JOIN wm b WITH (WATERMARK='id', KEY='wm7') ON a.id=b.id

@@ -567,7 +567,7 @@ SELECT COUNT(*) FROM l RIGHT JOIN r USING (k) WHERE EXISTS (SELECT 1 FROM m WHER
 ----
 2
 
-statement error
+statement error The subquery uses 'k', which JOIN with USING or NATURAL shares. Name the table, or use
 SELECT COUNT(*) FROM l RIGHT JOIN r USING (k) WHERE EXISTS (SELECT 1 FROM s WHERE s.j = k)
 
 # QUALIFY
@@ -622,40 +622,40 @@ SELECT natural.k FROM l AS natural INNER JOIN r ON natural.k = r.k AND r.w = 20
 ----
 2
 
-statement error
+statement error USING (nope): there is no column 'nope' before the join
 SELECT * FROM l JOIN r USING (nope)
 
-statement error
+statement error USING (v): there is no column 'v' in 'r'
 SELECT * FROM l JOIN r USING (v)
 
-statement error
+statement error USING (w): there is no column 'w' before the join
 SELECT * FROM l JOIN r USING (w)
 
-statement error
+statement error USING (k): there is more than one column 'k' before the join. Use ON and name the table
 SELECT * FROM l JOIN r ON l.k = r.k JOIN m USING (k)
 
-statement error
+statement error NATURAL JOIN: 's' has no column with the same name as a column before the join. Use ON, or
 SELECT * FROM l NATURAL JOIN s
 
-statement error
+statement error Expected a column name in USING
 SELECT * FROM l JOIN r USING ()
 
-statement error
+statement error USING has the column 'k' twice
 SELECT * FROM l JOIN r USING (k, k)
 
-statement error
+statement error Unexpected token type USING ('USING') at start of statement
 SELECT * FROM l CROSS JOIN r USING (k)
 
-statement error
+statement error NATURAL is only for INNER, LEFT, RIGHT and FULL joins (got 'CROSS JOIN')
 SELECT * FROM l NATURAL CROSS JOIN r
 
-statement error
+statement error Unexpected token type ON ('ON') at start of statement
 SELECT * FROM l NATURAL JOIN r ON l.k = r.k
 
-statement error
+statement error Expected 'ON' after ASOF JOIN table
 SELECT * FROM l ASOF JOIN r USING (k)
 
-statement error
+statement error USING and NATURAL are only for the joins of a SELECT. Use ON
 UPDATE l SET v = 'z' FROM l JOIN r USING (k)
 
 # nothing was updated

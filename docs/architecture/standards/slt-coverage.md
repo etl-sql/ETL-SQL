@@ -51,6 +51,17 @@ test does not list the function with a reason, such as the need for a file or a 
 
 `SltTypeCoverageTests` fails if no SLT file uses a type name of the catalog in a `CAST` or a table column.
 
+## How strict a record is
+
+`SltStrictnessTests` and the runner check our own files. The imported files keep the format of SQLite.
+
+- `statement error` needs text of the expected error. Without it, a typo in the record passes too. One record expected a
+  `CHECK` error from `MERGE` and got an error for an unknown column (#464).
+- A query needs one result code for each column. Eight records had too many or too few.
+- Result code `I` refuses a number with a fraction. It cuts the fraction, so 1.7 passed as 1.
+
+Result code `R` still compares three decimals only. Use `D` or `T` for an exact value.
+
 ## Strategy runs
 
 Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
@@ -428,7 +439,7 @@ history. Review coordinated file and manifest edits together. Run
 | text_and_document_functions.test | 20 | 81 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
-| type_limits.test | 60 | 40 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| type_limits.test | 61 | 42 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | type_names.test | 150 | 84 | T | Memory and spill | Arrow and JSON eligible | Local |
 | uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | wait_and_while.test | 10 | 3 | I | Memory and spill | Arrow and JSON eligible | Local |

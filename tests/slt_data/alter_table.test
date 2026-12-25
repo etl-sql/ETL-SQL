@@ -43,7 +43,7 @@ statement ok
 ALTER TABLE #temp_alter RENAME COLUMN age TO years;
 
 # Verify old name is not queryable (should fail)
-statement error
+statement error Unknown column 'age' in SELECT
 SELECT age FROM #temp_alter;
 
 # Verify renamed column is queryable
@@ -62,7 +62,7 @@ statement ok
 ALTER TABLE #temp_alter DROP COLUMN years;
 
 # Verify dropped column is not queryable
-statement error
+statement error Unknown column 'years' in SELECT
 SELECT years FROM #temp_alter;
 
 # Verify other columns still work
@@ -79,7 +79,7 @@ statement ok
 CREATE UNIQUE INDEX idx_id ON #temp_alter(id);
 
 # Try inserting a duplicate id - should fail due to unique index
-statement error
+statement error Unique index violation on columns (id) for value 1
 INSERT INTO #temp_alter VALUES (1, 'Charlie');
 
 # CREATE non-unique index

@@ -617,14 +617,14 @@ SELECT x ignore, id respect FROM gaps WHERE id = 9
 5
 9
 
-statement error
+statement error IGNORE NULLS is only for the window functions FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and
 SELECT SUM(x) IGNORE NULLS OVER (ORDER BY id) FROM gaps
 
-statement error
+statement error IGNORE NULLS is only for the window functions FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and
 SELECT ROW_NUMBER() IGNORE NULLS OVER (ORDER BY id) FROM gaps
 
-statement error
+statement error IGNORE NULLS is only for the window functions FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and
 SELECT LAST_VALUE(x) IGNORE NULLS FROM gaps
 
-statement error
+statement error RESPECT NULLS is only for the window functions FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and
 SELECT SUM(x) RESPECT NULLS OVER (ORDER BY id) FROM gaps

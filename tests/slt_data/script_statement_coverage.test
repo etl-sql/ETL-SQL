@@ -371,7 +371,7 @@ inner
 statement ok
 DELETE FROM l;
 
-statement error
+statement error stop
 INSERT INTO l(n, s) VALUES (1, 'x'); THROW 'stop'; INSERT INTO l(n, s) VALUES (2, 'x');
 
 query IT
@@ -383,8 +383,8 @@ x
 statement ok
 DELETE FROM l;
 
-statement error
-BEGIN TRY THROW 'a'; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (1, 'x'); THROW; END CATCH;INSERT INTO l(n, s) VALUES (2, 'x');
+statement error thrown again
+BEGIN TRY THROW 'thrown again'; END TRY BEGIN CATCH INSERT INTO l(n, s) VALUES (1, 'x'); THROW; END CATCH;INSERT INTO l(n, s) VALUES (2, 'x');
 
 query IT
 SELECT n, s FROM l ORDER BY seq
@@ -535,8 +535,8 @@ rows
 statement ok
 DELETE FROM l;
 
-statement error
-BEGIN TRANSACTION; DELETE FROM t WHERE id = 1; THROW 'x'; COMMIT;
+statement error undo the delete
+BEGIN TRANSACTION; DELETE FROM t WHERE id = 1; THROW 'undo the delete'; COMMIT;
 
 query II
 SELECT COUNT(*), @@TRANCOUNT FROM t
@@ -564,13 +564,13 @@ null
 statement ok
 DELETE FROM l;
 
-statement error
+statement error Procedure p1 has 2 parameters, but the call has 3 arguments
 EXEC p1 1, 'x', 3;
 
-statement error
+statement error Procedure p1 has no parameter @c
 EXEC p1 @c = 1;
 
-statement error
+statement error Procedure not found: p_unknown
 EXEC p_unknown;
 
 query IT
@@ -598,7 +598,7 @@ out
 statement ok
 DELETE FROM l;
 
-statement error
+statement error Unknown variable '@own'. Declare it with DECLARE before it is read
 EXEC p2 1; INSERT INTO l(n, s) VALUES (@own, 'leaked');
 
 statement ok
@@ -644,10 +644,10 @@ DROP PROCEDURE p3;
 statement ok
 DROP PROCEDURE IF EXISTS p3;
 
-statement error
+statement error Procedure not found: p3
 EXEC p3 3;
 
-statement error
+statement error Procedure not found: p3
 DROP PROCEDURE p3;
 
 statement ok
@@ -735,10 +735,10 @@ SELECT fi(7.0) + 0
 ----
 7
 
-statement error
+statement error Function f1 needs a value for the parameter @a. Pass NULL if there is none
 SELECT f1();
 
-statement error
+statement error Function f1 has 1 parameters, but the call has 2 arguments
 SELECT f1(1, 2);
 
 statement ok
@@ -752,7 +752,7 @@ SELECT SUM(f1(x)) FROM t
 statement ok
 DROP FUNCTION f1;
 
-statement error
+statement error Unknown function: f1
 SELECT f1(1);
 
 # Views
@@ -793,16 +793,16 @@ WITH v AS (SELECT 9 AS id, 9 AS x) SELECT id, x FROM v
 9
 9
 
-statement error
+statement error View v is read-only and cannot be used as an INSERT target
 INSERT INTO v VALUES (1, 1);
 
-statement error
+statement error View v is read-only and cannot be used as a DELETE target
 DELETE FROM v;
 
-statement error
+statement error View v is read-only and cannot be used as an UPDATE target
 UPDATE v SET x = 1;
 
-statement error
+statement error View v already exists
 CREATE VIEW v AS SELECT 1 AS a;
 
 statement ok
@@ -817,16 +817,16 @@ SELECT n, s FROM v2
 statement ok
 DROP VIEW v;
 
-statement error
+statement error Unknown source: v
 SELECT * FROM v2;
 
-statement error
+statement error View not found: v
 DROP VIEW v;
 
 statement ok
 DROP VIEW IF EXISTS v;
 
-statement error
+statement error Recursive view reference detected: w -> w
 CREATE VIEW w AS SELECT * FROM w; SELECT * FROM w;
 
 # ASSERT
@@ -842,8 +842,8 @@ x
 statement ok
 DELETE FROM l;
 
-statement error
-INSERT INTO l(n, s) VALUES (1, 'x'); ASSERT 1 = 2, 'no'; INSERT INTO l(n, s) VALUES (2, 'x');
+statement error one is not two
+INSERT INTO l(n, s) VALUES (1, 'x'); ASSERT 1 = 2, 'one is not two'; INSERT INTO l(n, s) VALUES (2, 'x');
 
 query IT
 SELECT n, s FROM l ORDER BY seq
@@ -854,7 +854,7 @@ x
 statement ok
 DELETE FROM l;
 
-statement error
+statement error Assertion failed
 ASSERT NULL = 1; INSERT INTO l(n, s) VALUES (2, 'x');
 
 query IT
@@ -913,7 +913,7 @@ null
 statement ok
 DELETE FROM l;
 
-statement error
+statement error A subquery that is used as one value returned more than one row. Use an aggregate such as MAX,
 DECLARE @a INT = (SELECT id FROM t);
 
 statement ok
@@ -932,10 +932,10 @@ delete
 statement ok
 DELETE FROM l;
 
-statement error
+statement error Failed to cast value 'abc' to type 'INT'
 DECLARE @a INT = 'abc';
 
-statement error
+statement error Variable @never_declared must be declared before it can be assigned
 SET @never_declared = @never_declared_2 + 1;
 
 statement ok
@@ -952,19 +952,19 @@ half
 statement ok
 DELETE FROM l;
 
-statement error
+statement error The SELECT that sets @a returned more than one row. Use an aggregate such as MAX, or TOP 1
 DECLARE @a INT; SELECT id INTO @a FROM t;
 
-statement error
+statement error The SELECT that sets @a returned more than one row. Use an aggregate such as MAX, or TOP 1
 DECLARE @a INT; SELECT @a = id FROM t;
 
-statement error
+statement error A SELECT that sets a variable can't also return columns or have INTO
 DECLARE @a INT; SELECT @a = 1, id FROM t WHERE id = 1;
 
-statement error
+statement error SELECT INTO @a needs a query with one column
 DECLARE @a INT; SELECT id, x INTO @a FROM t WHERE id = 1;
 
-statement error
+statement error Variable @not_declared must be declared before it can be assigned
 SELECT @not_declared = 1;
 
 statement ok
@@ -991,13 +991,13 @@ table
 statement ok
 DELETE FROM l;
 
-statement error
+statement error A subquery that is used as one value returned more than one row. Use an aggregate such as MAX,
 SELECT id, (SELECT id FROM t) FROM t;
 
-statement error
+statement error A subquery that is used as one value returned more than one row. Use an aggregate such as MAX,
 SELECT 1 WHERE 1 = (SELECT id FROM t);
 
-statement error
+statement error A subquery that is used as one value returned more than one column
 SELECT (SELECT id, x FROM t WHERE id = 1);
 
 query II

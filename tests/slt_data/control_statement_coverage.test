@@ -26,11 +26,11 @@ DECLARE @a INT = 0; PARALLEL BEGIN SET @a = 1; SET @a = 2; END; SELECT @a
 ----
 2
 
-statement error
+statement error PARALLEL cannot add up @a: each branch has its own copy of the variable, so the values of the
 DECLARE @a INT = 0; PARALLEL BEGIN SET @a = @a + 1; SET @a = @a + 2; END;
 
-statement error
-PARALLEL BEGIN SELECT 1; THROW 50001, 'x', 1; END;
+statement error the branch stops
+PARALLEL BEGIN SELECT 1; THROW 50001, 'the branch stops', 1; END;
 
 statement ok
 DELETE FROM l;
@@ -60,13 +60,13 @@ SELECT n FROM l ORDER BY n
 statement ok
 PARALLEL FOR @i = 1 TO 0 BEGIN THROW 50001, 'x', 1; END;
 
-statement error
+statement error PARALLEL FOR: the start cannot be NULL
 PARALLEL FOR @i = NULL TO 3 BEGIN PRINT @i; END;
 
-statement error
+statement error FOR: the end must be a whole number
 FOR @i = 1 TO 2.5 BEGIN PRINT @i; END;
 
-statement error
+statement error FOR: the step cannot be 0
 DECLARE @s INT = 0; FOR @i = 1 TO 5 STEP @s BEGIN PRINT @i; END;
 
 # GOTO
@@ -91,7 +91,7 @@ RAISEERROR('only a message', 1); SELECT 1
 ----
 1
 
-statement error
+statement error an error
 RAISEERROR('an error', 16); SELECT 1
 
 query T
@@ -121,13 +121,13 @@ DECLARE @v INT = 7; EXEC pair @v, NULL
 7
 NULL
 
-statement error
+statement error Procedure pair needs a value for the parameter @b. Pass NULL if there is none
 EXEC pair 1
 
-statement error
+statement error Procedure pair has 2 parameters, but the call has 3 arguments
 EXEC pair 1, 'x', 3
 
-statement error
+statement error Procedure pair has no parameter @c
 EXEC pair @a = 1, @c = 'x'
 
 statement ok
@@ -156,7 +156,7 @@ x
 statement ok
 CREATE SETS !gone BEGIN @a = 1 END; DROP SETS !gone;
 
-statement error
+statement error Named set '!gone' does not exist. Use CREATE SETS to define it
 USE SETS !gone;
 
 # PIVOT as a statement
@@ -207,10 +207,10 @@ CREATE TABLE u(a INT, b INT, UNIQUE (a, b));
 statement ok
 INSERT INTO u VALUES (1, 1), (1, 2), (2, 1), (1, NULL);
 
-statement error
+statement error constraint
 INSERT INTO u VALUES (1, 2)
 
-statement error
+statement error constraint
 UPDATE u SET b = 1 WHERE b = 2
 
 query II
@@ -245,10 +245,10 @@ ASSERT TABLE a1 MATCHES a2 WITH (IGNORE_ORDER = TRUE, TOLERANCE = 0.01)
 statement ok
 ASSERT TABLE a1 MATCHES a2 WITH (IGNORE_ORDER = TRUE, IGNORE_COLUMNS = 'v')
 
-statement error
+statement error Unexpected rows in actual (showing up to 5):
 ASSERT TABLE a1 MATCHES a2 WITH (IGNORE_ORDER = TRUE)
 
-statement error
+statement error Row 1 mismatch: i: actual=1, expected=2; v: actual=1.001, expected=NULL
 ASSERT TABLE a1 MATCHES a2 WITH (TOLERANCE = 0.01)
 
 # Date settings
@@ -263,7 +263,7 @@ SET DATEFORMAT MDY; SELECT FORMAT(CAST('03/04/2026' AS DATE), 'yyyy-MM-dd')
 ----
 2026-03-04
 
-statement error
+statement error Invalid DATEFORMAT value: 'YMD'. Valid values: MDY, DMY
 SET DATEFORMAT YMD;
 
 query T
@@ -276,7 +276,7 @@ SET WEEK_START_DAY = 'Monday'; SELECT DATENAME(WEEKDAY, RELDATE('W'))
 ----
 Monday
 
-statement error
+statement error Invalid WEEK_START_DAY value: 'Sonntag'. Valid values: Monday, Tuesday, Wednesday, Thursday,
 SET WEEK_START_DAY = 'Sonntag';
 
 # WHAT_IF runs the statements but changes no table
@@ -312,11 +312,11 @@ SELECT COUNT(*) FROM a1 WHERE i = 2
 1
 
 # A number or a variable is not a column name, so a missing comma is an error
-statement error
+statement error Unexpected token type NUMBER ('1') at start of statement
 SELECT i 1 FROM a1
 
-statement error
+statement error Unexpected token type VARIABLE ('@x') at start of statement
 DECLARE @x INT = 1; SELECT i @x FROM a1
 
-statement error
+statement error '0b101' is not a number. Put AS before a column name
 SELECT 0b101

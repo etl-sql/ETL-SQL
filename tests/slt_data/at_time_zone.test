@@ -65,10 +65,10 @@ SELECT CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE CAST(NULL AS VARCHAR
 ----
 NULL
 
-statement error
+statement error Unknown time zone 'Nowhere/Land'
 SELECT CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'Nowhere/Land'
 
-statement error
+statement error AT TIME ZONE needs a date and time. The value is not one
 SELECT 'not a date' AT TIME ZONE 'UTC'
 
 statement ok

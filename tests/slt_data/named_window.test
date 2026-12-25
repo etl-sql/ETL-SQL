@@ -121,8 +121,8 @@ b
 2
 NULL
 
-statement error
+statement error Unknown window name 'missing'
 SELECT grp, SUM(v) OVER missing FROM nw WINDOW w AS (PARTITION BY grp);
 
-statement error
+statement error Duplicate WINDOW definition 'w'
 SELECT grp, SUM(v) OVER w FROM nw WINDOW w AS (PARTITION BY grp), w AS (ORDER BY d);

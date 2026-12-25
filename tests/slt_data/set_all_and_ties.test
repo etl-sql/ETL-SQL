@@ -159,10 +159,10 @@ SELECT x FROM a EXCEPT ALL SELECT x FROM b EXCEPT SELECT x FROM b ORDER BY x
 ----
 2
 
-statement error
+statement error EXCEPT ALL: the query returns 1 column(s), but 2 are needed. Columns are matched by position
 SELECT x, y FROM a EXCEPT ALL SELECT x FROM b
 
-statement error
+statement error Expected SELECT or '(' in query expression
 SELECT x FROM a INTERSECT ALL BY NAME SELECT x FROM b
 
 statement ok
@@ -256,11 +256,11 @@ SELECT COUNT(*) FROM (SELECT s FROM r UNION ALL SELECT s FROM r ORDER BY s DESC 
 ----
 8
 
-statement error
+statement error Cannot combine TOP and FETCH ... WITH TIES in the same SELECT
 SELECT TOP 1 id FROM r ORDER BY s FETCH FIRST 2 ROWS WITH TIES
 
-statement error
+statement error FETCH ... WITH TIES needs ORDER BY
 SELECT id FROM r FETCH FIRST 2 ROWS WITH TIES
 
-statement error
+statement error FETCH ... WITH TIES needs ORDER BY
 SELECT s FROM r UNION ALL SELECT s FROM r FETCH FIRST 3 ROWS WITH TIES

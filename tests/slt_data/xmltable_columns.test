@@ -55,13 +55,13 @@ SELECT o.id, x.n FROM (VALUES (1, '<r><i>10</i><i>11</i></r>'), (2, '<r/>'), (3,
 1
 11
 
-statement error
+statement error XMLTABLE cannot read the XML or the row path
 SELECT * FROM XMLTABLE('<r><i>', '/r/i' COLUMNS (n INT PATH '.'))
 
-statement error
+statement error XMLTABLE cannot read the XML or the row path
 SELECT * FROM XMLTABLE('<r><i>', '/r/i')
 
-statement error
+statement error XMLTABLE cannot read the XML or the row path
 SELECT * FROM XMLTABLE('<r/>', '/r/[' COLUMNS (n INT PATH '.'))
 
 query IITT rowsort

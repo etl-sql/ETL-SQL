@@ -109,8 +109,8 @@ SELECT COUNT(*) FROM GENERATE_SERIES(0, 1) a CROSS JOIN GENERATE_SERIES(1, 60000
 ----
 1200000
 
-statement error
+statement error GENERATE_SERIES returns at most 1,000,000 values
 SELECT COUNT(*) FROM GENERATE_SERIES(1, 1000001)
 
-statement error
+statement error the step must be a whole number
 SELECT value FROM GENERATE_SERIES(1, 5, 1.5)

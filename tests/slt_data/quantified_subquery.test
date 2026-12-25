@@ -287,11 +287,11 @@ SELECT COUNT(*) FROM t WHERE 'b' > ALL (SELECT 'a' AS s)
 ----
 4
 
-statement error
+statement error A subquery used with ANY or ALL must return one column; this one returns 2
 SELECT id FROM t WHERE x > ALL (SELECT k, n FROM v)
 
-statement error
+statement error A subquery used with ANY or ALL must return one column; this one returns 2
 SELECT id FROM t WHERE x > ALL (SELECT * FROM v)
 
-statement error
+statement error Unknown function: ALL
 SELECT id FROM t WHERE x > ALL (1, 2)

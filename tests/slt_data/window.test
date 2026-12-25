@@ -205,7 +205,7 @@ West
 380
 
 # Analytic Functions
-query TIII
+query TIIII
 SELECT region, month, amount,
        FIRST_VALUE(amount) OVER (PARTITION BY region ORDER BY month) AS fv,
        LAST_VALUE(amount) OVER (PARTITION BY region ORDER BY month ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS lv
