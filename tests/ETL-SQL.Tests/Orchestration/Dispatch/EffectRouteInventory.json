@@ -691,12 +691,6 @@
         "filesystem": 5
       }
     },
-    "ETL-SQL.Engine/Handlers/DatasetTransport.cs": {
-      "route": "DATASET",
-      "sites": {
-        "filesystem": 1
-      }
-    },
     "ETL-SQL.Engine/Handlers/DropReportObjectStatementHandler.cs": {
       "route": "REPORT-OBJECT",
       "sites": {
