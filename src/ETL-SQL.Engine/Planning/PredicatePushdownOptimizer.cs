@@ -242,7 +242,7 @@ namespace ETL_SQL.Engine.Planning
         /// Predicates with subqueries are kept post-join (Conservative scope) to avoid
         /// evaluating them against partially-constructed rows.
         /// </summary>
-        private static bool ContainsSubquery(Expression? expr)
+        internal static bool ContainsSubquery(Expression? expr)
         {
             if (expr == null) return false;
             return expr switch
@@ -250,6 +250,10 @@ namespace ETL_SQL.Engine.Planning
                 SubqueryExpression => true,
                 ExistsExpression => true,
                 BinaryExpression bin => ContainsSubquery(bin.Left) || ContainsSubquery(bin.Right),
+                UnaryExpression unary => ContainsSubquery(unary.Expression),
+                BetweenExpression between => ContainsSubquery(between.Left) || ContainsSubquery(between.Start) || ContainsSubquery(between.End),
+                LikeExpression like => ContainsSubquery(like.Left) || ContainsSubquery(like.Pattern) || ContainsSubquery(like.EscapeChar),
+                AtTimeZoneExpression zone => ContainsSubquery(zone.Left) || ContainsSubquery(zone.TimeZone),
                 FunctionCallExpression func =>
                     func.Arguments.Any(ContainsSubquery)
                     || (func.Window != null && (

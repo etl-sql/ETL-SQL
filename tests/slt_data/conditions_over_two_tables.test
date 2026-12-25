@@ -1,0 +1,184 @@
+# A condition that needs two tables runs after the join, whatever expression holds the second table (#470).
+
+statement ok
+CREATE TABLE a(x INT, s VARCHAR(10), d DATETIME)
+
+statement ok
+CREATE TABLE b(y INT, p VARCHAR(10), z VARCHAR(10))
+
+statement ok
+INSERT INTO a VALUES (1, 'ab', '2026-01-05'), (2, 'cd', '2026-02-05'), (3, 'ef', '2026-03-05')
+
+statement ok
+INSERT INTO b VALUES (-1, 'c%', 'UTC'), (2, 'x', 'UTC')
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x IN (-b.y) ORDER BY 1, 2
+----
+1
+-1
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x IN (b.y, 3) ORDER BY 1, 2
+----
+2
+2
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x NOT IN (b.y, 3) ORDER BY 1, 2
+----
+1
+-1
+1
+2
+2
+-1
+
+query II nosort
+SELECT a.x, b.y FROM a JOIN b ON a.x IN (b.y) ORDER BY 1, 2
+----
+2
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 1 OR a.s LIKE b.p ORDER BY 1, 2
+----
+1
+-1
+1
+2
+2
+-1
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 1 AND a.x IS DISTINCT FROM -b.y ORDER BY 1, 2
+----
+1
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR NOT (a.x IS DISTINCT FROM b.y) ORDER BY 1, 2
+----
+2
+2
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x BETWEEN b.y AND 1 ORDER BY 1, 2
+----
+1
+-1
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR SUBSTRING(a.s, b.y, 1) = 'b' ORDER BY 1, 2
+----
+1
+2
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR CASE a.x WHEN b.y THEN 1 ELSE 0 END = 1 ORDER BY 1, 2
+----
+2
+2
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR TRIM(b.p FROM a.s) = '' ORDER BY 1, 2
+----
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR POSITION(b.p IN a.s) > 0 ORDER BY 1, 2
+----
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR OVERLAY(a.s PLACING 'q' FROM b.y) = 'aq' ORDER BY 1, 2
+----
+1
+2
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.d AT TIME ZONE b.z > '2026-03-01' ORDER BY 1, 2
+----
+3
+-1
+3
+2
+
+# The subquery uses the table that is joined later
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 1 OR NOT EXISTS (SELECT 1 FROM a AS q WHERE q.x = b.y OR q.x = 1 AND b.y = -1) ORDER BY 1, 2
+----
+1
+-1
+1
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x BETWEEN 1 AND (SELECT MAX(q.x) FROM a AS q WHERE q.x = b.y) ORDER BY 1, 2
+----
+1
+2
+2
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x = 3 OR a.s LIKE (SELECT MAX(q.p) FROM b AS q WHERE q.y = b.y) ORDER BY 1, 2
+----
+2
+-1
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE a.x > -(SELECT MAX(q.y) FROM b AS q WHERE q.y = b.y) ORDER BY 1, 2
+----
+1
+2
+2
+-1
+2
+2
+3
+-1
+3
+2
+
+query II nosort
+SELECT a.x, b.y FROM a, b WHERE b.y = 2 OR EXISTS (SELECT 1 FROM b AS q WHERE q.y = -a.x) ORDER BY 1, 2
+----
+1
+-1
+1
+2
+2
+2
+3
+2

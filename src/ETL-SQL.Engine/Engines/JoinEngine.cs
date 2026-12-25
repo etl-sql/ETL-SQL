@@ -165,6 +165,8 @@ public class JoinEngine
             var applicable = new List<Expression>();
             foreach (var p in wherePredicates)
             {
+                // A subquery can use another table of this query, which is not joined yet.
+                if (ETL_SQL.Engine.Planning.PredicatePushdownOptimizer.ContainsSubquery(p)) continue;
                 var tables = p.GetSourceTables().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (tables.Count == 1 && tables.Contains(rightAlias))
                 {

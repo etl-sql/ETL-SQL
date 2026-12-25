@@ -2168,6 +2168,9 @@ public sealed record ListExpression : Expression
     {
         Items = items;
     }
+
+    public override IEnumerable<string> GetSourceTables() => Items.SelectMany(i => i.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Items.SelectMany(i => i.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -2226,6 +2229,9 @@ public sealed record IsDistinctFromExpression : Expression
         Right = right;
         Not = not;
     }
+
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(Right.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(Right.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>EXPORT REPORT 'path.rptsql' FORMAT PDF|CSV|MARKDOWN TO 'output.pdf' [WITH (...)]</summary>
@@ -2282,9 +2288,9 @@ public sealed record InExpression : Expression
         Subquery = subquery;
     }
 
-    // Subquery RHS has its own scope; only Left's columns belong to the outer query.
-    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns();
-    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables();
+    // A subquery on the right has its own scope and reports nothing. A list belongs to the outer query (#470).
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(Right.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(Right.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record BetweenExpression : Expression
@@ -2435,6 +2441,11 @@ public sealed record LikeExpression : Expression
         EscapeChar = escapeChar;
         IsCaseInsensitive = isCaseInsensitive;
     }
+
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(Pattern.GetSourceTables())
+        .Concat(EscapeChar?.GetSourceTables() ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(Pattern.GetSourceColumns())
+        .Concat(EscapeChar?.GetSourceColumns() ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record ExistsExpression : Expression
@@ -2489,8 +2500,8 @@ public sealed record AtTimeZoneExpression : Expression
         TimeZone = timeZone;
     }
 
-    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables();
-    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns();
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(TimeZone.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(TimeZone.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record SubstringExpression : FunctionCallExpression
@@ -2506,9 +2517,6 @@ public sealed record SubstringExpression : FunctionCallExpression
         Start = start;
         Length = length;
     }
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables();
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns();
 }
 
 public sealed record GenerateRule(string ColumnName, string Rule) : AstNode;
@@ -2540,18 +2548,12 @@ public sealed record PositionExpression(Expression substring, Expression str) : 
 {
     public Expression Substring { get; } = substring;
     public Expression String { get; } = str;
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables().Concat(Substring.GetSourceTables());
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns().Concat(Substring.GetSourceColumns());
 }
 
 public sealed record ExtractExpression(string field, Expression source) : FunctionCallExpression("EXTRACT", new List<Expression> { new LiteralExpression(field, TokenType.IDENTIFIER), source })
 {
     public string Field { get; } = field;
     public Expression Source { get; } = source;
-
-    public override IEnumerable<string> GetSourceTables() => Source.GetSourceTables();
-    public override IEnumerable<string> GetSourceColumns() => Source.GetSourceColumns();
 }
 
 public sealed record OverlayExpression(Expression str, Expression overlay, Expression start, Expression? length = null) : FunctionCallExpression("OVERLAY", new List<Expression> { str, overlay, start, length ?? new LiteralExpression(null, TokenType.NULL) })
@@ -2560,9 +2562,6 @@ public sealed record OverlayExpression(Expression str, Expression overlay, Expre
     public Expression Overlay { get; } = overlay;
     public Expression Start { get; } = start;
     public Expression? Length { get; } = length;
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables().Concat(Overlay.GetSourceTables());
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns().Concat(Overlay.GetSourceColumns());
 }
 
 public enum TrimType { BOTH, LEADING, TRAILING }
@@ -2572,9 +2571,6 @@ public sealed record TrimExpression(TrimType type, Expression? characters, Expre
     public TrimType Type { get; } = type;
     public Expression? Characters { get; } = characters;
     public Expression String { get; } = str;
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables().Concat(Characters?.GetSourceTables() ?? Enumerable.Empty<string>());
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns().Concat(Characters?.GetSourceColumns() ?? Enumerable.Empty<string>());
 }
 
 public enum WindowFrameType { ROWS, RANGE, GROUPS }
