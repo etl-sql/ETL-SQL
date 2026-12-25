@@ -304,7 +304,15 @@ public sealed record JoinClause : AstNode
 {
     public string JoinType { get; }
     public TableReference Table { get; init; }
-    public Expression Condition { get; }
+    public Expression Condition { get; init; }
+    /// <summary>
+    /// The columns of <c>USING (a, b)</c>. The engine makes <see cref="Condition"/> from them when it knows the columns of
+    /// the tables. Until then the condition is <c>TRUE</c>.
+    /// </summary>
+    public List<string>? Using { get; init; }
+    /// <summary><c>NATURAL JOIN</c>: <c>USING</c> with every column name that both sides have.</summary>
+    public bool IsNatural { get; init; }
+    public bool HasSharedColumns => IsNatural || Using != null;
     public JoinHint Hint { get; set; } = JoinHint.None;
     public int? KeepBest { get; init; }  // FUZZY JOIN: KEEP BEST n; null = keep all above threshold
     public bool IsApply => JoinType.Contains("APPLY");

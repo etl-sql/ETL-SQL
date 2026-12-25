@@ -1539,6 +1539,12 @@ public static class AstSerializer
             JoinHint.Merge => "MERGE ",
             _ => ""
         };
+        if (join.HasSharedColumns)
+        {
+            var natural = join.IsNatural ? "NATURAL " : "";
+            var columns = join.IsNatural ? "" : $" USING ({string.Join(", ", join.Using!)})";
+            return $"{natural}{join.JoinType} {hintStr}JOIN {join.Table.ToSql()}{columns}";
+        }
         if (join.JoinType == "INNER" && join.Hint != JoinHint.None) return $"INNER {hintStr}JOIN {join.Table.ToSql()} ON {join.Condition.ToSql()}";
         if (join.JoinType == "LEFT" && join.Hint != JoinHint.None) return $"LEFT {hintStr}OUTER JOIN {join.Table.ToSql()} ON {join.Condition.ToSql()}";
         if (join.JoinType == "RIGHT" && join.Hint != JoinHint.None) return $"RIGHT {hintStr}OUTER JOIN {join.Table.ToSql()} ON {join.Condition.ToSql()}";

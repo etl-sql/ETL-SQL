@@ -1,0 +1,665 @@
+# JOIN ... USING and NATURAL JOIN (#410). The expected values are worked out by hand from the rows below.
+
+statement ok
+CREATE TABLE l(k INT, v VARCHAR(5))
+
+statement ok
+INSERT INTO l VALUES (1,'a'),(2,'b'),(3,'c'),(NULL,'n')
+
+statement ok
+CREATE TABLE r(k INT, w INT)
+
+statement ok
+INSERT INTO r VALUES (2,20),(3,30),(3,31),(4,40),(NULL,0)
+
+statement ok
+CREATE TABLE m(k INT, j INT, z VARCHAR(5))
+
+statement ok
+INSERT INTO m VALUES (2,7,'x'),(4,8,'y'),(9,9,'q')
+
+statement ok
+CREATE TABLE s(j INT, t VARCHAR(5))
+
+statement ok
+INSERT INTO s VALUES (7,'seven')
+
+statement ok
+CREATE TABLE p(a INT, b INT, c INT)
+
+statement ok
+INSERT INTO p VALUES (1,1,10),(1,2,20)
+
+statement ok
+CREATE TABLE u(b INT, a INT, d INT)
+
+statement ok
+INSERT INTO u VALUES (2,1,200),(1,5,300)
+
+# the shared column is there once
+query ITI
+SELECT * FROM l JOIN r USING (k) ORDER BY k, w
+----
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# NATURAL uses every shared name
+query ITI
+SELECT * FROM l NATURAL JOIN r ORDER BY k, w
+----
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# INNER can be written
+query ITI
+SELECT * FROM l NATURAL INNER JOIN r ORDER BY k, w
+----
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# LEFT
+query ITI
+SELECT * FROM l LEFT JOIN r USING (k) ORDER BY k NULLS FIRST, w
+----
+NULL
+n
+NULL
+1
+a
+NULL
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# RIGHT takes the value of the right table
+query ITI
+SELECT * FROM l RIGHT JOIN r USING (k) ORDER BY k NULLS FIRST, w
+----
+NULL
+NULL
+0
+2
+b
+20
+3
+c
+30
+3
+c
+31
+4
+NULL
+40
+
+# FULL takes the value that is there
+query ITI
+SELECT * FROM l FULL JOIN r USING (k) ORDER BY k NULLS FIRST, w NULLS LAST
+----
+NULL
+NULL
+0
+NULL
+n
+NULL
+1
+a
+NULL
+2
+b
+20
+3
+c
+30
+3
+c
+31
+4
+NULL
+40
+
+# NATURAL FULL
+query ITI
+SELECT * FROM l NATURAL FULL OUTER JOIN r ORDER BY k NULLS FIRST, w NULLS LAST
+----
+NULL
+NULL
+0
+NULL
+n
+NULL
+1
+a
+NULL
+2
+b
+20
+3
+c
+30
+3
+c
+31
+4
+NULL
+40
+
+# NATURAL LEFT
+query I
+SELECT COUNT(*) FROM l NATURAL LEFT JOIN r
+----
+5
+
+# the bare name, RIGHT
+query II
+SELECT k, w FROM l RIGHT JOIN r USING (k) ORDER BY w
+----
+NULL
+0
+2
+20
+3
+30
+3
+31
+4
+40
+
+# the bare name in WHERE, RIGHT
+query I
+SELECT w FROM l RIGHT JOIN r USING (k) WHERE k = 4
+----
+40
+
+# the bare name in WHERE, FULL
+query I
+SELECT COUNT(*) FROM l FULL JOIN r USING (k) WHERE k IS NULL
+----
+2
+
+# the bare name in WHERE, FULL
+query I
+SELECT COUNT(*) FROM l FULL JOIN r USING (k) WHERE k IN (1, 4)
+----
+2
+
+# the bare name in GROUP BY
+query II
+SELECT k, COUNT(*) FROM l RIGHT JOIN r USING (k) GROUP BY k ORDER BY k NULLS FIRST
+----
+NULL
+1
+2
+1
+3
+2
+4
+1
+
+# the bare name in GROUP BY and HAVING, FULL
+query II
+SELECT k, COUNT(*) FROM l FULL JOIN r USING (k) GROUP BY k HAVING k > 2 ORDER BY k
+----
+3
+2
+4
+1
+
+# the bare name in a window
+query II
+SELECT w, COUNT(*) OVER (PARTITION BY k) FROM l FULL JOIN r USING (k) WHERE w IS NOT NULL AND k IS NOT NULL ORDER BY w
+----
+20
+1
+30
+2
+31
+2
+40
+1
+
+# the bare name in an expression
+query I
+SELECT k + 1 FROM l FULL JOIN r USING (k) WHERE k IS NOT NULL ORDER BY k
+----
+2
+3
+4
+4
+5
+
+# each table still has its own column
+query II
+SELECT l.k, r.k FROM l FULL JOIN r USING (k) WHERE k IN (1, 2, 4) ORDER BY k
+----
+1
+NULL
+2
+2
+NULL
+4
+
+# one table
+query ITI
+SELECT l.*, w FROM l RIGHT JOIN r USING (k) ORDER BY w
+----
+NULL
+NULL
+0
+2
+b
+20
+3
+c
+30
+3
+c
+31
+NULL
+NULL
+40
+
+# aliases
+query ITI
+SELECT * FROM l AS a JOIN r b USING (k) ORDER BY b.w
+----
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# three tables with one key
+query ITIIT
+SELECT * FROM l JOIN r USING (k) JOIN m USING (k)
+----
+2
+b
+20
+7
+x
+
+# three tables, FULL
+query IT
+SELECT k, z FROM l FULL JOIN r USING (k) FULL JOIN m USING (k) ORDER BY k NULLS FIRST
+----
+NULL
+NULL
+NULL
+NULL
+1
+NULL
+2
+x
+3
+NULL
+3
+NULL
+4
+y
+9
+q
+
+# three tables, FULL, all columns
+query ITIIT
+SELECT * FROM l FULL JOIN r USING (k) FULL JOIN m USING (k) WHERE k >= 4 ORDER BY k
+----
+4
+NULL
+40
+8
+y
+9
+NULL
+NULL
+9
+q
+
+# RIGHT, then LEFT
+query IT
+SELECT k, z FROM l RIGHT JOIN r USING (k) LEFT JOIN m USING (k) ORDER BY k NULLS FIRST
+----
+NULL
+NULL
+2
+x
+3
+NULL
+3
+NULL
+4
+y
+
+# another key for the next table
+query IITTT
+SELECT * FROM l JOIN m USING (k) JOIN s USING (j)
+----
+7
+2
+b
+x
+seven
+
+# two keys
+query IIII
+SELECT * FROM p JOIN u USING (a, b)
+----
+1
+2
+20
+200
+
+# the order of the list is the order of the result
+query IIII
+SELECT * FROM p JOIN u USING (b, a)
+----
+2
+1
+20
+200
+
+# NATURAL with two shared names
+query IIII
+SELECT * FROM p NATURAL JOIN u
+----
+1
+2
+20
+200
+
+# together with ON
+query ITII
+SELECT l.k, v, w, j FROM l JOIN r ON l.k = r.k JOIN m ON m.k = r.k
+----
+2
+b
+20
+7
+
+# USING after ON
+query ITIIT
+SELECT l.k, v, j, m.k, t FROM l JOIN m ON l.k = m.k JOIN s USING (j)
+----
+2
+b
+7
+2
+seven
+
+# SEMI
+query IT
+SELECT * FROM l SEMI JOIN r USING (k) ORDER BY k
+----
+2
+b
+3
+c
+
+# ANTI
+query IT
+SELECT * FROM l ANTI JOIN r USING (k) ORDER BY k NULLS FIRST
+----
+NULL
+n
+1
+a
+
+# without the shared column
+query TI
+SELECT * EXCLUDE (k) FROM l JOIN r USING (k) ORDER BY w
+----
+b
+20
+c
+30
+c
+31
+
+# a new name for the shared column
+query ITI
+SELECT * RENAME (k AS id) FROM l JOIN r USING (k) ORDER BY w
+----
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# a subquery
+query I
+SELECT k FROM (SELECT * FROM l FULL JOIN r USING (k)) x WHERE k IS NOT NULL ORDER BY k
+----
+1
+2
+3
+3
+4
+
+# joined subqueries
+query II
+SELECT * FROM (SELECT k FROM l) x JOIN (SELECT k, w FROM r) y USING (k) ORDER BY w
+----
+2
+20
+3
+30
+3
+31
+
+# a CTE
+query I
+WITH c AS (SELECT k, w AS n FROM r) SELECT n FROM l JOIN c USING (k) ORDER BY n
+----
+20
+30
+31
+
+# DISTINCT
+query I
+SELECT DISTINCT k FROM l FULL JOIN r USING (k) ORDER BY k NULLS FIRST
+----
+NULL
+1
+2
+3
+4
+
+# a union
+query I
+SELECT k FROM l JOIN r USING (k) UNION SELECT k FROM l ORDER BY k NULLS FIRST
+----
+NULL
+1
+2
+3
+
+# no rows on one side
+query ITI
+SELECT * FROM l LEFT JOIN (SELECT * FROM r WHERE k = 99) e USING (k) WHERE k = 1
+----
+1
+a
+NULL
+
+# no rows on one side, RIGHT
+query ITI
+SELECT * FROM (SELECT * FROM l WHERE k = 99) e RIGHT JOIN r USING (k) WHERE k = 4
+----
+4
+NULL
+40
+
+# an alias with the name of the shared column
+query IT
+SELECT w AS k, v FROM l JOIN r USING (k) ORDER BY k DESC
+----
+31
+c
+30
+c
+20
+b
+
+# inside functions
+query TI
+SELECT CASE WHEN k BETWEEN 1 AND 2 THEN 'low' ELSE 'high' END, COALESCE(k, -1) FROM l FULL JOIN r USING (k) WHERE COALESCE(k, -1) IN (1, 4) ORDER BY 2
+----
+low
+1
+high
+4
+
+# ROLLUP
+query II
+SELECT k, COUNT(*) FROM l FULL JOIN r USING (k) WHERE k > 2 GROUP BY ROLLUP (k) ORDER BY 2, k
+----
+4
+1
+3
+2
+NULL
+3
+
+# a subquery with its own column
+query I
+SELECT k FROM l FULL JOIN r USING (k) WHERE k IN (SELECT k FROM m) ORDER BY k
+----
+2
+4
+
+# a subquery that names the table
+query I
+SELECT COUNT(*) FROM l RIGHT JOIN r USING (k) WHERE EXISTS (SELECT 1 FROM m WHERE m.k = r.k)
+----
+2
+
+statement error
+SELECT COUNT(*) FROM l RIGHT JOIN r USING (k) WHERE EXISTS (SELECT 1 FROM s WHERE s.j = k)
+
+# QUALIFY
+query II
+SELECT k, w FROM l RIGHT JOIN r USING (k) WHERE k IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY k ORDER BY w DESC) = 1 ORDER BY k
+----
+2
+20
+3
+31
+4
+40
+
+# the shared column in a later ON
+query II
+SELECT k, j FROM l RIGHT JOIN r USING (k) JOIN m ON m.k = k ORDER BY j
+----
+2
+7
+4
+8
+
+statement ok
+CREATE TABLE copy_of(k INT, v VARCHAR(5), w INT)
+
+statement ok
+INSERT INTO copy_of SELECT * FROM l JOIN r USING (k)
+
+# INSERT
+query ITI
+SELECT * FROM copy_of ORDER BY w
+----
+2
+b
+20
+3
+c
+30
+3
+c
+31
+
+# NATURAL is still a name
+query I
+SELECT natural.k FROM l natural WHERE natural.k = 1
+----
+1
+
+# NATURAL after AS is a name
+query I
+SELECT natural.k FROM l AS natural INNER JOIN r ON natural.k = r.k AND r.w = 20
+----
+2
+
+statement error
+SELECT * FROM l JOIN r USING (nope)
+
+statement error
+SELECT * FROM l JOIN r USING (v)
+
+statement error
+SELECT * FROM l JOIN r USING (w)
+
+statement error
+SELECT * FROM l JOIN r ON l.k = r.k JOIN m USING (k)
+
+statement error
+SELECT * FROM l NATURAL JOIN s
+
+statement error
+SELECT * FROM l JOIN r USING ()
+
+statement error
+SELECT * FROM l JOIN r USING (k, k)
+
+statement error
+SELECT * FROM l CROSS JOIN r USING (k)
+
+statement error
+SELECT * FROM l NATURAL CROSS JOIN r
+
+statement error
+SELECT * FROM l NATURAL JOIN r ON l.k = r.k
+
+statement error
+SELECT * FROM l ASOF JOIN r USING (k)
+
+statement error
+UPDATE l SET v = 'z' FROM l JOIN r USING (k)
+
+# nothing was updated
+query I
+SELECT COUNT(*) FROM l WHERE v = 'z'
+----
+0

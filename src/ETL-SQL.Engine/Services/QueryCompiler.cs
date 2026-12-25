@@ -138,6 +138,7 @@ public class QueryCompiler(Evaluator evaluator)
         if (sel.GroupingSet != null) throw CannotSend("GROUPING SETS, ROLLUP or CUBE");
         if (sel.GroupByAll || sel.OrderByAll) throw CannotSend("GROUP BY ALL or ORDER BY ALL");
         if (sel.Sample != null) throw CannotSend("SAMPLE");
+        if (sel.Joins?.Any(join => join.HasSharedColumns) == true) throw CannotSend("JOIN with USING or NATURAL");
     }
 
     /// <summary>TOP and LIMIT in the form that the dialect has: SQL Server takes TOP, the others LIMIT.</summary>

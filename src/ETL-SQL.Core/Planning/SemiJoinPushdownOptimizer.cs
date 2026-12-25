@@ -105,7 +105,7 @@ public static class SemiJoinPushdownOptimizer
                     // Attach Explain visibility metadata
                     newTableRef.Metadata["SEMI_JOIN_PUSHDOWN"] = $"[SEMI-JOIN PUSHDOWN ON {leftAlias}.{leftKey} ({keyValues.Count} keys)]";
 
-                    newJoins.Add(new JoinClause(join.JoinType, newTableRef, join.Condition, join.Hint, join.KeepBest));
+                    newJoins.Add(join with { Table = newTableRef });
                     modified = true;
                     continue;
                 }

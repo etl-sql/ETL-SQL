@@ -413,10 +413,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var metadataHelper = new QueryMetadataHelper();
         var streamingEngine = new StreamingQueryEngine(context, _logger);
 
+        // A bare name of a shared column is not clear to a database after the change to ON, so the query is not sent.
+        bool hasSharedColumns = UsingJoins.HasAny(stmt);
+        if (hasSharedColumns) stmt = await UsingJoins.ResolveAsync(stmt, context);
+
         // 1. Handle Remote Pushdown (delegate to PushdownEngine). ORDER BY ALL, GROUP BY ALL, and star modifiers
         //    (EXCLUDE/REPLACE/RENAME) are resolved locally below, so they are not pushed down.
         bool hasStarModifiers = stmt.Columns.Any(c => c.Expression is StarExpression);
-        if (stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
+        if (!hasSharedColumns && stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
             && !HasLateralColumnAlias(stmt.Columns)
             && !HasDataQualityRules(stmt)
             && _pushdownEngine.IsPushdownPossible(stmt, context, out var connName))

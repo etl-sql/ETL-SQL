@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Syntax: NATURAL and MINUS are not a table alias without AS
+- **What changed**: `FROM a NATURAL JOIN b` is a natural join, and `FROM a MINUS SELECT ...` is a set operation. Both words were taken as the alias of `a`.
+- **Who is affected**: Scripts that use `natural` or `minus` as a table alias in those places.
+- **Migration**: Use another alias, or write `AS natural`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: an output column with the name of a source column has its own value
 - **What changed**: Next to a window function or `QUALIFY`, `SELECT w AS k` returned the source column `k` when there was one, and `ORDER BY k` on disk sorted by it. Now both use the output column. `ORDER BY` with a window function that is not in the select list was ignored, and now sorts.
 - **Who is affected**: Scripts that give an output column the name of another source column, such as `UPPER(name) AS name`.

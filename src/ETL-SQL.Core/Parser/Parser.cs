@@ -171,6 +171,7 @@ public class Parser : IParser
     public bool IsIdentifier(Token token)
     {
         if (token.Type == TokenType.UNKNOWN) return false;
+        if (IsNaturalJoin(token)) return false;
 
         // Context-aware keyword handling for common join/set keywords used as identifiers/aliases.
         // This allows patterns like "FROM #SmallTable inner" while preserving "INNER JOIN".
@@ -2492,8 +2493,11 @@ public class Parser : IParser
                Current.Type == TokenType.RIGHT || Current.Type == TokenType.OUTER || Current.Type == TokenType.FULL ||
                Current.Type == TokenType.CROSS || Current.Type == TokenType.APPLY || Current.Type == TokenType.SEMI ||
                Current.Type == TokenType.ANTI || Current.Type == TokenType.HASH || Current.Type == TokenType.LOOP || Current.Type == TokenType.MERGE ||
-               Current.Type == TokenType.FUZZY || Current.Type == TokenType.ASOF)
+               Current.Type == TokenType.FUZZY || Current.Type == TokenType.ASOF || AtNaturalJoin())
         {
+            var joinToken = Current;
+            bool isNatural = AtNaturalJoin();
+            if (isNatural) Advance();
             string joinType = "INNER";
             JoinHint hint = JoinHint.None;
 
@@ -2600,10 +2604,24 @@ public class Parser : IParser
                 };
             }
 
+            if (isNatural && joinType is not ("INNER" or "LEFT" or "RIGHT" or "FULL"))
+                throw new SyntaxException($"NATURAL is only for INNER, LEFT, RIGHT and FULL joins (got '{joinType}')", joinToken.Line, joinToken.Column);
+
             var joinTable = ParseTableReference();
+            List<string>? usingColumns = null;
             Expression? onCondition = null;
             int? keepBest = null;
-            if (!joinType.Contains("APPLY") && joinType != "CROSS JOIN")
+            if (isNatural)
+            {
+                onCondition = new LiteralExpression(true, TokenType.NUMBER);
+            }
+            else if (Current.Type == TokenType.USING && Peek.Type == TokenType.LPAREN
+                && joinType is "INNER" or "LEFT" or "RIGHT" or "FULL" or "SEMI" or "ANTI" or "LEFT SEMI" or "LEFT ANTI")
+            {
+                usingColumns = ParseUsingColumns();
+                onCondition = new LiteralExpression(true, TokenType.NUMBER);
+            }
+            else if (!joinType.Contains("APPLY") && joinType != "CROSS JOIN")
             {
                 Consume(TokenType.ON, $"Expected 'ON' after {joinType} JOIN table");
                 onCondition = ParseExpression();
@@ -2629,9 +2647,40 @@ public class Parser : IParser
                 else throw new SyntaxException("Expected a positive integer after KEEP BEST", Current.Line, Current.Column);
             }
 
-            joins.Add(new JoinClause(joinType, joinTable, onCondition!, hint, keepBest));
+            joins.Add(new JoinClause(joinType, joinTable, onCondition!, hint, keepBest)
+            {
+                Using = usingColumns,
+                IsNatural = isNatural,
+                Line = joinToken.Line,
+                Column = joinToken.Column
+            });
         }
         return joins;
+    }
+
+    private bool AtNaturalJoin() => IsNaturalJoin(Current);
+
+    /// <summary><c>NATURAL</c> is a name, except before a join. After <c>AS</c> it is always a name.</summary>
+    private bool IsNaturalJoin(Token token) =>
+        token.Type == TokenType.IDENTIFIER && token.Value.Equals("NATURAL", StringComparison.OrdinalIgnoreCase)
+        && Previous.Type != TokenType.AS
+        && Peek.Type is TokenType.JOIN or TokenType.INNER or TokenType.LEFT or TokenType.RIGHT or TokenType.FULL or TokenType.CROSS;
+
+    private List<string> ParseUsingColumns()
+    {
+        Consume(TokenType.USING, "Expected USING");
+        Consume(TokenType.LPAREN, "Expected '(' after USING");
+        var columns = new List<string>();
+        do
+        {
+            var column = ConsumeIdentifier("Expected a column name in USING");
+            if (columns.Contains(column.Value, StringComparer.OrdinalIgnoreCase))
+                throw new SyntaxException($"USING has the column '{column.Value}' twice", column.Line, column.Column);
+            columns.Add(column.Value);
+        }
+        while (Match(TokenType.COMMA));
+        Consume(TokenType.RPAREN, "Expected ')' after the columns of USING");
+        return columns;
     }
 
     private void ValidateGotoScoping(Script script)

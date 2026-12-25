@@ -11,7 +11,7 @@ SELECT [DISTINCT] [TOP n [PERCENT] [WITH TIES]]
   <column_expressions...>
   [INTO #destination_table | @scalar_variable]
   FROM <source_reference>
-  [<join_type> JOIN <source_reference> ON <join_condition>]
+  [<join_type> JOIN <source_reference> {ON <join_condition> | USING (<column> [, ...])}]
   [WHERE <filter_predicate>]
   [GROUP BY [ALL] <group_by_expressions...>]
   [HAVING <group_filter_predicate>]

@@ -1054,6 +1054,8 @@ public class DataParser : ParserComponent
         if (Match(TokenType.FROM)) fromTable = ParseTableReference(false);
 
         var joins = _parser.ParseJoins();
+        if (joins.Find(join => join.HasSharedColumns) is { } shared)
+            throw new SyntaxException("USING and NATURAL are only for the joins of a SELECT. Use ON", shared.Line, shared.Column);
 
         Expression? whereClause = null;
         if (Match(TokenType.WHERE)) whereClause = ParseExpression();

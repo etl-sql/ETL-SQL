@@ -30,25 +30,7 @@ public class QueryMetadataHelper
             var starColumns = ColumnsOf(stmt, col, qualifier, sourceColumns, tables);
             if (col.Expression is StarExpression star)
             {
-                var excl = new HashSet<string>(star.Exclude, StringComparer.OrdinalIgnoreCase);
-                var replaceMap = star.Replace.ToDictionary(r => r.Column, r => r.Value, StringComparer.OrdinalIgnoreCase);
-                var renameMap = star.Rename.ToDictionary(r => r.Column, r => r.NewName, StringComparer.OrdinalIgnoreCase);
-                System.Text.RegularExpressions.Regex? patternRegex = star.Pattern != null
-                    ? new System.Text.RegularExpressions.Regex(star.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-                    : null;
-                foreach (var (sc, reference) in starColumns)
-                {
-                    var baseName = sc.Contains('.') ? sc.Split('.').Last() : sc;
-                    if (excl.Contains(sc) || excl.Contains(baseName)) continue;
-                    if (patternRegex != null && !patternRegex.IsMatch(baseName)) continue;
-                    Expression colExpr = replaceMap.TryGetValue(baseName, out var rv) ? rv
-                                       : replaceMap.TryGetValue(sc, out var rv2) ? rv2
-                                       : new IdentifierExpression(reference);
-                    string alias = renameMap.TryGetValue(baseName, out var nn) ? nn
-                                 : renameMap.TryGetValue(sc, out var nn2) ? nn2
-                                 : sc;
-                    final.Add(new SelectColumn(colExpr, alias));
-                }
+                final.AddRange(ApplyModifiers(star, starColumns.Select(item => (item.Name, (Expression)new IdentifierExpression(item.Reference)))));
             }
             else
             {
@@ -65,6 +47,32 @@ public class QueryMetadataHelper
         return stmt.IntoTable != null
             ? (final, RequireUnique(names, stmt.IntoTable.TableName, stmt))
             : GiveUniqueNames(final, names, sourceColumns);
+    }
+
+    /// <summary>Applies <c>EXCLUDE</c>, <c>REPLACE</c>, <c>RENAME</c> and the pattern of a <c>*</c> to its columns.</summary>
+    internal static List<SelectColumn> ApplyModifiers(StarExpression star, IEnumerable<(string Name, Expression Reference)> columns)
+    {
+        var result = new List<SelectColumn>();
+        var excl = new HashSet<string>(star.Exclude, StringComparer.OrdinalIgnoreCase);
+        var replaceMap = star.Replace.ToDictionary(r => r.Column, r => r.Value, StringComparer.OrdinalIgnoreCase);
+        var renameMap = star.Rename.ToDictionary(r => r.Column, r => r.NewName, StringComparer.OrdinalIgnoreCase);
+        System.Text.RegularExpressions.Regex? patternRegex = star.Pattern != null
+            ? new System.Text.RegularExpressions.Regex(star.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            : null;
+        foreach (var (sc, reference) in columns)
+        {
+            var baseName = sc.Contains('.') ? sc.Split('.').Last() : sc;
+            if (excl.Contains(sc) || excl.Contains(baseName)) continue;
+            if (patternRegex != null && !patternRegex.IsMatch(baseName)) continue;
+            Expression colExpr = replaceMap.TryGetValue(baseName, out var rv) ? rv
+                               : replaceMap.TryGetValue(sc, out var rv2) ? rv2
+                               : reference;
+            string alias = renameMap.TryGetValue(baseName, out var nn) ? nn
+                         : renameMap.TryGetValue(sc, out var nn2) ? nn2
+                         : sc;
+            result.Add(new SelectColumn(colExpr, alias));
+        }
+        return result;
     }
 
     /// <summary>

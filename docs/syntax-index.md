@@ -141,6 +141,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `Procedures and Functions` | Procedures | [Statement Reference](reference/statements/README.md) | [Procedures and Functions](reference/statements/procedures.md) |
 | `Containerized Test Databases (USE DOCKER)` | Containers | [Statement Reference](reference/statements/README.md) | [Containerized Test Databases (USE DOCKER)](reference/statements/use-docker.md) |
 | `ANY, SOME and ALL` | Expressions | [Statement Reference](reference/statements/README.md) | [ANY, SOME and ALL](reference/statements/query-syntax/any-all.md) |
+| `JOIN USING and NATURAL JOIN` | Statements | [Statement Reference](reference/statements/README.md) | [JOIN USING and NATURAL JOIN](reference/statements/query-syntax/join-using.md) |
 | `ASOF JOIN` | Join Syntax | [Statement Reference](reference/statements/README.md) | [ASOF JOIN](reference/statements/query-syntax/asof-join.md) |
 | `IS [NOT] DISTINCT FROM` | Expressions | [Statement Reference](reference/statements/README.md) | [IS [NOT] DISTINCT FROM](reference/statements/query-syntax/is-distinct-from.md) |
 | `LATERAL` | Query Clauses | [Statement Reference](reference/statements/README.md) | [LATERAL](reference/statements/query-syntax/lateral.md) |

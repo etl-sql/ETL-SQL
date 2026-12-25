@@ -63,6 +63,7 @@ public class JoinEngine
         var leftTables = new List<TableReference> { stmt.FromTable };
         foreach (var join in joins)
         {
+            if (join.HasSharedColumns) throw new InvalidOperationException("USING and NATURAL must be turned into ON before the join runs.");
             currentStream = StreamSingleJoin(currentStream, join, stmt, leftTables.ToList(), requiredColumns);
             leftTables.Add(join.Table);
         }
