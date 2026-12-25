@@ -108,18 +108,23 @@ public class SelectExecutionEngine
             ? stmt.FromTable.GetSourceTables().FirstOrDefault() ?? stmt.FromTable.ToSql()
             : null;
         bool hasAggInColumns = stmt.Columns.Any(c => _aggregateEngine.IsAggregate(c.Expression));
-        // A window function can also stand only in QUALIFY (#354).
+        // A window function can also stand only in QUALIFY (#354) or ORDER BY (#428).
         bool hasWindow = stmt.Columns.Any(c => _windowEngine.IsWindowFunction(c.Expression))
-            || WindowEngine.ContainsWindowFunction(stmt.QualifyClause);
+            || WindowEngine.ContainsWindowFunction(stmt.QualifyClause)
+            || stmt.OrderBy is { } order && order.Any(item => WindowEngine.ContainsWindowFunction(item.Expression));
         bool hasGroupBy = stmt.GroupBy != null || stmt.GroupingSet != null;
 
-        // Aggregation calculates only what its columns need, so it also gets the window functions in QUALIFY (#354).
-        var qualifyWindows = WindowEngine.CollectWindowCalls(stmt.QualifyClause);
+        // Aggregation calculates only what its columns need, so it also gets the window functions in QUALIFY (#354) and ORDER BY.
+        List<FunctionCallExpression> qualifyWindows = [.. WindowEngine.CollectWindowCalls(stmt.QualifyClause),
+            .. (stmt.OrderBy ?? []).SelectMany(item => WindowEngine.CollectWindowCalls(item.Expression))];
         List<SelectColumn> aggregateColumns = qualifyWindows.Count == 0
             ? finalColumns : [.. finalColumns, .. qualifyWindows.Select(window => new SelectColumn(window))];
         List<string> aggregateNames = qualifyWindows.Count == 0
             ? colNames : [.. colNames, .. qualifyWindows.Select((_, i) => $"__qualify_{i}")];
         bool hasPreEvaluatedColumns = hasAggInColumns || hasWindow || hasGroupBy;
+        // COMPAT_BREAK: 0.24 — grouping gives rows that have the output columns. A window function only adds its result to the source row, where the
+        // name of an output column can be another column: SELECT UPPER(name) AS name (#428).
+        bool rowsHaveResults = hasAggInColumns || hasGroupBy;
         // A quarantined row is the row validation saw. Without joins, aggregation or windows that is
         // the source row, so the source's columns are its columns. For INNER and LEFT joins (#253) the
         // FROM-side source row is always the driving capture schema, so with no input rows we pass
@@ -826,10 +831,11 @@ public class SelectExecutionEngine
         {
             var distinctInput = externalEngineStream ?? allRows.ToAsyncEnumerable();
             externalEngineStream = new ExternalDistinctEngine(_context).ApplyAsync(
-                ProjectRows(distinctInput, stmt, finalColumns, colNames, hasPreEvaluatedColumns, canDeferWhere));
+                ProjectRows(distinctInput, stmt, finalColumns, colNames, rowsHaveResults, canDeferWhere));
             allRows = [];
             ResetProbeMemoryLease();
             hasPreEvaluatedColumns = true;
+            rowsHaveResults = true;
             whereApplied = true;
             canDeferWhere = false;
             distinctApplied = true;
@@ -846,7 +852,7 @@ public class SelectExecutionEngine
             {
                 int limit = Convert.ToInt32(await _context.EvaluateValue(stmt.LimitCount ?? stmt.TopCount!, new Row()));
                 int topOffset = stmt.Offset != null ? Convert.ToInt32(await _context.EvaluateValue(stmt.Offset, new Row())) : 0;
-                var topNResult = await TopNFromStream(externalEngineStream, stmt.OrderBy, colNames, finalColumns, limit, topOffset, hasPreEvaluatedColumns, topNLease);
+                var topNResult = await TopNFromStream(externalEngineStream, stmt.OrderBy, colNames, finalColumns, limit, topOffset, rowsHaveResults, topNLease);
                 if (topNResult.ExternalStream != null)
                 {
                     externalEngineStream = topNResult.ExternalStream;
@@ -865,8 +871,9 @@ public class SelectExecutionEngine
                 var sortInput = canPruneBeforeSort
                     ? ProjectRequiredStream(externalEngineStream, postWhereRequired!)
                     : externalEngineStream;
-                externalEngineStream = externalSort.SortStreamAsync(sortInput, stmt.OrderBy,
-                    ProjectedSortKeys(stmt.OrderBy, colNames, finalColumns, hasPreEvaluatedColumns));
+                externalEngineStream = externalSort.SortStreamAsync(sortInput,
+                    hasPreEvaluatedColumns ? stmt.OrderBy : OnSourceRows(stmt.OrderBy, colNames, finalColumns),
+                    hasPreEvaluatedColumns ? ProjectedSortKeys(stmt.OrderBy, colNames, finalColumns, rowsHaveResults) : null);
             }
             else
             {
@@ -881,14 +888,15 @@ public class SelectExecutionEngine
                     var sortInput = canPruneBeforeSort
                         ? ProjectRequiredStream(allRows.ToAsyncEnumerable(), postWhereRequired!)
                         : allRows.ToAsyncEnumerable();
-                    externalEngineStream = externalSort.SortStreamAsync(sortInput, stmt.OrderBy,
-                    ProjectedSortKeys(stmt.OrderBy, colNames, finalColumns, hasPreEvaluatedColumns));
+                    externalEngineStream = externalSort.SortStreamAsync(sortInput,
+                    hasPreEvaluatedColumns ? stmt.OrderBy : OnSourceRows(stmt.OrderBy, colNames, finalColumns),
+                    hasPreEvaluatedColumns ? ProjectedSortKeys(stmt.OrderBy, colNames, finalColumns, rowsHaveResults) : null);
                     allRows = [];
                     ResetProbeMemoryLease();
                 }
                 else
                 {
-                    allRows = await SortInMemory(allRows, stmt.OrderBy, colNames, finalColumns, hasPreEvaluatedColumns);
+                    allRows = await SortInMemory(allRows, stmt.OrderBy, colNames, finalColumns, rowsHaveResults);
                 }
             }
         }
@@ -911,11 +919,11 @@ public class SelectExecutionEngine
                 percentTake = (int)Math.Ceiling(Math.Max(0, replay.Count - offset) * percent / 100.0);
             }
             await foreach (var projectedBatch in ProjectAndBatch(
-                ApplyLimitsStream(externalEngineStream, stmt, colNames, finalColumns, hasPreEvaluatedColumns, percentTake),
+                ApplyLimitsStream(externalEngineStream, stmt, colNames, finalColumns, rowsHaveResults, percentTake),
                 stmt,
                 finalColumns,
                 colNames,
-                hasPreEvaluatedColumns,
+                rowsHaveResults,
                 canDeferWhere,
                 distinctApplied))
                 yield return projectedBatch;
@@ -924,7 +932,7 @@ public class SelectExecutionEngine
 
         // Flush pending external streams only when a downstream semantic needs the full list.
         await MaterializeEngineStream();
-        allRows = await ApplyLimits(allRows, stmt, colNames, finalColumns, hasPreEvaluatedColumns);
+        allRows = await ApplyLimits(allRows, stmt, colNames, finalColumns, rowsHaveResults);
 
         // Final Projection & Batching
         await foreach (var projectedBatch in ProjectAndBatch(
@@ -932,7 +940,7 @@ public class SelectExecutionEngine
             stmt,
             finalColumns,
             colNames,
-            hasPreEvaluatedColumns,
+            rowsHaveResults,
             canDeferWhere,
             distinctApplied))
             yield return projectedBatch;
@@ -1122,12 +1130,7 @@ public class SelectExecutionEngine
         var aggregateKeys = hasPreEvaluatedColumns
             ? expressionKeys.Select(k => $"AGG_{k.ToUpperInvariant()}").ToArray()
             : Array.Empty<string>();
-        var windowKeys = hasPreEvaluatedColumns
-            ? finalColumns.Select(c =>
-                c.Expression is FunctionCallExpression f && f.Window != null
-                    ? $"WINDOW_{c.Expression.ToSql().ToUpperInvariant()}"
-                    : null).ToArray()
-            : Array.Empty<string?>();
+        var windowKeys = finalColumns.Select(c => WindowKey(c.Expression)).ToArray();
         var projected = new DataTable();
         projected.SetColumns(colNames);
         var deferredWhere = canDeferWhere && RowExpressionCompiler.TryCompilePredicate(_context, stmt.WhereClause, out var compiledDeferredWhere)
@@ -1157,7 +1160,7 @@ public class SelectExecutionEngine
                 var col = finalColumns[i];
                 // Window results are stored in the dynamic dict under WINDOW_ keys, not in the schema slot.
                 // Check before isComputed so GROUP BY + window queries resolve correctly.
-                if (hasPreEvaluatedColumns && windowKeys[i] is { } winKey)
+                if (windowKeys[i] is { } winKey)
                 {
                     if (row.HasColumn(winKey)) { resRow[i] = row[winKey]; continue; }
                 }
@@ -1195,7 +1198,7 @@ public class SelectExecutionEngine
 
     /// <summary>
     /// Whether the columns of a row are the results of the query. A grouped row that was stored on disk also has its hidden
-    /// aggregates as columns after the results, and a row from a JSON spill has no schema (#404).
+    /// aggregates and window results as columns after the results, and a row from a JSON spill has no schema (#404).
     /// </summary>
     private static bool HasComputedLayout(Row row, List<string> colNames)
     {
@@ -1215,7 +1218,8 @@ public class SelectExecutionEngine
 
         bool Matches(string name, int index) => index < colNames.Count
             ? string.Equals(name, colNames[index], StringComparison.OrdinalIgnoreCase)
-            : name.StartsWith("AGG_", StringComparison.Ordinal);
+            : name.StartsWith("AGG_", StringComparison.Ordinal) || name.StartsWith("WINDOW_", StringComparison.Ordinal)
+                || name.StartsWith("__qualify_", StringComparison.Ordinal);
     }
 
     private async IAsyncEnumerable<Row> ApplyLimitsStream(
@@ -1305,17 +1309,32 @@ public class SelectExecutionEngine
     /// The sort keys a spilled ORDER BY reads from rows that are already projected (after an
     /// aggregate, DISTINCT or window step), resolved the way <see cref="SortInMemory"/> and the
     /// TopN heap resolve them: positions, aliases and repeated SELECT expressions read the output
-    /// column. Null for source rows, where the external sort evaluates ORDER BY itself and keeps
-    /// its stamped-key fast path. Without this, ORDER BY AVG(amount) over a spilled GROUP BY read
+    /// column. For source rows see <see cref="OnSourceRows"/>. Without this, ORDER BY AVG(amount) over a spilled GROUP BY read
     /// a column the aggregate no longer has.
     /// </summary>
-    private Func<Row, Task<object?[]>>? ProjectedSortKeys(
-        List<OrderByClause> orderBy, List<string> colNames, List<SelectColumn> finalColumns, bool hasPreEvaluatedColumns)
+    private Func<Row, Task<object?[]>> ProjectedSortKeys(
+        List<OrderByClause> orderBy, List<string> colNames, List<SelectColumn> finalColumns, bool rowsHaveResults)
     {
-        if (!hasPreEvaluatedColumns) return null;
-        var extractor = BuildSortKeyExtractor(orderBy, colNames, finalColumns, hasPreEvaluatedColumns);
+        var extractor = BuildSortKeyExtractor(orderBy, colNames, finalColumns, rowsHaveResults);
         return row => extractor.ExtractAsync(row).AsTask();
     }
+
+    /// <summary>
+    /// ORDER BY for the external sort of source rows, which evaluates the items itself. The name of an output column becomes
+    /// its expression, because the source can have another column with that name (#428).
+    /// </summary>
+    private static List<OrderByClause> OnSourceRows(List<OrderByClause> orderBy, List<string> colNames, List<SelectColumn> finalColumns) =>
+        orderBy.Select(item =>
+        {
+            int index = item.Expression switch
+            {
+                IdentifierExpression id => colNames.FindIndex(name => name.Equals(id.Name, StringComparison.OrdinalIgnoreCase)),
+                LiteralExpression { Type: TokenType.NUMBER } literal when decimal.TryParse(literal.Value?.ToString(), out var position)
+                    && position > 0 && position <= colNames.Count => (int)position - 1,
+                _ => -1,
+            };
+            return index < 0 ? item : item.On(finalColumns[index].Expression);
+        }).ToList();
 
     private async Task<List<Row>> SortInMemory(List<Row> rows, List<OrderByClause> orderBy, List<string> colNames, List<SelectColumn> finalColumns, bool hasPreEvaluatedColumns)
     {
@@ -1515,6 +1534,10 @@ public class SelectExecutionEngine
     /// column-name scans and no expression recompilation. Build once per sort, then call
     /// <see cref="SortKeyExtractor.ExtractAsync"/> for each row.
     /// </summary>
+    /// <summary>The name under which a row has the result of a window function. Null for another expression.</summary>
+    private static string? WindowKey(Expression? expression) =>
+        expression is FunctionCallExpression { Window: not null } ? $"WINDOW_{expression.ToSql().ToUpperInvariant()}" : null;
+
     private SortKeyExtractor BuildSortKeyExtractor(
         List<OrderByClause> orderBy, List<string> colNames, List<SelectColumn> finalColumns, bool hasPreEvaluatedColumns)
     {
@@ -1531,13 +1554,13 @@ public class SelectExecutionEngine
                 // SELECT expression on the pre-projection source row.
                 var colIdx = (int)num - 1;
                 resolvers[i] = new SortKeyExtractor.Resolver(
-                    hasPreEvaluatedColumns ? colNames[colIdx] : null, compiledFinal[colIdx], finalColumns[colIdx].Expression);
+                    hasPreEvaluatedColumns ? colNames[colIdx] : WindowKey(finalColumns[colIdx].Expression), compiledFinal[colIdx], finalColumns[colIdx].Expression);
             }
             else if (expr is IdentifierExpression id && colNames.Contains(id.Name, StringComparer.OrdinalIgnoreCase))
             {
                 var colIdx = colNames.FindIndex(c => c.Equals(id.Name, StringComparison.OrdinalIgnoreCase));
                 resolvers[i] = new SortKeyExtractor.Resolver(
-                    hasPreEvaluatedColumns ? id.Name : null,
+                    hasPreEvaluatedColumns ? id.Name : colIdx >= 0 ? WindowKey(finalColumns[colIdx].Expression) : null,
                     colIdx >= 0 ? compiledFinal[colIdx] : null,
                     colIdx >= 0 ? finalColumns[colIdx].Expression : null);
             }
@@ -1560,7 +1583,7 @@ public class SelectExecutionEngine
             }
             else
             {
-                resolvers[i] = new SortKeyExtractor.Resolver(null, compiledOrder[i], expr);
+                resolvers[i] = new SortKeyExtractor.Resolver(WindowKey(expr), compiledOrder[i], expr);
             }
         }
         return new SortKeyExtractor(_context, resolvers);

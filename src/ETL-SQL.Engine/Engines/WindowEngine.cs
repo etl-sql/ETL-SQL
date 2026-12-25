@@ -28,6 +28,7 @@ public class WindowEngine
             .Where(c => ContainsWindowFunction(c.Expression))
             .SelectMany(c => CollectWindowCalls(c.Expression))
             .Concat(CollectWindowCalls(stmt.QualifyClause))
+            .Concat((stmt.OrderBy ?? []).SelectMany(item => CollectWindowCalls(item.Expression)))
             .GroupBy(f => f.ToSql().ToUpperInvariant())
             .Select(g => g.First())
             .ToList();
@@ -271,26 +272,7 @@ public class WindowEngine
     /// </summary>
     public bool IsWindowFunction(Expression expr) => ContainsWindowFunction(expr);
 
-    public static bool ContainsWindowFunction(Expression? expr)
-    {
-        if (expr == null) return false;
-        if (expr is FunctionCallExpression fc)
-        {
-            if (fc.Window != null) return true;
-            return fc.Arguments.Any(ContainsWindowFunction) || ContainsWindowFunction(fc.Filter);
-        }
-        if (expr is BinaryExpression b) return ContainsWindowFunction(b.Left) || ContainsWindowFunction(b.Right);
-        if (expr is UnaryExpression u) return ContainsWindowFunction(u.Expression);
-        if (expr is CaseExpression c)
-            return c.WhenClauses.Any(w => ContainsWindowFunction(w.Condition) || ContainsWindowFunction(w.Result))
-                || ContainsWindowFunction(c.ElseResult);
-        if (expr is IsNullExpression isn) return ContainsWindowFunction(isn.Expression);
-        if (expr is IsDistinctFromExpression idf) return ContainsWindowFunction(idf.Left) || ContainsWindowFunction(idf.Right);
-        if (expr is InExpression inx) return ContainsWindowFunction(inx.Left) || ContainsWindowFunction(inx.Right);
-        if (expr is LikeExpression lk) return ContainsWindowFunction(lk.Left) || ContainsWindowFunction(lk.Pattern);
-        if (expr is BetweenExpression bt) return ContainsWindowFunction(bt.Left) || ContainsWindowFunction(bt.Start) || ContainsWindowFunction(bt.End);
-        return false;
-    }
+    public static bool ContainsWindowFunction(Expression? expr) => CollectWindowCalls(expr).Count > 0;
 
     public static List<FunctionCallExpression> CollectWindowCalls(Expression? expr)
     {
@@ -314,9 +296,12 @@ public class WindowEngine
         if (expr is CaseExpression c)
         {
             foreach (var w in c.WhenClauses) { CollectWindowCallsInner(w.Condition, result); CollectWindowCallsInner(w.Result, result); }
+            CollectWindowCallsInner(c.InputExpression, result);
             CollectWindowCallsInner(c.ElseResult, result);
             return;
         }
+        if (expr is ListExpression list) { foreach (var item in list.Items) CollectWindowCallsInner(item, result); return; }
+        if (expr is AtTimeZoneExpression zone) { CollectWindowCallsInner(zone.Left, result); return; }
         if (expr is IsNullExpression isn) { CollectWindowCallsInner(isn.Expression, result); return; }
         if (expr is IsDistinctFromExpression idf) { CollectWindowCallsInner(idf.Left, result); CollectWindowCallsInner(idf.Right, result); return; }
         if (expr is InExpression inx) { CollectWindowCallsInner(inx.Left, result); CollectWindowCallsInner(inx.Right, result); return; }

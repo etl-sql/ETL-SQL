@@ -116,6 +116,7 @@ history. Review coordinated file and manifest edits together. Run
 <!-- generated suite rows -->
 | aggregate_distinct.test | 4 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | aggregates.test | 10 | 13 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| alias_over_source_column.test | 6 | 25 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | alter_table.test | 14 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | asof_join.test | 21 | 12 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | audit_348_regressions.test | 10 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |

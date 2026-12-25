@@ -45,8 +45,12 @@ internal sealed class ColumnarSortSelectPlan
             .Select(column => ((IdentifierExpression)column.Expression).Name.Split('.').Last()).ToArray();
         var outputColumns = statement.Columns.Select((column, index) => column.Alias ?? sourceColumns[index]).ToArray();
         if (outputColumns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != outputColumns.Length) return false;
+        // The name of an output column comes before a source column with the same name (#428).
+        string SourceOf(string name) =>
+            Array.FindIndex(outputColumns, output => output.Equals(name, StringComparison.OrdinalIgnoreCase)) is >= 0 and var index
+                ? sourceColumns[index] : name.Split('.').Last();
         var orderKeys = statement.OrderBy.Select(order =>
-            (((IdentifierExpression)order.Expression).Name.Split('.').Last(), order.Descending, order.PlacesNullsFirst)).ToArray();
+            (SourceOf(((IdentifierExpression)order.Expression).Name), order.Descending, order.PlacesNullsFirst)).ToArray();
         plan = new ColumnarSortSelectPlan(statement, sourceColumns, outputColumns, orderKeys);
         return true;
     }

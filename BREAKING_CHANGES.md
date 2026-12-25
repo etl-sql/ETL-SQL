@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: an output column with the name of a source column has its own value
+- **What changed**: Next to a window function or `QUALIFY`, `SELECT w AS k` returned the source column `k` when there was one, and `ORDER BY k` on disk sorted by it. Now both use the output column. `ORDER BY` with a window function that is not in the select list was ignored, and now sorts.
+- **Who is affected**: Scripts that give an output column the name of another source column, such as `UPPER(name) AS name`.
+- **Migration**: None in most scripts. To sort by the source column, name its table, as in `ORDER BY t.k`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: `SELECT @a = x` and `SELECT x INTO @a` set the variable
 - **What changed**: `SELECT @a = x FROM t` compared the two values and returned the result, and `SELECT x INTO @a` replaced a variable that was declared with a type such as `INT` by a table. Now both set the variable. More than one row, and `SELECT @a = x` together with other columns or `INTO`, are errors.
 - **Who is affected**: Scripts that use one of these forms. `SELECT @a = x AS name` is still a comparison, and `INTO @a` still makes a table if `@a` is not declared or is declared as `TABLE`.

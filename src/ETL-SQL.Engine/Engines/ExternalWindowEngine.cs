@@ -98,6 +98,7 @@ public class ExternalWindowEngine
             .Where(c => WindowEngine.ContainsWindowFunction(c.Expression))
             .SelectMany(c => WindowEngine.CollectWindowCalls(c.Expression))
             .Concat(WindowEngine.CollectWindowCalls(stmt.QualifyClause))
+            .Concat((stmt.OrderBy ?? []).SelectMany(item => WindowEngine.CollectWindowCalls(item.Expression)))
             .GroupBy(f => f.ToSql().ToUpperInvariant())
             .Select(g => g.First())
             .ToList();
