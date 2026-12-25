@@ -153,8 +153,11 @@ CREATE SETS !s BEGIN @sa = 1, @sb = 'x' END; USE SETS !s; SELECT @sa, @sb
 1
 x
 
+statement ok
+CREATE SETS !gone BEGIN @a = 1 END; DROP SETS !gone;
+
 statement error
-CREATE SETS !s BEGIN @a = 1 END; DROP SETS !s; USE SETS !s;
+USE SETS !gone;
 
 # PIVOT as a statement
 statement ok
@@ -275,3 +278,35 @@ Monday
 
 statement error
 SET WEEK_START_DAY = 'Sonntag';
+
+# WHAT_IF runs the statements but changes no table
+statement ok
+CREATE TABLE w(i INT);
+
+query I
+SET WHAT_IF ON; INSERT INTO w VALUES (1); SET WHAT_IF OFF; SELECT COUNT(*) FROM w
+----
+0
+
+# Numbers with an exponent
+query RRRR
+SELECT 1e3, 1.5E2, 2e-1, -4e0
+----
+1000.000
+150.000
+0.200
+-4.000
+
+query I
+SELECT COUNT(*) FROM GENERATE_SERIES(999, 1002) g WHERE g.value > 1e3
+----
+2
+
+# REINDEX changes no rows
+statement ok
+CREATE INDEX ix_a1 ON a1 (i); REINDEX ix_a1; REINDEX;
+
+query I
+SELECT COUNT(*) FROM a1 WHERE i = 2
+----
+1

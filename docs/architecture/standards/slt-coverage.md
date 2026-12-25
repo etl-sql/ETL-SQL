@@ -47,6 +47,8 @@ the list, and also if the list has too many. To leave out a record, add `skipif 
 `SltFunctionCoverageTests` does the same for functions. It fails if no SLT file calls a function of the engine and the
 test does not list the function with a reason, such as the need for a file or a server.
 
+`SltStatementCoverageTests` checks the kinds of statements in the same way. A record that expects an error does not count.
+
 ## Strategy runs
 
 Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
@@ -75,6 +77,18 @@ are stored by row. The `slt` lane therefore runs the corpus twice. The second pa
 which stores the same tables by column where the engine can, and expects the same results. It fails if no table was
 stored by column. Before this pass existed, `COUNT(DISTINCT x)` returned wrong results for column-stored tables although
 the corpus contains that query (#346).
+
+### Paths in the engine
+
+The same query can take different paths, and a path that no query reaches is not tested here. To find such code, run a
+lane with `--collect "XPlat Code Coverage"` and look for methods without a hit. Combine the row, column and spill passes.
+
+The measurement of 2026-12-25 found the merge join and the aggregates that `PIVOT` and `OVER` compute from a list of
+rows. `join_method_and_aggregate_paths.test` now covers them. These paths still need more data than an SLT file has, or
+a memory limit. Engine tests cover them:
+
+- splitting a partition again when a join or `GROUP BY` on disk does not fit in memory
+- moving a `TOP` query to disk when its rows do not fit in memory
 
 ### Index files
 
@@ -128,7 +142,7 @@ history. Review coordinated file and manifest edits together. Run
 | binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | case.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| control_statement_coverage.test | 37 | 24 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| control_statement_coverage.test | 40 | 28 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | convert_function_187.test | 2 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | corpus/select1.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | corpus/select2.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |
@@ -378,6 +392,7 @@ history. Review coordinated file and manifest edits together. Run
 | index/view/10000/slt_good_0.test | 10380 | 332 | I | Memory (index lane) | — | Mirror |
 | insert.test | 19 | 11 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | join.test | 18 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| join_method_and_aggregate_paths.test | 6 | 79 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | join_using.test | 27 | 51 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | json_xml.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | language_extensions.test | 9 | 31 | IRT | Memory and spill | Arrow and JSON eligible | Local |

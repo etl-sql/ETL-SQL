@@ -1,0 +1,741 @@
+# Joins and aggregates that have more than one implementation (#348). A join hint picks the method, and PIVOT and OVER
+# compute an aggregate from the list of rows. Each way must give the same answer. The expected values come from Python.
+statement ok
+CREATE TABLE jl(k INT, s VARCHAR(5), a INT);
+
+statement ok
+INSERT INTO jl VALUES (1, 'a', 1), (1, 'a', 2), (2, 'B', 3), (NULL, NULL, 4), (3, 'c', 5), (10, 'd', 6), (9, 'e', 7);
+
+statement ok
+CREATE TABLE jr(k DECIMAL(9, 2), s VARCHAR(5), b INT);
+
+statement ok
+INSERT INTO jr VALUES (1, 'a', 1), (1, 'a', 2), (2, 'b', 3), (NULL, NULL, 4), (4, 'x', 5), (10, 'd', 6), (9, 'E', 7);
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER LOOP JOIN jr r ON l.k = r.k
+----
+7
+22
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER LOOP JOIN jr r ON l.s = r.s
+----
+7
+22
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER LOOP JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+1
+1
+2
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER HASH JOIN jr r ON l.k = r.k
+----
+7
+22
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER HASH JOIN jr r ON l.s = r.s
+----
+7
+22
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER HASH JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+1
+1
+2
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER MERGE JOIN jr r ON l.k = r.k
+----
+7
+22
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER MERGE JOIN jr r ON l.s = r.s
+----
+7
+22
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l INNER MERGE JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+1
+1
+2
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT LOOP JOIN jr r ON l.k = r.k
+----
+9
+31
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT LOOP JOIN jr r ON l.s = r.s
+----
+9
+31
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT LOOP JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+7
+28
+2
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT HASH JOIN jr r ON l.k = r.k
+----
+9
+31
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT HASH JOIN jr r ON l.s = r.s
+----
+9
+31
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT HASH JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+7
+28
+2
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT MERGE JOIN jr r ON l.k = r.k
+----
+9
+31
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT MERGE JOIN jr r ON l.s = r.s
+----
+9
+31
+22
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l LEFT MERGE JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+7
+28
+2
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT LOOP JOIN jr r ON l.k = r.k
+----
+9
+22
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT LOOP JOIN jr r ON l.s = r.s
+----
+9
+22
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT LOOP JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+7
+1
+28
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT HASH JOIN jr r ON l.k = r.k
+----
+9
+22
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT HASH JOIN jr r ON l.s = r.s
+----
+9
+22
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT HASH JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+7
+1
+28
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT MERGE JOIN jr r ON l.k = r.k
+----
+9
+22
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT MERGE JOIN jr r ON l.s = r.s
+----
+9
+22
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l RIGHT MERGE JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+7
+1
+28
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL LOOP JOIN jr r ON l.k = r.k
+----
+11
+31
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL LOOP JOIN jr r ON l.s = r.s
+----
+11
+31
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL LOOP JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+13
+28
+28
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL HASH JOIN jr r ON l.k = r.k
+----
+11
+31
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL HASH JOIN jr r ON l.s = r.s
+----
+11
+31
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL HASH JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+13
+28
+28
+2
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL MERGE JOIN jr r ON l.k = r.k
+----
+11
+31
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL MERGE JOIN jr r ON l.s = r.s
+----
+11
+31
+31
+103
+
+query IIII
+SELECT COUNT(*), SUM(l.a), SUM(r.b), SUM(l.a * r.b) FROM jl l FULL MERGE JOIN jr r ON l.k = r.k AND l.a < r.b
+----
+13
+28
+28
+2
+
+statement ok
+CREATE TABLE ad(g INT, x INT, y INT, f BIT);
+
+statement ok
+INSERT INTO ad VALUES (1, 1, 2, 1), (1, 2, 4, 1), (1, 4, 5, 0), (1, NULL, 9, NULL), (2, 3, 1, 1), (2, 3, 3, 1), (3, NULL, NULL, NULL);
+
+query IR
+SELECT g, SUM(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+7.000
+2
+6.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, SUM(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+7.000
+2
+6.000
+3
+NULL
+
+query IR
+SELECT g, AVG(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+2.333
+2
+3.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, AVG(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+2.333
+2
+3.000
+3
+NULL
+
+query IR
+SELECT g, COUNT(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+3.000
+2
+2.000
+3
+0.000
+
+query IR
+SELECT DISTINCT g, COUNT(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+3.000
+2
+2.000
+3
+0.000
+
+query IR
+SELECT g, VAR(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+2.333
+2
+0.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, VAR(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+2.333
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, VARP(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+1.556
+2
+0.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, VARP(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+1.556
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, STDEV(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+1.528
+2
+0.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, STDEV(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+1.528
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, STDEVP(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+1.247
+2
+0.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, STDEVP(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+1.247
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, MEDIAN(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+2.000
+2
+3.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, MEDIAN(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+2.000
+2
+3.000
+3
+NULL
+
+query IR
+SELECT g, COVAR_SAMP(x, y) FROM ad GROUP BY g ORDER BY g
+----
+1
+2.167
+2
+0.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, COVAR_SAMP(x, y) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+2.167
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, COVAR_POP(x, y) FROM ad GROUP BY g ORDER BY g
+----
+1
+1.444
+2
+0.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, COVAR_POP(x, y) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+1.444
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, CORR(x, y) FROM ad GROUP BY g ORDER BY g
+----
+1
+0.929
+2
+NULL
+3
+NULL
+
+query IR
+SELECT DISTINCT g, CORR(x, y) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+0.929
+2
+NULL
+3
+NULL
+
+query IR
+SELECT g, APPROX_COUNT_DISTINCT(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+3.000
+2
+1.000
+3
+0.000
+
+query IR
+SELECT DISTINCT g, APPROX_COUNT_DISTINCT(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+3.000
+2
+1.000
+3
+0.000
+
+query IR
+SELECT g, TOTAL(x) FROM ad GROUP BY g ORDER BY g
+----
+1
+7.000
+2
+6.000
+3
+0.000
+
+query IR
+SELECT DISTINCT g, TOTAL(x) OVER (PARTITION BY g) FROM ad ORDER BY g
+----
+1
+7.000
+2
+6.000
+3
+0.000
+
+query IR
+SELECT g, CAST(EVERY(f) AS INT) FROM ad GROUP BY g ORDER BY g
+----
+1
+0.000
+2
+1.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, CAST(EVERY(f) OVER (PARTITION BY g) AS INT) FROM ad ORDER BY g
+----
+1
+0.000
+2
+1.000
+3
+NULL
+
+query IR
+SELECT g, CAST(ANY(f) AS INT) FROM ad GROUP BY g ORDER BY g
+----
+1
+1.000
+2
+1.000
+3
+NULL
+
+query IR
+SELECT DISTINCT g, CAST(ANY(f) OVER (PARTITION BY g) AS INT) FROM ad ORDER BY g
+----
+1
+1.000
+2
+1.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (SUM(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+7.000
+2
+6.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (AVG(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+2.333
+2
+3.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (COUNT(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+3.000
+2
+2.000
+3
+0.000
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (VAR(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+2.333
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (VARP(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+1.556
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (STDEV(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+1.528
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (STDEVP(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+1.247
+2
+0.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (MEDIAN(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+2.000
+2
+3.000
+3
+NULL
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (APPROX_COUNT_DISTINCT(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+3.000
+2
+1.000
+3
+0.000
+
+query IR
+SELECT g, [p] FROM (SELECT g, x, 'p' AS q FROM ad) s PIVOT (TOTAL(x) FOR q IN ([p])) p ORDER BY g
+----
+1
+7.000
+2
+6.000
+3
+0.000
+
+query IR
+SELECT g, CAST([p] AS INT) FROM (SELECT g, f, 'p' AS q FROM ad) s PIVOT (EVERY(f) FOR q IN ([p])) p ORDER BY g
+----
+1
+0.000
+2
+1.000
+3
+NULL
+
+query IR
+SELECT g, CAST([p] AS INT) FROM (SELECT g, f, 'p' AS q FROM ad) s PIVOT (ANY(f) FOR q IN ([p])) p ORDER BY g
+----
+1
+1.000
+2
+1.000
+3
+NULL
+
+# A chain of PIVOT and UNPIVOT
+query ITI
+SELECT g, name, v FROM (SELECT g, x, CASE f WHEN 1 THEN 'p' ELSE 'q' END AS c FROM ad) s PIVOT (SUM(x) FOR c IN ([p], [q])) a UNPIVOT (v FOR name IN ([p], [q])) u ORDER BY g, name
+----
+1
+p
+3
+1
+q
+4
+2
+p
+6
