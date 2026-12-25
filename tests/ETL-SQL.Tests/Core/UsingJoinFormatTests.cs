@@ -14,6 +14,8 @@ public sealed class UsingJoinFormatTests
     [InlineData("SELECT k FROM a FULL OUTER JOIN b USING (k)", "USING (k)")]
     [InlineData("SELECT k FROM a NATURAL JOIN b", "NATURAL")]
     [InlineData("SELECT k FROM a NATURAL LEFT JOIN b", "NATURAL LEFT")]
+    [InlineData("SELECT k FROM a PIVOT (SUM(v) FOR p IN ('x')) NATURAL JOIN b", "NATURAL")]
+    [InlineData("SELECT k FROM a UNPIVOT (v FOR p IN (x, y)) NATURAL JOIN b", "NATURAL")]
     public void The_text_of_the_query_keeps_the_join(string sql, string expected)
     {
         var text = Single(sql).ToSql();

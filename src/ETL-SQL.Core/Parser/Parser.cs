@@ -1891,7 +1891,7 @@ public class Parser : IParser
 
         string? alias = null;
         if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after PIVOT").Value;
-        else if (Current.Type == TokenType.IDENTIFIER &&
+        else if (Current.Type == TokenType.IDENTIFIER && IsIdentifier(Current) &&
                  !IsKeyword(Current.Value) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) alias = Advance().Value;
 
@@ -1917,7 +1917,7 @@ public class Parser : IParser
 
         string? alias = null;
         if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after UNPIVOT").Value;
-        else if (Current.Type == TokenType.IDENTIFIER &&
+        else if (Current.Type == TokenType.IDENTIFIER && IsIdentifier(Current) &&
                  !IsKeyword(Current.Value) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) alias = Advance().Value;
 

@@ -171,6 +171,8 @@ public class EbnfConformanceTests
             // A generated `OVER x` names a window, which must be defined (a semantic check).
             var sql = $"SELECT {expression} WINDOW x AS ( );";
             var errors = ParseErrors(sql);
+            // GROUP BY 1 with SELECT * in a subquery is a semantic error, which a grammar cannot express.
+            if (errors is [var only] && only.StartsWith("GROUP BY positional reference cannot be used", StringComparison.Ordinal)) continue;
             Assert.True(errors.Count == 0,
                 $"expression derivation {index} generated rejected SQL.\nSQL:\n{sql}\n\nDiagnostics:\n{string.Join("\n", errors)}");
             var words = " " + Regex.Replace(sql, @"\s+", " ") + " ";
