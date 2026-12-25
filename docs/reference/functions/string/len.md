@@ -15,7 +15,7 @@ LENGTH(string)
 
 ## Returns
 
-Returns an `INT` character count for strings or item count for lists. Trailing spaces are not counted.
+Returns an `INT` character count for strings or item count for lists. Spaces at the end count, so the length of a `CHAR(4)` value is 4. Use `LEN(RTRIM(v))` to leave them out.
 
 ## Null Behavior
 
@@ -26,7 +26,7 @@ Returns `NULL` when `string` is `NULL`.
 - An emoji such as 😀 counts as one character. Some emoji, such as flags and families, are made of several characters.
 - `LEN` and `LENGTH` are interchangeable aliases.
 - For byte-level length, use [`DATALENGTH`](datalength.md) instead.
-- **Dialect Translation**: In pushdown queries, the engine transpiles `LEN` to `LENGTH` for **Postgres** and **Oracle** targets, and `LENGTH` to `LEN` for **MSSQL** targets.
+- **Dialect Translation**: In pushdown queries, the engine transpiles `LEN` to `LENGTH` for **Postgres** and **Oracle** targets, and `LENGTH` to `LEN` for **MSSQL** targets. `LEN` of SQL Server does not count spaces at the end.
 
 ## Examples
 

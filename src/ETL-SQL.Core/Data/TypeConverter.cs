@@ -146,6 +146,8 @@ public static class TypeConverter
                 if (converted != null)
                 {
                     if (parameterStart >= 0 && converted is decimal number) return DecimalLimits.Of(typeName).Apply(number, typeName);
+                    if (parameterStart >= 0 && converted is string text && baseType is "CHAR" or "NCHAR" && LengthOf(typeName) is { } size)
+                        return FixedLength(text, size);
                     if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" or "TIME" or "TIMESPAN" && typeName.Contains('('))
                     {
                         var idx = typeName.IndexOf('(');
@@ -216,6 +218,18 @@ public static class TypeConverter
         var name = (length < 0 ? typeName : typeName[..length]).Trim();
         if (_converters.ContainsKey(name) || TypeCatalog.Find(name) != null || TypeCatalog.IsUntyped(name)) return;
         throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Unknown type '{typeName}'.");
+    }
+
+    /// <summary>
+    /// The text of a CHAR(n): a shorter one gets spaces, and one that is too long by spaces only loses them. The caller
+    /// cuts or refuses any other text that is too long, as for VARCHAR(n).
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — CHAR(n) was the same as VARCHAR(n) (#463).
+    private static string FixedLength(string text, int size)
+    {
+        var length = Characters.Count(text);
+        if (length < size) return text + new string(' ', size - length);
+        return length > size && Characters.Count(ValueComparison.Comparable(text)) <= size ? Characters.First(text, size) : text;
     }
 
     /// <summary>The 3 of VARCHAR(3). Null for VARCHAR(MAX).</summary>

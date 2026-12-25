@@ -73,7 +73,7 @@ DECLARE @days INT = date2 - date1;      -- Difference in days (decimal)
 | `VARCHAR(N)` | Unicode text, max N characters |
 | `NVARCHAR(N)` | Synonym for `VARCHAR(N)` |
 | `MARKDOWN` | Specialized string type that enables automatic Markdown rendering in reports |
-| `CHAR(N)` | Fixed-length, N characters (padded with spaces) |
+| `CHAR(N)` / `NCHAR(N)` | Always N characters. A shorter value gets spaces at the end. [Comparisons ignore them](#spaces-at-the-end-of-a-text). `CHAR` without a length does not add spaces |
 | `TEXT` | Alias for `STRING`; unbounded |
 
 ## Logical Types

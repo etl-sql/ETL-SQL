@@ -29,6 +29,7 @@ Returns the converted value using the requested target type.
 - Text cast to a date type reads the same on every server: ISO first (`2024-01-08`, `2024-01-08 09:30:05`), then slash dates month first as in SQL Server and PostgreSQL (`08/01/2024` is 1 August). A slash date whose first number cannot be a month (`25/01/2024`) reads day first. [`SET DATEFORMAT DMY`](../../set-commands/set-dateformat.md) reads slash dates day first. Month names are English only. Two numbers, such as `2026-05` or `1/2`, cannot be cast to a date, because the day or the year is missing. Every engine path that reads text as a date (`DATEPART`, `DATENAME`, `EXTRACT`, `DATEDIFF`, comparisons) uses the same order.
 - `DECIMAL(p,s)` rounds to `s` decimals, with halves away from zero. A number with more than `p - s` digits before the decimal point raises an error.
 - `VARCHAR(n)`, `CHAR(n)` and `VARBINARY(n)` cut a longer value to `n` characters or bytes. A table column with the same type refuses a longer text instead.
+- `CHAR(n)` and `NCHAR(n)` add spaces at the end of a shorter value: `CAST('ab' AS CHAR(4))` is `'ab  '`. [Comparisons ignore these spaces](../../data-types.md#spaces-at-the-end-of-a-text).
 - Text cast to `TIME` needs hours and minutes, such as `11:30`. Text without a colon, such as `11`, is an error.
 - An unknown type name is an error, also with `TRY_CAST`.
 - Use [`TRY_CAST`](try_cast.md) when dirty source data should produce `NULL` instead of an error.

@@ -31,6 +31,17 @@ public sealed class TextSpacesTests
         Assert.Equal(same, set.Contains(right));
     }
 
+    [Theory]
+    [InlineData("ab", "CHAR(4)", "ab  ")]
+    [InlineData("ab", "nchar(3)", "ab ")]
+    [InlineData("😀", "CHAR(3)", "😀  ")]
+    [InlineData("ab    ", "CHAR(4)", "ab  ")]
+    [InlineData("abcde", "CHAR(4)", "abcde")]
+    [InlineData("ab", "CHAR", "ab")]
+    [InlineData("ab", "VARCHAR(4)", "ab")]
+    public void AColumnOfTypeChar_HasAFixedLength(string value, string type, string expected) =>
+        Assert.Equal(expected, TypeConverter.Cast(value, type));
+
     [Fact]
     public void ABit_StillEqualsItsText_WithSpaces()
     {

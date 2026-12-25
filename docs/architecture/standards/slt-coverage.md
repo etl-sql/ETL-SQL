@@ -155,6 +155,7 @@ history. Review coordinated file and manifest edits together. Run
 | binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | binary_logical_type.test | 4 | 17 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | case.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| char_type.test | 13 | 14 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | control_statement_coverage.test | 43 | 28 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | convert_function_187.test | 2 | 7 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | corpus/select1.test | 31 | 1000 | I | Memory and spill | Arrow and JSON eligible | Mirror |

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Types: `CHAR(n)` always has `n` characters (#463)
+- **What changed**: `CHAR(n)` and `NCHAR(n)` add spaces at the end of a shorter value, in `CAST`, in table columns and in variables. They did the same as `VARCHAR(n)` before. A column accepts a value that is too long only by spaces at the end, and cuts these.
+- **Who is affected**: Scripts that join a `CHAR(n)` value to other text, take its `LEN`, or write it to a file: the spaces are part of it. Comparisons, joins and groups do not change.
+- **Migration**: Use `VARCHAR(n)`, or `RTRIM(v)` where the spaces are not wanted.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Text: Spaces at the end do not count in a comparison (#463, #465)
 - **What changed**: `'ab  ' = 'ab'` is true now, in every comparison: `=`, `<`, `IN`, `LIKE`, `ORDER BY`, joins, `COUNT(DISTINCT)`, `UNIQUE`, foreign keys and data quality rules. `GROUP BY`, `DISTINCT`, `UNION` and `PARTITION BY` already ignored them. These four also ignored tabs, and spaces at the start; they count them now.
 - **Who is affected**: Scripts that tell `'ab '` and `'ab'` apart, and scripts that rely on `GROUP BY` to merge `' ab'` and `'ab'`. A `UNIQUE` column refuses the second of `'ab'` and `'ab '`.
