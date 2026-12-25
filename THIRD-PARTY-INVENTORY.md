@@ -163,7 +163,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 
 [SQLite sqllogictest](https://www.sqlite.org/sqllogictest) · Public domain · test data only.
 [Mirror revision](https://github.com/gregrahn/sqllogictest/tree/c93ac416f05635ff5cc490009add936d9753d01d) · 229 retained files,
-3 adapted. See [file hashes](tests/slt_data/upstream/PROVENANCE.json).
+4 adapted. See [file hashes](tests/slt_data/upstream/PROVENANCE.json).
 
 ## Review Notes
 

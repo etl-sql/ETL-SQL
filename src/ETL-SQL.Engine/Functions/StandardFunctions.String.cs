@@ -338,9 +338,6 @@ namespace ETL_SQL.Engine.Functions
             return part <= parts.Length ? parts[part - 1] : "";
         }
 
-        private static TimeSpan RegexTimeout(IExecutionContext ctx)
-            => TimeSpan.FromMilliseconds(Math.Max(1, ctx.RegexMatchTimeoutMs));
-
         // --- Hidden / typographic character cleanup --------------------------------------------------
         // Code points are listed numerically (not as literals) so the source stays plain ASCII and the
         // invisible characters themselves never appear in this file.

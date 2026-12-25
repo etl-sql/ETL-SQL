@@ -107,12 +107,6 @@ public class ExpressionEvaluator
         }
     }
 
-    private object? ResolveIdentifier(string name, Row? context)
-    {
-        TryResolveIdentifier(name, context, out var value);
-        return value;
-    }
-
     /// <summary>
     /// Provides fallback resolution for identifiers (e.g., matching 'ID' if 'T.ID' exists in the row).
     /// </summary>
