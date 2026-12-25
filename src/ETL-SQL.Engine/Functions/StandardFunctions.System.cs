@@ -246,19 +246,34 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count < 2) return null;
             // A NULL bound used to read as 0, so GENERATE_SERIES(NULL, 5) returned 0..5.
             if (args.Take(3).Any(a => a.IsNull())) return null;
-            long start = Convert.ToInt64(args[0]);
-            long stop = Convert.ToInt64(args[1]);
-            long step = args.Count >= 3 ? Convert.ToInt64(args[2]) : 1;
+            long start = WholeArgument(args[0], "start");
+            long stop = WholeArgument(args[1], "stop");
+            long step = args.Count >= 3 ? WholeArgument(args[2], "step") : 1;
             // A zero step never reaches stop; it used to return 1,000,001 copies of start.
             if (step == 0) throw new ExecutionException("GENERATE_SERIES: the step cannot be 0.");
 
-            var list = new List<object?>();
-            for (long i = start; (step > 0 ? i <= stop : i >= stop); i += step)
-            {
-                list.Add(i);
-                if (list.Count > 1000000) break;
-            }
+            // Int128, because the difference between two BIGINT values does not always fit in a BIGINT.
+            var count = Int128.Max(((Int128)stop - start) / step + 1, 0);
+            if (step > 0 ? start > stop : start < stop) count = 0;
+            // COMPAT_BREAK: 0.24 — a longer series used to stop after 1,000,001 values without an error (#444).
+            if (count > MaxSeriesValues)
+                throw new ExecutionException(
+                    "GENERATE_SERIES returns at most 1,000,000 values. For more, combine two series with CROSS JOIN.");
+
+            var list = new List<object?>((int)count);
+            for (var i = 0; i < (int)count; i++) list.Add((long)(start + (Int128)step * i));
             return new ListValue(list);
+        }
+
+        private const int MaxSeriesValues = 1_000_000;
+
+        private static long WholeArgument(object? value, string name)
+        {
+            // COMPAT_BREAK: 0.24 — a fraction was rounded, so a step of 1.5 counted by 2 (#444).
+            var number = Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+            if (number != decimal.Truncate(number))
+                throw new ExecutionException($"GENERATE_SERIES: the {name} must be a whole number.");
+            return Convert.ToInt64(number);
         }
 
         private static object? HashBytes(List<object?> args, IExecutionContext ctx)

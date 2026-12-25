@@ -19,6 +19,14 @@ GENERATE_SERIES(start, stop, step)
 
 Returns a table with a single `value` column, one row per value in the sequence.
 
+The values must be whole numbers. A series has at most 1,000,000 values; a longer one is an error. For more rows, combine two series:
+
+```sql
+SELECT a.value * 1000000 + b.value AS n
+FROM GENERATE_SERIES(0, 4) a
+CROSS JOIN GENERATE_SERIES(1, 1000000) b;
+```
+
 ## Null Behavior
 
 Returns no rows when any required argument is `NULL`.

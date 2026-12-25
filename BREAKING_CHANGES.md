@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `GENERATE_SERIES` gives an error instead of a part of the series (#444)
+- **What changed**: A series with more than 1,000,000 values stopped after 1,000,001 without an error, and is an error now. A start, stop or step with a fraction was rounded, and is an error now.
+- **Who is affected**: Scripts that create very long series or pass fractions.
+- **Migration**: Combine two series with `CROSS JOIN` for more rows. Calculate fractions from whole numbers, such as `value * 0.5`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `WATERMARK` refuses a query that can lose or repeat rows (#443)
 - **What changed**: These had no error and are errors now: the watermark column is not in the select list, `TOP` or `LIMIT` without `ORDER BY` on that column, `OFFSET` or a sample, `WATERMARK` on a joined table or on a table of `MERGE`, `UPDATE` or `DELETE`, a binary column, an `INITIAL` that is NULL, and an `INCLUSIVE` or `STRICT` that is not true or false. A `ROLLBACK`, and an error in a `TRY` block, now put the watermark back.
 - **Who is affected**: Scripts that use `WITH (WATERMARK = ...)`.

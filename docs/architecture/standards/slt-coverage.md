@@ -156,7 +156,7 @@ history. Review coordinated file and manifest edits together. Run
 | expressions.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | functions.test | 2 | 9 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| generators.test | 4 | 7 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| generators.test | 6 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | groupby.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | index/between/1/slt_good_0.test | 22 | 10000 | I | Memory (index lane) | — | Mirror |
 | index/between/10/slt_good_0.test | 33 | 10000 | I | Memory (index lane) | — | Mirror |

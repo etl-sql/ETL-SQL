@@ -94,3 +94,23 @@ SELECT id, CASE WHEN label IN ('A', 'B') THEN 1 ELSE 0 END FROM #gen_data ORDER 
 3
 1
 
+
+# GENERATE_SERIES gives the whole series or an error (#444).
+
+query III nosort
+SELECT COUNT(*), MIN(value), MAX(value) FROM GENERATE_SERIES(1, 1000000)
+----
+1000000
+1
+1000000
+
+query I nosort
+SELECT COUNT(*) FROM GENERATE_SERIES(0, 1) a CROSS JOIN GENERATE_SERIES(1, 600000) b
+----
+1200000
+
+statement error
+SELECT COUNT(*) FROM GENERATE_SERIES(1, 1000001)
+
+statement error
+SELECT value FROM GENERATE_SERIES(1, 5, 1.5)
