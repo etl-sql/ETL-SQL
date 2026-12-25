@@ -50,7 +50,7 @@ public class SetSecurityOverrideStatementHandler(ILogger logger) : IStatementHan
                 if (stmt.Value != null)
                 {
                     var value = await context.EvaluationContext.EvaluateOperand(stmt.Value, new Row());
-                    if (!int.TryParse(value?.ToString(), out int limit) || limit < 1)
+                    if (!NumberText.TryToWhole(value, out int limit) || limit < 1)
                         throw new ETL_SQL.Core.Common.Exceptions.ExecutionException("ALLOW_RECURSIVE_LAYERS requires a positive integer.");
                     context.DirectoryDepthLimit = limit;
                     overrideName = $"ALLOW_RECURSIVE_LAYERS = {limit}";

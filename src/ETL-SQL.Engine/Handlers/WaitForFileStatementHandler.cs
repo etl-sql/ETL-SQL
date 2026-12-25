@@ -34,7 +34,7 @@ public class WaitForFileStatementHandler : IStatementHandler
         if (stmt.Timeout != null)
         {
             var tVal = await context.EvaluateOperand(stmt.Timeout, new Row());
-            if (tVal != null && int.TryParse(tVal.ToString(), out var tSec))
+            if (NumberText.TryToWhole(tVal, out int tSec))
                 timeoutSec = tSec;
         }
         if (timeoutSec <= 0)
@@ -44,7 +44,7 @@ public class WaitForFileStatementHandler : IStatementHandler
         if (stmt.PollInterval != null)
         {
             var pVal = await context.EvaluateOperand(stmt.PollInterval, new Row());
-            if (pVal != null && int.TryParse(pVal.ToString(), out var pMs))
+            if (NumberText.TryToWhole(pVal, out int pMs))
                 pollIntervalMs = pMs;
         }
         if (pollIntervalMs <= 0)

@@ -182,7 +182,7 @@ namespace ETL_SQL.Engine.Functions
         /// <summary>The result for a number, which can be a FLOAT that DECIMAL cannot hold. NULL for any other value.</summary>
         private static object? OfNumber(object? value, Func<decimal, decimal> exact, Func<double, double> wide) =>
             ValueComparison.IsBeyondDecimal(value) ? wide(NumberText.ToDouble(value))
-            : NumberText.TryToDecimal(value, out var number) ? NumericResult.Of(exact(number), NumericResult.IsFloat(value)) : null;
+            : NumberText.TryToDecimal(value, out var number) ? NumericResult.Rounded(value, exact(number)) : null;
 
         // Such a number has no digits after the decimal point, or it is almost 0.
         private static double CutBeyondDecimal(double number) => Math.Abs(number) < 1 ? 0 : number;
@@ -190,16 +190,16 @@ namespace ETL_SQL.Engine.Functions
         private static object? Round(List<object?> args, IExecutionContext ctx)
         {
             if (args.Count < 1 || args[0] == null) return null;
-            int decimals = args.Count >= 2 && int.TryParse(args[1]?.ToString(), out var d) ? d : 0;
+            int decimals = args.Count >= 2 && NumberText.TryToWhole(args[1], out int d) ? d : 0;
             return OfNumber(args[0], number => Math.Round(number, decimals, MidpointRounding.AwayFromZero), CutBeyondDecimal);
         }
 
         private static IEnumerable<decimal> GetNumbers(object? arg)
         {
             if (arg is IEnumerable<object?> enumerable)
-                return enumerable.Where(x => x != null).Select(x => NumberText.ToDecimal(x));
+                return enumerable.Where(x => x != null).Select(NumericResult.Operand);
             if (arg != null)
-                return new[] { NumberText.ToDecimal(arg) };
+                return new[] { NumericResult.Operand(arg) };
             return Enumerable.Empty<decimal>();
         }
 
@@ -212,7 +212,7 @@ namespace ETL_SQL.Engine.Functions
         private static object? Avg(List<object?> args, IExecutionContext ctx)
         {
             var nums = GetNumbers(args.FirstOrDefault());
-            return nums.Any() ? nums.Average() : (decimal)0;
+            return nums.Any() ? NumericResult.KeepPlace(nums.Average()) : (decimal)0;
         }
 
         private static object? Min(List<object?> args, IExecutionContext ctx)

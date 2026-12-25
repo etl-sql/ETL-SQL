@@ -59,6 +59,26 @@ public static class NumberText
         }
     }
 
+    /// <summary>
+    /// The whole number a value is, for a count or a position. A DECIMAL or FLOAT such as 3.0 is one: FLOOR(3.5) returns it (#467).
+    /// </summary>
+    public static bool TryToWhole(object? value, out long number)
+    {
+        number = 0;
+        if (value is string or null) return long.TryParse((string?)value, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
+        if (!TryToDecimal(value, out var exact) || exact != Math.Truncate(exact) || exact is < long.MinValue or > long.MaxValue) return false;
+        number = (long)exact;
+        return true;
+    }
+
+    /// <inheritdoc cref="TryToWhole(object?, out long)"/>
+    public static bool TryToWhole(object? value, out int number)
+    {
+        var isWhole = TryToWhole(value, out long wide) && wide is >= int.MinValue and <= int.MaxValue;
+        number = isWhole ? (int)wide : 0;
+        return isWhole;
+    }
+
     /// <summary>As <see cref="Convert.ToDecimal(object, IFormatProvider)"/>, with the rule for commas.</summary>
     public static decimal ToDecimal(object? value)
     {

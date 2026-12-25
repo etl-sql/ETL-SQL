@@ -1,0 +1,77 @@
+# A DECIMAL that is a whole number, such as 3.0, works where a function needs a count or a position (#467).
+
+query TTTT nosort
+SELECT LEFT('abcdef', 3.0), RIGHT('abcdef', 3.0), SUBSTRING('abcdef', 2.0, 3.0), REPLICATE('ab', 2.0);
+----
+abc
+def
+bcd
+abab
+
+query RRR nosort
+SELECT ROUND(1.256, 2.0), TRUNCATE(1.256, 2.0), TRUNC(1.256, 2.0);
+----
+1.260
+1.250
+1.250
+
+query TTT nosort
+SELECT LPAD('a', 3.0, '-'), RPAD('a', 3.0, '-'), STUFF('abcdef', 2.0, 3.0, 'x');
+----
+--a
+a--
+axef
+
+query TITT nosort
+SELECT REGEXP_SUBSTR('a1b2c3', '[0-9]', 1.0, 2.0), REGEXP_INSTR('a1b2c3', '[0-9]', 3.0, 1.0), REGEXP_REPLACE('a1b2', '[0-9]', 'x', 3.0), SPLIT_PART('a,b,c', ',', 2.0);
+----
+2
+4
+a1bx
+b
+
+query TT nosort
+SELECT CAST(EOMONTH('2026-01-15', 1.0) AS VARCHAR(10)), CAST(CAST(DATEADD(DAY, 1.0, '2026-01-15') AS DATE) AS VARCHAR(10));
+----
+2026-02-28
+2026-01-16
+
+statement ok
+DECLARE @rows DECIMAL(9,1) = FLOOR(2.5);
+
+query I nosort
+SELECT TOP (@rows) x FROM (VALUES (1), (2), (3)) v(x) ORDER BY x;
+----
+1
+2
+
+query I nosort
+SELECT x FROM (VALUES (1), (2), (3)) v(x) ORDER BY x OFFSET FLOOR(1.5) ROWS FETCH NEXT FLOOR(1.5) ROWS ONLY;
+----
+2
+
+query I nosort
+SELECT x FROM (VALUES (1), (2), (3)) v(x) ORDER BY x LIMIT @rows;
+----
+1
+2
+
+query II nosort
+SELECT x, LAG(x, 2.0) OVER (ORDER BY x) FROM (VALUES (1), (2), (3)) v(x) ORDER BY x;
+----
+1
+NULL
+2
+NULL
+3
+1
+
+query II nosort
+SELECT x, NTILE(3.0) OVER (ORDER BY x) FROM (VALUES (1), (2), (3)) v(x) ORDER BY x;
+----
+1
+1
+2
+2
+3
+3

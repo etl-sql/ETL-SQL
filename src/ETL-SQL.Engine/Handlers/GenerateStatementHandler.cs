@@ -28,7 +28,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
 
         // 1. Evaluate Row Count
         var rowCountObj = await context.EvaluationContext.EvaluateOperand(stmt.RowCount, new Row());
-        if (rowCountObj == null || !int.TryParse(rowCountObj.ToString(), out int rowCount) || rowCount < 0)
+        if (rowCountObj == null || !NumberText.TryToWhole(rowCountObj, out int rowCount) || rowCount < 0)
         {
             throw new ExecutionException($"Invalid or negative row count for GENERATE: {rowCountObj}");
         }
@@ -43,7 +43,7 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.Options != null && stmt.Options.TryGetValue("SEED", out var seedExpr))
         {
             var seedVal = await context.EvaluationContext.EvaluateOperand(seedExpr, new Row());
-            seed = int.TryParse(seedVal?.ToString(), out int s) ? s : throw new ExecutionException($"GENERATE: SEED must be a whole number, not '{seedVal}'.");
+            seed = NumberText.TryToWhole(seedVal, out int s) ? s : throw new ExecutionException($"GENERATE: SEED must be a whole number, not '{seedVal}'.");
         }
 
         // 3. Generate Data

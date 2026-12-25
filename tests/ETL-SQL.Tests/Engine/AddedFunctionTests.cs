@@ -21,7 +21,7 @@ public sealed class AddedFunctionTests
     [InlineData("SECOND(CAST('14:30:15' AS TIME))", "15")]
     [InlineData("HOUR('no date')", null)]
     [InlineData("DATETRUNC('month', CAST('2026-05-17' AS DATE))", "2026-05-01")]
-    [InlineData("TRUNCATE(1234.5, -2)", "1200")]
+    [InlineData("TRUNCATE(1234.5, -2)", "1200.0")]
     [InlineData("TRUNCATE(NULL, 2)", null)]
     [InlineData("QUOTIENT(NULL, 0)", null)]
     [InlineData("RANDOM_INT(4, 4)", "4")]

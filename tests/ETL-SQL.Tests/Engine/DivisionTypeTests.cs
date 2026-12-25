@@ -13,7 +13,10 @@ public sealed class DivisionTypeTests
     [InlineData("100.00 / 10.00 / 4", "2.5")]
     [InlineData("CAST(10 AS MONEY) / 4", "2.5")]
     [InlineData("7 / 2", "3")]
-    [InlineData("SAFE_DIVIDE(10, 2)", "5")]
+    [InlineData("SAFE_DIVIDE(10, 2)", "5.0")]
+    [InlineData("FLOOR(3.5)", "3.0")]
+    [InlineData("FLOOR(3)", "3")]
+    [InlineData("'10' / 5 / 4", "0.5")]
     [InlineData("-CAST(0 AS FLOAT)", "0")]
     public async Task AWholeResult_KeepsItsType(string expression, string expected) =>
         Assert.Equal($"v: {expected}", await QueryResultText.RunAsync($"SELECT {expression} AS v;"));

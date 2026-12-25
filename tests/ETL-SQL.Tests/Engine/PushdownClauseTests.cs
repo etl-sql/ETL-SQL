@@ -50,7 +50,7 @@ public class PushdownClauseTests
     [InlineData("ORACLE", "SELECT id FROM db.t ORDER BY id FETCH FIRST 2 ROWS WITH TIES", "id: 1 | 2")]
     [InlineData("MSSQL", "SELECT id INTO #x FROM db.t QUALIFY ROW_NUMBER() OVER (ORDER BY id DESC) = 1; SELECT * FROM #x", "id: 3")]
     [InlineData("MSSQL", "CREATE TABLE #x (n INT); FOREACH @r IN (SELECT id FROM db.t QUALIFY ROW_NUMBER() OVER (ORDER BY id DESC) = 1) BEGIN INSERT INTO #x VALUES (@r.id); END; SELECT * FROM #x", "n: 3")]
-    [InlineData("MSSQL", "SELECT MEDIAN(id) AS m FROM db.t", "m: 2")]
+    [InlineData("MSSQL", "SELECT MEDIAN(id) AS m FROM db.t", "m: 2.0")]
     [InlineData("POSTGRES", "SELECT LISTAGG(id, '-') AS s FROM db.t", "s: 1-2-3")]
     [InlineData("POSTGRES", "SELECT TRUNCATE(id, 0) AS n FROM db.t", "n: 1 | 2 | 3")]
     [InlineData("ORACLE", "SELECT POW(id, 2) AS n FROM db.t", "n: 1 | 4 | 9")]

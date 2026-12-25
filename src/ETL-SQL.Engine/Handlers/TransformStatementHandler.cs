@@ -1683,11 +1683,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         if (string.Equals(aggregate, "SUM", StringComparison.OrdinalIgnoreCase))
         {
-            return nonNulls.Select(v => Convert.ToDecimal(v, CultureInfo.InvariantCulture)).Sum();
+            return NumericResult.Of(nonNulls.Sum(NumericResult.Operand), nonNulls.Exists(NumericResult.IsFloat));
         }
         if (string.Equals(aggregate, "AVG", StringComparison.OrdinalIgnoreCase))
         {
-            return nonNulls.Select(v => Convert.ToDecimal(v, CultureInfo.InvariantCulture)).Average();
+            return NumericResult.Average(nonNulls.Sum(NumericResult.Operand), nonNulls.Count, nonNulls.Exists(NumericResult.IsFloat));
         }
         if (string.Equals(aggregate, "MIN", StringComparison.OrdinalIgnoreCase))
         {

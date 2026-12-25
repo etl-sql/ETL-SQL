@@ -116,3 +116,61 @@ SELECT CAST(-CAST(0 AS FLOAT) AS VARCHAR(9)), CAST(CAST(0 AS FLOAT) * -5 AS VARC
 0
 0
 0.3
+
+# An average, a rounded DECIMAL and a sum of numbers in text are DECIMAL, so a division after them keeps the fraction
+statement ok
+CREATE TABLE #whole_results (i INT, d DECIMAL(9,2), s VARCHAR(9));
+
+statement ok
+INSERT INTO #whole_results VALUES (2, 100.40, '10'), (4, 100.40, '10');
+
+query RRRR nosort
+SELECT AVG(i) / 2, SUM(s) / 7, MEDIAN(i) / 2, TOTAL(s) / 7 FROM #whole_results;
+----
+1.500
+2.857
+1.500
+2.857
+
+query RRRR nosort
+SELECT AVG(i) / 2, SUM(s) / 7, AVG(s) / 4, SUM(DISTINCT s) / 4 FROM #whole_results GROUP BY d;
+----
+1.500
+2.857
+2.500
+2.500
+
+query RR nosort
+SELECT DISTINCT AVG(i) OVER () / 2, SUM(s) OVER (PARTITION BY d) / 7 FROM #whole_results;
+----
+1.500
+2.857
+
+query R nosort
+SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY i) / 2 FROM #whole_results;
+----
+1.500
+
+query RRRRR nosort
+SELECT DISTINCT ROUND(d, 0) / 7, FLOOR(d) / 7, CEILING(d) / 7, TRUNCATE(d, 0) / 7, ABS(d - 0.4) / 7 FROM #whole_results;
+----
+14.286
+14.286
+14.429
+14.286
+14.286
+
+# Rounding an integer gives an integer
+query III nosort
+SELECT ROUND(7, 0) / 2, FLOOR(7) / 2, ABS(-7) / 2;
+----
+3
+3
+3
+
+# PERCENTILE_CONT can be between two values, so it is not an integer when it is on one
+query RR nosort
+SELECT PERCENTILE_CONT(0) WITHIN GROUP (ORDER BY i) / 4, PERCENTILE_CONT(1) WITHIN GROUP (ORDER BY i) / 8 FROM #whole_results;
+----
+0.500
+0.500

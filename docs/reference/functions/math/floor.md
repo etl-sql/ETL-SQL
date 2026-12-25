@@ -14,7 +14,7 @@ FLOOR(number)
 
 ## Returns
 
-Returns the largest integer less than or equal to `number`.
+Returns the largest whole number less than or equal to `number`. The result is a `DECIMAL`, such as `3.0`, unless `number` is an integer or a `FLOAT`. Use `CAST(... AS INT)` to get `3`.
 
 ## Null Behavior
 

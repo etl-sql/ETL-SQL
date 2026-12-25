@@ -23,7 +23,8 @@ public class SplitFileStatementHandler : IStatementHandler
         string srcVal = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
         string destDirVal = (await context.EvaluateOperand(stmt.DestinationDir, new Row()))?.ToString() ?? "";
         string limitType = (await context.EvaluateOperand(stmt.LimitType, new Row()))?.ToString() ?? "";
-        string limitValStr = (await context.EvaluateOperand(stmt.LimitValue, new Row()))?.ToString() ?? "";
+        var limitOperand = await context.EvaluateOperand(stmt.LimitValue, new Row());
+        string limitValStr = limitOperand?.ToString() ?? "";
         string prefix = stmt.Prefix != null ? (await context.EvaluateOperand(stmt.Prefix, new Row()))?.ToString() ?? "" : "part_";
 
         string source = context.ResolvePath(srcVal);
@@ -75,7 +76,7 @@ public class SplitFileStatementHandler : IStatementHandler
         }
         else
         {
-            if (!long.TryParse(limitValStr, out limitValue) || limitValue <= 0)
+            if (!NumberText.TryToWhole(limitOperand, out limitValue) || limitValue <= 0)
                 throw new ExecutionException($"Invalid split LIMIT_VALUE for ROWS: '{limitValStr}'. Must be a positive integer.", null, stmt.Line, stmt.Column);
         }
 

@@ -922,15 +922,15 @@ public class AggregateEngine
         sortedVals.Sort();
         if (descending) sortedVals.Reverse();
 
-        if (sortedVals.Count == 1) return NumericResult.Of(sortedVals[0], isFloat);
+        if (sortedVals.Count == 1) return NumericResult.Average(sortedVals[0], 1, isFloat);
 
         double rowNumber = p * (sortedVals.Count - 1);
         int lower = (int)Math.Floor(rowNumber);
         int upper = (int)Math.Ceiling(rowNumber);
-        if (lower == upper) return NumericResult.Of(sortedVals[lower], isFloat);
+        if (lower == upper) return NumericResult.Average(sortedVals[lower], 1, isFloat);
 
         decimal fraction = (decimal)(rowNumber - lower);
-        return NumericResult.Of(sortedVals[lower] + fraction * (sortedVals[upper] - sortedVals[lower]), isFloat);
+        return NumericResult.Average(sortedVals[lower] + fraction * (sortedVals[upper] - sortedVals[lower]), 1, isFloat);
     }
 
     /// <summary>
@@ -975,7 +975,7 @@ public class AggregateEngine
         if (v is DateTime dt) throw new ExecutionException($"Cannot perform numeric aggregation on a date value: '{dt:yyyy-MM-dd HH:mm:ss}'. Ensure you are not summing a grouping column like 'month'.");
         if (v is DateOnly d) throw new ExecutionException($"Cannot perform numeric aggregation on a date value: '{d:yyyy-MM-dd}'. Ensure you are not summing a grouping column like 'month'.");
         if (v is TimeSpan ts) throw new ExecutionException($"Cannot perform numeric aggregation on a time duration: '{ts}'.");
-        try { return NumberText.ToDecimal(v); }
+        try { return NumericResult.Operand(v); }
         catch (Exception ex)
         {
             throw new ExecutionException($"Invalid numeric value for aggregation: '{v}'. Details: {ex.Message}");
@@ -1551,13 +1551,13 @@ public class AggregateEngine
                         return new ValueTask<object?>(NumericResult.Of(_values[index], _isFloat));
                 return new ValueTask<object?>(NumericResult.Of(_values[^1], _isFloat));
             }
-            if (_values.Count == 1) return new ValueTask<object?>(NumericResult.Of(_values[0], _isFloat));
+            if (_values.Count == 1) return new ValueTask<object?>(NumericResult.Average(_values[0], 1, _isFloat));
             var rowNumber = _percentile.Value * (_values.Count - 1);
             var lower = (int)Math.Floor(rowNumber);
             var upper = (int)Math.Ceiling(rowNumber);
-            if (lower == upper) return new ValueTask<object?>(NumericResult.Of(_values[lower], _isFloat));
+            if (lower == upper) return new ValueTask<object?>(NumericResult.Average(_values[lower], 1, _isFloat));
             var fraction = (decimal)(rowNumber - lower);
-            return new ValueTask<object?>(NumericResult.Of(_values[lower] + fraction * (_values[upper] - _values[lower]), _isFloat));
+            return new ValueTask<object?>(NumericResult.Average(_values[lower] + fraction * (_values[upper] - _values[lower]), 1, _isFloat));
         }
     }
 

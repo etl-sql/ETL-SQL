@@ -164,7 +164,7 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args[0] == null) return null;
             if (!EvaluationUtils.TryToDateTime(args[0], out var dt)) return null;
-            var monthsToAdd = args.Count >= 2 && int.TryParse(args[1]?.ToString(), out var m) ? m : 0;
+            var monthsToAdd = args.Count >= 2 && NumberText.TryToWhole(args[1], out int m) ? m : 0;
             var target = dt.AddMonths(monthsToAdd);
             var firstOfNextMonth = new DateTime(target.Year, target.Month, 1).AddMonths(1);
             return PreserveDateType(args[0], firstOfNextMonth.AddDays(-1), dateGranular: true);
@@ -211,9 +211,9 @@ namespace ETL_SQL.Engine.Functions
 
             if (NumberText.TryToDecimal(args[0], out var n))
             {
-                int decimals = args.Count >= 2 && int.TryParse(args[1]?.ToString(), out var d) ? d : 0;
+                int decimals = args.Count >= 2 && NumberText.TryToWhole(args[1], out int d) ? d : 0;
                 var factor = (decimal)Math.Pow(10, decimals);
-                return NumericResult.Of(Math.Truncate(n * factor) / factor, NumericResult.IsFloat(args[0]));
+                return NumericResult.Rounded(args[0], Math.Truncate(n * factor) / factor);
             }
 
             if (EvaluationUtils.TryToDateTime(args[0], out var dt))

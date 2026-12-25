@@ -122,7 +122,7 @@ namespace ETL_SQL.Engine.Functions
             str = null;
             if (args.Count < 2 || args.Exists(arg => arg.IsNull())) return null;
             var text = Text(args[0])!;
-            if (!int.TryParse(Text(args[1]), out int length)) return null;
+            if (!NumberText.TryToWhole(args[1], out int length)) return null;
             str = "";
             if (length <= 0) return null;
 

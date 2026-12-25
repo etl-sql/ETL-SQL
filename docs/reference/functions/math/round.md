@@ -15,7 +15,7 @@ ROUND(number, decimals)
 
 ## Returns
 
-Returns the rounded numeric value.
+Returns the rounded numeric value. The result is a `DECIMAL`, such as `3.0`, unless `number` is an integer or a `FLOAT`. Use `CAST(... AS INT)` to get `3`.
 
 ## Null Behavior
 

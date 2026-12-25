@@ -15,7 +15,7 @@ TRUNCATE(number, decimals)
 
 ## Returns
 
-Returns the value truncated toward zero without rounding.
+Returns the value truncated toward zero without rounding. The result is a `DECIMAL`, such as `3.0`, unless `number` is an integer or a `FLOAT`. Use `CAST(... AS INT)` to get `3`.
 
 ## Null Behavior
 

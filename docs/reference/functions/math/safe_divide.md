@@ -17,7 +17,7 @@ SAFE_DIVIDE(numerator, denominator, fallback)
 
 ## Returns
 
-Returns `numerator / denominator`, or `fallback` when the division cannot be performed.
+Returns `numerator / denominator` with its fraction, also for two integers, or `fallback` when the division cannot be performed.
 
 ## Null Behavior
 

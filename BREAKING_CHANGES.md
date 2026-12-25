@@ -24,6 +24,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Numbers: `AVG`, `ROUND`, `FLOOR` and sums of text are `DECIMAL` (#467)
+- **What changed**: A whole result of these was an integer, so a division after it dropped the fraction. `AVG(i) / 2` was `1` and not `1.5` when the average was `3`. They are `DECIMAL` now: `AVG`, `MEDIAN` and `PERCENTILE_CONT`; `ROUND`, `FLOOR`, `CEILING`, `TRUNC` and `ABS` of a `DECIMAL` or of text; `SUM` of numbers that are stored as text; `SAFE_DIVIDE`; and a division where one side is text. Rounding an integer still gives an integer.
+- **Who is affected**: Scripts that divide such a result, and scripts that use its text. `FLOOR(3.5)` is `3.0` and was `3`, also in `'Page ' || CEILING(n / 2.0)` and in exported files.
+- **Migration**: Use `CAST(... AS INT)` where the result must be an integer or must have no decimal place.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — SELECT: `RIGHT JOIN` and `FULL JOIN` after a comma are an error (#469)
 - **What changed**: `FROM a, b RIGHT JOIN c ON ...` joined `a` and `b` first. SQL Server and PostgreSQL join `b` and `c` first, which gives other rows. It is an error now.
 - **Who is affected**: Scripts with a comma in `FROM` and a `RIGHT` or `FULL` join after it.

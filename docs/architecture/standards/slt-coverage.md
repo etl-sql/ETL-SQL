@@ -173,7 +173,7 @@ history. Review coordinated file and manifest edits together. Run
 | date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct_from.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
-| division_types.test | 4 | 13 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| division_types.test | 6 | 20 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | dml.test | 19 | 16 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | dml_output_cte.test | 10 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
 | evidence/in1.test | 29 | 187 | I | Memory and spill | Arrow and JSON eligible | Mirror |
@@ -450,6 +450,7 @@ history. Review coordinated file and manifest edits together. Run
 | uuid_logical_type.test | 7 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | wait_and_while.test | 10 | 3 | I | Memory and spill | Arrow and JSON eligible | Local |
 | watermark.test | 6 | 6 | I | Memory and spill | Arrow and JSON eligible | Local |
+| whole_decimal_arguments.test | 1 | 10 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | window.test | 4 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | window_ignore_nulls.test | 8 | 28 | I | Memory and spill | Arrow and JSON eligible | Local |
 | with_in_query_expression.test | 3 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |

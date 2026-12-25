@@ -85,9 +85,9 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count >= 4 && args[3] == null) return null;
 
             int pos = 1;
-            if (args.Count >= 3 && !int.TryParse(args[2]?.ToString(), out pos)) pos = 1;
+            if (args.Count >= 3 && !NumberText.TryToWhole(args[2], out pos)) pos = 1;
             int occ = 1;
-            if (args.Count >= 4 && !int.TryParse(args[3]?.ToString(), out occ)) occ = 1;
+            if (args.Count >= 4 && !NumberText.TryToWhole(args[3], out occ)) occ = 1;
             string? flags = args.Count >= 5 ? args[4]?.ToString() : null;
 
             if (pos < 1) pos = 1;
@@ -127,9 +127,9 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count >= 5 && args[4] == null) return null;
 
             int pos = 1;
-            if (args.Count >= 4 && !int.TryParse(args[3]?.ToString(), out pos)) pos = 1;
+            if (args.Count >= 4 && !NumberText.TryToWhole(args[3], out pos)) pos = 1;
             int occ = 0; // 0 means all
-            if (args.Count >= 5 && !int.TryParse(args[4]?.ToString(), out occ)) occ = 0;
+            if (args.Count >= 5 && !NumberText.TryToWhole(args[4], out occ)) occ = 0;
             string? flags = args.Count >= 6 ? args[5]?.ToString() : null;
 
             if (pos < 1) pos = 1;
@@ -178,12 +178,12 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count >= 4 && args[3] == null) return null;
 
             int pos = 1;
-            if (args.Count >= 3 && !int.TryParse(args[2]?.ToString(), out pos)) pos = 1;
+            if (args.Count >= 3 && !NumberText.TryToWhole(args[2], out pos)) pos = 1;
             int occ = 1;
-            if (args.Count >= 4 && !int.TryParse(args[3]?.ToString(), out occ)) occ = 1;
+            if (args.Count >= 4 && !NumberText.TryToWhole(args[3], out occ)) occ = 1;
             if (args.Count >= 5 && args[4] == null) return null;
             int option = 0;
-            if (args.Count >= 5 && (!int.TryParse(args[4]!.ToString(), out option) || option is not (0 or 1)))
+            if (args.Count >= 5 && (!NumberText.TryToWhole(args[4], out option) || option is not (0 or 1)))
                 throw new ExecutionException($"REGEXP_INSTR: the option is '{args[4]}', but it must be 0 (start of the match) or 1 (the position after it).");
             string? flags = args.Count >= 6 ? args[5]?.ToString() : null;
 
@@ -222,7 +222,7 @@ namespace ETL_SQL.Engine.Functions
             if (args.Count >= 3 && args[2] == null) return null;
 
             int pos = 1;
-            if (args.Count >= 3 && !int.TryParse(args[2]?.ToString(), out pos)) pos = 1;
+            if (args.Count >= 3 && !NumberText.TryToWhole(args[2], out pos)) pos = 1;
             string? flags = args.Count >= 4 ? args[3]?.ToString() : null;
 
             if (pos < 1) pos = 1;

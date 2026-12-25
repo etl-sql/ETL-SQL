@@ -873,7 +873,7 @@ public class ExternalWindowEngine
             {
                 case "SUM":
                 case "AVG":
-                    _sum += NumberText.ToDecimal(value);
+                    _sum += NumericResult.Operand(value);
                     _isFloat |= NumericResult.IsFloat(value);
                     break;
                 case "MIN":
@@ -973,7 +973,7 @@ public class ExternalWindowEngine
             }
             if (value is null or DBNull) return;
             _nonNullCount += direction;
-            _sum += direction * NumberText.ToDecimal(value);
+            _sum += direction * NumericResult.Operand(value);
             _isFloat |= NumericResult.IsFloat(value);
         }
 

@@ -20,13 +20,23 @@ public static class NumericResult
     /// <summary>The FLOAT result of a function such as SQRT, with the 15 digits that are exact.</summary>
     public static object Float(double value) => ToFloat((decimal)value);
 
+    /// <summary>A value to add up. Text is no integer, whatever number it holds.</summary>
+    public static decimal Operand(object? value)
+    {
+        var number = NumberText.ToDecimal(value);
+        return value is string ? KeepPlace(number) : number;
+    }
+
+    /// <summary>The result of rounding: an integer stays one, and FLOAT stays FLOAT.</summary>
+    public static object Rounded(object? input, decimal result) =>
+        IsFloat(input) ? ToFloat(result) : IsInteger(input) ? result : KeepPlace(result);
+
     /// <summary>A sum, or another result that has the type of its input.</summary>
     public static object Of(decimal value, bool isFloat) => isFloat ? ToFloat(value) : value;
 
-    /// <summary>A division that never drops the fraction, as in SAFE_DIVIDE.</summary>
+    /// <summary>A division that never drops the fraction, as in SAFE_DIVIDE. Its result is no integer.</summary>
     public static object Quotient(object? left, object? right, decimal quotient) =>
-        IsFloat(left) || IsFloat(right) ? ToFloat(quotient)
-        : left is string || right is string || (IsInteger(left) && IsInteger(right)) ? quotient : KeepPlace(quotient);
+        IsFloat(left) || IsFloat(right) ? ToFloat(quotient) : KeepPlace(quotient);
 
     // DECIMAL and FLOAT can both hold -0, which would print as "-0".
     private static double ToFloat(decimal value) => value == 0m ? 0d : (double)value;
@@ -34,6 +44,6 @@ public static class NumericResult
     public static object Average(decimal sum, long count, bool isFloat)
     {
         var average = sum / count;
-        return isFloat ? ToFloat(average) : sum.Scale > 0 ? KeepPlace(average) : average;
+        return isFloat ? ToFloat(average) : KeepPlace(average);
     }
 }
