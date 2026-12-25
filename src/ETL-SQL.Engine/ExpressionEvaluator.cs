@@ -717,6 +717,9 @@ public class ExpressionEvaluator
         if (fn == "CURRENT_DATE") return DateOnly.FromDateTime(DateTime.Today);
         if (fn == "CURRENT_TIME") return DateTime.Now.TimeOfDay;
 
+        if (IsLazy(fn, f.Arguments.Count) && _context.FunctionRegistry.IsRegistered(fn))
+            return await EvaluateLazily(fn, f.Arguments, context ?? Row.Empty, scope);
+
         var args = new List<object?>(f.Arguments.Count);
         var carried = new List<object?>(f.Arguments.Count);
         for (int i = 0; i < f.Arguments.Count; i++)
@@ -753,6 +756,31 @@ public class ExpressionEvaluator
         // The body of a user-defined function is script code, so it gets the protected arguments
         // themselves: a PRINT inside it must mask them too.
         return await _context.EvaluateUserDefinedFunction(f, carried, context ?? Row.Empty);
+    }
+
+    /// <summary>The functions that stop at the argument they return, as CASE does. Another number of arguments goes the normal way.</summary>
+    private static bool IsLazy(string function, int arguments) => function switch
+    {
+        "COALESCE" => arguments > 0,
+        "ISNULL" or "IFNULL" or "NVL" => arguments == 2,
+        "NVL2" => arguments == 3,
+        "DECODE" => arguments >= 3,
+        _ => false
+    };
+
+    // All arguments were evaluated before, so COALESCE(63, 1/0) was an error (#471).
+    private async ValueTask<object?> EvaluateLazily(string function, List<Expression> arguments, Row context, ProtectionScope scope)
+    {
+        var first = await Operand(arguments[0], context, scope);
+        if (function == "NVL2") return await Operand(arguments[first.IsNull() ? 2 : 1], context, scope);
+        if (function == "DECODE")
+        {
+            for (var i = 1; i < arguments.Count - 1; i += 2)
+                if (EvaluationUtils.IsSoftEqual(first, await Operand(arguments[i], context, scope))) return await Operand(arguments[i + 1], context, scope);
+            return arguments.Count % 2 == 0 ? await Operand(arguments[^1], context, scope) : null;
+        }
+        for (var i = 1; i < arguments.Count && first.IsNull(); i++) first = await Operand(arguments[i], context, scope);
+        return first;
     }
 
     private FunctionLookupKeys GetFunctionLookupKeys(FunctionCallExpression f)

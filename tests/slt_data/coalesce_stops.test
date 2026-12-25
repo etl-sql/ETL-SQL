@@ -1,0 +1,50 @@
+# These functions evaluate an argument only when they need it (#471).
+
+query IIIII nosort
+SELECT COALESCE(63, 1/0), ISNULL(63, 1/0), IFNULL(63, 1/0), NVL(63, 1/0), COALESCE(NULL, 5, 1/0)
+----
+63
+63
+63
+63
+5
+
+query III nosort
+SELECT NVL2(1, 2, 1/0), NVL2(NULL, 1/0, 3), DECODE(1, 1, 10, 1/0)
+----
+2
+3
+10
+
+query III nosort
+SELECT DECODE(2, 1, 1/0, 2, 20, 3, 1/0, 1/0), DECODE(5, 1, 1/0, 50), DECODE(5, 1, 1/0)
+----
+20
+50
+NULL
+
+query II nosort
+SELECT COALESCE(NULL, NULL), ISNULL(NULL, NULL)
+----
+NULL
+NULL
+
+statement error Divide by zero
+SELECT COALESCE(NULL, 1/0)
+
+statement ok
+CREATE TABLE t(x INT, y INT)
+
+statement ok
+INSERT INTO t VALUES (1, 0), (NULL, 2)
+
+query I nosort
+SELECT COALESCE(x, 4 / y) FROM t ORDER BY 1
+----
+1
+2
+
+query I nosort
+SELECT COALESCE(SUM(x), 1 / MIN(y)) FROM t
+----
+1
