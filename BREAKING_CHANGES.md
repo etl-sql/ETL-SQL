@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `ASSERT TABLE` finds differences that it missed (#452)
+- **What changed**: Two texts such as `'007'` and `'7'` matched because both are numbers. Binary values always matched, and times that differ only in the fraction of a second matched. These differences make the assertion fail now.
+- **Who is affected**: Test scripts whose tables have such differences.
+- **Migration**: Correct the script or the expected table. To compare texts as numbers, add a `TOLERANCE`, or use `CAST` in both tables.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `PARALLEL` refuses a sum over its branches (#451)
 - **What changed**: Each branch of `PARALLEL` and `PARALLEL FOR` has its own copy of the variables. `SET @t = @t + 1` in several branches lost the values of the other branches; it is an error now.
 - **Who is affected**: Scripts that count or collect values in a variable inside `PARALLEL`. Their results were wrong.

@@ -217,63 +217,24 @@ public class AssertTableStatementHandler(ILogger logger) : IStatementHandler
         return true;
     }
 
-    private static bool ValuesMatch(object? v1, object? v2, decimal? tolerance)
+    // COMPAT_BREAK: 0.24 — '007' matched '7', every binary value matched, and fractions of a second did not count (#452).
+    private static bool ValuesMatch(object? actual, object? expected, decimal? tolerance)
     {
-        if (v1 == null && v2 == null) return true;
-        if (v1 == null || v2 == null) return false;
+        if (actual == null || expected == null) return actual == null && expected == null;
 
-        // Try numeric comparison if tolerance or numeric values
-        if (TryGetDecimal(v1, out var d1) && TryGetDecimal(v2, out var d2))
-        {
-            if (tolerance.HasValue)
-                return Math.Abs(d1 - d2) <= tolerance.Value;
-            return d1 == d2;
-        }
+        if (tolerance is { } limit && TryGetDecimal(actual, out var actualNumber) && TryGetDecimal(expected, out var expectedNumber))
+            return Math.Abs(actualNumber - expectedNumber) <= limit;
 
-        // Try boolean comparison
-        if (v1 is bool b1 && v2 is bool b2)
-            return b1 == b2;
-
-        // String comparison
-        var s1 = v1.ToString() ?? "";
-        var s2 = v2.ToString() ?? "";
-        return string.Equals(s1, s2, StringComparison.Ordinal);
+        return actual is string actualText && expected is string expectedText
+            ? string.Equals(actualText, expectedText, StringComparison.Ordinal)
+            : EvaluationUtils.CompareConstants(actual, expected, caseSensitive: true) == 0;
     }
 
-    private static bool TryGetDecimal(object value, out decimal result)
+    private static bool TryGetDecimal(object value, out decimal number)
     {
-        switch (value)
-        {
-            case decimal d:
-                result = d;
-                return true;
-            case int i:
-                result = i;
-                return true;
-            case long l:
-                result = l;
-                return true;
-            case short s:
-                result = s;
-                return true;
-            case byte b:
-                result = b;
-                return true;
-            case double dbl:
-                if (double.IsNaN(dbl) || double.IsInfinity(dbl)) { result = 0; return false; }
-                result = (decimal)dbl;
-                return true;
-            case float flt:
-                if (float.IsNaN(flt) || float.IsInfinity(flt)) { result = 0; return false; }
-                result = (decimal)flt;
-                return true;
-            case string str when decimal.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed):
-                result = parsed;
-                return true;
-            default:
-                result = 0;
-                return false;
-        }
+        number = 0;
+        return value is not (bool or byte[]) && decimal.TryParse(
+            Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
     }
 
     private static string FormatRow(Row row, IReadOnlyList<string> columns)
