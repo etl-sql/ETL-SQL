@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -111,6 +112,11 @@ public class ExpectSchemaStatementHandler : IStatementHandler
             }
         }
 
+        // COMPAT_BREAK: 0.24 — NOT NULL was read and then ignored (#442).
+        var notNull = expectedColumns.Where(c => c.NotNull && actual.ContainsKey(c.ColumnName)).Select(c => c.ColumnName).ToList();
+        foreach (var column in await FindColumnsWithNullAsync(context.Connections[stmt.Target], notNull, context))
+            issues.Add($"  NULL VALUE: {column} (expected NOT NULL)");
+
         if (issues.Count == 0)
         {
             _logger.Debug($"EXPECT SCHEMA '{stmt.Target}' passed — no drift detected.");
@@ -170,40 +176,45 @@ public class ExpectSchemaStatementHandler : IStatementHandler
         return schema;
     }
 
+    /// <summary>The columns that have a NULL in a row. A declaration that only allows NULL is not a problem.</summary>
+    private static async Task<List<string>> FindColumnsWithNullAsync(
+        IDataSource source, List<string> columns, IExecutionContext context)
+    {
+        var found = new List<string>();
+        var left = new List<string>(columns);
+        if (left.Count == 0) return found;
+
+        await foreach (var batch in source.ReadBatches(context.EffectiveBatchSize).WithCancellation(context.CancellationToken))
+        {
+            for (var i = left.Count - 1; i >= 0; i--)
+            {
+                var column = left[i];
+                if (!batch.Rows.Exists(row => row[column] is null or DBNull)) continue;
+                found.Add(column);
+                left.RemoveAt(i);
+            }
+            if (left.Count == 0) break;
+        }
+        return columns.Where(found.Contains).ToList();
+    }
+
     // ── Type family comparison ───────────────────────────────────────────────
 
     private static bool SameTypeFamily(string expected, string actual) =>
-        GetFamily(expected) == GetFamily(actual);
+        GetFamily(expected).Equals(GetFamily(actual), StringComparison.OrdinalIgnoreCase);
 
-    private enum TypeFamily { Integer, Decimal, String, Date, Boolean, Binary, Unknown }
-
-    private static TypeFamily GetFamily(string rawType)
+    // The catalog knows the other names of a type. A type without a family is only equal to itself (#442).
+    private static string GetFamily(string rawType)
     {
-        var t = NormalizeBase(rawType).ToUpperInvariant();
-        return t switch
+        var name = TypeCatalog.Find(rawType)?.Name ?? NormalizeBase(rawType).Trim().ToUpperInvariant();
+        return name switch
         {
-            "INT" or "INTEGER" or "BIGINT" or "SMALLINT" or "TINYINT"
-                => TypeFamily.Integer,
-
-            "DECIMAL" or "NUMERIC" or "MONEY" or "SMALLMONEY"
-            or "FLOAT" or "REAL" or "DOUBLE"
-                => TypeFamily.Decimal,
-
-            "VARCHAR" or "NVARCHAR" or "CHAR" or "NCHAR" or "TEXT" or "NTEXT"
-            or "VARCHAR2" or "CLOB" or "STRING"
-                => TypeFamily.String,
-
-            "DATE" or "DATETIME" or "DATETIME2" or "SMALLDATETIME"
-            or "TIMESTAMP" or "DATETIMEOFFSET"
-                => TypeFamily.Date,
-
-            "BIT" or "BOOLEAN" or "BOOL"
-                => TypeFamily.Boolean,
-
-            "VARBINARY" or "BINARY" or "BLOB" or "IMAGE"
-                => TypeFamily.Binary,
-
-            _ => TypeFamily.Unknown
+            "TINYINT" or "SMALLINT" or "BIGINT" => "INT",
+            "REAL" or "FLOAT" or "SMALLMONEY" => "DECIMAL",
+            "DATETIME" or "DATETIMEOFFSET" => "DATE",
+            "CLOB" => "VARCHAR",
+            "IMAGE" => "VARBINARY",
+            _ => name
         };
     }
 

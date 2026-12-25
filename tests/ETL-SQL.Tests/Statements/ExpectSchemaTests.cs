@@ -269,5 +269,80 @@ namespace ETL_SQL.Tests.Statements
                 EXPECT SCHEMA #data FROM '{specPath}' ON DRIFT WARN;
             "));
         }
+
+        // ── NOT NULL and types (#442) ─────────────────────────────────────────
+
+        [Theory]
+        [Trait("CompatBreak", "0.24")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task NotNull_FailsWhenARowHasNull(bool storedByRow)
+        {
+            var ev = GetEvaluator();
+            ev.IsPersistentSession = storedByRow;
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse(@"
+                CREATE TABLE #data (Id INT, Name VARCHAR(50), Note VARCHAR(50));
+                INSERT INTO #data VALUES (1, 'Alice', NULL), (NULL, 'Bob', NULL);
+                EXPECT SCHEMA #data (Id INT NOT NULL, Name VARCHAR NOT NULL, Note VARCHAR);
+            ")));
+            Assert.Contains("NULL VALUE", ex.Message);
+            Assert.Contains("Id", ex.Message);
+            Assert.DoesNotContain("Name", ex.Message);
+            Assert.DoesNotContain("Note", ex.Message);
+        }
+
+        [Fact]
+        public async Task NotNull_PassesWhenNoRowHasNull_AlsoIfTheColumnAllowsIt()
+        {
+            await GetEvaluator().Evaluate(Parse(@"
+                SELECT 1 AS Id, '' AS Name INTO #data;
+                EXPECT SCHEMA #data (id INT NOT NULL, NAME VARCHAR NOT NULL);
+            "));
+        }
+
+        [Fact]
+        public async Task NotNull_OnDriftWarn_GoesOn()
+        {
+            var ev = GetEvaluator();
+            await ev.Evaluate(Parse(@"
+                CREATE TABLE #data (Id INT);
+                INSERT INTO #data VALUES (NULL);
+                EXPECT SCHEMA #data (Id INT NOT NULL) ON DRIFT WARN;
+                SELECT 'went on' AS s;
+            "));
+            Assert.Equal("went on", ev.LastResult!.Rows[0]["s"]);
+        }
+
+        [Fact]
+        [Trait("CompatBreak", "0.24")]
+        public async Task NotNull_InAJsonSpec_FailsOnlyForAColumnThatIsNotNullable()
+        {
+            string specPath = System.IO.Path.Combine(FindProjectRoot(), "tests", "testdata", "Specs", "customer_spec.json").Replace("\\", "/");
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() => GetEvaluator().Evaluate(Parse($@"
+                CREATE TABLE #data (customer_id INT, first_name VARCHAR(50), last_name VARCHAR(50), email VARCHAR(255), signup_date DATE, is_active BIT);
+                INSERT INTO #data VALUES (NULL, 'a', 'b', 'c', '2026-01-01', 1);
+                EXPECT SCHEMA #data FROM '{specPath}';
+            ")));
+            Assert.Contains("NULL VALUE", ex.Message);
+            Assert.Contains("customer_id", ex.Message);
+        }
+
+        [Theory]
+        [Trait("CompatBreak", "0.24")]
+        [InlineData("TIME", "UNIQUEIDENTIFIER")]
+        [InlineData("UNIQUEIDENTIFIER", "TIME")]
+        public async Task TypesWithoutAFamily_AreNotEqual(string actual, string expected)
+        {
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() => GetEvaluator().Evaluate(Parse(
+                $"CREATE TABLE #data (C {actual}); EXPECT SCHEMA #data (C {expected});")));
+            Assert.Contains("TYPE DRIFT", ex.Message);
+        }
+
+        [Theory]
+        [InlineData("TIME", "TIME")]
+        [InlineData("UNIQUEIDENTIFIER", "UUID")]
+        [InlineData("JSON", "VARCHAR")]
+        public async Task TheSameTypeByAnotherName_Passes(string actual, string expected) =>
+            await GetEvaluator().Evaluate(Parse($"CREATE TABLE #data (C {actual}); EXPECT SCHEMA #data (C {expected});"));
     }
 }

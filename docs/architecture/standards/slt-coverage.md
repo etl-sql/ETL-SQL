@@ -152,6 +152,7 @@ history. Review coordinated file and manifest edits together. Run
 | evidence/slt_lang_update.test | 18 | 9 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | exact_numeric.test | 2 | 2 | DI | Memory and spill | Arrow and JSON eligible | Local |
 | expect_rules.test | 45 | 60 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| expect_schema.test | 12 | 0 | — | Memory and spill | Arrow and JSON eligible | Local |
 | expressions.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | functions.test | 2 | 9 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |

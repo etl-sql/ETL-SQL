@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `EXPECT SCHEMA` checks `NOT NULL` and more types (#442)
+- **What changed**: `NOT NULL`, and a column in a JSON specification without `"nullable": true`, were ignored. The check now fails if a row has NULL in that column. `TIME` and `UNIQUEIDENTIFIER` were treated as the same type. They are different now.
+- **Who is affected**: Scripts that use `EXPECT SCHEMA` with `NOT NULL` or with a JSON specification, on data that has NULL.
+- **Migration**: Remove `NOT NULL`, or set `"nullable": true`, for a column that may have NULL. `ON DRIFT WARN` logs a warning instead.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `WAITFOR` needs `hh:mm:ss`, and `WAIT UNTIL` and `WHILE` use the rule of `IF` (#441)
 - **What changed**: `WAITFOR DELAY '3'` waited 3 days, `'24:00:00'` waited 24 days and NULL did not wait. They are errors now. `WAIT UNTIL` went on for a `DECIMAL` or `SMALLINT` 0 and for the text `'false'`; it waits now. `WHILE` with a number never ran; it runs while the number is not 0.
 - **Who is affected**: Scripts that give a wait of 24 hours or more, or that use a number or text as the condition of `WAIT UNTIL` or `WHILE`.
