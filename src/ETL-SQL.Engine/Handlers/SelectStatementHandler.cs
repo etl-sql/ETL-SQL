@@ -50,7 +50,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (SelectAssignment.TryRead(statement, context, out var assigned, out var variables))
         {
             await SelectColumnBinder.ValidateAsync((SelectStatement)assigned, context);
-            await SelectAssignment.RunAsync((SelectStatement)statement, EvaluateQuery(assigned, context), variables, context);
+            var values = EvaluateQuery(assigned, context);
+            if (context.GetForClause(assigned) is { } format) values = context.EvaluateForClause(values, format);
+            await SelectAssignment.RunAsync((SelectStatement)statement, values, variables, context);
             return;
         }
 

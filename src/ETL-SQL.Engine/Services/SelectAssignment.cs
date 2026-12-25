@@ -34,11 +34,19 @@ internal static class SelectAssignment
 
         if (!select.Columns.Any(IsAssignment)) return false;
         if (select.IntoTable != null || !select.Columns.All(IsAssignment)) throw Mixed(select);
+        if (select.ForClause != null)
+            throw new ExecutionException("A SELECT that sets a variable can't have FOR JSON or FOR XML. Use SELECT ... INTO @variable FROM ... FOR JSON.",
+                null, select.Line, select.Column);
 
         variables.AddRange(select.Columns.Select(c => ((VariableExpression)((BinaryExpression)c.Expression).Left).Name));
         query = select with
         {
-            Columns = select.Columns.Select((c, i) => new SelectColumn(((BinaryExpression)c.Expression).Right, $"value{i + 1}")).ToList()
+            Columns = select.Columns.Select((c, i) => new SelectColumn(((BinaryExpression)c.Expression).Right, $"value{i + 1}", c.Metadata)
+            {
+                Expectations = c.Expectations,
+                Line = c.Line,
+                Column = c.Column
+            }).ToList()
         };
         return true;
     }

@@ -30,7 +30,7 @@ SELECT [DISTINCT] [TOP n [PERCENT] [WITH TIES]]
 | Clause | Description |
 | :--- | :--- |
 | `INTO #temp` | Materializes the query result into engine memory as a temporary table. |
-| `INTO @variable` | Assigns the result to a variable that is declared with a type such as `INT`. The query must have one column and at most one row. Without a row the variable is `NULL`. If the variable is not declared, or is declared as `TABLE`, it holds the rows as a table. |
+| `INTO @variable` | Assigns the result to a variable that is declared with a type such as `INT`. The query must have one column and at most one row. Without a row the variable is `NULL`. If the variable is not declared, or is declared as `TABLE`, it holds the rows as a table. With `FOR JSON` or `FOR XML` the variable gets the text. |
 | `SELECT @a = expr, @b = expr ...` | Sets declared variables. The query must return at most one row. Without a row the variables do not change. The same `SELECT` can't return other columns or have `INTO`. |
 | `WINDOW name AS (...)` | Defines a reusable named window clause for multiple `OVER name` function projections. |
 | `QUALIFY <cond>` | Filters calculated window function outputs without wrapping in a subquery or CTE. |

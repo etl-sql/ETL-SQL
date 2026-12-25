@@ -61,4 +61,30 @@ public class StmtValueAssignmentTests
         var evaluator = await RunAsync("DECLARE @x ENCRYPTED = 'z'; SELECT @x = name FROM #t WHERE id = 1;");
         Assert.IsType<ETL_SQL.Core.Data.ProtectedValue>(evaluator.VarContext.GetVariable("@x"));
     }
+
+    [Theory]
+    [InlineData("DECLARE @x INT = 9; SELECT @x = id EXPECT >= 2 ON FAILURE THROW FROM #t WHERE id = 1;")]
+    [InlineData("DECLARE @x INT = 9; SELECT id EXPECT >= 2 ON FAILURE THROW INTO @x FROM #t WHERE id = 1;")]
+    public async Task A_data_quality_rule_stops_the_assignment(string sql) =>
+        await Assert.ThrowsAnyAsync<System.Exception>(() => RunAsync(sql));
+
+    [Fact]
+    public async Task For_json_into_a_variable_gives_the_text() =>
+        Assert.Contains("\"id\":2", (await RunAsync("DECLARE @x VARCHAR(500); SELECT id INTO @x FROM #t FOR JSON PATH;")).VarContext.GetVariable("@x")!.ToString()!.Replace(" ", ""));
+
+    [Fact]
+    public async Task For_json_in_a_select_that_sets_a_variable_is_an_error()
+    {
+        var error = await Assert.ThrowsAnyAsync<System.Exception>(() => RunAsync("DECLARE @x VARCHAR(500); SELECT @x = id FROM #t WHERE id = 1 FOR JSON PATH;"));
+        Assert.Contains("FOR JSON", error.Message);
+    }
+
+    [Theory]
+    [InlineData("SELECT @x = @p;")]
+    [InlineData("SELECT @p INTO @x;")]
+    public async Task A_conversion_error_does_not_show_a_protected_value(string sql)
+    {
+        var error = await Assert.ThrowsAnyAsync<System.Exception>(() => RunAsync("DECLARE @p ENCRYPTED = 'never-echo-this'; DECLARE @x INT; " + sql));
+        Assert.DoesNotContain("never-echo-this", error.ToString());
+    }
 }
