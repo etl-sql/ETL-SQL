@@ -101,14 +101,15 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
                 row["Quarter"] = quarter;
                 row["YearQuarter"] = $"{dt.Year}-Q{quarter}";
                 row["Month"] = dt.Month;
-                row["MonthName"] = dt.ToString("MMMM");
-                row["MonthShortName"] = dt.ToString("MMM");
+                // COMPAT_BREAK: 0.24 — the names were in the language of the server (#434).
+                row["MonthName"] = dt.ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture);
+                row["MonthShortName"] = dt.ToString("MMM", System.Globalization.CultureInfo.InvariantCulture);
                 row["YearMonth"] = dt.Year * 100 + dt.Month;
                 row["Day"] = dt.Day;
                 // COMPAT_BREAK: 0.24 — Sunday was 0 (#417).
                 row["DayOfWeek"] = dt.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)dt.DayOfWeek;
-                row["DayName"] = dt.ToString("dddd");
-                row["DayShortName"] = dt.ToString("ddd");
+                row["DayName"] = dt.ToString("dddd", System.Globalization.CultureInfo.InvariantCulture);
+                row["DayShortName"] = dt.ToString("ddd", System.Globalization.CultureInfo.InvariantCulture);
                 row["DayOfYear"] = dt.DayOfYear;
                 row["ISOWeek"] = System.Globalization.ISOWeek.GetWeekOfYear(dt);
                 row["IsWeekend"] = isWeekend;

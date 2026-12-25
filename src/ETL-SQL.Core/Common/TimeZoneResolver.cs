@@ -43,6 +43,18 @@ public static class TimeZoneResolver
         { "Australia/Sydney", "AUS Eastern Standard Time" }
     };
 
+    // .NET turns these Windows ids into old IANA names, which Linux hosts such as Ubuntu 26.04 no longer have (#434).
+    private static readonly Dictionary<string, string> CurrentNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        { "US Eastern Standard Time", "America/Indiana/Indianapolis" },
+        { "Argentina Standard Time", "America/Argentina/Buenos_Aires" },
+        { "Greenland Standard Time", "America/Nuuk" },
+        { "FLE Standard Time", "Europe/Kyiv" },
+        { "India Standard Time", "Asia/Kolkata" },
+        { "Nepal Standard Time", "Asia/Kathmandu" },
+        { "Myanmar Standard Time", "Asia/Yangon" }
+    };
+
     /// <summary>Resolves a zone identifier, accepting every spelling the rest of the language accepts.</summary>
     /// <exception cref="TimeZoneNotFoundException">The identifier is not a known zone on this host.</exception>
     public static TimeZoneInfo FindTimeZone(string zoneName)
@@ -56,6 +68,8 @@ public static class TimeZoneResolver
         }
         catch
         {
+            if (CurrentNames.TryGetValue(zoneName, out var current))
+                return TimeZoneInfo.FindSystemTimeZoneById(current);
             if (WindowsFallbacks.TryGetValue(zoneName, out var windowsId))
                 return TimeZoneInfo.FindSystemTimeZoneById(windowsId);
             throw;

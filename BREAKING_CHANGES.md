@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `GENERATE CALENDAR` writes English names (#434)
+- **What changed**: `MonthName`, `MonthShortName`, `DayName` and `DayShortName` were in the language of the server. They are now always English, as in the other date functions.
+- **Who is affected**: Scripts that use `GENERATE CALENDAR` on a server with another language than English.
+- **Migration**: Join a table with the names you need, or use `CASE`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `EXPECT EXPR` skips unknown conditions, and an unused `ON FAILURE` clause is an error (#432)
 - **What changed**: A condition that is unknown because of a `NULL` failed the row; the row now passes, as with every rule except `NOT NULL`. An `ON FAILURE` clause of the statement that no column uses was ignored; it is now an error.
 - **Who is affected**: Scripts with `EXPECT EXPR` on columns that can be `NULL`, or with a leftover `ON FAILURE` clause.
