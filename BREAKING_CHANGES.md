@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: A column that the target does not have is an error (#445)
+- **What changed**: `INSERT`, `BULK INSERT` and `MERGE` ignored a column that the target table does not have, and its value was lost. That is an error now. A column that is named twice in a column list, or in `MERGE ... UPDATE SET`, is an error too.
+- **Who is affected**: Scripts with a misspelled or old column name in a column list or in `MERGE ... UPDATE SET`. Temp tables, files and SQLite tables are affected; other databases already gave an error.
+- **Migration**: Correct the name, or remove the column. Check the loaded data: the column that was meant has NULL or its default.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `GENERATE_SERIES` gives an error instead of a part of the series (#444)
 - **What changed**: A series with more than 1,000,000 values stopped after 1,000,001 without an error, and is an error now. A start, stop or step with a fraction was rounded, and is an error now.
 - **Who is affected**: Scripts that create very long series or pass fractions.

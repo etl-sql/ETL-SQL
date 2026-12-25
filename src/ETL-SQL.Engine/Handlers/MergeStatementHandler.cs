@@ -44,6 +44,12 @@ public class MergeStatementHandler : IStatementHandler
 
         if (targetSource == null) throw new ExecutionException($"Unknown target connection: {targetConnName}");
         if (sourceSource == null) throw new ExecutionException($"Unknown source connection: {stmt.SourceTable.ToSql()}");
+        foreach (MergeActionClause clause in stmt.MatchedClauses.Concat<MergeActionClause>(stmt.NotMatchedClauses))
+        {
+            await InsertTarget.RequireColumnsAsync(clause.InsertColumns, targetSource, $"the INSERT of MERGE INTO {targetConnName}", stmt, context);
+            await InsertTarget.RequireColumnsAsync(
+                clause.UpdateAssignments?.Select(a => a.ColumnName).ToList(), targetSource, $"the UPDATE of MERGE INTO {targetConnName}", stmt, context);
+        }
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await targetSource.GetColumnsAsync(context.CancellationToken));
 
         // Record column-level lineage for MERGE actions

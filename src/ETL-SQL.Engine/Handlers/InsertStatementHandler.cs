@@ -47,6 +47,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         if (destination == null)
             throw new ExecutionException($"Unknown connection: {connName} at Line {stmt.Line}");
         _logger.Debug("Destination resolved as {DestinationType}", destination.GetType().Name);
+        await InsertTarget.RequireColumnsAsync(stmt.Columns, destination, $"INSERT INTO {connName}", stmt, context);
         if (stmt.SelectQuery != null && stmt.SelectQuery is SelectStatement select)
         {
             var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

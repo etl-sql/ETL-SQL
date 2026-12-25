@@ -20,6 +20,8 @@ Every row needs one value for each target column. A column that the list leaves 
 
 - A temp table must exist. An `INSERT` into an unknown `#table` is an error, so that a misspelt name does not take the
   rows. Create the table with `CREATE TABLE`, or use [`SELECT ... INTO`](select.md) to create it from a query.
+- Each name in the column list must be a column of the table, and can occur once. Another name is an error, and nothing
+  is written.
 - The query must return as many columns as the target list has. Another number is an error, and nothing is written.
 - If the query has the same names as the target in another order, the statement runs and gives a warning.
 - An `INSERT` into a temp table that fails adds no rows.

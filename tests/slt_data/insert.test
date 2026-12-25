@@ -117,3 +117,25 @@ Fruit
 4
 Veg
 2
+
+# A column list names each column once, and only columns of the table (#445).
+
+statement ok
+CREATE TABLE t445(code INTEGER, name VARCHAR(5))
+
+statement error
+INSERT INTO t445 (code, nmae) VALUES (1, 'a')
+
+statement error
+INSERT INTO t445 (code, nmae) SELECT 1, 'a'
+
+statement error
+INSERT INTO t445 (code, code) VALUES (1, 2)
+
+statement error
+MERGE INTO t445 AS t USING (SELECT 1 AS code) AS s ON t.code = s.code WHEN NOT MATCHED THEN INSERT (code, nmae) VALUES (s.code, 'a')
+
+query I nosort
+SELECT COUNT(*) FROM t445
+----
+0

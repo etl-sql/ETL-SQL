@@ -372,7 +372,7 @@ history. Review coordinated file and manifest edits together. Run
 | index/view/100/slt_good_5.test | 4440 | 3962 | I | Memory (index lane) | — | Mirror |
 | index/view/1000/slt_good_0.test | 4501 | 3192 | I | Memory (index lane) | — | Mirror |
 | index/view/10000/slt_good_0.test | 10380 | 332 | I | Memory (index lane) | — | Mirror |
-| insert.test | 14 | 10 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| insert.test | 19 | 11 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | join.test | 18 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | join_using.test | 27 | 51 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | json_xml.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |

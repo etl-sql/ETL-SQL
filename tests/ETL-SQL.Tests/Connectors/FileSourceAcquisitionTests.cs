@@ -618,7 +618,7 @@ public sealed class FileSourceAcquisitionTests : IDisposable
 
         var (_, error) = await Run(Sources + $"CREATE CONNECTION d AS FLATFILE(PATH='{P("dest.csv")}'); INSERT INTO d (a, other) SELECT a, b FROM s;");
 
-        Assert.Contains("no column 'other'", error!.Message);
+        Assert.Contains("Unknown column 'other'", error!.Message);
         Assert.Equal("b,a\nkeep,7\n", File.ReadAllText(P("dest.csv")).Replace("\r", ""));
     }
 
