@@ -28,11 +28,8 @@ public class WhileStatementHandler : IStatementHandler
         {
             if (_logger.IsDebugEnabled)
                 _logger.Debug("Evaluating WHILE condition");
-            var conditionResult = ProtectedValue.Reveal(
-                await context.EvaluateValue(stmt.Condition, Row.Empty), RevealCapability.Computation);
-            bool condition = conditionResult is bool b && b;
-
-            if (!condition) break;
+            // COMPAT_BREAK: 0.24 — only a BIT was true, so WHILE 1 never ran (#441).
+            if (!await context.EvaluateCondition(stmt.Condition, Row.Empty)) break;
 
             try
             {

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `WAITFOR` needs `hh:mm:ss`, and `WAIT UNTIL` and `WHILE` use the rule of `IF` (#441)
+- **What changed**: `WAITFOR DELAY '3'` waited 3 days, `'24:00:00'` waited 24 days and NULL did not wait. They are errors now. `WAIT UNTIL` went on for a `DECIMAL` or `SMALLINT` 0 and for the text `'false'`; it waits now. `WHILE` with a number never ran; it runs while the number is not 0.
+- **Who is affected**: Scripts that give a wait of 24 hours or more, or that use a number or text as the condition of `WAIT UNTIL` or `WHILE`.
+- **Migration**: Write the wait as `hh:mm:ss`, below 24 hours. Repeat it in a loop for a longer wait. Compare a condition with a value, such as `@n > 0`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `XMLTABLE` refuses XML that is not well formed (#439)
 - **What changed**: It gave an empty table. It is an error now.
 - **Who is affected**: Scripts that use `XMLTABLE` on text that may not be XML.

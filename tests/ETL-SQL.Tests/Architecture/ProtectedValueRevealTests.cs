@@ -29,8 +29,6 @@ public sealed class ProtectedValueRevealTests
         "ETL-SQL.Engine/ExpressionEvaluator.cs",
         "ETL-SQL.Engine/Handlers/DeclareStatementHandler.cs",
         "ETL-SQL.Engine/Handlers/UsePasswordStatementHandler.cs",
-        "ETL-SQL.Engine/Handlers/WaitForStatementHandler.cs",
-        "ETL-SQL.Engine/Handlers/WhileStatementHandler.cs",
         "ETL-SQL.Engine/ProtectionScope.cs",
         "ETL-SQL.Engine/Services/RowExpressionCompiler.cs",
         "ETL-SQL.Engine/Services/VariableScopeManager.cs",

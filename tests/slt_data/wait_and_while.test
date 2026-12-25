@@ -1,0 +1,46 @@
+# WAITFOR, WAIT UNTIL and the condition of WHILE. The expected values come from the reference pages (#441).
+
+statement ok
+WAITFOR DELAY '00:00:00'
+
+statement ok
+WAITFOR DELAY '00:00:00.010'
+
+statement ok
+WAITFOR DELAY '00:00'
+
+statement error
+WAITFOR DELAY '3'
+
+statement error
+WAITFOR DELAY '24:00:00'
+
+statement error
+WAITFOR DELAY '-00:00:01'
+
+statement error
+WAITFOR DELAY NULL
+
+statement error
+WAITFOR TIME '24:00:00'
+
+statement ok
+WAIT UNTIL 1
+
+statement ok
+WAIT UNTIL (SELECT COUNT(*) FROM (SELECT 1 AS a) t) > 0
+
+query I nosort
+DECLARE @n INT = 3; DECLARE @runs INT = 0; WHILE @n BEGIN SET @n = @n - 1; SET @runs = @runs + 1; END; SELECT @runs
+----
+3
+
+query I nosort
+DECLARE @runs INT = 0; WHILE NULL BEGIN SET @runs = @runs + 1; BREAK; END; SELECT @runs
+----
+0
+
+query I nosort
+DECLARE @runs INT = 0; WHILE 1 BEGIN SET @runs = @runs + 1; IF @runs = 5 BREAK; END; SELECT @runs
+----
+5
