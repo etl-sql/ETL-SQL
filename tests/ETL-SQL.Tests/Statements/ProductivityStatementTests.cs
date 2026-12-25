@@ -499,7 +499,7 @@ USING ROLLING_AGGREGATE (
             CREATE TABLE #b (id INT, s VARCHAR(5)); INSERT INTO #b VALUES (1, 'x'), (7, 'y');
             COMPARE DATASETS {datasets} KEY (id) INTO #diff;", "#diff"));
 
-        Assert.Contains("#a has more than one row with the key id = 7", error.Message);
+        Assert.Contains("#a has more than one row with the same key (id)", error.Message);
     }
 
     // The keys of the source stay in memory to find a duplicate, so they count against the limit too.

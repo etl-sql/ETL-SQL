@@ -82,7 +82,7 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
                 var retained = row.Clone();
                 Retain(EstimateRetainedBaselineBytes(retained), "baseline");
 
-                if (!baselineMap.TryAdd(key, retained)) throw Duplicate(stmt.BaselineTable, stmt.KeyColumns, row);
+                if (!baselineMap.TryAdd(key, retained)) throw Duplicate(stmt.BaselineTable, stmt.KeyColumns);
             }
         }
 
@@ -140,7 +140,7 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
                     var key = KeyOf(sRow, stmt.KeyColumns);
-                    if (!sourceKeys.Add(key)) throw Duplicate(stmt.SourceTable, stmt.KeyColumns, sRow);
+                    if (!sourceKeys.Add(key)) throw Duplicate(stmt.SourceTable, stmt.KeyColumns);
                     Retain(64L + stmt.KeyColumns.Sum(c => Row.EstimateValueBytes(sRow[c])), "source");
 
                     if (!baselineMap.TryGetValue(key, out var bRow))
@@ -203,9 +203,9 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         new(keyCols.Select(c => row[c]).ToArray());
 
     // COMPAT_BREAK: 0.24 — one of the rows used to be left out, or compared twice, without notice (#415).
-    private static ExecutionException Duplicate(TableReference table, List<string> keyCols, Row row) =>
-        new($"COMPARE DATASETS: {table.TableName} has more than one row with the key "
-            + string.Join(", ", keyCols.Select(c => $"{c} = {(row[c] is null or DBNull ? "NULL" : row[c])}")) + ". Each key must be there only once.");
+    private static ExecutionException Duplicate(TableReference table, List<string> keyCols) =>
+        // Without the values: errors are logged, and a key can be personal data.
+        new($"COMPARE DATASETS: {table.TableName} has more than one row with the same key ({string.Join(", ", keyCols)}). Each key must be there only once.");
 
     private static void ValidateColumns(CompareDatasetsStatement stmt, IReadOnlyCollection<string> sourceColumns, IReadOnlyCollection<string> baselineColumns)
     {

@@ -40,6 +40,20 @@ namespace ETL_SQL.Engine.Engines
             var output = new List<Row>();
             int matchNumber = 1;
             var variables = patternVariables.ToList();
+            // With SKIP TO NEXT ROW the matches overlap, so the result can be much larger than the input.
+            using var memory = _context.MemoryArbiter.AcquireLease();
+            var budget = _context.OperatorMemoryGrantMB > 0 ? _context.OperatorMemoryGrantMB * 1024L * 1024L : long.MaxValue;
+            long outputBytes = 0;
+
+            void Add(Row row)
+            {
+                _context.CancellationToken.ThrowIfCancellationRequested();
+                output.Add(row);
+                outputBytes += row.EstimateHeapBytes();
+                if (outputBytes > budget || memory.RegisterAndCheckSpill(outputBytes))
+                    throw new ExecutionException("MATCH_RECOGNIZE exceeded its memory grant. Increase Engine:OperatorMemoryGrantMB, "
+                        + "read fewer rows, or use ONE ROW PER MATCH or AFTER MATCH SKIP PAST LAST ROW.");
+            }
 
             foreach (var partition in partitions)
             {
@@ -47,6 +61,7 @@ namespace ETL_SQL.Engine.Engines
                 var matcher = new Matcher(this, ordered, pattern, clause.Definitions);
                 for (int i = 0; i < ordered.Count;)
                 {
+                    _context.CancellationToken.ThrowIfCancellationRequested();
                     var match = await matcher.TryMatch(i);
                     if (match == null)
                     {
@@ -59,12 +74,12 @@ namespace ETL_SQL.Engine.Engines
                     {
                         for (var rowIndex = match.Start; rowIndex < match.EndExclusive; rowIndex++)
                         {
-                            output.Add(await BuildOutputRow(clause, ordered, match, matchNumber, rowIndex, totals, variables));
+                            Add(await BuildOutputRow(clause, ordered, match, matchNumber, rowIndex, totals, variables));
                         }
                     }
                     else
                     {
-                        output.Add(await BuildOutputRow(clause, ordered, match, matchNumber, null, totals, variables));
+                        Add(await BuildOutputRow(clause, ordered, match, matchNumber, null, totals, variables));
                     }
 
                     matchNumber++;
@@ -148,6 +163,7 @@ namespace ETL_SQL.Engine.Engines
 
             private async Task<bool> Match(int part, int index, int[] counts)
             {
+                ETL_SQL.Core.Common.StackGuard.Check();
                 if (part == pattern.Count) return true;
                 if (_failed.Contains((part, index))) return false;
 

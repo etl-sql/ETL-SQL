@@ -100,5 +100,19 @@ namespace ETL_SQL.Tests.Statements
 
             await Assert.ThrowsAnyAsync<Exception>(async () => await Build().ExecuteQuery(script.Statements[0]).ToListAsync());
         }
+
+        [Fact]
+        public async Task MatchRecognize_OverlappingMatches_StopAtTheMemoryGrant()
+        {
+            var ev = Build();
+            ev.OperatorMemoryGrantMB = 1;
+            var values = string.Join(", ", Enumerable.Range(1, 400).Select(i => $"({i})"));
+            var sql = $"SELECT id FROM (VALUES {values}) AS e(id) MATCH_RECOGNIZE (ORDER BY id MEASURES COUNT(*) AS n "
+                + "ALL ROWS PER MATCH AFTER MATCH SKIP TO NEXT ROW PATTERN (A+) DEFINE A AS A.id > 0) AS mr;";
+
+            var error = await Assert.ThrowsAnyAsync<System.Exception>(async () => await ev.ExecuteQuery(Parse(sql).Statements[0]).ToListAsync());
+
+            Assert.Contains("MATCH_RECOGNIZE exceeded its memory grant", error.Message);
+        }
     }
 }
