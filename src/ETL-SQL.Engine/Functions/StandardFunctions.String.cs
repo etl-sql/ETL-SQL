@@ -1,9 +1,9 @@
 using System;
-using ETL_SQL.Core.Common.Exceptions;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Functions;
 using ETL_SQL.Data;

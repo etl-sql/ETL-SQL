@@ -1,6 +1,5 @@
 using ETL_SQL.App;
 using ETL_SQL.Common;
-using MySqlDataSource = ETL_SQL.Connectors.MySql.MySqlDataSource;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
@@ -9,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using Testcontainers.MySql;
 using Xunit;
+using MySqlDataSource = ETL_SQL.Connectors.MySql.MySqlDataSource;
 
 namespace ETL_SQL.Tests.Integration;
 

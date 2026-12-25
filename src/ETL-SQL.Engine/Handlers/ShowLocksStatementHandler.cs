@@ -7,9 +7,9 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
-using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 
