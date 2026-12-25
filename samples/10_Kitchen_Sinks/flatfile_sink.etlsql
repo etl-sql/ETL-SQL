@@ -66,7 +66,7 @@ INSERT INTO custom_fmt.FILE SELECT * FROM #sample;
 PRINT 'Inserted ' + @@ROWCOUNT + ' rows into custom.csv';
 SELECT * FROM custom_fmt.FILE;
 
--- 7. Paging (START_AT, END_AT)
+-- 7. Skip lines above the header (START_AT) and rows at the end (END_AT)
 PRINT 'Testing Paging...';
 CREATE CONNECTION paged AS FLATFILE('samples/output/std.csv', HEADER=ON, START_AT=2, END_AT=3);
 SELECT * FROM paged.FILE;

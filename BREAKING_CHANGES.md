@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: A line break inside a quoted CSV field stays in the field (#446)
+- **What changed**: `FLATFILE` and `BULK INSERT` ended the row at a line break inside quotes, so one row became two damaged rows. The field now keeps the line break. A quote that never closes is an error. A quote that is not at the start of a field is ordinary text; it used to hide the delimiters after it. A written file ends its rows with `ROW_DELIMITER`, which was ignored.
+- **Who is affected**: Scripts that read files with line breaks or stray quotes in the text, or that write with `ROW_DELIMITER`.
+- **Migration**: Remove code that repaired such rows. If a file uses the quote character for something else, set another `TEXT_QUALIFIER`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: A column that the target does not have is an error (#445)
 - **What changed**: `INSERT`, `BULK INSERT` and `MERGE` ignored a column that the target table does not have, and its value was lost. That is an error now. A column that is named twice in a column list, or in `MERGE ... UPDATE SET`, is an error too.
 - **Who is affected**: Scripts with a misspelled or old column name in a column list or in `MERGE ... UPDATE SET`. Temp tables, files and SQLite tables are affected; other databases already gave an error.

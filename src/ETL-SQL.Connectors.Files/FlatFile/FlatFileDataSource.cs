@@ -30,6 +30,7 @@ namespace ETL_SQL.Connectors.FlatFile
         private readonly string? _countAtEndPattern;
         private readonly string? _headerFile;
         private readonly string _rowDelimiter;
+        private readonly bool _writesRowDelimiter;
         private readonly char? _escapeChar;
         private readonly string[]? _nullAsValues;  // one or more sentinel strings that map to null on read
         private readonly string? _nullAsWriteValue;  // the sentinel written for null values on write (first element)
@@ -176,6 +177,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
                 if (options.TryGetValue("ROW_DELIMITER", out var rd))
                 {
+                    _writesRowDelimiter = true;
                     _rowDelimiter = rd.ToUpperInvariant() switch
                     {
                         "LF" => "\n",
@@ -500,7 +502,8 @@ namespace ETL_SQL.Connectors.FlatFile
                     continue;
                 }
 
-                if (_textQualifier.HasValue && c == q)
+                // Inside a field, a quote is an ordinary character: 5" pipe.
+                if (_textQualifier.HasValue && c == q && sb.Length == 0)
                 {
                     i++;
                     while (i < line.Length)
@@ -556,7 +559,8 @@ namespace ETL_SQL.Connectors.FlatFile
                 return value;
 
             char q = _textQualifier.Value;
-            bool needsQuoting = value.Contains(_delimiter) || value.Contains(q) || value.Contains('\n') || value.Contains('\r');
+            bool needsQuoting = value.Contains(_delimiter) || value.Contains(q) || value.Contains('\n') || value.Contains('\r')
+                || value.Contains(_rowDelimiter, StringComparison.Ordinal);
 
             if (!needsQuoting) return value;
 
@@ -580,12 +584,12 @@ namespace ETL_SQL.Connectors.FlatFile
 
             using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
             using var reader = new StreamReader(stream, _encoding);
-            var recordReader = new RecordReader(reader, _rowDelimiter);
+            var recordReader = OpenRecordReader(reader);
 
             for (int i = 0; i < _startAtRows; i++)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                await recordReader.ReadRecordAsync(effectiveCancellationToken);
+                await recordReader.SkipLineAsync(effectiveCancellationToken);
             }
 
             string? headerLine = null;
@@ -825,59 +829,166 @@ namespace ETL_SQL.Connectors.FlatFile
             }
         }
 
-        private sealed class RecordReader
+        /// <summary>Whether the file ends without a row delimiter, so that an appended row would continue its last row.</summary>
+        private bool LastRowIsOpen(string path)
         {
-            private readonly StreamReader _reader;
-            private readonly string _rowDelimiter;
+            using var file = System.IO.File.OpenRead(path);
+            if (file.Length <= _encoding.GetPreamble().Length) return false;
+
+            string[] endings = _rowDelimiter is "\n" or "\r\n" or "\r" ? ["\n", "\r"] : [_rowDelimiter];
+            return !endings.Any(ending =>
+            {
+                var expected = _encoding.GetBytes(ending);
+                if (file.Length < expected.Length) return false;
+                var actual = new byte[expected.Length];
+                file.Seek(-expected.Length, SeekOrigin.End);
+                file.ReadExactly(actual);
+                return actual.AsSpan().SequenceEqual(expected);
+            });
+        }
+
+        private RecordReader OpenRecordReader(StreamReader reader) =>
+            new(reader, _rowDelimiter, _delimiter, _fixedColumns == null ? _textQualifier : null, _escapeChar);
+
+        /// <summary>Reads one row at a time. A row delimiter inside a quoted field belongs to the field (#446).</summary>
+        private sealed class RecordReader(StreamReader reader, string rowDelimiter, char delimiter, char? qualifier, char? escape)
+        {
+            /// <summary>Without a limit, a quote that never closes would read the rest of the file into memory.</summary>
+            private const int MaxQuotedRecordLength = 16 * 1024 * 1024;
+
+            private enum Place { FieldStart, Field, Quoted, AfterQuoted }
+
+            private readonly bool _endsAtNewLine = rowDelimiter is "\n" or "\r\n" or "\r";
             private readonly char[] _buffer = new char[16 * 1024];
-            private readonly StringBuilder _record = new();
+            private readonly StringBuilder _line = new();
             private int _position;
             private int _length;
+            private string _ending = "";
+            private long _linesRead;
 
-            public RecordReader(StreamReader reader, string rowDelimiter)
-            {
-                _reader = reader;
-                _rowDelimiter = rowDelimiter;
-            }
+            /// <summary>Reads one line of the file as it is. Quotes have no meaning in the lines above the header.</summary>
+            public async Task SkipLineAsync(CancellationToken cancellationToken) => await ReadLineAsync(cancellationToken);
 
             public async Task<string?> ReadRecordAsync(CancellationToken cancellationToken = default)
             {
-                if (_rowDelimiter == "\n" || _rowDelimiter == "\r\n" || _rowDelimiter == "\r")
-                    return await _reader.ReadLineAsync(cancellationToken);
+                var line = await ReadLineAsync(cancellationToken);
+                if (line == null || qualifier == null || !line.Contains(qualifier.Value)) return line;
 
-                _record.Clear();
-                int delimIdx = 0;
+                var place = Follow(line, Place.FieldStart);
+                if (place != Place.Quoted) return line;
+
+                var firstLine = _linesRead;
+                var record = new StringBuilder(line);
+                while (place == Place.Quoted)
+                {
+                    record.Append(_ending);
+                    line = await ReadLineAsync(cancellationToken);
+                    if (line == null)
+                        throw new ExecutionException($"The quoted field that starts in the row on line {firstLine} never closes. {Advice}");
+                    record.Append(line);
+                    if (record.Length > MaxQuotedRecordLength)
+                        throw new ExecutionException(
+                            $"The quoted field that starts in the row on line {firstLine} does not close within {MaxQuotedRecordLength} characters. {Advice}");
+                    place = Follow(line, place);
+                }
+                return record.ToString();
+            }
+
+            private const string Advice = "Correct the file, or set TEXT_QUALIFIER if this character is not a quote.";
+
+            /// <summary>Follows the quotes of a line in the way that <see cref="SplitLine"/> reads them.</summary>
+            private Place Follow(string line, Place place)
+            {
+                for (int i = 0; i < line.Length; i++)
+                {
+                    char c = line[i];
+                    if (place != Place.AfterQuoted && c == escape && i + 1 < line.Length)
+                    {
+                        i++;
+                        if (place == Place.FieldStart) place = Place.Field;
+                    }
+                    else if (place == Place.Quoted)
+                    {
+                        if (c != qualifier) continue;
+                        if (i + 1 < line.Length && line[i + 1] == qualifier) i++;
+                        else place = Place.AfterQuoted;
+                    }
+                    else if (c == delimiter) place = Place.FieldStart;
+                    else if (place == Place.FieldStart && !char.IsWhiteSpace(c))
+                        place = c == qualifier ? Place.Quoted : Place.Field;
+                }
+                return place;
+            }
+
+            private async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
+            {
+                _line.Clear();
+                _ending = "";
+                int matched = 0;
 
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (_position >= _length)
+                    if (_position >= _length && !await FillAsync(cancellationToken))
                     {
-                        _length = await _reader.ReadAsync(_buffer.AsMemory(0, _buffer.Length), cancellationToken);
-                        _position = 0;
-                        if (_length == 0) return _record.Length > 0 ? _record.ToString() : null;
+                        if (_line.Length == 0) return null;
+                        _linesRead++;
+                        return _line.ToString();
+                    }
+
+                    if (_endsAtNewLine)
+                    {
+                        int found = _buffer.AsSpan(_position, _length - _position).IndexOfAny('\r', '\n');
+                        if (found < 0)
+                        {
+                            _line.Append(_buffer, _position, _length - _position);
+                            _position = _length;
+                            continue;
+                        }
+
+                        var line = _line.Length == 0
+                            ? new string(_buffer, _position, found)
+                            : _line.Append(_buffer, _position, found).ToString();
+                        _position += found;
+                        _ending = _buffer[_position++] == '\n' ? "\n" : "\r";
+                        if (_ending == "\r" && (_position < _length || await FillAsync(cancellationToken)) && _buffer[_position] == '\n')
+                        {
+                            _position++;
+                            _ending = "\r\n";
+                        }
+                        _linesRead++;
+                        return line;
                     }
 
                     while (_position < _length)
                     {
                         char c = _buffer[_position++];
-                        _record.Append(c);
+                        _line.Append(c);
 
-                        if (c == _rowDelimiter[delimIdx])
+                        if (c == rowDelimiter[matched])
                         {
-                            delimIdx++;
-                            if (delimIdx == _rowDelimiter.Length)
+                            matched++;
+                            if (matched == rowDelimiter.Length)
                             {
-                                _record.Length -= _rowDelimiter.Length;
-                                return _record.ToString();
+                                _line.Length -= rowDelimiter.Length;
+                                _ending = rowDelimiter;
+                                _linesRead++;
+                                return _line.ToString();
                             }
                         }
                         else
                         {
-                            delimIdx = c == _rowDelimiter[0] ? 1 : 0;
+                            matched = c == rowDelimiter[0] ? 1 : 0;
                         }
                     }
                 }
+            }
+
+            private async ValueTask<bool> FillAsync(CancellationToken cancellationToken)
+            {
+                _position = 0;
+                _length = await reader.ReadAsync(_buffer.AsMemory(), cancellationToken);
+                return _length > 0;
             }
         }
 
@@ -986,8 +1097,11 @@ namespace ETL_SQL.Connectors.FlatFile
                     }
                 }
 
+                var lastRowIsOpen = appendToExisting && LastRowIsOpen(tempFile);
                 using (var writer = new StreamWriter(tempFile, appendToExisting, _encoding))
                 {
+                    if (_writesRowDelimiter) writer.NewLine = _rowDelimiter;
+                    if (lastRowIsOpen) await writer.WriteLineAsync().ConfigureAwait(false);
                     bool headersWritten = appendToExisting && new System.IO.FileInfo(tempFile).Length > 0;
                     int totalRows = 0;
 
@@ -1217,12 +1331,13 @@ namespace ETL_SQL.Connectors.FlatFile
                 {
                     using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
                     using var reader = new StreamReader(stream, _encoding);
+                    var recordReader = OpenRecordReader(reader);
                     for (int i = 0; i < _startAtRows; i++)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
-                        await reader.ReadLineAsync(effectiveCancellationToken);
+                        await recordReader.SkipLineAsync(effectiveCancellationToken);
                     }
-                    headerLine = await reader.ReadLineAsync(effectiveCancellationToken);
+                    headerLine = await recordReader.ReadRecordAsync(effectiveCancellationToken);
                 }
 
                 if (string.IsNullOrWhiteSpace(headerLine)) return Enumerable.Empty<string>();
@@ -1255,9 +1370,10 @@ namespace ETL_SQL.Connectors.FlatFile
             ValidateFileAccess();
             using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
             using var reader = new StreamReader(stream, _encoding);
+            var recordReader = OpenRecordReader(reader);
             for (int i = 0; i < _startAtRows; i++)
-                await reader.ReadLineAsync(cancellationToken);
-            var headerLine = await reader.ReadLineAsync(cancellationToken);
+                await recordReader.SkipLineAsync(cancellationToken);
+            var headerLine = await recordReader.ReadRecordAsync(cancellationToken);
             if (string.IsNullOrWhiteSpace(headerLine)) return Array.Empty<string>();
             return SplitLine(headerLine).Select(h => h.Trim()).ToList();
         }

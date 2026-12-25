@@ -12,7 +12,7 @@ Aliases: `CSV`, `TSV`
 | :--- | :--- | :---: |
 | `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `DELIMITER` | Column separator: `COMMA`, `PIPE`, `TAB`, `SEMICOLON`, `COLON`, `TILDE`, or a literal char (default: `COMMA`) | No |
-| `ROW_DELIMITER` | Row separator: `LF`, `CR`, `CRLF`, or a literal char (default: `CRLF`) | No |
+| `ROW_DELIMITER` | Row separator: `LF`, `CR`, `CRLF`, or a literal text. Without it, each kind of line break ends a row, and a written file gets the line breaks of the operating system | No |
 | `HEADER` | `ON`/`OFF` — treat first row as column names (default: `ON`) | No |
 | `TEXT_QUALIFIER` | Quote character: `DOUBLEQUOTE`, `SINGLEQUOTE`, or a literal char | No |
 | `ESCAPE_CHAR` | Character used to escape delimiters within fields (e.g. `'\\'`) | No |
@@ -21,9 +21,9 @@ Aliases: `CSV`, `TSV`
 | `CULTURE` | Locale for reading and writing dates and numbers (e.g. `en-US`, `de-DE`). Without it, files are read and written the same on every host: dates as ISO `yyyy-MM-dd HH:mm:ss`, numbers with `.` | No |
 | `NULL_AS` | How nulls are represented. **No default** — when omitted, blank and other field values pass through unchanged. Single token: `NULL` · `EMPTY` · `BACKSLASH_N`. Multi-value list: `NULL_AS=['NULL','EMPTY']` (see [NULL_AS defaults and multi-value syntax](#null_as-defaults-and-multi-value-syntax)). | No |
 | `DATE_FORMAT` | Custom date pattern for reading and writing (e.g. `'yyyy-MM-dd'`) | No |
-| `START_AT` | 1-based line number to start reading | No |
-| `END_AT` | 1-based line number to stop reading | No |
-| `TRIM` | `ON`/`OFF` — remove leading/trailing whitespace from fields | No |
+| `START_AT` | Number of lines to skip before the header | No |
+| `END_AT` | Number of rows to skip at the end of the file | No |
+| `TRIM` | `ON`/`OFF` — remove leading/trailing whitespace from fields, also from quoted ones (default: `ON`) | No |
 | `COUNT_AT_END` | `ON`/`OFF` — validate row count against a trailer record (default: `OFF`) | No |
 | `STRICT_SCHEMA` | `ON`/`OFF` — enforce column count matching (default: `OFF`) | No |
 | `IGNORE_EXTRA_COLUMNS` | `ON`/`OFF` — omit source columns not present in the template schema instead of appending them | No |
@@ -54,6 +54,12 @@ explicitly accepts it: `IGNORE_EXTRA_COLUMNS=ON` accepts surplus source columns,
 connector emits a diagnostic with ignored extra-column count, null-filled missing-column count, and
 affected row count. Use `EXPECT SCHEMA` after loading into `#temp` when the downstream contract must be
 asserted against the accepted temp-table shape.
+
+## Quoted fields
+
+A field in quotes can contain delimiters and line breaks. A quote inside a quoted field is written twice (`""`). A quote
+only has this meaning at the start of a field, so `5" pipe` is ordinary text. A quote that never closes is an error that
+names the line. A quoted row can have at most 16 million characters.
 
 ## NULL_AS defaults and multi-value syntax
 
@@ -119,8 +125,8 @@ SELECT * FROM secure_file.FILE;
 -- European locale with semicolon delimiter and custom date format
 CREATE CONNECTION eu_data AS FLATFILE(PATH='C:\Data\german_sales.csv', DELIMITER='SEMICOLON', CULTURE='de-DE', DATE_FORMAT='dd.MM.yyyy');
 
--- Skip header and first 2 data rows, stop at row 1000
-CREATE CONNECTION paged AS FLATFILE(PATH='C:\Data\big.csv', HEADER=ON, START_AT=3, END_AT=1000);
+-- Skip 3 title lines above the header, and 1 total line at the end
+CREATE CONNECTION titled AS FLATFILE(PATH='C:\Data\big.csv', HEADER=ON, START_AT=3, END_AT=1);
 
 -- Treat blank OR the word NULL as database null; write blanks for null on output
 CREATE CONNECTION nullable_csv AS FLATFILE(PATH='C:\Data\source.csv', NULL_AS=['EMPTY','NULL']);

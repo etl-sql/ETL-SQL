@@ -96,8 +96,8 @@ namespace ETL_SQL.Connectors.FlatFile
             "           The first value in the list is written for nulls on output.\n" +
             "  DATE_FORMAT: Date parsing format string (e.g. 'yyyy-MM-dd')\n" +
             "  STRICT_SCHEMA: ON | OFF (Enforces column counts)\n" +
-            "  START_AT: <n> (Start reading at line n)\n" +
-            "  END_AT: <n> (Stop reading at line n)\n" +
+            "  START_AT: <n> (Skip n lines before the header)\n" +
+            "  END_AT: <n> (Skip n rows at the end)\n" +
             "  COUNT_AT_END: ON (Validate row count at trailer)\n" +
             "  COMPRESS: ON | OFF (ZIP archive; adds .zip to the path)\n" +
             "  ENCRYPT: ON | OFF | MACHINE | PASSWORD | KEYFILE | PORTAL (AES encryption for the file)\n" +
