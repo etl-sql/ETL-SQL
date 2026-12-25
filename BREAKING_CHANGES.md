@@ -17,6 +17,27 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `EXPECT EXPR` skips unknown conditions, and an unused `ON FAILURE` clause is an error (#432)
+- **What changed**: A condition that is unknown because of a `NULL` failed the row; the row now passes, as with every rule except `NOT NULL`. An `ON FAILURE` clause of the statement that no column uses was ignored; it is now an error.
+- **Who is affected**: Scripts with `EXPECT EXPR` on columns that can be `NULL`, or with a leftover `ON FAILURE` clause.
+- **Migration**: Write `EXPR a IS NOT NULL AND ...`, or add `EXPECT NOT NULL`. Remove the clause, or add a rule with that action.
+- **Diagnostic**: `No column uses the clause ON FAILURE <action> of the statement.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: `AT TIME ZONE` converts each time or gives an error (#431)
+- **What changed**: The second `AT TIME ZONE` in one expression was ignored; it now converts the result of the first. A value that is not a date and time was returned unchanged; it is now an error.
+- **Who is affected**: Scripts that chain `AT TIME ZONE`, or use it on text that is not always a date.
+- **Migration**: Remove a second `AT TIME ZONE` that you don't want. Use `TRY_CAST(x AS DATETIME) AT TIME ZONE ...` to get `NULL` for a value that is not a date.
+- **Diagnostic**: `AT TIME ZONE needs a date and time. The value is not one.`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: the rules of a temp table follow standard SQL (#430)
+- **What changed**: An `INSERT` that fails now adds no rows; a part of them stayed. `CHECK` accepts a condition that is unknown because of a `NULL`; it refused the row. A foreign key accepts a row with a `NULL` in one of its columns, and gives an error when the other table does not exist; it was not checked. `CREATE UNIQUE INDEX` on several columns makes the combination unique, not each column, and `DROP INDEX` ends the rule. `ALTER TABLE ... ADD ... DEFAULT` fills the existing rows with the default; they got `NULL`.
+- **Who is affected**: Scripts with table rules, unique indexes or `ALTER TABLE ... ADD` on temp tables.
+- **Migration**: Add `NOT NULL` where a `CHECK` has to refuse `NULL`. Create the other table before you write rows with a foreign key. Create one unique index for each column that has to be unique by itself.
+- **Diagnostic**: `The foreign key refers to <table>, but there is no such table.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: list and ERROR functions do what their reference pages say
 - **What changed**: `SORT_LIST(list, 'DESC')` sorted ascending and now sorts descending. `APPEND_TO_LIST(NULL, x)` was `NULL` and is now a list with `x`. `ERROR_NUMBER()`, `ERROR_LINE()`, `ERROR_SEVERITY()` and `ERROR_STATE()` were 0 outside a `CATCH` block and are now `NULL`. The list functions refuse a value that is not a list, and `SORT_LIST` an unknown direction.
 - **Who is affected**: Scripts that relied on one of these results, such as `IF ERROR_NUMBER() = 0` outside `CATCH`.

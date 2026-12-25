@@ -15,7 +15,7 @@ internal static class QueryResultText
         "SET TEMP_TABLE_SPILL_THRESHOLD = 1; SET EXTERNAL_SORT_CHUNK_SIZE = 1; SET JOIN_SPILL_THRESHOLD = 1; SET WINDOW_SPILL_THRESHOLD = 1; ";
 
     /// <summary>Setting up the services takes far longer than a query. Each request for an Evaluator gives a new one.</summary>
-    private static readonly Lazy<IServiceProvider> Services = new(() => DependencyInjectionSetup.BuildServiceProvider());
+    internal static readonly Lazy<IServiceProvider> Services = new(() => DependencyInjectionSetup.BuildServiceProvider());
 
     /// <summary>Checks the result for temp tables stored by row and by column, in memory and on disk.</summary>
     public static async Task AssertEverywhereAsync(string script, string expected, bool sorted = true)

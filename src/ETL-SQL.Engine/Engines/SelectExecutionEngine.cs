@@ -1055,12 +1055,14 @@ public class SelectExecutionEngine
         var projectedName = $"dq_projected_{token}.tmp";
         long count = 0;
         long bytes = 0;
+        TableSchema? projectedSchema = null;
 
         await using (var inputWriter = await _context.SpillStore.CreateWriterAsync(inputName))
         await using (var projectedWriter = await _context.SpillStore.CreateWriterAsync(projectedName))
         {
             await foreach (var (input, projected) in pairs)
             {
+                projectedSchema ??= projected.Schema;
                 await inputWriter.WriteRowAsync(input);
                 await projectedWriter.WriteRowAsync(projected);
                 bytes += input.EstimateHeapBytes() + projected.EstimateHeapBytes();
@@ -1071,11 +1073,11 @@ public class SelectExecutionEngine
         _context.Telemetry.TotalSpilledBytes += bytes;
         _logger.Debug("[DQ] UNIQUE pre-pass spilled {RowCount} row(s) (~{Bytes:N0} bytes) for a single-read two-pass scan.",
             count, bytes);
-        return new SpilledPairs(_context, inputName, projectedName);
+        return new SpilledPairs(_context, inputName, projectedName, projectedSchema);
     }
 
     /// <summary>A spilled (input, projected) pair stream that can be re-read.</summary>
-    private sealed class SpilledPairs(IExecutionContext context, string inputName, string projectedName)
+    private sealed class SpilledPairs(IExecutionContext context, string inputName, string projectedName, TableSchema? projectedSchema)
     {
         public async IAsyncEnumerable<(Row Input, Row Projected)> ReadAsync()
         {
@@ -1087,13 +1089,22 @@ public class SelectExecutionEngine
                 await foreach (var input in inputReader.AsEnumerableAsync())
                 {
                     if (!await projectedEnumerator.MoveNextAsync()) yield break;
-                    yield return (input, projectedEnumerator.Current);
+                    yield return (input, WithPositions(projectedEnumerator.Current));
                 }
             }
             finally
             {
                 await projectedEnumerator.DisposeAsync();
             }
+        }
+
+        // The JSON format returns rows with names only. The rules read a column by position, found NULL and passed (#432).
+        private Row WithPositions(Row row)
+        {
+            if (row.Schema != null || projectedSchema == null) return row;
+            var positioned = new Row(projectedSchema);
+            for (var i = 0; i < projectedSchema.ColumnCount; i++) positioned[i] = row[projectedSchema.GetName(i)];
+            return positioned;
         }
 
         public void Delete()

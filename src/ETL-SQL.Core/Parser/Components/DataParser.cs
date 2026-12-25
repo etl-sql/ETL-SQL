@@ -1334,19 +1334,7 @@ public class DataParser : ParserComponent
         {
             action = AlterTableActionType.ADD;
             var colName = ConsumeIdentifier("Expected column name").Value;
-            string dataType = "NVARCHAR(MAX)";
-            if (_parser.IsIdentifier(_parser.Current))
-            {
-                dataType = Advance().Value;
-                if (Match(TokenType.LPAREN))
-                {
-                    dataType += "(";
-                    if (Match(TokenType.MAX)) dataType += "MAX";
-                    else dataType += Consume(TokenType.NUMBER, "Expected length").Value;
-                    dataType += ")";
-                    Consume(TokenType.RPAREN, "Expected ')'");
-                }
-            }
+            var dataType = ParseColumnType();
             Expression? defaultExpr = null;
             if (Match(TokenType.DEFAULT)) defaultExpr = _parser.ParseColumnDefault();
             newColumn = new ColumnDefinition(colName, dataType, false, defaultExpr);
@@ -1654,6 +1642,37 @@ public class DataParser : ParserComponent
         return new CreateLineageStatement(tableExpr, source) { Line = startToken.Line, Column = startToken.Column };
     }
 
+    /// <summary>The type of a column in CREATE TABLE and ALTER TABLE ADD. A column without one is text.</summary>
+    private string ParseColumnType()
+    {
+        string dataType = "NVARCHAR(MAX)";
+
+        if (_parser.IsIdentifier(_parser.Current))
+        {
+            dataType = Advance().Value;
+            if (Match(TokenType.LPAREN))
+            {
+                dataType += "(";
+                if (Match(TokenType.MAX)) dataType += "MAX";
+                else dataType += Consume(TokenType.NUMBER, "Expected length").Value;
+
+                if (Match(TokenType.COMMA))
+                {
+                    dataType += ",";
+                    // A sign constraint stands where a scale would go: INT(5,+) is five
+                    // positive-only digits, INT(5,-) five negative-only digits. Scale and
+                    // sign are mutually exclusive — a scale implies a signed decimal.
+                    if (Match(TokenType.PLUS)) dataType += "+";
+                    else if (Match(TokenType.MINUS)) dataType += "-";
+                    else dataType += Consume(TokenType.NUMBER, "Expected scale, '+', or '-'").Value;
+                }
+                dataType += ")";
+                Consume(TokenType.RPAREN, "Expected ')'");
+            }
+        }
+        return dataType;
+    }
+
     private Statement ParseCreateTable(Token startToken)
     {
         bool ifNotExists = false;
@@ -1686,31 +1705,7 @@ public class DataParser : ParserComponent
             else
             {
                 var colName = ConsumeIdentifier("Expected column name or constraint").Value;
-                string dataType = "NVARCHAR(MAX)";
-
-                if (_parser.IsIdentifier(_parser.Current))
-                {
-                    dataType = Advance().Value;
-                    if (Match(TokenType.LPAREN))
-                    {
-                        dataType += "(";
-                        if (Match(TokenType.MAX)) dataType += "MAX";
-                        else dataType += Consume(TokenType.NUMBER, "Expected length").Value;
-
-                        if (Match(TokenType.COMMA))
-                        {
-                            dataType += ",";
-                            // A sign constraint stands where a scale would go: INT(5,+) is five
-                            // positive-only digits, INT(5,-) five negative-only digits. Scale and
-                            // sign are mutually exclusive — a scale implies a signed decimal.
-                            if (Match(TokenType.PLUS)) dataType += "+";
-                            else if (Match(TokenType.MINUS)) dataType += "-";
-                            else dataType += Consume(TokenType.NUMBER, "Expected scale, '+', or '-'").Value;
-                        }
-                        dataType += ")";
-                        Consume(TokenType.RPAREN, "Expected ')'");
-                    }
-                }
+                var dataType = ParseColumnType();
 
                 Dictionary<string, string>? metadata = null;
                 while (Match(TokenType.COLUMN_TAG))

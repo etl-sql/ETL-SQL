@@ -68,6 +68,15 @@ INSERT INTO #orders (id, item) VALUES (10, 'pad');  -- the next id is 11
 - `DELETE` and `ROLLBACK` don't give numbers back. `TRUNCATE TABLE` starts again at the first number, except in a transaction.
 - On a database connection, the database generates the numbers. MSSQL, Snowflake, PostgreSQL and Oracle support a start and a step, and MySQL only `IDENTITY(1, 1)`. Other databases refuse `IDENTITY`.
 
+## Table Rules
+
+The session checks the rules of its own tables when a statement writes rows. A statement that breaks a rule fails, and the table keeps the rows it had.
+
+- `UNIQUE` and `CREATE UNIQUE INDEX` allow more than one `NULL`. An index of several columns makes their combination unique, and `DROP INDEX` ends that rule.
+- `CHECK` accepts a row when its condition is unknown because of a `NULL`. Add `NOT NULL` to refuse the `NULL`.
+- `REFERENCES` and `FOREIGN KEY` need the value in the other table, which must be a table of the session. A `NULL` in one of the columns is enough to pass. A table can refer to its own `PRIMARY KEY` or `UNIQUE` columns, and the rows of one statement can be in any order.
+- A foreign key is only checked when rows are written to the table that has it. `DELETE`, `UPDATE` and `DROP TABLE` on the other table don't look for rows that refer to it.
+
 ## Notes
 - `CREATE TABLE` on a database connection sends every rule of the table: keys, `NOT NULL`, `UNIQUE`, `CHECK` and `REFERENCES`. A database that does not support a rule returns an error.
 - `CREATE TABLE` on a connection that is not a database, such as a file, is an error. Write rows to it with `SELECT ... INTO` or `INSERT INTO`.

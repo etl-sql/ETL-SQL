@@ -47,6 +47,7 @@ public struct CompositeKey : IEquatable<CompositeKey>
 
     public override bool Equals(object? obj) => obj is CompositeKey other && Equals(other);
     public override int GetHashCode() => _hashCode;
+    public override string ToString() => $"({string.Join(", ", _values)})";
     public long EstimateHeapBytes()
     {
         long bytes = 32L + (long)_values.Length * IntPtr.Size;
@@ -64,6 +65,8 @@ public interface IDataValidator
     Task<bool> ValidateCheckConstraint(Expression expression, Row row);
     /// <summary>Validates that a foreign key reference exists in the target table.</summary>
     Task<bool> ValidateForeignKey(ForeignKeyReference reference, List<string> sourceColumns, Row row);
+    /// <summary>Whether the foreign key refers to <paramref name="table"/> itself.</summary>
+    bool IsForeignKeyTo(ForeignKeyReference reference, InMemoryDataSource table) => false;
 }
 
 public interface ITransactionalDataSource : IDataSource
@@ -191,7 +194,12 @@ public interface IDataSource : IAsyncDisposable
     }
 
     /// <summary>Checks if a row with matching column values exists in the data source.</summary>
-    Task<bool> ExistsAsync(List<string> columns, List<object?> values) => Task.FromResult(false);
+    async Task<bool> ExistsAsync(List<string> columns, List<object?> values)
+    {
+        await foreach (var batch in ReadBatches())
+            if (batch.Rows.Exists(row => InMemoryDataSource.HasValues(row, columns, values))) return true;
+        return false;
+    }
     Task<bool> ExistsAsync(List<string> columns, List<object?> values, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -718,7 +726,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             // 3. Column-level FK
             if (col.ForeignKey != null && Validator != null)
             {
-                if (!await Validator.ValidateForeignKey(col.ForeignKey, new List<string> { col.ColumnName }, row))
+                if (!await HasParentAsync(col.ForeignKey, [col.ColumnName], row, () => $"Foreign key violation on column {col.ColumnName} (value: {val})"))
                 {
                     if (SkipsInvalidRows)
                     {
@@ -767,9 +775,9 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             }
             else if (tc is TableForeignKeyConstraint fk && Validator != null)
             {
-                if (!await Validator.ValidateForeignKey(fk.Reference, fk.Columns, row))
+                var vals = string.Join(", ", fk.Columns.Select(col => row[col]?.ToString() ?? "NULL"));
+                if (!await HasParentAsync(fk.Reference, fk.Columns, row, () => $"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})"))
                 {
-                    var vals = string.Join(", ", fk.Columns.Select(col => row[col]?.ToString() ?? "NULL"));
                     if (SkipsInvalidRows)
                     {
                         throw new RowSkipException($"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})", $"Foreign key violation: {tc.ConstraintName ?? "unnamed"}");
@@ -1099,6 +1107,43 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         RecalculateResidentMemoryReservation();
     }
 
+    /// <summary>Adds an index to a table that can have rows, also on disk. A failure leaves the indexes as they were.</summary>
+    public async Task CreateIndexAsync(List<string> columns, bool isUnique, CancellationToken cancellationToken)
+    {
+        if (_columnOrder.Count > 0 && columns.Find(column => !_columnOrder.Contains(column, StringComparer.OrdinalIgnoreCase)) is { } unknown)
+            throw new ExecutionException($"Column {unknown} not found.");
+        var indexKey = _index.GetIndexKey(columns);
+        if (!isUnique || _index.IsUnique(indexKey))
+        {
+            if (!_index.HasIndex(indexKey)) CreateIndex(columns, isUnique);
+            return;
+        }
+
+        var replacesIndex = _index.HasIndex(indexKey);
+        _index.AddIndexDefinition(indexKey, columns, true);
+        try
+        {
+            _index.RebuildIndex(columns, []);
+            await foreach (var batch in ReadBatches(10000, cancellationToken)) _index.UpdateIndexWithBatch(columns, batch);
+        }
+        catch
+        {
+            _index.Remove(indexKey);
+            if (replacesIndex) CreateIndex(columns);
+            throw;
+        }
+        RecalculateResidentMemoryReservation();
+    }
+
+    /// <summary>Removes an index, unless a PRIMARY KEY or UNIQUE rule of the table needs it.</summary>
+    public void DropIndex(List<string> columns)
+    {
+        var indexKey = _index.GetIndexKey(columns);
+        if (UniqueKeyColumnSets().Exists(key => _index.GetIndexKey(key).Equals(indexKey, StringComparison.OrdinalIgnoreCase))) return;
+        _index.Remove(indexKey);
+        RecalculateResidentMemoryReservation();
+    }
+
     public List<Row>? Lookup(string columnName, object? value)
     {
         return _index.Lookup(columnName, value);
@@ -1343,6 +1388,13 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         Dictionary<string, ColumnDefinition>? spillColumnSchema = null;
         Task? pendingSpillWrite = null;
         var currentExtentIndexedBatches = new List<DataTable>();
+        // What this call added, so that a call that fails adds nothing (#430).
+        var residentBatches = new List<DataTable>();
+        var completedExtents = new List<string>();
+        var replacedRows = new List<Row>();
+        DataTable? unfinishedBatch = null;
+        long addedRows = 0;
+        _openReferences = null;
 
         try
         {
@@ -1393,6 +1445,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                                 {
                                     if (batch.Rows.Remove(r))
                                     {
+                                        replacedRows.Add(r);
                                         _totalRowCount--;
                                     }
                                 }
@@ -1412,6 +1465,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
                     var processedBatch = new DataTable();
                     processedBatch.SetColumns(_columnOrder);
+                    unfinishedBatch = processedBatch;
 
                     // Loop-invariant and lazy: hoisted so the wrapper array + Concat iterator are not
                     // allocated per row (~880 MB per 10M rows in the Gate F round-trip profile). The
@@ -1426,6 +1480,12 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         {
                             var rowClone = takeOwnership ? row : row.Clone();
                             await ValidateRow(rowClone, activeBatches);
+                            if (_index.AddUniqueKeys(rowClone) is { } columns)
+                            {
+                                var reason = $"Unique index violation on columns ({string.Join(",", columns)})";
+                                if (SkipsInvalidRows) throw new RowSkipException(reason);
+                                throw new ExecutionException($"{reason} for value {_index.GetRowKey(columns, rowClone)}");
+                            }
                             await processedBatch.AddRowAsync(rowClone);
                             ObserveIdentity(rowClone);
                         }
@@ -1498,12 +1558,14 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             UpdateIndexesWithBatch(processedBatch);
                             if (_index.Count > 0)
                                 currentExtentIndexedBatches.Add(processedBatch);
+                            unfinishedBatch = null;
                             var estimatedBytes = EstimateSpillPayloadBytes(processedBatch);
                             pendingSpillWrite = WriteSpillBatchAsync(processedBatch, estimatedBytes, batchLease);
                             batchLease = null; // ownership transfers to the pending writer task
                             if (executionContext.EffectivePipelineDepth <= 0)
                                 await AwaitPendingSpillAsync();
                             _totalRowCount += processedBatch.Rows.Count;
+                            addedRows += processedBatch.Rows.Count;
 
                             // A row-threshold spill may occur after the arbiter accepted the
                             // prospective resident size. Rebase to the bytes that actually remain
@@ -1522,8 +1584,11 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     batchLease?.Dispose();
 
                     _batches.Add(processedBatch);
+                    residentBatches.Add(processedBatch);
+                    unfinishedBatch = null;
                     _residentEstimatedBytes += processedBatchBytes;
                     _totalRowCount += processedBatch.Rows.Count;
+                    addedRows += processedBatch.Rows.Count;
 
                     UpdateIndexesWithBatch(processedBatch);
                 }
@@ -1540,6 +1605,9 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             {
                 await CompleteExtentAsync();
             }
+
+            if (_openReferences?.Find(open => HasKey(open.Columns, open.Values) != true) is { Message: not null } missing)
+                throw new ExecutionException(missing.Message);
         }
         catch
         {
@@ -1550,7 +1618,11 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             if (pendingSpillWrite != null)
             {
                 try { await AwaitPendingSpillAsync(); }
-                catch { /* preserve the original exception */ }
+                catch (Exception second)
+                {
+                    // The first error is the one to report.
+                    ExecutionContext?.LoggingContext.Logger.Debug("A spill write also failed: {Error}", second.GetType().Name);
+                }
             }
             if (extentWriter != null)
             {
@@ -1558,25 +1630,54 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 {
                     await extentWriter.DisposeAsync();
                 }
-                catch
+                catch (Exception second)
                 {
-                    // Suppress secondary exceptions during cleanup to preserve the original exception
+                    ExecutionContext?.LoggingContext.Logger.Debug("The spill writer could not be closed: {Error}", second.GetType().Name);
                 }
                 if (ExecutionContext != null && extentName != null)
                     ExecutionContext.SpillStore.DeleteChunk(extentName);
             }
-            if (currentExtentIndexedBatches.Count > 0)
-            {
-                await _lock.WaitAsync();
-                try
-                {
-                    foreach (var batch in currentExtentIndexedBatches)
-                        _index.RemoveUniqueKeysForBatch(batch);
-                    RecalculateResidentMemoryReservation();
-                }
-                finally { _lock.Release(); }
-            }
+            await RemoveAddedRowsAsync();
             throw;
+        }
+
+        async Task RemoveAddedRowsAsync()
+        {
+            await _lock.WaitAsync();
+            try
+            {
+                var mine = residentBatches.ToHashSet(ReferenceEqualityComparer.Instance);
+                var residentRows = _batches.Where(mine.Contains).Sum(batch => (long)batch.Rows.Count);
+                _totalRowCount -= addedRows - residentBatches.Sum(batch => (long)batch.Rows.Count) + residentRows;
+                // Memory pressure can move the rows of a table to disk between two batches, together with older rows.
+                if (_batches.RemoveAll(mine.Contains) < residentBatches.Count)
+                    ExecutionContext?.LoggingContext.Logger.Warning(
+                        "The statement failed after a part of its rows was moved to disk. Those rows are still in the table.");
+                foreach (var batch in currentExtentIndexedBatches.Concat(residentBatches)) _index.RemoveUniqueKeysForBatch(batch);
+                if (unfinishedBatch != null) _index.RemoveUniqueKeysForBatch(unfinishedBatch);
+
+                if (completedExtents.Count > 0)
+                {
+                    var kept = _spillChunkNames.Except(completedExtents).ToList();
+                    _spillChunkNames.Clear();
+                    foreach (var name in kept) _spillChunkNames.Enqueue(name);
+                    DeleteChunks(completedExtents);
+                }
+                if (replacedRows.Count > 0)
+                {
+                    var replaced = new DataTable();
+                    replaced.SetColumns(_columnOrder);
+                    replaced.Rows.AddRange(replacedRows);
+                    _batches.Add(replaced);
+                    _totalRowCount += replaced.Rows.Count;
+                    foreach (var row in replaced.Rows) _index.AddUniqueKeys(row);
+                }
+                foreach (var columns in _index.IndexedColumnSets)
+                    if (!_index.IsUnique(_index.GetIndexKey(columns))) _index.RebuildIndex(columns, _batches);
+                RecalculateResidentMemoryReservation();
+            }
+            finally { _lock.Release(); }
+            if (completedExtents.Count > 0) await ReadUniqueKeysAgainAsync(CancellationToken.None);
         }
 
         async Task CompleteExtentAsync()
@@ -1586,6 +1687,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             await writer.DisposeAsync();
             SpillTotalBytes += writer.BytesWritten;
             _spillChunkNames.Enqueue(name);
+            completedExtents.Add(name);
             extentWriter = null;
             extentName = null;
             extentEstimatedBytes = 0;
@@ -1664,10 +1766,11 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     private long EstimateIndexGrowthBytes(int rowCount)
         => (long)rowCount * (_index.UniqueIndexCount * 64L + _index.NonUniqueIndexCount * 16L);
 
+    /// <summary>Adds the rows to the indexes that are not unique. <see cref="InMemoryTableIndex.AddUniqueKeys"/> added the unique keys.</summary>
     private void UpdateIndexesWithBatch(DataTable batch)
     {
         foreach (var indexKey in _index.Keys.ToList())
-            if (_index.TryGetColumns(indexKey, out var columns))
+            if (!_index.IsUnique(indexKey) && _index.TryGetColumns(indexKey, out var columns))
                 _index.UpdateIndexWithBatch(columns!, batch);
     }
 
@@ -1772,33 +1875,76 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
     public async Task<bool> ExistsAsync(List<string> columns, List<object?> values)
     {
-        var key = new CompositeKey(values.ToArray());
-        var indexName = string.Join(",", columns);
-
         await _lock.WaitAsync();
         try
         {
-            if (_index.HasIndex(indexName)) return _index.ContainsKey(indexName, key);
-
-            // If no index, fallback to linear scan
-            foreach (var b in _batches)
-            {
-                foreach (var r in b.Rows)
-                {
-                    bool match = true;
-                    for (int i = 0; i < columns.Count; i++)
-                    {
-                        if (!IsSoftEqual(r[columns[i]], values[i])) { match = false; break; }
-                    }
-                    if (match) return true;
-                }
-            }
-            return false;
+            if (HasKey(columns, values) is { } known) return known;
+            if (_batches.Exists(batch => batch.Rows.Exists(row => HasValues(row, columns, values)))) return true;
+            if (_spillChunkNames.IsEmpty) return false;
         }
         finally { _lock.Release(); }
+
+        await foreach (var batch in ReadBatches())
+            if (batch.Rows.Exists(row => HasValues(row, columns, values))) return true;
+        return false;
     }
 
-    private bool IsSoftEqual(object? a, object? b)
+    internal static bool HasValues(Row row, List<string> columns, List<object?> values)
+    {
+        for (int i = 0; i < columns.Count; i++)
+            if (row[columns[i]] is null or DBNull || !IsSoftEqual(row[columns[i]], values[i])) return false;
+        return true;
+    }
+
+    /// <summary>Looks in the unique index of the columns. Returns null when they have none.</summary>
+    private bool? HasKey(List<string> columns, List<object?> values)
+    {
+        var indexKey = _index.GetIndexKey(columns);
+        if (!_index.IsUnique(indexKey)) return null;
+
+        // The index has the values in the types of its columns, in the order of their names.
+        var parts = new object?[columns.Count];
+        var order = columns.Select((name, at) => (name, at)).OrderBy(c => c.name, StringComparer.OrdinalIgnoreCase).ToList();
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var value = values[order[i].at];
+            if (value is null or DBNull) return false;
+            try
+            {
+                parts[i] = Schema.TryGetValue(order[i].name, out var column) ? TypeConverter.Cast(value, column.DataType) : value;
+            }
+            catch (ExecutionException)
+            {
+                return false; // A value that the type of the key can't hold is not in the table.
+            }
+            if (parts[i] == null) return false;
+        }
+        return _index.ContainsKey(indexKey, parts.Length == 1 ? parts[0]! : new CompositeKey(parts));
+    }
+
+    /// <summary>Whether this is the same table as <paramref name="other"/>, or the copy that a statement builds to replace it.</summary>
+    public bool IsSameTable(InMemoryDataSource other) => ReferenceEquals(_identity, other._identity);
+
+    // Rows that refer to a row of this table that is not there yet. A later row of the statement can bring it.
+    private List<(List<string> Columns, List<object?> Values, string Message)>? _openReferences;
+
+    private async Task<bool> HasParentAsync(ForeignKeyReference reference, List<string> columns, Row row, Func<string> message)
+    {
+        if (!Validator!.IsForeignKeyTo(reference, this)) return await Validator.ValidateForeignKey(reference, columns, row);
+
+        // The lock of this table is taken here, so the validator can't ask the table.
+        var values = columns.Select(column => row[column]).ToList();
+        if (values.Exists(value => value is null or DBNull)) return true;
+        var found = HasKey(reference.Columns, values)
+            ?? throw new ExecutionException(
+                $"A foreign key to its own table needs a PRIMARY KEY or UNIQUE rule on ({string.Join(", ", reference.Columns)}).");
+        if (found || HasValues(row, reference.Columns, values)) return true;
+        if (SkipsInvalidRows) return false;
+        (_openReferences ??= []).Add((reference.Columns, values, message()));
+        return true;
+    }
+
+    private static bool IsSoftEqual(object? a, object? b)
     {
         if (a == null || a == DBNull.Value) return b == null || b == DBNull.Value;
         if (b == null || b == DBNull.Value) return false;
@@ -1930,9 +2076,13 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     {
         Restore(snapshot);
         source._heldChunks = null;
-        if (_spillChunkNames.IsEmpty || _index.UniqueIndexCount == 0) return;
-
         // The unique keys of the rows on disk are not in the saved copy, so they are read again.
+        if (!_spillChunkNames.IsEmpty) await ReadUniqueKeysAgainAsync(cancellationToken);
+    }
+
+    private async Task ReadUniqueKeysAgainAsync(CancellationToken cancellationToken)
+    {
+        if (_index.UniqueIndexCount == 0) return;
         var unique = _index.IndexedColumnSets.Where(columns => _index.IsUnique(_index.GetIndexKey(columns))).ToList();
         foreach (var columns in unique) _index.RebuildIndex(columns, []);
         await foreach (var batch in ReadBatches(10000, cancellationToken))

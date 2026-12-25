@@ -1,0 +1,636 @@
+# The rules of a table: IDENTITY, NOT NULL, UNIQUE, PRIMARY KEY, CHECK and DEFAULT. The expected values come from the reference pages of CREATE and ALTER.
+
+statement ok
+CREATE TABLE o(id INT IDENTITY, item VARCHAR(20))
+
+statement ok
+INSERT INTO o VALUES ('pen'), ('ink')
+
+statement ok
+INSERT INTO o (id, item) VALUES (10, 'pad')
+
+statement ok
+INSERT INTO o (item) SELECT 'cap'
+
+statement ok
+DELETE FROM o WHERE id = 11
+
+statement ok
+INSERT INTO o VALUES ('nib')
+
+query IT nosort
+SELECT id, item FROM o ORDER BY id
+----
+1
+pen
+2
+ink
+10
+pad
+12
+nib
+
+statement error
+INSERT INTO o (id, item) VALUES (NULL, 'x')
+
+statement ok
+TRUNCATE TABLE o
+
+statement ok
+INSERT INTO o VALUES ('new')
+
+query IT nosort
+SELECT id, item FROM o
+----
+1
+new
+
+statement ok
+CREATE TABLE s5(id INT IDENTITY(100, 5), v INT)
+
+statement ok
+INSERT INTO s5(v) VALUES (1), (2), (3)
+
+query II nosort
+SELECT id, v FROM s5 ORDER BY v
+----
+100
+1
+105
+2
+110
+3
+
+statement ok
+CREATE TABLE sn(id INT IDENTITY(-1, -1), v INT)
+
+statement ok
+INSERT INTO sn(v) VALUES (1), (2)
+
+query II nosort
+SELECT id, v FROM sn ORDER BY v
+----
+-1
+1
+-2
+2
+
+statement error
+CREATE TABLE bad1(id INT IDENTITY, j INT IDENTITY)
+
+statement error
+CREATE TABLE bad2(id VARCHAR(5) IDENTITY)
+
+statement error
+CREATE TABLE bad3(id INT IDENTITY DEFAULT 4)
+
+# the numbers of a rolled back transaction are not given again
+statement ok
+CREATE TABLE tr(id INT IDENTITY, v INT)
+
+statement ok
+INSERT INTO tr(v) VALUES (1)
+
+statement ok
+BEGIN TRANSACTION; INSERT INTO tr(v) VALUES (2); ROLLBACK;
+
+statement ok
+INSERT INTO tr(v) VALUES (3)
+
+query II nosort
+SELECT id, v FROM tr ORDER BY id
+----
+1
+1
+3
+3
+
+# NOT NULL
+statement ok
+CREATE TABLE nn(a INT NOT NULL, b INT)
+
+statement error
+INSERT INTO nn VALUES (NULL, 1)
+
+statement error
+INSERT INTO nn(b) VALUES (1)
+
+statement ok
+INSERT INTO nn VALUES (1, NULL)
+
+statement error
+UPDATE nn SET a = NULL
+
+query II nosort
+SELECT * FROM nn
+----
+1
+NULL
+
+# a refused INSERT adds no rows
+statement error
+INSERT INTO nn VALUES (5, 5), (NULL, 6)
+
+query I nosort
+SELECT COUNT(*) FROM nn
+----
+1
+
+# CHECK: NULL is not false
+statement ok
+CREATE TABLE ck(a INT CHECK (a > 0), b INT, CONSTRAINT ab CHECK (a < b))
+
+statement ok
+INSERT INTO ck VALUES (1, 2), (NULL, 5), (3, NULL)
+
+statement error
+INSERT INTO ck VALUES (0, 5)
+
+statement error
+INSERT INTO ck VALUES (5, 5)
+
+statement error
+UPDATE ck SET b = 0 WHERE a = 1
+
+statement ok
+UPDATE ck SET b = 9 WHERE a = 1
+
+query II nosort
+SELECT a, b FROM ck ORDER BY a
+----
+NULL
+5
+1
+9
+3
+NULL
+
+statement error
+INSERT INTO ck SELECT 7, 7
+
+statement error
+MERGE INTO ck USING (SELECT 1 AS a, 0 AS b) s ON ck.a = s.a WHEN MATCHED THEN UPDATE SET b = s.b
+
+query I nosort
+SELECT b FROM ck WHERE a = 1
+----
+9
+
+# UNIQUE and PRIMARY KEY
+statement ok
+CREATE TABLE un(id INT PRIMARY KEY, code VARCHAR(5) UNIQUE)
+
+statement ok
+INSERT INTO un VALUES (1, 'a'), (2, 'b')
+
+statement error
+INSERT INTO un VALUES (1, 'c')
+
+statement error
+INSERT INTO un VALUES (3, 'a')
+
+statement error
+INSERT INTO un VALUES (NULL, 'd')
+
+statement error
+INSERT INTO un VALUES (4, 'x'), (4, 'y')
+
+statement error
+UPDATE un SET id = 1 WHERE id = 2
+
+query I nosort
+SELECT COUNT(*) FROM un
+----
+2
+
+# a query that fails in a later part adds nothing
+statement error
+INSERT INTO un SELECT value, 'n' || value FROM GENERATE_SERIES(10, 40) UNION ALL SELECT 2, 'z'
+
+query I nosort
+SELECT COUNT(*) FROM un
+----
+2
+
+statement ok
+INSERT INTO un VALUES (10, 'n10')
+
+statement ok
+DELETE FROM un WHERE id = 10
+
+# the table can still be saved and put back
+statement ok
+BEGIN TRANSACTION; INSERT INTO un VALUES (8, 'h'); ROLLBACK;
+
+query I nosort
+SELECT COUNT(*) FROM un
+----
+2
+
+# NULL is not equal to NULL in UNIQUE
+statement ok
+CREATE TABLE uu(a INT UNIQUE)
+
+statement ok
+INSERT INTO uu VALUES (NULL), (NULL), (1)
+
+query I nosort
+SELECT COUNT(*) FROM uu
+----
+3
+
+# a unique index
+statement ok
+CREATE TABLE ui(a INT, b INT)
+
+statement ok
+CREATE UNIQUE INDEX ix ON ui (a, b)
+
+statement ok
+INSERT INTO ui VALUES (1, 1), (1, 2)
+
+statement error
+INSERT INTO ui VALUES (3, 3), (1, 2)
+
+statement error
+INSERT INTO ui VALUES (4, 4), (4, 4)
+
+query II nosort
+SELECT a, b FROM ui ORDER BY b
+----
+1
+1
+1
+2
+
+statement ok
+INSERT INTO ui VALUES (3, 3), (4, 4)
+
+# without the index, the same values can be there twice
+statement ok
+DROP INDEX ix
+
+statement ok
+INSERT INTO ui VALUES (1, 1)
+
+query I nosort
+SELECT COUNT(*) FROM ui
+----
+5
+
+statement error
+CREATE UNIQUE INDEX ix ON ui (a, b)
+
+statement ok
+INSERT INTO ui VALUES (1, 1)
+
+statement error
+CREATE UNIQUE INDEX ix ON ui (a, nosuch)
+
+# DROP INDEX keeps the rule of the table
+statement ok
+CREATE UNIQUE INDEX ixu ON uu (a)
+
+statement ok
+DROP INDEX ixu ON uu
+
+statement error
+INSERT INTO uu VALUES (1)
+
+# FOREIGN KEY
+statement ok
+CREATE TABLE pa(id INT PRIMARY KEY, n VARCHAR(5))
+
+statement ok
+INSERT INTO pa VALUES (1, 'a'), (2, 'b')
+
+statement ok
+CREATE TABLE ch(id INT, pid INT REFERENCES pa(id))
+
+statement ok
+INSERT INTO ch VALUES (1, 1), (2, 2), (3, NULL)
+
+statement error
+INSERT INTO ch VALUES (4, 1), (5, 9)
+
+statement error
+UPDATE ch SET pid = 9 WHERE id = 1
+
+statement ok
+UPDATE ch SET pid = 2 WHERE id = 1
+
+query II nosort
+SELECT id, pid FROM ch ORDER BY id
+----
+1
+2
+2
+2
+3
+NULL
+
+# the types of the two columns can be different
+statement ok
+CREATE TABLE cb(pid BIGINT, FOREIGN KEY (pid) REFERENCES pa(id))
+
+statement ok
+INSERT INTO cb VALUES (1)
+
+statement error
+INSERT INTO cb VALUES (9999999999)
+
+# a key of two columns: the order counts, and one NULL is enough to pass
+statement ok
+CREATE TABLE pt(b INT, a INT, PRIMARY KEY (b, a))
+
+statement ok
+INSERT INTO pt VALUES (1, 2)
+
+statement ok
+CREATE TABLE ct(x INT, y INT, FOREIGN KEY (x, y) REFERENCES pt(b, a))
+
+statement ok
+INSERT INTO ct VALUES (1, 2)
+
+statement error
+INSERT INTO ct VALUES (2, 1)
+
+statement ok
+INSERT INTO ct VALUES (5, NULL)
+
+query I nosort
+SELECT COUNT(*) FROM ct
+----
+2
+
+# a value that the type of the key can't hold
+statement ok
+CREATE TABLE cv(pid VARCHAR(9) REFERENCES pa(id))
+
+statement ok
+INSERT INTO cv VALUES ('2')
+
+statement error
+INSERT INTO cv VALUES ('two')
+
+# a failed statement leaves the rows of the statements before it
+statement ok
+CREATE TABLE big(id INT PRIMARY KEY)
+
+statement ok
+INSERT INTO big SELECT value FROM GENERATE_SERIES(1, 3000)
+
+statement error
+INSERT INTO big SELECT value FROM GENERATE_SERIES(5000, 1, -1)
+
+statement error
+INSERT INTO big SELECT CASE WHEN value = 90000 THEN 1 ELSE value END FROM GENERATE_SERIES(3001, 90000)
+
+query III nosort
+SELECT COUNT(*), MIN(id), MAX(id) FROM big
+----
+3000
+1
+3000
+
+statement ok
+INSERT INTO big SELECT value FROM GENERATE_SERIES(3001, 5000)
+
+statement error
+INSERT INTO big VALUES (5000)
+
+query II nosort
+SELECT COUNT(*), MAX(id) FROM big
+----
+5000
+5000
+
+# a table without a key
+statement ok
+CREATE TABLE pn(id INT)
+
+statement ok
+INSERT INTO pn VALUES (1), (NULL)
+
+statement ok
+CREATE TABLE cn(pid INT REFERENCES pn(id))
+
+statement ok
+INSERT INTO cn VALUES (1)
+
+statement error
+INSERT INTO cn VALUES (2)
+
+# a table that refers to itself. The rows of one statement can be in any order
+statement ok
+CREATE TABLE emp(id INT PRIMARY KEY, boss INT REFERENCES emp(id))
+
+statement ok
+INSERT INTO emp VALUES (1, NULL)
+
+statement ok
+INSERT INTO emp VALUES (3, 2), (2, 1), (4, 4)
+
+statement error
+INSERT INTO emp VALUES (5, 1), (6, 9)
+
+statement error
+UPDATE emp SET boss = 8 WHERE id = 3
+
+statement ok
+UPDATE emp SET boss = 1 WHERE id = 3
+
+statement error
+DELETE FROM emp WHERE id = 1
+
+query II nosort
+SELECT id, boss FROM emp ORDER BY id
+----
+1
+NULL
+2
+1
+3
+1
+4
+4
+
+# a table or a column that is not there
+statement ok
+CREATE TABLE cx(pid INT REFERENCES nosuch(id))
+
+statement ok
+INSERT INTO cx VALUES (NULL)
+
+statement error
+INSERT INTO cx VALUES (5)
+
+statement ok
+CREATE TABLE cy(pid INT REFERENCES pa(nosuch))
+
+statement error
+INSERT INTO cy VALUES (5)
+
+# all keys move together, so no key is there twice at the end
+statement ok
+UPDATE un SET id = id + 1
+
+query IT nosort
+SELECT id, code FROM un ORDER BY id
+----
+2
+a
+3
+b
+
+statement ok
+DELETE FROM un WHERE id = 2
+
+statement ok
+INSERT INTO un VALUES (2, 'a')
+
+statement ok
+CREATE TABLE pk2(a INT, b INT, PRIMARY KEY (a, b))
+
+statement ok
+INSERT INTO pk2 VALUES (1, 1), (1, 2), (2, 1)
+
+statement error
+INSERT INTO pk2 VALUES (1, 2)
+
+statement error
+INSERT INTO pk2 VALUES (1, NULL)
+
+query I nosort
+SELECT COUNT(*) FROM pk2
+----
+3
+
+# DEFAULT is for a column that is left out, not for NULL
+statement ok
+CREATE TABLE df(a INT, b INT DEFAULT 7, c VARCHAR(5) DEFAULT 'x')
+
+statement ok
+INSERT INTO df(a) VALUES (1)
+
+statement ok
+INSERT INTO df VALUES (2, NULL, 'y')
+
+statement ok
+INSERT INTO df(a) VALUES (3)
+
+statement ok
+INSERT INTO df(a) SELECT 4
+
+query IIT nosort
+SELECT * FROM df ORDER BY a
+----
+1
+7
+x
+2
+NULL
+y
+3
+7
+x
+4
+7
+x
+
+# ALTER TABLE
+statement ok
+ALTER TABLE df ADD d INT DEFAULT 5
+
+statement ok
+ALTER TABLE df ADD e VARCHAR(5)
+
+statement ok
+INSERT INTO df(a) VALUES (5)
+
+query IIT nosort
+SELECT a, d, e FROM df ORDER BY a
+----
+1
+5
+NULL
+2
+5
+NULL
+3
+5
+NULL
+4
+5
+NULL
+5
+5
+NULL
+
+statement ok
+ALTER TABLE df DROP d
+
+statement error
+SELECT d FROM df
+
+statement error
+ALTER TABLE ck DROP a
+
+statement ok
+ALTER TABLE ck RENAME COLUMN a TO a2
+
+statement error
+INSERT INTO ck(a2, b) VALUES (0, 5)
+
+statement error
+ALTER TABLE ck ADD b INT
+
+statement error
+ALTER TABLE ck DROP nope
+
+statement error
+ALTER TABLE un ADD z INT NOT NULL
+
+statement ok
+ALTER TABLE un ADD w DECIMAL(6,2) DEFAULT 1.5
+
+query I nosort
+SELECT COUNT(*) FROM un WHERE w = 1.5 AND w <> 1.51
+----
+2
+
+statement error
+INSERT INTO un(id, code) VALUES (2, 'q')
+
+statement error
+ALTER TABLE un ADD y INT DEFAULT 'x'
+
+statement error
+SELECT y FROM un
+
+# foreign key
+statement ok
+CREATE TABLE fk(id INT, un_id INT REFERENCES un(id))
+
+statement error
+INSERT INTO fk VALUES (1, 99)
+
+# CREATE again
+statement error
+CREATE TABLE df(a INT)
+
+statement ok
+CREATE TABLE IF NOT EXISTS df(a INT)
+
+query I nosort
+SELECT COUNT(*) FROM df
+----
+5
+
+statement ok
+CREATE OR REPLACE TABLE df(a INT)
+
+query I nosort
+SELECT COUNT(*) FROM df
+----
+0

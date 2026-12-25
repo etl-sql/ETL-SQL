@@ -30,7 +30,7 @@ See syntax above.
 ## Notes
 - Supported `ALTER` forms vary by object kind. See the [Lifecycle Capability Matrix](../lifecycle-matrix.md).
 - The column actions are `ADD`, `DROP` and `RENAME COLUMN`.
-- Adding a column with no default fills existing rows with NULL.
+- `ADD` with a `DEFAULT` fills the existing rows with that value. Without a `DEFAULT` they get `NULL`.
 - Dropping a column permanently removes it and all its data from the in-memory table. Its own rules go with it.
 - A column that another rule uses can't be dropped, such as a `CHECK` of another column or a key of two columns.
 - A renamed column keeps its rules, and the rules that use it follow the new name.

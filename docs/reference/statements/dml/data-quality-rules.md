@@ -88,6 +88,9 @@ Rules can be composed with logical `AND` and `OR` operators and grouped with par
 - **NULL skips every rule except `NOT NULL`** (the SQL `CHECK`-constraint convention, matching dbt's
   `accepted_values`). Pair with `NOT NULL` explicitly to reject NULLs — otherwise every nullable
   column would double-fail.
+- **`EXPR` skips a row when its condition is unknown**, which happens when a column it needs is `NULL`.
+  Write `EXPR a IS NOT NULL AND a < b` to refuse that row. Put a condition with `OR` in parentheses:
+  `EXPR (a < b OR c = 1)`.
 - **String comparisons honor `SET CASE_SENSITIVE`** for `MATCHES`, `IN`, and `EXISTS IN`. Column
   *names* in composite rules always match case-insensitively — the setting governs values, not
   identifiers.

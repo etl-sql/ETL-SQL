@@ -98,7 +98,7 @@ public sealed class ColumnQualityValidator
         IReadOnlyList<string> outputColumnNames,
         IReadOnlyList<string>? sourceColumns = null)
     {
-        if (!statement.Columns.Any(ColumnExpectProjection.HasRules))
+        if (statement.OnFailureActions is not { Count: > 0 } && !statement.Columns.Any(ColumnExpectProjection.HasRules))
             return null;
 
         var ruleSets = new List<ColumnRuleSet>();
@@ -115,6 +115,13 @@ public sealed class ColumnQualityValidator
             bool isPii = IsPiiTagged(column.Metadata!);
             ruleSets.Add(new ColumnRuleSet(i, name, bindings, isPii, ResolveOwner(column.Metadata!)));
         }
+
+        // COMPAT_BREAK: 0.24 — a clause that no column uses was ignored (#432). The linter reports it too.
+        if (!context.DataQualityDryRun
+            && statement.OnFailureActions?.FirstOrDefault(clause => !ruleSets.SelectMany(rs => rs.Bindings).Any(b => b.Action == clause.Action)) is { } unused)
+            throw new ExecutionException(
+                $"No column uses the clause ON FAILURE {unused.Action.ToString().ToUpperInvariant()} of the statement. "
+                + "Add a rule with this action to a column, or remove the clause.", null, statement.Line, statement.Column);
 
         if (ruleSets.Count == 0) return null;
 
@@ -752,7 +759,9 @@ public sealed class ColumnQualityValidator
                 return !ViolatesUnique(unique, ruleSet, projected, rowOrdinal);
 
             case ExprRule expr:
-                return await _context.EvaluateCondition(expr.Predicate, projected);
+                // COMPAT_BREAK: 0.24 — an unknown condition failed the row. NULL skips every rule but NOT NULL (#432).
+                return await _context.EvaluateValue(expr.Predicate, projected) is null or DBNull
+                    || await _context.EvaluateCondition(expr.Predicate, projected);
 
             case BetweenRule between when value is not null and not DBNull:
                 return await BetweenPassesAsync(between, value, projected);

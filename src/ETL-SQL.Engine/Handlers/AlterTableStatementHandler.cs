@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -53,7 +54,10 @@ public class AlterTableStatementHandler : IStatementHandler
             {
                 case AlterTableActionType.ADD:
                     ETL_SQL.Core.Data.TypeConverter.RequireKnown(stmt.NewColumn!.DataType);
-                    mem.AddColumn(stmt.NewColumn);
+                    if (stmt.NewColumn.DefaultExpression != null && await HasRowsAsync(mem))
+                        await AddFilledColumnAsync(context, stmt, mem);
+                    else
+                        mem.AddColumn(stmt.NewColumn);
                     break;
                 case AlterTableActionType.DROP_COLUMN:
                     mem.DropColumn(stmt.ColumnToDelete!);
@@ -90,6 +94,53 @@ public class AlterTableStatementHandler : IStatementHandler
         else
         {
             throw new ExecutionException($"ALTER TABLE not supported for data source of type {destination.GetType().Name}");
+        }
+    }
+
+    private static async Task<bool> HasRowsAsync(InMemoryDataSource table)
+    {
+        await foreach (var batch in table.ReadBatches())
+            if (batch.Rows.Count > 0) return true;
+        return false;
+    }
+
+    // COMPAT_BREAK: 0.24 — the rows of the table got NULL in the new column, not its DEFAULT (#430).
+    private static async Task AddFilledColumnAsync(IExecutionContext context, AlterTableStatement stmt, InMemoryDataSource table)
+    {
+        var column = stmt.NewColumn!;
+        var copy = table.CreateEmptyCopy();
+        try
+        {
+            copy.AddColumn(column);
+            copy.RefusesInvalidRows = true;
+            copy.ReplaceOnConflict = false;
+            await MutationGuard.WriteBatches(copy, Filled(), append: true, context.CancellationToken);
+            copy.RefusesInvalidRows = table.RefusesInvalidRows;
+            copy.ReplaceOnConflict = table.ReplaceOnConflict;
+        }
+        catch
+        {
+            await copy.DisposeAsync();
+            throw;
+        }
+        await DestinationReplacement.SwapTempTableAsync(
+            context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, table, copy);
+
+        async IAsyncEnumerable<DataTable> Filled()
+        {
+            await foreach (var batch in table.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
+            {
+                var filled = new DataTable();
+                filled.SetColumns([.. batch.ColumnNames, column.ColumnName]);
+                foreach (var row in batch.Rows)
+                {
+                    var next = filled.NewRow();
+                    foreach (var name in batch.ColumnNames) next[name] = row[name];
+                    next[column.ColumnName] = await context.EvaluateOperand(column.DefaultExpression!, new Row());
+                    filled.Rows.Add(next);
+                }
+                yield return filled;
+            }
         }
     }
 }

@@ -122,10 +122,12 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
     {
         ThrowIfDisposed();
         await _gate.WaitAsync();
+        (int Segments, int HeadRows, long Rows)? before = null;
         try
         {
             ThrowIfDisposed();
             if (!append) ClearCore();
+            before = (_segments.Count, _head.Rows.Count, _rowCount);
             await foreach (var batch in batches)
             {
                 ValidateColumns(batch);
@@ -164,6 +166,11 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
                 }
             }
         }
+        catch
+        {
+            if (before is { } start) RemoveRowsAfter(start.Segments, start.HeadRows, start.Rows);
+            throw;
+        }
         finally
         {
             _gate.Release();
@@ -177,11 +184,13 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
     {
         ThrowIfDisposed();
         await _gate.WaitAsync(cancellationToken);
+        (int Segments, long Rows)? before = null;
         try
         {
             ThrowIfDisposed();
             if (!append) ClearCore();
             FreezeHead();
+            before = (_segments.Count, _rowCount);
             await foreach (var batch in batches.WithCancellation(cancellationToken))
             {
                 ValidateSchema(batch.Schema);
@@ -200,10 +209,63 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
                 _rowCount += batch.RowCount;
             }
         }
+        catch
+        {
+            if (before is { } start) RemoveRowsAfter(start.Segments, 0, start.Rows);
+            throw;
+        }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Takes back what a failed write added (#430). The first new segment can start with rows that were in the head before.</summary>
+    private void RemoveRowsAfter(int segments, int headRows, long rows)
+    {
+        if (_rowCount == rows) return;
+        lock (_segments)
+        {
+            if (_segments.Count > segments)
+            {
+                var head = CreateHead();
+                if (headRows > 0)
+                    foreach (var row in ColumnBatchAdapter.ToDataTable(_segments[segments]).Rows.Take(headRows)) head.Rows.Add(NormalizeRow(row));
+                foreach (var added in _segments.Skip(segments)) added.Dispose();
+                _segments.RemoveRange(segments, _segments.Count - segments);
+                _segmentTombstones.RemoveRange(segments, _segmentTombstones.Count - segments);
+                _head = head;
+            }
+            else
+            {
+                _head.Rows.RemoveRange(headRows, _head.Rows.Count - headRows);
+            }
+        }
+        Interlocked.Exchange(ref _rowCount, rows);
+        _headEstimatedBytes = _head.Rows.Sum(row => row.EstimateHeapBytes());
+        RebaseHeadMemoryGrant(_headEstimatedBytes);
+        if (_uniqueConstraints.Count == 0) return;
+        FreezeHead();
+        RebuildConstraintsFromLiveRows(CancellationToken.None);
+    }
+
+    public async Task<bool> ExistsAsync(List<string> columns, List<object?> values)
+    {
+        ThrowIfDisposed();
+        await _gate.WaitAsync();
+        try
+        {
+            if (_uniqueConstraints.Find(key => key.IsOn(columns)) is { } unique)
+                return unique.HasKey(name => values[columns.FindIndex(column => column.Equals(name, StringComparison.OrdinalIgnoreCase))]);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await foreach (var batch in ReadBatches())
+            if (batch.Rows.Exists(row => InMemoryDataSource.HasValues(row, columns, values))) return true;
+        return false;
     }
 
     public async IAsyncEnumerable<ColumnBatch> ReadColumnBatches(
@@ -968,6 +1030,8 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
         void Add(object key);
         void Remove(object key);
         void Clear();
+        bool IsOn(List<string> columns);
+        bool HasKey(Func<string, object?> valueOf);
     }
 
     private sealed class UniqueColumnConstraint : IUniqueConstraint
@@ -994,6 +1058,24 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
         public void Add(object key) => _keys.Add(key);
         public void Remove(object key) => _keys.Remove(key);
         public void Clear() => _keys.Clear();
+        public bool IsOn(List<string> columns) =>
+            columns.Count == 1 && columns[0].Equals(_definition.ColumnName, StringComparison.OrdinalIgnoreCase);
+        public bool HasKey(Func<string, object?> valueOf) =>
+            TryNormalize(valueOf(_definition.ColumnName), _definition) is { } key && _keys.Contains(key);
+
+        /// <summary>Returns null for NULL, and for a value that the type of the key can't hold.</summary>
+        internal static object? TryNormalize(object? value, ColumnDefinition definition)
+        {
+            if (value is null or DBNull) return null;
+            try
+            {
+                return Normalize(value, definition);
+            }
+            catch (Exception ex) when (ex is ExecutionException or OverflowException or FormatException or InvalidCastException)
+            {
+                return null;
+            }
+        }
 
         private StagedKeys StageValues(IEnumerable<object?> values)
         {
@@ -1088,6 +1170,14 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
         public void Add(object key) => _keys.Add((PackedCompositeKey)key);
         public void Remove(object key) => _keys.Remove((PackedCompositeKey)key);
         public void Clear() => _keys.Clear();
+        public bool IsOn(List<string> columns) =>
+            columns.Count == _definitions.Length
+            && Array.TrueForAll(_definitions, definition => columns.Contains(definition.ColumnName, StringComparer.OrdinalIgnoreCase));
+        public bool HasKey(Func<string, object?> valueOf)
+        {
+            var values = Array.ConvertAll(_definitions, definition => UniqueColumnConstraint.TryNormalize(valueOf(definition.ColumnName), definition));
+            return !values.Contains(null) && _keys.Contains(PackedCompositeKey.Create(values));
+        }
 
         private StagedKeys StageRows(int rowCount, Func<int, int, object?> getValue)
         {

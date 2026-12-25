@@ -173,6 +173,34 @@ public class InMemoryTableIndex
         }
     }
 
+    /// <summary>
+    /// Adds the unique keys of one row, so that the next row of the same batch sees them. Returns the columns of the index
+    /// that already has the key; no key is added then.
+    /// </summary>
+    public List<string>? AddUniqueKeys(Row row)
+    {
+        if (_uniqueColumns.Count == 0) return null;
+        List<(string Index, object Key)>? added = null;
+        foreach (var indexKey in _uniqueColumns)
+        {
+            if (!_indexColumnMap.TryGetValue(indexKey, out var columns)) continue;
+            var key = columns.Count == 1 ? RowKey(columns, row) : RowKey(SortColumns(columns), row);
+            if (key == null) continue;
+            if (!_uniqueKeys[indexKey].Add(key))
+            {
+                foreach (var (index, other) in added ?? [])
+                {
+                    _uniqueKeys[index].Remove(other);
+                    _uniqueKeyBytes[index] -= EstimateKeyBytes(other);
+                }
+                return columns;
+            }
+            _uniqueKeyBytes[indexKey] += EstimateKeyBytes(key);
+            (added ??= new(_uniqueColumns.Count)).Add((indexKey, key));
+        }
+        return null;
+    }
+
     public void RemoveUniqueKeysForBatch(DataTable batch)
     {
         foreach (var indexKey in _uniqueColumns)

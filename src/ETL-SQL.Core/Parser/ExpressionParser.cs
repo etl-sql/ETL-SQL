@@ -536,7 +536,8 @@ public partial class ExpressionParser
                     _parser.Advance(); // consume AT
                     _parser.Advance(); // consume TIME
                     _parser.Consume(TokenType.ZONE, "Expected 'ZONE' after 'AT TIME'");
-                    var zone = ParsePrimary();
+                    // Not ParsePrimary: it would read the next AT TIME ZONE as a part of this zone (#431).
+                    var zone = ParsePrimaryBase();
                     expr = new AtTimeZoneExpression(expr, zone)
                     {
                         Line = expr.Line,

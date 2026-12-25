@@ -1,0 +1,107 @@
+# AT TIME ZONE. A value without an offset is UTC. The expected values are the legal offsets of each date.
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'Eastern Standard Time', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 07:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-07-15 12:00:00' AS DATETIME) AT TIME ZONE 'Eastern Standard Time', 'yyyy-MM-dd HH:mm')
+----
+2024-07-15 08:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'America/New_York', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 07:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'UTC', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 12:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'India Standard Time', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 17:30
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 02:00:00' AS DATETIME) AT TIME ZONE 'Pacific Standard Time', 'yyyy-MM-dd HH:mm')
+----
+2024-01-14 18:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 12:00:00 +02:00' AS DATETIMEOFFSET) AT TIME ZONE 'UTC', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 10:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15 12:00:00 +02:00' AS DATETIMEOFFSET) AT TIME ZONE 'UTC' AT TIME ZONE 'Eastern Standard Time', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 05:00
+
+query T nosort
+SELECT FORMAT(CAST('2024-01-15' AS DATE) AT TIME ZONE 'India Standard Time', 'yyyy-MM-dd HH:mm')
+----
+2024-01-15 05:30
+
+query I nosort
+SELECT DATEPART(HOUR, CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'Eastern Standard Time')
+----
+7
+
+query T nosort
+SELECT CASE WHEN CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'Eastern Standard Time' = CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'UTC' THEN 'same moment' END
+----
+same moment
+
+query T nosort
+SELECT CAST(NULL AS DATETIME) AT TIME ZONE 'UTC'
+----
+NULL
+
+query T nosort
+SELECT CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE CAST(NULL AS VARCHAR)
+----
+NULL
+
+statement error
+SELECT CAST('2024-01-15 12:00:00' AS DATETIME) AT TIME ZONE 'Nowhere/Land'
+
+statement error
+SELECT 'not a date' AT TIME ZONE 'UTC'
+
+statement ok
+CREATE TABLE z(id INT, d DATETIME, tz VARCHAR(40))
+
+statement ok
+INSERT INTO z VALUES (1, '2024-03-10 06:59:00', 'Eastern Standard Time'), (2, '2024-03-10 07:00:00', 'Eastern Standard Time'), (3, '2024-11-03 06:00:00', 'Eastern Standard Time'), (4, NULL, 'UTC')
+
+# the clock goes forward on 10 March and back on 3 November
+query IT nosort
+SELECT id, FORMAT(d AT TIME ZONE tz, 'yyyy-MM-dd HH:mm zzz') FROM z ORDER BY id
+----
+1
+2024-03-10 01:59 -05:00
+2
+2024-03-10 03:00 -04:00
+3
+2024-11-03 01:00 -05:00
+4
+NULL
+
+query II nosort
+SELECT DATEPART(HOUR, d AT TIME ZONE 'UTC') AS h, COUNT(*) FROM z WHERE d IS NOT NULL GROUP BY DATEPART(HOUR, d AT TIME ZONE 'UTC') ORDER BY h
+----
+6
+2
+7
+1
+
+query I nosort
+SELECT id FROM z ORDER BY d AT TIME ZONE 'UTC' DESC NULLS LAST, id
+----
+3
+2
+1
+4

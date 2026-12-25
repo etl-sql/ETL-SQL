@@ -316,7 +316,7 @@ set_option_statement = "SET" set_boolean_option [ "=" ] ( "ON" | "OFF" )
 set_boolean_option = "PROFILE" | "PROFILING" | "WHAT_IF" | "WITH_PROMPT" | "SHOW_SECRETS" | "ALLOW_PLAINTEXT_SECRETS" | "NO_SAVE_SENSITIVE" | "NO_SAVE_CONNECTION" | "CONNECTION_ENCRYPTION" | "PERSIST" | "SPILL_ENCRYPTION" | "SPILL_COMPRESSION" ;
 set_threshold_option = "JOIN_SPILL_THRESHOLD" | "TEMP_TABLE_SPILL_THRESHOLD" | "WINDOW_SPILL_THRESHOLD" | "EXTERNAL_HASH_PARTITIONS" | "EXTERNAL_SORT_CHUNK_SIZE" | "BATCHSIZE" | "MAX_RECURSIVE_DEPTH" | "MAX_IN_MEMORY_BATCHES" | "FOREACH_PAGE_SIZE" | "MAX_MESSAGES" | "MAX_FILE_OPERATIONS" | "MAX_PARALLEL_DEGREE" | "MAX_STRING_RESULT_SIZE" | "REGEX_MATCH_TIMEOUT" | "MAX_GROUPING_SETS" | "MAX_SESSION_SIZE" | "MAX_LAST_RESULT_ROWS" | "MAX_GENERATE_ROWS" | "MAX_SMTP_EMAILS_PER_SCRIPT" | "MAX_INTERNAL_OPERATIONS" | "TELEMETRY" | "INTERACTIVE_MODE" | "CASE_SENSITIVE" | "DATA_QUALITY_DRY_RUN" | "LINEAGE" | "LINEAGE_NAMESPACE" | "LINEAGE_IMPORT_CATALOG" | "TRUNCATE_STRING" | "SKIP_ERROR" | "OPERATOR_MEMORY_GRANT" | "CONNECTION_PREVIEW_LIMIT" ;
 
-alter_statement = "ALTER" "TABLE" table_reference "ADD" identifier data_type [ "DEFAULT" expression ]
+alter_statement = "ALTER" "TABLE" table_reference "ADD" identifier table_data_type [ "DEFAULT" expression ]
                 | "ALTER" "CONNECTION" identifier "AS" identifier "(" [ connection_options ] ")"
                 | "ALTER" "PROCEDURE" identifier "AS" block_statement
                 | "ALTER" "FUNCTION" identifier "(" ")" "RETURNS" data_type "AS" block_statement
@@ -687,7 +687,7 @@ shift_expression = additive_expression { ( "<<" | ">>" ) additive_expression } ;
 additive_expression = multiplicative_expression { ( "+" | "-" | "||" ) multiplicative_expression } ;
 multiplicative_expression = json_expression { ( "*" | "/" | "%" ) json_expression } ;
 json_expression = postfix_expression { ( "->" | "->>" ) postfix_expression } ;
-postfix_expression = primary_expression [ "AT" "TIME" "ZONE" primary_expression ] ;
+postfix_expression = primary_expression { "AT" "TIME" "ZONE" primary_expression } ;
 primary_expression = literal
                    | qualified_identifier
                    | variable_name { "." identifier }

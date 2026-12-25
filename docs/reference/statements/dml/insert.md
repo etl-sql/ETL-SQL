@@ -22,6 +22,7 @@ Every row needs one value for each target column. A column that the list leaves 
   rows. Create the table with `CREATE TABLE`, or use [`SELECT ... INTO`](select.md) to create it from a query.
 - The query must return as many columns as the target list has. Another number is an error, and nothing is written.
 - If the query has the same names as the target in another order, the statement runs and gives a warning.
+- An `INSERT` into a temp table that fails adds no rows.
 - The query can read the target table. It sees the rows from before the statement.
 - A document store has no column order. Without a column list, it keeps the names of the query.
 

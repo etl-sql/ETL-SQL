@@ -809,7 +809,8 @@ public class ExpressionEvaluator
         }
         else
         {
-            return val;
+            // COMPAT_BREAK: 0.24 — the value was returned unchanged (#431). It can be protected, so the message does not show it.
+            throw new ExecutionException("AT TIME ZONE needs a date and time. The value is not one.", null, atTz.Line, atTz.Column);
         }
 
         try

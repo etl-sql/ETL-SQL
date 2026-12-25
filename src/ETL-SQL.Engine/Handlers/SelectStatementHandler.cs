@@ -1120,7 +1120,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     /// output rows. A regression test guards this pin.
     /// </summary>
     private static bool HasDataQualityRules(SelectStatement stmt)
-        => stmt.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules);
+        => stmt.OnFailureActions is { Count: > 0 } || stmt.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules);
 
     /// <summary>
     /// True when any column carries a UNIQUE-family rule. Those require the whole-stream pre-pass,

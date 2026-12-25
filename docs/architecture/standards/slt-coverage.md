@@ -119,6 +119,7 @@ history. Review coordinated file and manifest edits together. Run
 | alias_over_source_column.test | 6 | 25 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | alter_table.test | 14 | 4 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | asof_join.test | 21 | 12 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| at_time_zone.test | 4 | 16 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | audit_348_regressions.test | 10 | 20 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | basic.test | 3 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
 | binary_column_batch_join_regression.test | 4 | 1 | IT | Memory and spill | Arrow and JSON eligible | Local |
@@ -150,6 +151,7 @@ history. Review coordinated file and manifest edits together. Run
 | evidence/slt_lang_replace.test | 8 | 6 | IT | Memory and spill | Arrow and JSON eligible | Adapted |
 | evidence/slt_lang_update.test | 18 | 9 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | exact_numeric.test | 2 | 2 | DI | Memory and spill | Arrow and JSON eligible | Local |
+| expect_rules.test | 45 | 60 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | expressions.test | 2 | 5 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | functions.test | 2 | 9 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | fuzzy_logic.test | 2 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
@@ -398,6 +400,7 @@ history. Review coordinated file and manifest edits together. Run
 | statistical_functions.test | 2 | 87 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | string_functions.test | 2 | 15 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | subquery.test | 7 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| table_rules.test | 135 | 27 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | temp_table_window_regression.test | 2 | 2 | I | Memory and spill | Arrow and JSON eligible | Local |
 | temporal_same_type.test | 4 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | text_and_document_functions.test | 20 | 81 | IT | Memory and spill | Arrow and JSON eligible | Local |
