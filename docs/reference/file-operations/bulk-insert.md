@@ -23,12 +23,18 @@ WITH (
 
 - **FIELDTERMINATOR** — Source field delimiter.
 - **ROWTERMINATOR** — Source row delimiter.
-- **FIRSTROW** — First data row, using 1-based file rows. `FIRSTROW = 2` treats row 1 as a header.
-- **HEADER** — `TRUE`/`FALSE`; explicitly identifies whether row 1 contains column names.
+- **FIRSTROW** — First data row, counted from 1 in lines of the file. From `FIRSTROW = 2` on, the file has a header. The
+  names are in the line above the data or, if that line does not have them, in line 1.
+- **HEADER** — `TRUE`/`FALSE`; says whether the file has a line with column names. With `FALSE`, columns are paired by
+  position.
 - **MAPPING** — `NAME` (default when a header is present) or `POSITION`. Name mapping is
   case-insensitive and all-or-nothing; use `POSITION` for T-SQL ordinal compatibility.
 - **BATCHSIZE** — Rows per write batch (default: the engine batch size).
 - **MAXERRORS** — Rejected target rows tolerated before aborting (default: `0`).
+
+The options of a [FLATFILE](../connectors/files/flatfile.md) connection, such as `ENCODING`, `TEXT_QUALIFIER` and
+`END_AT`, work too, except `START_AT`. An unknown option, or a value that cannot be used, is an error. `LASTROW` is not
+supported; use `END_AT` to leave out rows at the end.
 
 The target table must exist. A load into an unknown `#table` is an error; create it first with `CREATE TABLE`.
 

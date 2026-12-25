@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `BULK INSERT` refuses options that it cannot use (#447)
+- **What changed**: An unknown option, such as `LASTROW` or a misspelled name, and a value that cannot be read were ignored; they are errors now. `HEADER = FALSE` is no longer ignored when `FIRSTROW` is above 1. With `FIRSTROW = 3` or higher, the names in line 1 are used when the line above the data does not have them; the columns used to be paired by position.
+- **Who is affected**: Scripts with such options, and loads that skip data rows of a file whose columns are in another order than the table.
+- **Migration**: Correct or remove the option. Use `END_AT` in place of `LASTROW`. Add `MAPPING = 'POSITION'` to keep the pairing by position.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: A line break inside a quoted CSV field stays in the field (#446)
 - **What changed**: `FLATFILE` and `BULK INSERT` ended the row at a line break inside quotes, so one row became two damaged rows. The field now keeps the line break. A quote that never closes is an error. A quote that is not at the start of a field is ordinary text; it used to hide the delimiters after it. A written file ends its rows with `ROW_DELIMITER`, which was ignored.
 - **Who is affected**: Scripts that read files with line breaks or stray quotes in the text, or that write with `ROW_DELIMITER`.
