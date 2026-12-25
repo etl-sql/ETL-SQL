@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Files;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -859,13 +860,13 @@ namespace ETL_SQL.Connectors.Parquet
             else if (clrType == typeof(decimal))
             {
                 var buf = new decimal?[count];
-                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? Convert.ToDecimal(v) : (decimal?)null; }
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? NumberText.ToDecimal(v) : (decimal?)null; }
                 await rgWriter.WriteAsync(field, new ReadOnlyMemory<decimal?>(buf), null, null, cancellationToken);
             }
             else if (clrType == typeof(double))
             {
                 var buf = new double?[count];
-                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? Convert.ToDouble(v) : (double?)null; }
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? NumberText.ToDouble(v) : (double?)null; }
                 await rgWriter.WriteAsync(field, new ReadOnlyMemory<double?>(buf), null, null, cancellationToken);
             }
             else if (clrType == typeof(bool))

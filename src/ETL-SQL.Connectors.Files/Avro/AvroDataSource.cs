@@ -9,6 +9,7 @@ using Avro.File;
 using Avro.Generic;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -315,10 +316,10 @@ namespace ETL_SQL.Connectors.Avro
                 {
                     Schema.Type.Int => Convert.ToInt32(val),
                     Schema.Type.Long => Convert.ToInt64(val),
-                    Schema.Type.Double => Convert.ToDouble(val),
-                    Schema.Type.Float => Convert.ToSingle(val),
+                    Schema.Type.Double => NumberText.ToDouble(val),
+                    Schema.Type.Float => NumberText.ToSingle(val),
                     Schema.Type.Boolean => Convert.ToBoolean(val),
-                    Schema.Type.String => val.ToString(),
+                    Schema.Type.String => TypeConverter.ToInvariantText(val),
                     _ => val
                 };
             }
