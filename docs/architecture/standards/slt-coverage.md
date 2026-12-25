@@ -117,6 +117,18 @@ before #347, because the engine had no indexes on regular tables when they were 
 | `ETL_SQL_SLT_ALL_FAILURES=1` | Continues after a failure, and counts every failed record. |
 | `ETL_SQL_SLT_EVIDENCE_DIR=<folder>` | Writes the files that ran, the failures and the text columns read as integers. |
 
+### Files that we do not have
+
+We have every file of the SQLite corpus (revision `c93ac416`) except these:
+
+- `evidence/slt_lang_createtrigger.test` and `slt_lang_droptrigger.test`: ETL-SQL has no triggers.
+- The 391 files in `random/`: they are 681 MB, which is too much for the repository. They ran once by hand on
+  2026-12-25, with 4.87 million records. They found #467 to #471. After these fixes no query returns a wrong value.
+  About 1,000 queries stop with an error, and each error is correct: SQLite allows a column that is not in `GROUP BY`,
+  and it returns `NULL` for a division by zero.
+
+To run them again, put `random/` below a copy of `slt_data` outside the repository, and run the runner from there.
+
 ### Results that SQLite wrote
 
 SQLite wrote the expected results of the imported files. ETL-SQL runs the queries: the runner fails if a table is not in
