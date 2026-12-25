@@ -18,11 +18,12 @@ public class DataGenerator
     }
 
     /// <summary>Generates the rows. A wrong rule is an error here, before the first row is asked for.</summary>
+    /// <param name="checkTextLength">Throws if a text of this length is over the limit.</param>
     /// <exception cref="ExecutionException">A rule names an unknown generator or has a wrong argument.</exception>
-    public IEnumerable<Dictionary<string, object?>> GenerateRows(int rowCount, List<GenerateRule> rules)
+    public IEnumerable<Dictionary<string, object?>> GenerateRows(int rowCount, List<GenerateRule> rules, Action<long> checkTextLength)
     {
         // COMPAT_BREAK: 0.24 — a wrong rule wrote its own text, or NULL, into every row (#435).
-        var generators = rules.Select(r => (r.ColumnName, Next: CreateGenerator(r.Rule.Trim()))).ToList();
+        var generators = rules.Select(r => (r.ColumnName, Next: CreateGenerator(r.Rule.Trim(), checkTextLength))).ToList();
         return Rows();
 
         IEnumerable<Dictionary<string, object?>> Rows()
@@ -36,7 +37,7 @@ public class DataGenerator
         }
     }
 
-    private Func<int, object?> CreateGenerator(string rule)
+    private Func<int, object?> CreateGenerator(string rule, Action<long> checkTextLength)
     {
         if (rule.Equals("SEQUENCE", StringComparison.OrdinalIgnoreCase)) rule = "SEQUENCE()";
         var match = Regex.Match(rule, @"^(\w+)\((.*)\)$", RegexOptions.Singleline);
@@ -60,6 +61,7 @@ public class DataGenerator
                 var unit = from.TimeOfDay == TimeSpan.Zero && to.TimeOfDay == TimeSpan.Zero ? TimeSpan.TicksPerDay : TimeSpan.TicksPerSecond;
                 return _ => from.AddTicks(_random.NextInt64((to - from).Ticks / unit + 1) * unit);
             case "RANDOM" when args.Length == 1 && int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var length):
+                checkTextLength(length);
                 return _ => string.Create(length, _random, (text, random) =>
                 {
                     const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";

@@ -53,6 +53,11 @@ public class GenerateRuleTests
     }
 
     [Fact]
+    public async Task ARandomTextObeysTheLimitForText() =>
+        Assert.Contains("String result size (101", await QueryResultText.ErrorAsync(
+            "SET MAX_STRING_RESULT_SIZE = 100; GENERATE 1 ROWS INTO #g AS (v = 'RANDOM(101)');"));
+
+    [Fact]
     [Trait("CompatBreak", "0.24")]
     public async Task ASeedThatIsNotAWholeNumberIsAnError() =>
         Assert.Contains("SEED", await QueryResultText.ErrorAsync("GENERATE 2 ROWS INTO #g WITH (SEED = 'abc') AS (v = 'RANDOM(8)');"));

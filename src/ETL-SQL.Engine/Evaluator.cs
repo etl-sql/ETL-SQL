@@ -1911,7 +1911,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         long startRows = 0;
         if (IsVerbose || Telemetry.IsProfiling)
         {
-            startRows = Telemetry.RowsProcessed;
+            startRows = Telemetry.RowsProcessed - Telemetry.RowsSkipped;
             sw = Stopwatch.StartNew();
             if (IsVerbose)
             {
@@ -2001,7 +2001,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         {
             sw.Stop();
             var elapsed = sw.ElapsedMilliseconds;
-            Telemetry.LastStatementRowsProcessed = Telemetry.RowsProcessed - startRows;
+            Telemetry.LastStatementRowsProcessed = Telemetry.RowsProcessed - Telemetry.RowsSkipped - startRows;
             Telemetry.LastExecutionTimeMs = elapsed;
             _metricsReporter.ReportPostExecutionMetrics(statement, elapsed);
             if (IsVerbose) _metricsReporter.ProvideTips(statement);

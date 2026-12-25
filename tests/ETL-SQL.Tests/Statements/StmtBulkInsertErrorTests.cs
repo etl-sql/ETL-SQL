@@ -69,6 +69,27 @@ namespace ETL_SQL.Tests.Statements
             public Task TruncateAsync() { Rows.Clear(); return Task.CompletedTask; }
         }
 
+        /// <summary>A skipped row is not in @@ROWCOUNT, but it still counts for the limit on rows (#436).</summary>
+        [Fact]
+        public async Task SkippedRowsCountForTheRowLimit()
+        {
+            string csvPath = System.IO.Path.GetTempFileName() + ".csv";
+            File.WriteAllLines(csvPath, ["ID,Name", "1,FAIL", "2,FAIL"]);
+            _evaluator.Connections["ErrorTable"] = new FailingDataSource();
+            _evaluator.MaxRowsProcessed = 5;
+            var load = $"BULK INSERT ErrorTable FROM '{csvPath}' WITH (FIRSTROW = 2, MAXERRORS = 2);";
+            try
+            {
+                await _evaluator.Evaluate(new Parser(new Lexer(load + load).Tokenize()).Parse());
+                Assert.Equal(0, _evaluator.Telemetry.LastStatementRowsProcessed);
+                await Assert.ThrowsAnyAsync<Exception>(() => _evaluator.Evaluate(new Parser(new Lexer(load).Tokenize()).Parse()));
+            }
+            finally
+            {
+                File.Delete(csvPath);
+            }
+        }
+
         [Fact]
         [Trait("CompatBreak", "0.24")]
         public async Task TestBulkInsertWithMaxErrors()

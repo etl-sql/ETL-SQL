@@ -328,7 +328,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
 
             // COMPAT_BREAK: 0.24 — every row that was read counted, also a skipped one, so @@ROWCOUNT was too high (#436).
-            context.Telemetry.RowsProcessed -= errorCount;
+            context.Telemetry.RowsSkipped += errorCount;
 
             var verb = context.IsWhatIf ? "would load" : "loaded";
             _logger.WriteLine(

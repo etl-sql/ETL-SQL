@@ -102,6 +102,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public DataTable? LastResult { get; set; }
     public List<DataTable> LastResultSets { get; } = new();
     public long RowsProcessed { get; set; }
+    public long RowsSkipped { get; set; }
     public long LastStatementRowsProcessed { get; set; }
     public long TotalSpilledBytes { get; set; }
     public long SpillReadBytes { get; set; }

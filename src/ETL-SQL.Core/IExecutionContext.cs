@@ -192,6 +192,8 @@ public interface IEvaluationContext
 public interface ITelemetryContext
 {
     long RowsProcessed { get; set; }
+    /// <summary>Rows that were read and count in <see cref="RowsProcessed"/>, and so for the row limit, but not in @@ROWCOUNT.</summary>
+    long RowsSkipped { get; set; }
     long LastStatementRowsProcessed { get; set; }
     long TotalSpilledBytes { get; set; }
     long SpillReadBytes { get; set; }

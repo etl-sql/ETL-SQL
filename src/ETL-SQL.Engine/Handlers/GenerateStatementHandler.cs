@@ -48,7 +48,8 @@ public class GenerateStatementHandler(ILogger logger) : IStatementHandler
 
         // 3. Generate Data
         var generator = new DataGenerator(seed);
-        var generatedRows = generator.GenerateRows(rowCount, stmt.Rules);
+        var generatedRows = generator.GenerateRows(rowCount, stmt.Rules, length =>
+            context.SecurityService.ValidateStringSize(length, context.MaxStringResultSize, context.AllowLargeStringResults, context.CurrentScriptPath));
 
         // 4. Resolve Target DataSource
         // For GENERATE, we always overwrite the target (like SELECT INTO)
