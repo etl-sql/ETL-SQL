@@ -719,19 +719,11 @@ public class Parser : IParser
             }
 
             fromTable = ParseTableReference();
-            // SQL-89 comma-separated multi-table FROM (implicit CROSS JOINs).
-            // `, LATERAL (<subquery>)` is the comma form of CROSS APPLY.
-            while (Current.Type == TokenType.COMMA)
-            {
-                Advance();
-                var commaJoinType = Match(TokenType.LATERAL) ? "CROSS APPLY" : "CROSS JOIN";
-                preJoins.Add(new JoinClause(commaJoinType, ParseTableReference(), new LiteralExpression(true, TokenType.NUMBER)));
-            }
-
+            ParseCommasAndJoins(preJoins);
             if (parenthesizedFrom)
             {
-                preJoins.AddRange(ParseJoins());
                 Consume(TokenType.RPAREN, "Expected ')' after parenthesized FROM/JOIN list");
+                ParseCommasAndJoins(preJoins);
             }
         }
         else
@@ -745,7 +737,6 @@ public class Parser : IParser
         }
 
         var joins = preJoins;
-        joins.AddRange(ParseJoins());
 
         Expression? whereClause = null;
         if (Match(TokenType.WHERE))
@@ -2497,6 +2488,30 @@ public class Parser : IParser
                 : token.Value);
         }
         return string.Join(' ', parts);
+    }
+
+    /// <summary>
+    /// The rest of a FROM list. A comma joins like CROSS JOIN, and <c>, LATERAL (subquery)</c> like CROSS APPLY.
+    /// The joins run from left to right, but a join binds more strongly than a comma. For the other joins both give the same
+    /// rows. For RIGHT and FULL they do not, so these are refused.
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — `a, b RIGHT JOIN c` was read as `(a, b) RIGHT JOIN c` (#469).
+    private void ParseCommasAndJoins(List<JoinClause> joins)
+    {
+        var afterComma = false;
+        do
+        {
+            while (Match(TokenType.COMMA))
+            {
+                afterComma = true;
+                var joinType = Match(TokenType.LATERAL) ? "CROSS APPLY" : "CROSS JOIN";
+                joins.Add(new JoinClause(joinType, ParseTableReference(), new LiteralExpression(true, TokenType.NUMBER)));
+            }
+            var next = ParseJoins();
+            if (afterComma && next.Find(join => join.JoinType is "RIGHT" or "FULL") is { } outer)
+                throw new SyntaxException($"{outer.JoinType} JOIN does not work after a comma in FROM. Use CROSS JOIN in place of the comma, or put this join in a subquery", outer.Line, outer.Column);
+            joins.AddRange(next);
+        } while (Current.Type == TokenType.COMMA);
     }
 
     public List<JoinClause> ParseJoins()

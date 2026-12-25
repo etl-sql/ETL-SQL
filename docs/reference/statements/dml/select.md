@@ -148,6 +148,13 @@ FROM #orders o JOIN #customers c ON o.customer_id = c.id;
 - An outer query, a CTE or a `FOREACH` body uses the new name, for example `status_1`. A CTE column list, such as `q(order_status, customer_status)`, replaces the names by position.
 - `INTO` does not add numbers, because a stored table keeps its column names. The statement stops with an error, and its destination stays as it was. Give each column its own name with `AS`, or leave one out with `* EXCLUDE`.
 
+## A Comma in FROM
+
+`FROM a, b` joins like `CROSS JOIN`. A comma can also come after a join: `FROM a JOIN b ON a.id = b.id, c`.
+
+`RIGHT JOIN` and `FULL JOIN` are an error after a comma, because `a, b RIGHT JOIN c` has different rows in different databases.
+Write `a CROSS JOIN b RIGHT JOIN c ON ...` to join `a` and `b` first, or put `b RIGHT JOIN c` in a subquery to join these first.
+
 ## `*` Over a Join
 
 `*` returns every column of every table in `FROM`, in the order in which the tables are listed. `c.*` returns the columns of one table. Both can have [modifiers](../query-syntax/select-modifiers.md):

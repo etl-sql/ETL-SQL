@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — SELECT: `RIGHT JOIN` and `FULL JOIN` after a comma are an error (#469)
+- **What changed**: `FROM a, b RIGHT JOIN c ON ...` joined `a` and `b` first. SQL Server and PostgreSQL join `b` and `c` first, which gives other rows. It is an error now.
+- **Who is affected**: Scripts with a comma in `FROM` and a `RIGHT` or `FULL` join after it.
+- **Migration**: Write `a CROSS JOIN b RIGHT JOIN c ON ...` for the rows of the old version, or `a CROSS JOIN (SELECT ... FROM b RIGHT JOIN c ON ...) q` for the rows of the other databases.
+- **Diagnostic**: Syntax error at the join
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Types: `CHAR(n)` always has `n` characters (#463)
 - **What changed**: `CHAR(n)` and `NCHAR(n)` add spaces at the end of a shorter value, in `CAST`, in table columns and in variables. They did the same as `VARCHAR(n)` before. A column accepts a value that is too long only by spaces at the end, and cuts these. The largest `n` is 8000.
 - **Who is affected**: Scripts that join a `CHAR(n)` value to other text, take its `LEN`, or write it to a file: the spaces are part of it. Comparisons, joins and groups do not change.

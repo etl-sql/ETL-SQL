@@ -1,0 +1,101 @@
+# A comma in FROM can come after a join, and joins two tables like CROSS JOIN (#468). A join binds more strongly than a comma (#469).
+
+statement ok
+CREATE TABLE a(x INT)
+
+statement ok
+CREATE TABLE b(y INT)
+
+statement ok
+CREATE TABLE c(z INT)
+
+statement ok
+INSERT INTO a VALUES (1), (2)
+
+statement ok
+INSERT INTO b VALUES (1)
+
+statement ok
+INSERT INTO c VALUES (1), (9)
+
+query III nosort
+SELECT x, y, z FROM a CROSS JOIN b, c ORDER BY 1, 2, 3
+----
+1
+1
+1
+1
+1
+9
+2
+1
+1
+2
+1
+9
+
+query III nosort
+SELECT x, y, z FROM a JOIN b ON x = y, c WHERE z = 9
+----
+1
+1
+9
+
+query IIII nosort
+SELECT x, y, z, d.x2 FROM a JOIN b ON x = y, c LEFT JOIN (SELECT 9 AS x2) d ON z = d.x2 ORDER BY z
+----
+1
+1
+1
+NULL
+1
+1
+9
+9
+
+query II nosort
+SELECT x, v FROM a JOIN b ON x >= y, LATERAL (SELECT x * 10 AS v) q ORDER BY x
+----
+1
+10
+2
+20
+
+query I nosort
+SELECT COUNT(*) FROM a, b JOIN c ON y = z, a AS a2
+----
+4
+
+query III nosort
+SELECT x, y, z FROM a, b LEFT JOIN c ON y = z AND z = 9 ORDER BY x
+----
+1
+1
+NULL
+2
+1
+NULL
+
+statement error after a comma
+SELECT x, y, z FROM a, b RIGHT JOIN c ON y = z
+
+statement error after a comma
+SELECT x, y, z FROM a, b FULL JOIN c ON y = z
+
+statement error after a comma
+SELECT x, y, z FROM a JOIN b ON x = y, c FULL JOIN a AS a2 ON z = a2.x
+
+query I nosort
+SELECT COUNT(*) FROM a CROSS JOIN (SELECT y, z FROM b RIGHT JOIN c ON y = z) q
+----
+4
+
+query III nosort
+SELECT x, y, z FROM a CROSS JOIN b RIGHT JOIN c ON x = z ORDER BY z
+----
+1
+1
+1
+NULL
+NULL
+9
