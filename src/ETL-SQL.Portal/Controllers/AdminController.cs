@@ -276,6 +276,9 @@ public class AdminController(
         IdentityResult result;
         if (config.SharedTenancy.Enabled)
         {
+            // Identity's own name check does not run here. A row filter treats 'jane ' and 'jane' as one user (#463).
+            if (string.IsNullOrWhiteSpace(req.Username) || req.Username != req.Username.Trim())
+                return BadRequest(new { errors = new[] { "A user name is required, and it cannot start or end with a space." } });
             var normalizedName = userManager.NormalizeName(user.UserName!);
             if (await TenantUsers.AnyAsync(candidate => candidate.NormalizedUserName == normalizedName, cancellationToken))
                 return Conflict(new { error = $"User '{req.Username}' already exists" });

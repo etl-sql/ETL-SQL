@@ -115,6 +115,9 @@ public sealed class SharedDelegatedIdentityAdminTests
         var betaCreate = await beta.PostAsJsonAsync("/api/admin/users", NewUser("equal-local"));
         Assert.Equal(HttpStatusCode.Created, alphaCreate.StatusCode);
         Assert.Equal(HttpStatusCode.Created, betaCreate.StatusCode);
+        // A row filter compares names without the spaces at their end, so this would be the same user (#463).
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await alpha.PostAsJsonAsync("/api/admin/users", NewUser("equal-local "))).StatusCode);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -143,7 +146,7 @@ public sealed class SharedDelegatedIdentityAdminTests
     private static object NewUser(string username) => new
     {
         username,
-        email = username + "@example.test",
+        email = username.Trim() + "@example.test",
         password = "Valid@12345!",
         role = "Viewer",
         firstName = "Equal",

@@ -43,6 +43,10 @@ public sealed class OidcUserProvisioningService(
 
     public async Task<ProvisionedUserResult> ProvisionUserAsync(OidcIdentity identity, CancellationToken ct = default)
     {
+        // The provider can allow 'jane ' next to 'jane', but a row filter treats them as one user (#463). Trimmed here,
+        // the name goes through the check for an existing account below.
+        identity = identity with { Username = identity.Username.Trim() };
+
         TenantContext? tenantContext = null;
         SharedIdentityPartitionStore? sharedStore = null;
         if (config.SharedTenancy.Enabled)

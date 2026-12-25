@@ -21,7 +21,15 @@ namespace ETL_SQL.Core.Governance;
 /// </summary>
 public sealed record ExecutionIdentity
 {
-    public required string EffectiveUser { get; init; }
+    private readonly string _effectiveUser = "";
+    private readonly string _realUser = "";
+
+    public required string EffectiveUser
+    {
+        get => _effectiveUser;
+        init => _effectiveUser = RequireDistinctName(value);
+    }
+
     public int? EffectiveUserId { get; init; }
 
     /// <summary>Server-verified tenant binding for host-managed catalog and execution authority.</summary>
@@ -31,7 +39,11 @@ public sealed record ExecutionIdentity
     public ToolExecutionPrincipal? ToolPrincipal { get; init; }
 
     /// <summary>The actual actor; differs from <see cref="EffectiveUser"/> only under impersonation.</summary>
-    public required string RealUser { get; init; }
+    public required string RealUser
+    {
+        get => _realUser;
+        init => _realUser = RequireDistinctName(value);
+    }
 
     /// <summary>Whether the effective identity holds administrator authority.</summary>
     public required bool IsAdmin { get; init; }
@@ -121,6 +133,13 @@ public sealed record ExecutionIdentity
             Roles = roles ?? [],
             Scopes = scopes ?? [],
         };
+
+    /// <summary>
+    /// A comparison ignores spaces at the end of a text (<see cref="Data.ValueComparison"/>), so in a row filter such as
+    /// <c>owner = @@CURRENT_USER</c> the user <c>'jane '</c> would see the rows of <c>'jane'</c>.
+    /// </summary>
+    private static string RequireDistinctName(string name) =>
+        name is not null && name.EndsWith(' ') ? throw new ArgumentException("A user name cannot end in a space.", nameof(name)) : name!;
 
     public bool HasGroup(string name) =>
         !string.IsNullOrEmpty(name) && _groups.Contains(name);
