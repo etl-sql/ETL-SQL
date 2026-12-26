@@ -210,8 +210,7 @@ internal static class RowExpressionCompiler
                     return false;
                 }
 
-                var name = id.Name;
-                compiled = row => ResolveIdentifier(name, row);
+                compiled = row => ResolveIdentifier(id, row);
                 return true;
 
             case UnaryExpression unary:
@@ -366,8 +365,9 @@ internal static class RowExpressionCompiler
 
     private static bool IsNull(object? value) => value == null || value == DBNull.Value;
 
-    private static object? ResolveIdentifier(string name, Row row)
+    private static object? ResolveIdentifier(IdentifierExpression id, Row row)
     {
+        var name = id.Name;
         if (row.TryGetValue(name, out var value)) return value;
 
         var schema = row.Schema;
@@ -391,7 +391,7 @@ internal static class RowExpressionCompiler
         // Same rule as ExpressionEvaluator.EvaluateIdentifier: a row that may lack columns (an
         // outer-join row with no match, a spilled row) reads NULL, any other row fails.
         if (row.MayLackColumns) return null;
-        throw EvaluationUtils.UnknownName(name, row);
+        throw EvaluationUtils.UnknownName(name, row, id.Line, id.Column);
     }
 
     internal readonly struct MatchResult
