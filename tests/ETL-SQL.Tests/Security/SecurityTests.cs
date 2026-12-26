@@ -296,6 +296,34 @@ namespace ETL_SQL.Tests.Security
                 security.ValidatePath(System.IO.Path.Combine(installDir, "appsettings.secrets.json")));
         }
 
+        [Theory]
+        [InlineData("ETL-SQL")]
+        [InlineData("ETL-SQL-TUI")]
+        [InlineData("ETL-SQL-LSP")]
+        [InlineData("ETL-SQL-Report")]
+        [InlineData("ETL-SQL-Player")]
+        [InlineData("ETL-SQL-Editor")]
+        [InlineData("ETL-SQL-Portal")]
+        [InlineData("ETL-SQL-Service")]
+        [InlineData("ETL-SQL.Gateway")]
+        [InlineData("etl-sql-tenant-validator")]
+        [InlineData("createdump")]
+        public void ProgramFilesWithoutAnExtension_StayProtected(string name)
+        {
+            // Linux and macOS programs have no .exe at the end.
+            var installDir = AppDomain.CurrentDomain.BaseDirectory;
+            var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance) { IsTestMode = false };
+            security.ApprovedSafeZones.Add(installDir);
+
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+                security.ValidatePath(System.IO.Path.Combine(installDir, name)));
+
+            // Only the program itself is protected, not other names or folders.
+            security.ValidatePath(System.IO.Path.Combine(installDir, "sales"));
+            security.ValidatePath(System.IO.Path.Combine(installDir, "ETL-SQL-exports", "sales.csv"));
+            security.ValidatePath(System.IO.Path.Combine(installDir, "data", name));
+        }
+
         [Fact]
         public void TestHardwareLockedEncryption()
         {

@@ -651,6 +651,13 @@ public partial class SecurityService
             PathComparison);
     }
 
+    // Linux and macOS programs have no extension. .NET puts createdump beside them.
+    private static readonly HashSet<string> ProgramNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ETL-SQL", "ETL-SQL-TUI", "ETL-SQL-LSP", "ETL-SQL-Report", "ETL-SQL-Player", "ETL-SQL-Editor",
+        "ETL-SQL-Portal", "ETL-SQL-Service", "ETL-SQL.Gateway", "etl-sql-tenant-validator", "createdump"
+    };
+
     private static bool IsApplicationFileName(string fileName)
     {
         var name = fileName.ToLowerInvariant();
@@ -665,7 +672,8 @@ public partial class SecurityService
             || name.EndsWith(".exe", StringComparison.Ordinal)
             || name.EndsWith(".so", StringComparison.Ordinal)
             || name.EndsWith(".dylib", StringComparison.Ordinal)
-            || name.EndsWith(".pdb", StringComparison.Ordinal);
+            || name.EndsWith(".pdb", StringComparison.Ordinal)
+            || ProgramNames.Contains(name);
     }
 
     private void EnforceAdditionalBlockedPaths(string fullPath)
