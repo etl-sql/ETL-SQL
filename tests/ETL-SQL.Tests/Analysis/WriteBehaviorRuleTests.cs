@@ -15,6 +15,8 @@ public class WriteBehaviorRuleTests
         CREATE CONNECTION ms AS MSSQL(CONNECTION_STRING = 'Server=x');
         CREATE CONNECTION my AS MYSQL(CONNECTION_STRING = 'Server=x');
         CREATE CONNECTION sf AS SNOWFLAKE(CONNECTION_STRING = 'account=x');
+        CREATE CONNECTION bq AS BIGQUERY(PROJECT_ID = 'x', DATASET = 'd');
+        CREATE CONNECTION mock AS MOCKDB();
         CREATE CONNECTION lite AS SQLITE(PATH = 'x.db');
         CREATE CONNECTION mongo AS MONGODB(CONNECTION_STRING = 'mongodb://x');
         CREATE CONNECTION mongojson AS MONGODB(CONNECTION_STRING = 'mongodb://x', PARSE_JSON_STRINGS = 'ON');
@@ -37,6 +39,9 @@ public class WriteBehaviorRuleTests
     [InlineData("DELETE FROM unknown.t WHERE id = 1;", "FULL_REWRITE")]
     // What the connector itself says.
     [InlineData("UPDATE lite.t SET a = 1 WHERE id = 1;", "ETLSQL-SQLITE-PROFILE-Mutation")]
+    [InlineData("MERGE INTO sf.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "REPLACE_UNSAFE")]
+    [InlineData("DELETE FROM sf.t WHERE id IN (SELECT id FROM #u);", "REPLACE_UNSAFE")]
+    [InlineData("DELETE FROM sf.t WHERE id IN (SELECT id FROM sf.u);", "")]
     [InlineData("UPDATE mongo.t SET a = 1 WHERE id = 1;", "REWRITE_LOSES_DATA,FULL_REWRITE")]
     [InlineData("DELETE FROM neo.t WHERE id = 1;", "REWRITE_LOSES_DATA,FULL_REWRITE")]
     [InlineData("MERGE INTO kafka.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "WRITE_NOT_SUPPORTED")]
@@ -44,11 +49,13 @@ public class WriteBehaviorRuleTests
     [InlineData("SELECT * INTO pg.t FROM #s;", "")]
     [InlineData("SELECT * INTO csv FROM #s;", "")]
     [InlineData("SELECT * INTO #t FROM pg.s;", "")]
-    [InlineData("SELECT * INTO sf.t FROM #s;", "PARTIAL_REPLACE")]
-    [InlineData("SELECT a INTO sf.t FROM #s UNION ALL SELECT a FROM #u;", "PARTIAL_REPLACE")]
+    [InlineData("SELECT * INTO sf.t FROM #s;", "REPLACE_UNSAFE")]
+    [InlineData("SELECT * INTO bq.t FROM #s;", "REPLACE_UNSAFE")]
+    [InlineData("SELECT * INTO mock.t FROM #s;", "PARTIAL_REPLACE")]
+    [InlineData("SELECT a INTO sf.t FROM #s UNION ALL SELECT a FROM #u;", "REPLACE_UNSAFE")]
     [InlineData("SELECT * INTO lite.t FROM #s;", "WRITE_NOT_SUPPORTED")]
     [InlineData("INSERT INTO kafka.t SELECT * FROM #s;", "")]
-    [InlineData("IF 1 = 1 BEGIN SELECT * INTO sf.t FROM #s; END", "PARTIAL_REPLACE")]
+    [InlineData("IF 1 = 1 BEGIN SELECT * INTO sf.t FROM #s; END", "REPLACE_UNSAFE")]
     public async Task SaysWhatTheConnectorDeclares(string statement, string codes)
     {
         var results = await Lint(statement);

@@ -161,7 +161,7 @@ namespace ETL_SQL.Connectors.BigQuery
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for BigQuery data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (!append) throw new ExecutionException(BigQueryConnector.Contract.RefusalOf("BIGQUERY", WriteAction.Replace)!);
 
             var (_, ds, table) = ParseTableName(_tableName);
             var datasetId = ds ?? _dataset
@@ -513,10 +513,10 @@ namespace ETL_SQL.Connectors.BigQuery
         private GetQueryResultsOptions BuildResultsOptions(int? timeoutSeconds = null) =>
             new() { Timeout = TimeSpan.FromSeconds(timeoutSeconds ?? _commandTimeout) };
 
-        private async Task TruncateAsync(CancellationToken cancellationToken = default)
+        public async Task TruncateAsync()
         {
             if (_context.IsWhatIf) return;
-            await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}", null, cancellationToken).WithCancellation(cancellationToken)) { }
+            await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}")) { }
         }
 
         /// <summary>

@@ -25,6 +25,7 @@ public class ExecStatementHandler : IStatementHandler
         var stmt = (ExecStatement)statement;
         // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
         ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXEC", stmt.IntoTable, context);
+        ETL_SQL.Engine.Services.DestinationReplacement.EnsureIntoAllowed(stmt.IntoTable, context);
 
         var sqlObj = ProtectionBoundary.ForCode(await context.EvaluateValue(stmt.SqlExpression, new Row()));
         if (sqlObj == null) return;

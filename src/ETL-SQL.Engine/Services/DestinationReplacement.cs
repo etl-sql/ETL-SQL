@@ -34,7 +34,29 @@ internal static class DestinationReplacement
                 SqliteExecutionProfile.EnsurePlainTableName(table, context);
             return Task.FromResult(preview);
         }
-        return context.ResolveDataSourceAsync(table);
+        return ResolveAllowedAsync(context, table);
+    }
+
+    private static async Task<IDataSource> ResolveAllowedAsync(IExecutionContext context, TableReference table)
+    {
+        var destination = await context.ResolveDataSourceAsync(table);
+        if (destination != null) EnsureAllowed(destination, WriteAction.Replace);
+        return destination!;
+    }
+
+    /// <summary>
+    /// Stops a statement that the connector declares it refuses (#260), before the statement reads or changes anything.
+    /// </summary>
+    public static void EnsureAllowed(IDataSource destination, WriteAction action)
+    {
+        if (ContractOf(destination).RefusalOf(destination.ConnectorType, action) is { } refusal) throw new ExecutionException(refusal);
+    }
+
+    /// <summary>The same for a target of <c>INTO</c> that is loaded only after other work, such as a remote statement, has run.</summary>
+    public static void EnsureIntoAllowed(TableReference? into, IExecutionContext context)
+    {
+        if (into != null && context.Connections.TryGetValue(into.ConnectionName ?? into.TableName, out var destination))
+            EnsureAllowed(destination, WriteAction.Replace);
     }
 
     private static readonly WriteContract EngineStore = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
@@ -67,6 +89,7 @@ internal static class DestinationReplacement
         IAsyncEnumerable<DataTable> batches,
         CancellationToken cancellationToken)
     {
+        EnsureAllowed(destination, WriteAction.Replace);
         if (ContractOf(destination).Replace != ReplaceMethod.Transaction)
         {
             await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
@@ -201,6 +224,7 @@ internal static class DestinationReplacement
         IAsyncEnumerable<DataTable> batches,
         CancellationToken cancellationToken)
     {
+        EnsureAllowed(destination, WriteAction.Replace);
         if (!IsTempTable(destination))
         {
             await ReplaceAsync(context, destination, batches, cancellationToken);

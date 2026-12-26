@@ -78,8 +78,8 @@ public interface IConnector
 
 The default is `Undeclared`, which the engine refuses. A test fails for any registered connector that leaves it there.
 
-- `EmptyThenFill` names today's unsafe method, so that it is visible. Whether to refuse it is still the open decision in
-  #260, and becomes one rule in one place.
+- `EmptyThenFill` names the unsafe method, so that it is visible. No database uses it: the Product Owner decided in #260 to
+  refuse it. Snowflake and BigQuery declare `WriteContract.RefusesReplacement`. The mock connection still uses it.
 - `Sends` is for e-mail and webhooks: each row is sent, so there is nothing to replace.
 - `Native` names the statements that the database runs itself. It replaced a check for SQL Server in `MERGE`, and keeps the
   linter quiet when nothing is rewritten.
@@ -197,7 +197,7 @@ without ETL-SQL, and change it from another session. The suite reads the declara
 
 Two more tests guard the design: every registered connector has a declaration and a fixture, or is listed with a reason;
 and engine code has no connector name outside a short list with reasons, such as SQL dialects and lineage names.
-Snowflake and BigQuery stay on the first list until there is an account to test with.
+Snowflake and BigQuery have no fixture: they refuse these statements, and `RefusedReplacementTests` checks that.
 
 ## What happens to the work done for #260 and #341
 

@@ -196,7 +196,8 @@ public WriteContract Writes => MyConnector.Contract;                            
 ```
 
 - `CheckedRewrite` requires `ICheckedReplacement`.
-- Use `EmptyThenFill` only if the system has no safer method. Script authors are warned about it.
+- If the system has no safe way to replace a table, use `WriteContract.RefusesReplacement`. Do not use `EmptyThenFill`: a
+  failure can lose the old rows.
 - If a statement can lose data, or never works, add a `WriteNotice`.
 
 **Violation indicator:** `WRITES_UNDECLARED` when a script replaces data, or a failure in `WriteContractTests`.

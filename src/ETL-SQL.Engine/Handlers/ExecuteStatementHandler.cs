@@ -47,6 +47,7 @@ public class ExecuteStatementHandler : IStatementHandler
         {
             // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
             ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXECUTE", stmt.IntoTable, context);
+            ETL_SQL.Engine.Services.DestinationReplacement.EnsureIntoAllowed(stmt.IntoTable, context);
             NativeCapture.Validate(stmt.IntoTables, connection, context);
             await ExecuteRemoteProcedure(stmt, stmt.ProcedureName[..dot], stmt.ProcedureName[(dot + 1)..], connection, context);
             return;

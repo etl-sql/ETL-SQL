@@ -118,6 +118,31 @@ namespace ETL_SQL.Tests.Integration.Connectors
             Assert.Equal("sentinel", inserted["NAME"]?.ToString());
         }
 
+        /// <summary>#260: a replacement is refused and the rows stay; the TRUNCATE that the error recommends works.</summary>
+        [BindingFact]
+        public async Task ARefusedReplacementKeepsTheRows_AndTruncateRemovesThem()
+        {
+            var table = $"ETLSQL_{Guid.NewGuid():N}".ToUpperInvariant();
+            var ds = new SnowflakeDataSource(MakeContext(), ConnectionString(), table, null);
+            // The emulator applies DDL and DML before the driver rejects the result metadata.
+            await Assert.ThrowsAsync<ExecutionException>(async () =>
+                await ds.ExecuteRawSql($"CREATE TABLE {table} (ID VARCHAR)").ToListAsync());
+            await Assert.ThrowsAsync<ExecutionException>(async () =>
+                await ds.ExecuteRawSql($"INSERT INTO {table} (ID) VALUES ('1'), ('2')").ToListAsync());
+
+            var refused = await Assert.ThrowsAsync<ExecutionException>(() =>
+                ds.WriteBatches(ds.ExecuteRawSql("SELECT '3' AS ID"), append: false));
+
+            Assert.Contains("[REPLACE_UNSAFE]", refused.Message);
+            Assert.Equal("2", await CountAsync());
+            var truncated = await Record.ExceptionAsync(() => ds.TruncateAsync());
+            Assert.DoesNotContain("not supported", $"{truncated?.Message}");
+            Assert.Equal("0", await CountAsync());
+
+            async Task<string> CountAsync() => $"{Assert.Single((await ds.ExecuteRawSql(
+                $"SELECT CAST(COUNT(*) AS VARCHAR) AS N FROM {table}").ToListAsync()).SelectMany(b => b.Rows))["N"]}";
+        }
+
         [Fact]
         public async Task InvalidSql_WrapsAsExecutionException()
         {

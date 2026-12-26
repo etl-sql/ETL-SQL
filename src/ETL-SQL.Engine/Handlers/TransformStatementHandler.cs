@@ -3162,6 +3162,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             var target = await context.ResolveDataSourceAsync(targetTable)
                 ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
 
+            ETL_SQL.Engine.Services.DestinationReplacement.EnsureAllowed(target, WriteAction.Replace);
+
             var isTempTarget = targetTable.TableName.StartsWith("#", StringComparison.Ordinal)
                 && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
 

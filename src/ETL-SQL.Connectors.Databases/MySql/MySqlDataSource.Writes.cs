@@ -35,11 +35,11 @@ public partial class MySqlDataSource
     }
 
     /// <summary>
-    /// With <paramref name="locked"/>, the read locks the whole table until the transaction ends: the driver starts one
+    /// The read locks the whole table until the transaction ends: the driver starts one
     /// with REPEATABLE READ, whatever the server's default, and that also keeps new rows out.
     /// </summary>
-    private Task CheckCurrentRowsAsync(CurrentRowsCheck check, bool locked, CancellationToken token) =>
-        check(ConnectorExceptionWrapper.WrapAsync(ReadBatchesCore(10000, token, forUpdate: locked), "MySql", ShouldWrapProviderException), token);
+    private Task CheckCurrentRowsAsync(CurrentRowsCheck check, CancellationToken token) =>
+        check(ConnectorExceptionWrapper.WrapAsync(ReadBatchesCore(10000, token, forUpdate: true), "MySql", ShouldWrapProviderException), token);
 
     private const string ReplaceSavepoint = "etlsql_replace";
     private const int SavepointMissing = 1305;
@@ -51,20 +51,16 @@ public partial class MySqlDataSource
     /// #260: empties the table and writes the new rows as one unit. It uses DELETE, because TRUNCATE commits at once.
     /// Without an open transaction it uses its own connection and transaction; inside the script's transaction a
     /// savepoint brings the previous rows back. A storage engine without transactions, such as MyISAM, cannot do
-    /// either, so it still truncates first.
+    /// either, so the replacement is refused.
     /// </summary>
     private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken token)
     {
         var table = WriteTable();
+        // COMPAT_BREAK: 0.24 — such a table was truncated and then filled, so a failure could lose its rows (#260).
         if (!await SupportsTransactionsAsync(token))
-        {
-            if (_activeTransaction != null)
-                throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: the table's storage engine has no transactions, so replacing it could not be rolled back. End the transaction first, or convert the table to InnoDB.");
-            _logger.Warning("The storage engine of MySQL table {Table} has no transactions. A replacement that fails part way leaves it empty or partly written.", table);
-            if (check != null) await CheckCurrentRowsAsync(check, locked: false, token);
-            await WriteRowsAsync(batches, $"TRUNCATE TABLE {table}", atomic: false, token);
-            return;
-        }
+            throw new ExecutionException(
+                "MySQL write [MYSQL_REPLACE_UNSAFE]: the table's storage engine has no transactions, so a failure could lose the old rows. No changes were made. "
+                + "Convert the table to InnoDB, or use TRUNCATE TABLE and then INSERT INTO if the table may be empty after a failure.");
 
         var clear = $"DELETE FROM {table}";
         if (_activeTransaction is { } open)
@@ -72,7 +68,7 @@ public partial class MySqlDataSource
             await SetReplaceSavepointAsync(open, token);
             try
             {
-                if (check != null) await CheckCurrentRowsAsync(check, locked: true, token);
+                if (check != null) await CheckCurrentRowsAsync(check, token);
                 await WriteRowsAsync(batches, clear, atomic: true, token);
             }
             catch
@@ -88,7 +84,7 @@ public partial class MySqlDataSource
         try
         {
             await own.BeginTransactionAsync();
-            if (check != null) await own.CheckCurrentRowsAsync(check, locked: true, token);
+            if (check != null) await own.CheckCurrentRowsAsync(check, token);
             await own.WriteRowsAsync(batches, clear, atomic: true, token);
             token.ThrowIfCancellationRequested();
         }

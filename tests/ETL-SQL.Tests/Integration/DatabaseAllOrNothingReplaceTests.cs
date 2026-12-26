@@ -112,16 +112,26 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
     }
 
     [Fact]
-    public async Task ATableWithoutTransactions_IsStillReplaced_ButRefusedInsideATransaction()
+    [Trait("CompatBreak", "0.24")]
+    public async Task ATableWithoutTransactions_IsNotReplacedOrRewritten()
     {
         await Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20)) ENGINE = MyISAM",
             "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
-        var (_, error) = await Run("BEGIN TRANSACTION;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nCOMMIT;");
-        Assert.Contains("MYSQL_REPLACE_TRANSACTION", $"{error}");
-        Assert.Equal(Kept, await Rows());
+        foreach (var statement in new[]
+        {
+            "BEGIN TRANSACTION;\nSELECT a, 'new' AS b INTO db.d FROM db.d;\nCOMMIT;",
+            "SELECT a, 'new' AS b INTO db.d FROM db.d;",
+            "SELECT '7' AS a, 'new' AS b INTO #s;\nMERGE INTO db.d AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = s.b;"
+        })
+        {
+            var (_, error) = await Run(statement);
+            Assert.Contains("MYSQL_REPLACE_UNSAFE", $"{error}");
+            Assert.Equal(Kept, await Rows());
+        }
 
-        (_, error) = await Run("SELECT a, 'new' AS b INTO db.d FROM db.d;");
-        Assert.Null(error);
+        // What the message advises instead.
+        var (_, none) = await Run("SELECT a, 'new' AS b INTO #n FROM db.d;\nTRUNCATE TABLE db.d;\nINSERT INTO db.d SELECT a, b FROM #n;");
+        Assert.Null(none);
         Assert.Equal("7:new,8:new", await Rows());
     }
 

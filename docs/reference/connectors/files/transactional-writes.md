@@ -42,7 +42,8 @@ Engine-owned `#temp` tables are also protected: the new result is built in an un
 swapped in only when the statement completes, so a failure or cancellation leaves the previous rows intact
 and `SELECT … INTO #t FROM #t` reads the previous rows.
 PostgreSQL, SQL Server, MySQL (InnoDB), Oracle, ODBC, Neo4j and MongoDB destinations keep their previous rows until the
-new ones are complete. A Snowflake or BigQuery table is emptied first and then written, so it is **not** replaced atomically.
+new ones are complete. Snowflake, BigQuery and MySQL tables without transactions can't be replaced safely, so these statements
+are [refused](#refused-snowflake-bigquery-and-mysql-tables-without-transactions) there.
 
 What a destination holds after the statement fails:
 
@@ -52,9 +53,7 @@ What a destination holds after the statement fails:
 | `#temp` table | Unchanged | Unchanged | Unchanged |
 | PostgreSQL, SQL Server, MySQL (InnoDB) or Oracle table | Unchanged | Unchanged | Unchanged |
 | ODBC table (others are refused, see below), Neo4j nodes or relationships, MongoDB collection | Unchanged | Unchanged | Unchanged |
-| Other database table | Unchanged | Empty, or part of the new result | Empty, or part of the new result |
-| Other database table on a transactional connector, statement inside `BEGIN TRANSACTION` with `ROLLBACK` in `CATCH` | Unchanged | Unchanged (rolled back) | Unchanged (rolled back when the run ends) |
-| SQLite table | Unchanged: these statements are refused before any effect | Unchanged | Unchanged |
+| SQLite, Snowflake or BigQuery table, MySQL table without transactions | Unchanged: these statements are refused before any effect | Unchanged | Unchanged |
 
 A replaced file takes the result's columns, not the old file's. A `PARQUET` column that keeps its name also
 keeps its old type when the first rows do not show one, and widens a related type: a decimal column stays
@@ -82,7 +81,7 @@ empties the table, writes the rows and commits in one transaction.
 - **Oracle** takes no part in ETL-SQL transactions. The replacement commits by itself, even inside
   `BEGIN TRANSACTION`, and `ROLLBACK` does not undo it.
 - **On MySQL** the table is emptied with `DELETE`, which runs delete triggers and does not restart
-  `AUTO_INCREMENT`. A table whose storage engine has no transactions, such as MyISAM, is not protected.
+  `AUTO_INCREMENT`. A table whose storage engine has no transactions, such as MyISAM, is refused.
 - **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either
   the previous rows or the whole new result. Check it before you run the statement again.
 
@@ -94,12 +93,12 @@ rows with the ones the statement read.
 
 - **If another session changed them**, the statement fails with `DESTINATION_CHANGED` and changes nothing. Run it again.
 - **The table is locked** from that comparison to the commit. MongoDB has no such lock, so a change in the moment between
-  the comparison and the rename is still lost. The same is true of a MySQL table without transactions.
+  the comparison and the rename is still lost.
 - **In a transaction that can't see later changes**, these statements are refused: `REPEATABLE READ` or `SERIALIZABLE` in
   PostgreSQL, and `SNAPSHOT` in SQL Server.
 - **If writing the rows back would lose data** in Neo4j or MongoDB, such as relationships or nested documents, the
   statement fails with `REWRITE_LOSES_DATA` and changes nothing. The connector pages list the cases.
-- **Not covered:** Snowflake, BigQuery and files.
+- **Not covered:** files.
 
 ### ODBC and Neo4j
 
@@ -126,37 +125,28 @@ one server operation. Other sessions read the previous documents until then.
 - **If ETL-SQL is stopped hard or loses the server during the load**, the `etlsql_stage_…` collection can remain. Drop it by hand.
 - MongoDB takes no part in ETL-SQL transactions, so `ROLLBACK` does not undo a replacement.
 
-### Other databases
+### Refused: Snowflake, BigQuery, and MySQL tables without transactions
 
-Snowflake and BigQuery empty the table before writing it. Snowflake is a transactional connector; BigQuery is not.
+ETL-SQL has no safe way to replace these tables: it could only empty the table and then write the rows, so a failure could
+lose the old ones. Every statement that needs this is refused before a change, inside `BEGIN TRANSACTION` too:
 
-To keep such a table's previous contents until the new result is complete, build the
-result in a `#temp` table first, then replace the destination from it. A failure while reading the
-source then leaves the destination alone:
+- `SELECT … INTO`, `GENERATE`, `TRANSFORM` and the other statements that replace their destination.
+- `MERGE` into the table.
+- An `UPDATE` or `DELETE` that the engine computes itself. One that the database runs still works.
+
+The error is `REPLACE_UNSAFE`, or `MYSQL_REPLACE_UNSAFE` for a MySQL table whose storage engine has no transactions, such as
+MyISAM. The linter reports the first one before you run the script.
+
+If the table may be empty after a failure, say so in the script:
 
 ```sql
 SELECT order_id, amount INTO #orders_new FROM erp_orders;
-SELECT order_id, amount INTO warehouse.orders FROM #orders_new;
+TRUNCATE TABLE warehouse.orders;
+INSERT INTO warehouse.orders SELECT order_id, amount FROM #orders_new;
 ```
 
-On a database that supports transactions, wrap the statement in an explicit transaction and roll back
-on failure. If the source fails part way, the table keeps its previous rows:
-
-```sql
-BEGIN TRY
-  BEGIN TRANSACTION;
-  SELECT order_id, amount INTO warehouse.orders FROM erp_orders;
-  COMMIT;
-END TRY
-BEGIN CATCH
-  ROLLBACK;
-  THROW;
-END CATCH;
-```
-
-A cancelled run does not reach `CATCH`. When the run ends, ETL-SQL rolls back its open transaction on
-every connection, so the table keeps its previous rows and its lock is released, in a command-line run
-and in a long-lived session alike. See [TRANSACTION](../../statements/session-control/transaction.md#when-a-run-ends-with-a-transaction-open).
+To keep the old rows until the new ones are complete, load a staging table with `INSERT INTO`. Then let the database replace
+the table itself, inside `EXECUTE … BEGIN … END`. The connector pages show how to do the same for `MERGE`.
 
 `SET WHAT_IF ON` never changes the destination of these statements.
 

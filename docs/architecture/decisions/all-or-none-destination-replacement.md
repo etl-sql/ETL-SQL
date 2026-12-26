@@ -101,7 +101,7 @@ the read. Where they cannot, they are refused, and the message names the native 
   rows must equal the number checked. MongoDB has no lock: the comparison runs just before the rename.
 - **Refused when it would lose data** (#341, `REWRITE_LOSES_DATA`): on Neo4j and MongoDB a row does not hold everything a
   node or document has, so the connector reads them all in full first. Changing only the matching rows will replace this.
-- **Open:** Snowflake and BigQuery.
+- **Refused:** Snowflake, BigQuery, and MySQL tables without transactions (`REPLACE_UNSAFE`).
 
 ## Delivery
 
@@ -110,16 +110,17 @@ the read. Where they cannot, they are refused, and the message names the native 
 | 1 | `PARQUET` and `XML`; staging in the target's folder; the single entry point and its test (`ReplacementRouteSweepTests`) (all done) | Small |
 | 2 | Save and replace for PostgreSQL, SQL Server and MySQL with savepoints, and for Oracle (done) | Medium |
 | 3 | ODBC and Neo4j (done) | Medium |
-| 4 | Refusal, and the setting below | Small, breaking |
-| 5 | Provider swaps (MongoDB done; Snowflake and BigQuery open), one at a time, each tested on a live server | Large |
-| 6 | Whole-table rewrites (done, except Snowflake and BigQuery) | Medium |
+| 4 | Refusal (done, without a setting) | Small, breaking |
+| 5 | Provider swaps (MongoDB done; Snowflake and BigQuery are refused until they have one), one at a time, each tested on a live server | Large |
+| 6 | Whole-table rewrites (done; refused for Snowflake and BigQuery) | Medium |
 
 ## Decisions needed
 
 1. **Accept the contract and the "save first" cost?** Approved for PostgreSQL and SQL Server by the Product Owner,
    22 December 2026.
-2. **Refuse destinations that have no safe method?** Done for ODBC in v0.24.0, after review. For the others recommended: yes, in v0.25.0, with
-   `SET ALLOW_PARTIAL_REPLACE = ON` as a logged way back. Without it, existing scripts for those databases stop working.
+2. **Refuse destinations that have no safe method?** Yes, in v0.24.0, for ODBC, Snowflake, BigQuery and MySQL tables without
+   transactions. Approved by the Product Owner, 25 December 2026. There is no setting to allow it: a script that accepts the
+   risk uses `TRUNCATE TABLE` and then `INSERT INTO`.
 3. **Ship `PARQUET` and `XML` in v0.24.0?** Approved by the Product Owner, 22 December 2026.
 
 ## Acceptance tests

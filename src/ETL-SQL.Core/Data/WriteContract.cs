@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ETL_SQL.Data;
 
@@ -94,8 +95,31 @@ public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
 
     public IReadOnlyList<WriteNotice> Notices { get; init; } = [];
 
+    /// <summary>The error for a statement that this connector never runs, or null if it does run <paramref name="action"/>.</summary>
+    public string? RefusalOf(string connector, WriteAction action) =>
+        Notices.FirstOrDefault(notice => notice.Level == NoticeLevel.Refused && notice.Action.HasFlag(action)) is { } refusal
+            ? $"{connector} [{refusal.Code}]: {refusal.Text} Nothing was changed. {refusal.Instead}".TrimEnd()
+            : null;
+
     public static readonly WriteContract Undeclared = new(ReplaceMethod.Undeclared, ChangeMethod.Undeclared);
     public static readonly WriteContract ReadOnly = new(ReplaceMethod.NotSupported, ChangeMethod.NotSupported);
+
+    /// <summary>
+    /// For a system where ETL-SQL could only empty a table and then fill it (#260). A failure in between would lose the old
+    /// rows, so every statement that needs it is refused. What the system runs itself still works.
+    /// </summary>
+    public static readonly WriteContract RefusesReplacement = new(ReplaceMethod.NotSupported, ChangeMethod.NotSupported)
+    {
+        Notices =
+        [
+            new(WriteAction.Replace, NoticeLevel.Refused, "REPLACE_UNSAFE",
+                "the table would be emptied before the new rows are written, so a failure could lose the old rows.",
+                "Use INSERT INTO with another, empty table, or TRUNCATE TABLE and then INSERT INTO if this table may be empty after a failure."),
+            new(WriteAction.Change, NoticeLevel.Refused, "REPLACE_UNSAFE",
+                "ETL-SQL would have to empty the table and write all rows back, so a failure could lose them.",
+                "Load the changes into a table of the same connection and run the statement there, inside EXECUTE ... BEGIN ... END.")
+        ]
+    };
 
     /// <summary>Every file format: a new file beside the old one, then one rename.</summary>
     public static readonly WriteContract StagedFile = new(ReplaceMethod.Staged, ChangeMethod.Rewrite) { KeepsQueryColumns = true };

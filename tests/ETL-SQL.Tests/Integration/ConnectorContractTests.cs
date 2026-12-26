@@ -175,8 +175,6 @@ public class ConnectorContractCoverageTests
 {
     private static readonly Dictionary<string, string> Excused = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["SNOWFLAKE"] = "there is no account to test with",
-        ["BIGQUERY"] = "there is no account to test with",
         ["MOCKDB"] = "it is a test double that keeps its rows in memory",
     };
 

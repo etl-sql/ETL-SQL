@@ -65,7 +65,10 @@ public class WriteBehaviorRule : ILintRule
         {
             var connection = target.ConnectionName ?? target.TableName;
             var contract = ContractOf(connection);
-            if (contract?.Change == ChangeMethod.NotSupported)
+            // The database does the work itself when it holds everything that the statement reads.
+            var runsThere = contract?.Native.HasFlag(native) == true && reads.All(name => name.Equals(connection, StringComparison.OrdinalIgnoreCase));
+            if (runsThere && contract!.Change == ChangeMethod.NotSupported) return;
+            if (contract?.Change == ChangeMethod.NotSupported && contract.RefusalOf("", action) == null)
             {
                 Add(statement, NotSupported, $"{verb} on '{target}' will fail: this type of connection cannot change data that it holds.");
                 return;
@@ -74,9 +77,7 @@ public class WriteBehaviorRule : ILintRule
             AddNotices(statement, verb, target, notices);
             if (notices.Any(notice => notice.Level == NoticeLevel.Refused)) return;
 
-            // The database does the work itself when it holds everything that the statement reads.
-            if (contract?.Native.HasFlag(native) == true && reads.All(name => name.Equals(connection, StringComparison.OrdinalIgnoreCase)))
-                return;
+            if (runsThere) return;
             Add(statement, FullRewrite,
                 $"{verb} on '{target}' currently fully materializes the match set and is not certified as a bounded large-data operation. "
                 + "Use selective predicates, batch the mutation, or stage candidate rows before running at large scale."
@@ -91,7 +92,7 @@ public class WriteBehaviorRule : ILintRule
         void CheckReplace(Statement statement, string verb, TableReference target)
         {
             if (ContractOf(target.ConnectionName ?? target.TableName) is not { } contract) return;
-            if (contract.Replace == ReplaceMethod.NotSupported)
+            if (contract.Replace == ReplaceMethod.NotSupported && contract.RefusalOf("", WriteAction.Replace) == null)
                 Add(statement, NotSupported, $"{verb} '{target}' will fail: ETL-SQL cannot replace what this type of connection holds. INSERT adds rows, where the connection accepts them.");
             else if (contract.Replace == ReplaceMethod.EmptyThenFill)
                 Add(statement, PartialReplace, $"{verb} empties '{target}' before it writes the new rows. If the run fails part way, the old rows are gone. Write to a new table first if you need to keep them.");

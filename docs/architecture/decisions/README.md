@@ -13,7 +13,7 @@
 | [Studio reader journey evidence](studio-reader-journey-evidence.md) | Reader and report navigation verification. |
 | [Studio sandbox submitter identity](studio-sandbox-submitter-identity.md) | Trusted submitter identity across the sandbox execution boundary. |
 | [Adaptive Execution Controller (v0.15.0 Phase 2) — Design](adaptive-execution-controller.md) | **Status:** Slice A implemented — advice is computed and recorded, and **no execution pipeline |
-| [Replacing a destination: all or nothing](all-or-none-destination-replacement.md) | Contract and delivery steps for #260; implemented for files and most databases, Snowflake and BigQuery open. |
+| [Replacing a destination: all or nothing](all-or-none-destination-replacement.md) | Contract and delivery steps for #260; implemented for files and most databases, refused for Snowflake and BigQuery. |
 | [How connectors write: one contract](connector-write-contract.md) | Approved: connectors declare how they write, change rows by key, and refuse what they can't store. |
 | [One type catalog](type-catalog.md) | Approved direction: the engine defines each type once, the spill loses nothing, and connectors answer how they store it. |
 | [Alerting and Service Objectives](alerting-service-objectives.md) | This guide defines baseline service indicators, starter objectives, alert routing, and runbook |

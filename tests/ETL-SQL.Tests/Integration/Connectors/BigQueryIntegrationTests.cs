@@ -25,10 +25,10 @@ namespace ETL_SQL.Tests.Integration.Connectors
     {
         private static SystemExecutionContext Ctx => SystemExecutionContext.Instance;
 
-        private BigQueryDataSource MakeDs(string? query = null) =>
+        private BigQueryDataSource MakeDs(string? table = null) =>
             new BigQueryDataSource(Ctx,
                 $"project={BigQueryFixture.TestProject};dataset={BigQueryFixture.TestDataset};",
-                null,
+                table,
                 new Dictionary<string, string>
                 {
                     ["PROJECT_ID"] = BigQueryFixture.TestProject,
@@ -72,6 +72,27 @@ namespace ETL_SQL.Tests.Integration.Connectors
             Assert.Equal(7m, Convert.ToDecimal(row["a_again"]));
             Assert.Equal("x", row["b"]?.ToString());
             Assert.Equal("?", row["q"]?.ToString());
+        }
+
+        /// <summary>#260: a replacement is refused and the rows stay; the TRUNCATE that the error recommends works.</summary>
+        [Fact]
+        public async Task ARefusedReplacementKeepsTheRows_AndTruncateRemovesThem()
+        {
+            var name = $"etlsql_{Guid.NewGuid():N}";
+            var ds = MakeDs(name);
+            await ds.ExecuteRawSql($"CREATE TABLE `{BigQueryFixture.TestDataset}.{name}` (id INT64)").ToListAsync();
+            await ds.ExecuteRawSql($"INSERT INTO `{BigQueryFixture.TestDataset}.{name}` (id) VALUES (1), (2)").ToListAsync();
+
+            var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+                ds.WriteBatches(ds.ExecuteRawSql("SELECT 3 AS id"), append: false));
+
+            Assert.Contains("[REPLACE_UNSAFE]", error.Message);
+            Assert.Equal(2, await CountAsync());
+            await ds.TruncateAsync();
+            Assert.Equal(0, await CountAsync());
+
+            async Task<int> CountAsync() => Convert.ToInt32(Assert.Single((await ds.ExecuteRawSql(
+                $"SELECT COUNT(*) AS n FROM `{BigQueryFixture.TestDataset}.{name}`").ToListAsync()).SelectMany(b => b.Rows))["n"]);
         }
 
         [Fact]

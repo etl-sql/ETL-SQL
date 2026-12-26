@@ -267,7 +267,7 @@ namespace ETL_SQL.Connectors.Snowflake
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Snowflake data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (!append) throw new ExecutionException(SnowflakeConnector.Contract.RefusalOf("SNOWFLAKE", WriteAction.Replace)!);
 
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
@@ -584,10 +584,10 @@ namespace ETL_SQL.Connectors.Snowflake
             }
         }
 
-        private async Task TruncateAsync(CancellationToken cancellationToken = default)
+        public async Task TruncateAsync()
         {
             if (_context != null && _context.IsWhatIf) return;
-            await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}", null, cancellationToken).WithCancellation(cancellationToken)) { }
+            await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}")) { }
         }
 
         private System.Data.Common.DbCommand CreateCommand(SnowflakeDbConnection conn)
