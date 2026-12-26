@@ -337,17 +337,27 @@ chmod 755 "$BUILD_ROOT/DEBIAN/postinst"
 cat <<'PREINST' > "$BUILD_ROOT/DEBIAN/preinst"
 #!/bin/bash
 set -e
-# The old package owns prerm. Stop both hosts here before dpkg replaces any shared library.
-# A failed stop must abort unpacking. Workstations without systemd have no managed services.
-if [ "$1" = "upgrade" ] && [ -d /run/systemd/system ]; then
-    systemctl stop etl-sql-portal.service etl-sql-orchestrator.service
-fi
 # Root-only directory: the service user owns /var/lib/etl-sql and could plant a link there.
 SAVED_DIR=/var/lib/etl-sql-upgrade
 if [ "$1" = "upgrade" ] && [ -f /usr/lib/etl-sql/bin/appsettings.json ]; then
     rm -rf "$SAVED_DIR"
     install -d -m 700 -o root -g root "$SAVED_DIR"
     install -m 600 -o root -g root /usr/lib/etl-sql/bin/appsettings.json "$SAVED_DIR/appsettings.json"
+fi
+# The old package owns prerm. Stop each installed unit before dpkg replaces shared libraries.
+# A missing unit is normal for a partial installation. Never mask a failure on the other unit.
+if [ "$1" = "upgrade" ] && [ -d /run/systemd/system ]; then
+    active=()
+    for unit in etl-sql-portal.service etl-sql-orchestrator.service; do
+        if systemctl is-active --quiet "$unit"; then active+=("$unit"); fi
+        if systemctl stop "$unit"; then continue; else status=$?; fi
+        if [ "$status" -eq 5 ]; then continue; fi
+        # Unpack has not started. Restore previously running services on the old binaries.
+        for previous in "${active[@]}"; do
+            systemctl start "$previous" || echo "Could not restart $previous after the failed stop" >&2
+        done
+        exit "$status"
+    done
 fi
 PREINST
 chmod 755 "$BUILD_ROOT/DEBIAN/preinst"

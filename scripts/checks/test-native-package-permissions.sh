@@ -52,18 +52,36 @@ sed -e 's|/run/systemd/system|./fake-systemd|g' -e 's|/usr/lib/etl-sql/bin/appse
 mkdir fake-systemd fake-bin
 cat > fake-bin/systemctl <<'FAKE'
 #!/bin/bash
-echo "$*" >> calls
-exit "${STOP_RESULT:-0}"
+case "$1" in
+    is-active) [[ "$3" != "${MISSING:-}" && "$3" != "${INACTIVE:-}" ]] ;;
+    stop)
+        echo "$*" >> calls
+        if [[ "$2" == "${MISSING:-}" ]]; then exit 5; fi
+        if [[ "$2" == "${FAIL:-}" ]]; then exit 1; fi
+        ;;
+    start) echo "$*" >> calls ;;
+    *) exit 90 ;;
+esac
 FAKE
 chmod +x fake-bin/systemctl
-PATH="$PWD/fake-bin:$PATH" bash test-preinst install
+portal=etl-sql-portal.service
+orch=etl-sql-orchestrator.service
+run_preinst() { PATH="$PWD/fake-bin:$PATH" bash test-preinst "$@"; }
+run_preinst install
 test ! -e calls
-PATH="$PWD/fake-bin:$PATH" bash test-preinst upgrade 0.21.0
-test "$(cat calls)" = 'stop etl-sql-portal.service etl-sql-orchestrator.service'
-if PATH="$PWD/fake-bin:$PATH" STOP_RESULT=1 bash test-preinst upgrade 0.21.0; then
-    echo 'The package would replace files after a failed service stop.' >&2
-    exit 1
-fi
+for missing in '' "$portal" "$orch"; do
+    : > calls
+    MISSING="$missing" run_preinst upgrade 0.21.0
+    test "$(cat calls)" = "$(printf 'stop %s\n' "$portal" "$orch")"
+done
+: > calls
+if FAIL="$orch" run_preinst upgrade 0.21.0; then exit 1; fi
+test "$(cat calls)" = "$(printf 'stop %s\nstop %s\nstart %s\nstart %s\n' "$portal" "$orch" "$portal" "$orch")"
+for state in MISSING INACTIVE; do
+    : > calls
+    if env PATH="$PWD/fake-bin:$PATH" "$state=$portal" FAIL="$orch" bash test-preinst upgrade 0.21.0; then exit 1; fi
+    test "$(cat calls)" = "$(printf 'stop %s\nstop %s\nstart %s\n' "$portal" "$orch" "$orch")"
+done
 dpkg-deb --contents "$PACKAGE" > contents.txt
 awk '
     $NF ~ /^\.\/usr\/lib\/etl-sql\/bin\// && substr($1,1,1) == "-" &&

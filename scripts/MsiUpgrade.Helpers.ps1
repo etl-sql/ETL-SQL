@@ -191,6 +191,7 @@ function Get-MsiLibraryVersions([string]$Path) {
 }
 
 function Assert-MsiLibraryVersions([hashtable]$Previous, [hashtable]$Current) {
+    $compared = 0
     foreach ($key in $Previous.Keys) {
         if (!$Current.ContainsKey($key) -or !$Previous[$key]) { continue }
         $old = $new = $null
@@ -198,7 +199,9 @@ function Assert-MsiLibraryVersions([hashtable]$Previous, [hashtable]$Current) {
             ![version]::TryParse($Current[$key], [ref]$new) -or $new -lt $old) {
             throw "MSI library version decreased or cannot be compared for $key ($($Previous[$key]) -> $($Current[$key]))."
         }
+        $compared++
     }
+    Write-Host "MSI upgrade compared $compared shared DLL file versions."
 }
 
 <#
