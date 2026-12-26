@@ -60,6 +60,24 @@ public sealed class CliOutputStreamTests : IDisposable
         Assert.Equal("", error);
     }
 
+    [Theory]
+    [InlineData("regoin")]
+    [InlineData("incoming.regoin")]
+    public async Task Run_CsvBindingErrorPointsToProjection(string projection)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "orders.csv"), "region\nNorth\n");
+        var path = Script($"""
+            CREATE CONNECTION incoming AS FLATFILE(PATH = 'orders.csv', HEADER = ON);
+            SELECT {projection} FROM incoming;
+            """);
+        var (exit, output, error) = await Cli(null, "run", path, "--no-record");
+        var message = string.Join("\n", output) + error;
+
+        Assert.Equal(1, exit);
+        Assert.Contains("Known columns: incoming: region", message);
+        Assert.Contains("Line: 2, Column: 8", message);
+    }
+
     [Fact]
     public async Task Run_UnknownColumnPointsToTheMisspelledToken()
     {

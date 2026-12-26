@@ -120,7 +120,7 @@ internal static class SelectColumnBinder
                 // A subquery binds its own names and may refer to this statement's columns.
                 return;
             case IdentifierExpression id:
-                Check(id.Name, functionArgument, sources, aliases, context);
+                Check(id, functionArgument, sources, aliases, context);
                 return;
             case FunctionCallExpression call:
                 foreach (var argument in call.Arguments)
@@ -144,9 +144,10 @@ internal static class SelectColumnBinder
         }
     }
 
-    private static void Check(string name, bool functionArgument, List<(TableReference Table, HashSet<string> Columns)> sources,
+    private static void Check(IdentifierExpression id, bool functionArgument, List<(TableReference Table, HashSet<string> Columns)> sources,
         HashSet<string> aliases, IExecutionContext context)
     {
+        var name = id.Name;
         // `t.*` reaches here as an identifier; star expansion reports its own unknown qualifier.
         if (string.IsNullOrEmpty(name) || name == "*" || name.EndsWith(".*", StringComparison.Ordinal) || name.StartsWith('@')) return;
 
@@ -156,7 +157,7 @@ internal static class SelectColumnBinder
             if (sources.Any(s => s.Columns.Contains(name)) || aliases.Contains(name)) return;
             if (functionArgument && FunctionKeywords.Contains(name)) return;
             if (IsNonColumnName(name, context)) return;
-            throw Unknown(name, sources);
+            throw Unknown(id, sources);
         }
 
         var qualifier = name[..dot];
@@ -171,13 +172,13 @@ internal static class SelectColumnBinder
         if (owners.Count > 0)
         {
             if (owners.Any(s => s.Columns.Contains(column) || s.Columns.Contains(name))) return;
-            throw Unknown(name, owners);
+            throw Unknown(id, owners);
         }
 
         // `col.field` reads a member of a column value.
         if (sources.Any(s => s.Columns.Contains(qualifier) || s.Columns.Contains(name))) return;
         if (IsNonColumnName(name, context)) return;
-        throw Unknown(name, sources);
+        throw Unknown(id, sources);
     }
 
     private static bool Names(TableReference table, string qualifier) =>
@@ -191,10 +192,10 @@ internal static class SelectColumnBinder
         || context.FunctionRegistry.IsRegistered(name)
         || name.Contains(".CONNECTION_STRING", StringComparison.OrdinalIgnoreCase);
 
-    private static ExecutionException Unknown(string name, IEnumerable<(TableReference Table, HashSet<string> Columns)> sources)
+    private static ExecutionException Unknown(IdentifierExpression id, IEnumerable<(TableReference Table, HashSet<string> Columns)> sources)
     {
         var known = string.Join("; ", sources.Select(s =>
             $"{s.Table.Alias ?? (s.Table.ConnectionName != null ? s.Table.ConnectionName + "." + s.Table.TableName : s.Table.TableName)}: {(s.Columns.Count == 0 ? "(no columns)" : string.Join(", ", s.Columns))}"));
-        return new ExecutionException($"Unknown column '{name}' in SELECT. Known columns: {known}.");
+        return new ExecutionException($"Unknown column '{id.Name}' in SELECT. Known columns: {known}.", null, id.Line, id.Column);
     }
 }
