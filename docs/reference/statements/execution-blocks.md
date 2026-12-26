@@ -98,9 +98,9 @@ END
 
 ```sql
 -- Safe: the value is data
-EXECUTE m_db INTO #found WITH (name = @input)
+EXECUTE m_db INTO #found WITH (@input)
 BEGIN
-    SELECT id, name FROM dbo.Customer WHERE name = ?name;
+    SELECT id, name FROM dbo.Customer WHERE name = ?1;
 END
 
 -- Not safe: the input becomes part of the SQL
