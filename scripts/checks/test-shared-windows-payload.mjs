@@ -24,6 +24,11 @@ try {
     const bundle = path.join(temporary, 'bundle'), bin = path.join(bundle, 'bin');
     await fs.mkdir(bin, { recursive: true });
     for (const host of windowsHosts) await fs.writeFile(path.join(bin, host.executable), `synthetic ${host.executable}`);
+    for (const file of ['coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'ETL-SQL.Engine.dll'])
+        await fs.writeFile(path.join(bin, file), 'shared');
+    for (const host of windowsHosts)
+        for (const ext of ['.dll', '.deps.json', '.runtimeconfig.json'])
+            await fs.writeFile(path.join(bin, path.parse(host.executable).name + ext), 'fixture');
     await fs.writeFile(path.join(bin, 'appsettings.json'), '{}');
     await fs.writeFile(path.join(bin, '.public-license'), 'synthetic public attribution');
     const manifestHash = await createWindowsPayload(bundle, sha, version, '10.0.100');

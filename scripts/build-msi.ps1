@@ -136,17 +136,8 @@ if (-not $WindowsPayloadDirectory) {
     # then publish with --no-restore so exactly the verified packs are embedded.
     . (Join-Path $PSScriptRoot 'ReleasePublish.Helpers.ps1')
     $readyToRun = Get-ReleasePublishReadyToRun
-    $readyToRunProperty = $readyToRun.ToString().ToLowerInvariant()
-    Restore-ReleasePublishInputs -Projects @($Projects | ForEach-Object { Join-Path $PSScriptRoot $_ }) -RuntimeIdentifier win-x64 -ReadyToRun $readyToRun
-    foreach ($Proj in $Projects) {
-        $ProjPath = Join-Path $PSScriptRoot $Proj
-        Write-Host "  Publishing $([System.IO.Path]::GetFileNameWithoutExtension($ProjPath))..." -ForegroundColor Gray
-        dotnet publish $ProjPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true "-p:PublishReadyToRun=$readyToRunProperty" -p:IncludeNativeLibrariesForSelfExtract=true -o $BuildDir --no-restore --nologo
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "dotnet publish failed for $Proj (exit code $LASTEXITCODE)"
-            exit $LASTEXITCODE
-        }
-    }
+    $BuildDir = Join-Path $InstallerDir ('publish/' + [guid]::NewGuid().ToString('N') + '/bin')
+    Publish-ReleaseHosts -Projects @($Projects | ForEach-Object { Join-Path $PSScriptRoot $_ }) -RuntimeIdentifier win-x64 -ReadyToRun $readyToRun -BinFolder $BuildDir
 }
 
 # Ensure appsettings.json is copied to the build directory
@@ -175,7 +166,22 @@ try {
         exit $LASTEXITCODE
     }
 
-    & $WixToolset.Candle Installer.wxs wwwroot.wxs "-dProductVersion=$WixVersion" "-dWwwrootSource=$wwwrootSource" "-dPublishDir=$BuildDir" -arch x64
+    # Harvest binaries only. Configuration and web assets have separate ownership and upgrade rules.
+    $runtime = Join-Path $InstallerDir ('publish/runtime-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $runtime -ErrorAction Stop | Out-Null
+    foreach ($file in Get-ChildItem -LiteralPath $BuildDir -File -Recurse -Force) {
+        $relative = [IO.Path]::GetRelativePath($BuildDir, $file.FullName)
+        if ($relative -notmatch '^(?:[^\\/]+(?:\.dll|\.deps\.json|\.runtimeconfig\.json)|createdump\.exe|[\w-]+[\\/][^\\/]+\.resources\.dll)$') { continue }
+        $target = Join-Path $runtime $relative
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+        [IO.File]::Copy($file.FullName, $target)
+    }
+    foreach ($required in 'coreclr.dll','hostfxr.dll','ETL-SQL.dll','ETL-SQL.Engine.dll','ETL-SQL.deps.json','ETL-SQL.runtimeconfig.json') {
+        if (!(Test-Path -LiteralPath (Join-Path $runtime $required) -PathType Leaf)) { throw "Missing MSI runtime file $required" }
+    }
+    & $heat dir $runtime -cg SharedRuntime -dr INSTALLFOLDER -srd -ag -g1 -scom -sreg -sfrag -var var.RuntimeSource -out runtime.wxs
+    if ($LASTEXITCODE -ne 0) { throw 'WiX runtime harvest failed.' }
+    & $WixToolset.Candle Installer.wxs wwwroot.wxs runtime.wxs "-dRuntimeSource=$runtime" "-dProductVersion=$WixVersion" "-dWwwrootSource=$wwwrootSource" "-dPublishDir=$BuildDir" -arch x64
     if ($LASTEXITCODE -ne 0) {
         Write-Error "candle.exe failed (exit code $LASTEXITCODE)"
         exit $LASTEXITCODE
@@ -183,7 +189,7 @@ try {
 
     # 3. Link MSI
     Write-Host "Linking MSI package..." -ForegroundColor Gray
-    & $WixToolset.Light Installer.wixobj wwwroot.wixobj -o "ETL-SQL-v$Version.msi" -ext WixUIExtension
+    & $WixToolset.Light Installer.wixobj wwwroot.wixobj runtime.wixobj -o "ETL-SQL-v$Version.msi" -ext WixUIExtension
     if ($LASTEXITCODE -ne 0) {
         Write-Error "light.exe failed (exit code $LASTEXITCODE)"
         exit $LASTEXITCODE

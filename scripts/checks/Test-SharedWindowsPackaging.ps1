@@ -37,7 +37,7 @@ function dotnet {
         $global:SharedWindowsFixtureRestores++
         if ($global:SharedWindowsFixturePublishes -ne 0) { throw 'Restore occurred after publishing started.' }
         $normalized = ($args -join ' ').Replace('-p: ', '-p:').Split(' ')
-        foreach ($option in @('-p:Configuration=Release', '-p:SelfContained=true', '-p:PublishSingleFile=true', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=true')) {
+        foreach ($option in @('-p:Configuration=Release', '-p:SelfContained=true', '-p:SharedVsix=true', '-p:PublishSingleFile=false', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=false')) {
             if ($normalized -notcontains $option) { throw "Restore omitted publish input $option" }
         }
         if ($args[[Array]::IndexOf($args, '-r') + 1] -cne 'win-x64') { throw 'Restore used the wrong RID.' }
@@ -53,7 +53,7 @@ function dotnet {
     if ($args[0] -ne 'publish') { throw 'Unexpected .NET fixture call.' }
     if ($global:SharedWindowsFixtureRestores -ne 8 -or $args -notcontains '--no-restore') { throw 'Publish did not use all restored inputs.' }
     $global:SharedWindowsFixturePublishes++
-    foreach ($argument in @('-p:PublishSingleFile=true', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=true')) {
+    foreach ($argument in @('-p:SharedVsix=true', '-p:PublishSingleFile=false', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=false')) {
         if (($args -join ' ').Replace('-p: ', '-p:').Split(' ') -notcontains $argument) { throw ('Windows producer options changed: ' + ($args | ConvertTo-Json -Compress)) }
     }
     if ($global:SharedWindowsFixturePublishes -eq $global:SharedWindowsFixtureFailPublish) { $global:LASTEXITCODE = 7; return }
@@ -62,6 +62,13 @@ function dotnet {
     if (@($specification).Count -ne 1) { throw 'Unknown Windows host.' }
     $output = $args[[Array]::IndexOf($args, '-o') + 1]
     [IO.File]::WriteAllText((Join-Path $output $specification.executable), "synthetic $project")
+    if ($project -in 'ETL-SQL.Portal', 'ETL-SQL.ReportPlayer') {
+        [IO.File]::WriteAllText((Join-Path $output 'web.config'), $project)
+    }
+    $stem = [IO.Path]::GetFileNameWithoutExtension($specification.executable)
+    foreach ($shared in 'coreclr.dll','hostfxr.dll','hostpolicy.dll','ETL-SQL.Engine.dll',"$stem.dll","$stem.deps.json","$stem.runtimeconfig.json") {
+        [IO.File]::WriteAllText((Join-Path $output $shared), 'synthetic runtime')
+    }
     $null = [IO.Directory]::CreateDirectory((Join-Path $output 'wwwroot'))
     [IO.File]::WriteAllText((Join-Path $output 'wwwroot/app.js'), 'synthetic public asset')
     [IO.File]::WriteAllText((Join-Path $output '.public-license'), 'synthetic public attribution')
@@ -139,9 +146,13 @@ return $output
     & (Join-Path $fixture 'scripts/Publish-WindowsPayload.ps1') -OutputDirectory $payload
     if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Shared producer did not publish exactly eight hosts.' }
     $hash = (Get-FileHash -LiteralPath (Join-Path $payload 'windows-payload.json')).Hash.ToLowerInvariant()
+    foreach ($project in 'ETL-SQL.Portal', 'ETL-SQL.ReportPlayer') {
+        if ([IO.File]::ReadAllText((Join-Path $payload "bin/$project.web.config")) -cne $project) { throw 'Host configuration changed.' }
+    }
+    if (Test-Path -LiteralPath (Join-Path $payload 'bin/web.config')) { throw 'A host owns the shared IIS configuration.' }
     $original = (Get-FileHash -LiteralPath (Join-Path $payload 'bin/ETL-SQL.exe')).Hash
     & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
-    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:SharedWindowsFixtureWixCalls.Count -ne 3) { throw 'MSI packaging republished or skipped WiX.' }
+    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:SharedWindowsFixtureWixCalls.Count -ne 4) { throw 'MSI packaging republished or skipped WiX.' }
     $candle = $global:SharedWindowsFixtureWixCalls | Where-Object tool -eq 'candle'
     if ($candle.arguments -notcontains "-dPublishDir=$(Join-Path $payload 'bin')") { throw 'WiX did not consume the shared payload.' }
     & (Join-Path $fixture 'scripts/publish-release.ps1') -Platforms win-x64 -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
@@ -186,7 +197,7 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     if (-not $rejected -or (Get-FileHash -LiteralPath $archive).Hash -cne $acceptedHash -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Changed payload rebuilt or replaced accepted output.' }
     $rejected = $false
     try { & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash } catch { $rejected = $true }
-    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 3 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'MSI accepted a changed payload.' }
+    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 4 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'MSI accepted a changed payload.' }
     if ($global:SharedWindowsFixtureRestores -ne 8) { throw 'A verified payload consumer restored dependencies again.' }
     foreach ($event in @('workflow_dispatch', 'push', 'schedule')) {
         $env:GITHUB_EVENT_NAME = $event
@@ -208,7 +219,7 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
     $rejected = $false
     try { & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $prPayload -WindowsPayloadHash $prHash } catch { $rejected = $true }
-    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 3) { throw 'Release MSI packaging accepted unoptimized PR inputs.' }
+    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 4) { throw 'Release MSI packaging accepted unoptimized PR inputs.' }
     $global:SharedWindowsFixtureExpectedReadyToRun = 'true'
     foreach ($failedRestore in @(1, 8)) {
         $global:SharedWindowsFixturePublishes = 0; $global:SharedWindowsFixtureRestores = 0

@@ -36,7 +36,7 @@ function dotnet {
         $global:Calls.Add('restore')
         $global:RestoreCount++
         $normalized=($args -join ' ').Replace('-p: ', '-p:').Split(' ')
-        foreach($option in @('-p:Configuration=Release','-p:SelfContained=true','-p:PublishSingleFile=true',"-p:PublishReadyToRun=$global:ExpectedReadyToRun",'-p:IncludeNativeLibrariesForSelfExtract=true')) {
+        foreach($option in @('-p:Configuration=Release','-p:SelfContained=true','-p:SharedVsix=true', '-p:PublishSingleFile=false',"-p:PublishReadyToRun=$global:ExpectedReadyToRun",'-p:IncludeNativeLibrariesForSelfExtract=false')) {
             if($normalized -notcontains $option){throw "Restore did not request publish inputs: $option"}
         }
         # Record the runtime packs a self-contained restore selects, as restore does in obj/project.assets.json.
@@ -61,13 +61,21 @@ function dotnet {
        ($Case -eq 'publish-last-failure' -and $global:PublishCount -eq 8) -or
        ($Case -eq 'second-platform-failure' -and $global:PublishCount -eq 9)) { $global:LASTEXITCODE=17; return }
     $index=[Array]::IndexOf($args,'-o')
-    foreach($name in @('ETL-SQL','ETL-SQL-TUI','ETL-SQL-LSP','ETL-SQL-Report','ETL-SQL-Player','ETL-SQL-Portal','ETL-SQL-Service')) {
+    foreach($name in @('ETL-SQL','ETL-SQL-TUI','ETL-SQL-LSP','ETL-SQL-Report','ETL-SQL-Player','ETL-SQL-Editor','ETL-SQL-Portal','ETL-SQL-Service')) {
         if($Case -like '*-binary' -and $name -eq 'ETL-SQL-Service') {
             if($Case -eq 'empty-binary') { [IO.File]::WriteAllText((Join-Path $args[$index+1] $name),'') }
             if($Case -eq 'directory-binary') { [IO.Directory]::CreateDirectory((Join-Path $args[$index+1] $name)) | Out-Null }
             continue
         }
         [IO.File]::WriteAllText((Join-Path $args[$index+1] $name),'synthetic binary')
+        foreach($ext in '.dll','.deps.json','.runtimeconfig.json'){
+            [IO.File]::WriteAllText((Join-Path $args[$index+1] ($name+$ext)),'synthetic metadata')
+        }
+    }
+    foreach($lib in 'libcoreclr.so','libhostfxr.so','libhostpolicy.so','ETL-SQL.Engine.dll'){
+        if($Case -eq 'missing-runtime' -and $lib -eq 'libhostpolicy.so'){continue}
+        $value=if($Case -eq 'conflicting-runtime' -and $global:PublishCount -eq 8){'different'}else{'synthetic'}
+        [IO.File]::WriteAllText((Join-Path $args[$index+1] $lib),$value)
     }
     [IO.File]::WriteAllText((Join-Path $args[$index+1] '.public-license'),'synthetic public attribution')
     if($Case -eq 'runtime-secret') { [IO.File]::WriteAllText((Join-Path $args[$index+1] 'appsettings.secrets.json'),'synthetic runtime sentinel') }
@@ -171,7 +179,7 @@ try {
   const failures = [];
   for (const name of ['invalid-platform', 'unsupported-platform', 'duplicate-platform', 'empty-platforms', 'invalid-version',
     'archive-throw', 'archive-empty', 'archive-corrupt', 'archive-incomplete', 'archive-mismatch', 'archive-duplicate',
-    'runtime-secret', 'runtime-sidecar', 'runtime-keyring', 'missing-binary', 'empty-binary', 'directory-binary',
+    'runtime-secret', 'runtime-sidecar', 'runtime-keyring', 'conflicting-runtime', 'missing-runtime', 'missing-binary', 'empty-binary', 'directory-binary',
     'asset-failure', 'restore-first-failure', 'restore-last-failure', 'pack-missing', 'pack-vulnerable', 'publish-first-failure', 'publish-last-failure', 'sbom-failure', 'sbom-missing',
     'sbom-invalid', 'sbom-wrong-version', 'second-platform-failure', 'checksum-failure', 'certification-failure',
     'vsix-failure', 'vsix-nonzero', 'vsix-missing', 'vsix-empty', 'vsix-wrong-layout', 'promotion-failure', 'rollback-failure', 'live-lock', 'linked-artifacts', 'linked-release',
@@ -240,6 +248,8 @@ $file
       if (name === 'live-lock') { assert.equal(outcome.liveLockRetained, true); assert.deepEqual(outcome.calls, []); }
       else assert.equal(outcome.liveLockRetained, false, 'Owned lock was abandoned');
       if (name === 'second-platform-failure') assert.equal(outcome.stagedZipCount, 1, 'First platform output not retained');
+      if (name === 'conflicting-runtime') assert.match(outcome.problem, /Shared publish content conflict/);
+      if (name === 'missing-runtime') assert.match(outcome.problem, /libhostpolicy\.so/);
       if (name.startsWith('restore-')) {
         assert.equal(outcome.calls.filter(call => call === 'restore').length, name === 'restore-first-failure' ? 1 : 8);
         assert.equal(outcome.calls.includes('dotnet'), false, 'A host was compiled before restore failure');

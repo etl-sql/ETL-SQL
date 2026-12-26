@@ -33,6 +33,18 @@ shared or split the services.
 
 ---
 
+## Keep the program folder together
+
+For portable builds with a shared runtime, extract the complete archive. Keep the executables,
+DLLs, runtime configuration files and subdirectories together in `bin`. These builds include .NET.
+To move the CLI to another workstation, copy the complete program folder and point your shortcut
+or PATH at the new location. Copying just `ETL-SQL.exe` or `ETL-SQL` leaves its dependencies behind.
+
+The Windows installer manages these files for you. Use the installer to upgrade a managed deployment.
+The ZIP and native package launch paths stay the same. In shared ZIP builds, generated IIS settings
+are named by project (for example, `ETL-SQL.Portal.web.config`). The shared folder does not select
+an IIS application automatically.
+
 ## Production Installation
 
 Use the packaged installers below. From v0.22.0, the source-only `scripts/install.ps1`,
