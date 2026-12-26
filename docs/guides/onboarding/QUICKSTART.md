@@ -19,6 +19,18 @@ nothing else to install. If commands do not appear after installing, restart VS 
 ETL-SQL doctor
 ```
 
+For a first result before the full pipeline, choose a new folder under a writable directory.
+
+```sh
+etl-sql init first-project
+cd first-project
+etl-sql run hello.etlsql
+```
+
+[`init`](../../reference/cli/init.md) creates `hello.etlsql` and `appsettings.json` in the project folder.
+Keep the configuration private. Running the sample displays five users from the built-in database.
+Running `init` again without `--force` preserves existing files. Stay in the project folder for Step 1.
+
 ---
 
 ## Step 1: Run Your First Pipeline (1 minute)
