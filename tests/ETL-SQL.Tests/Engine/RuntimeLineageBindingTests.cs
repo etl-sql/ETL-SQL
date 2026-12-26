@@ -152,6 +152,84 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         Assert.DoesNotContain("invalid", json);
     }
 
+    /// <summary>An account or a project is the place of a cloud database, as a server is of the others.</summary>
+    [Theory]
+    [InlineData("SNOWFLAKE", "ACCOUNT", "DATABASE", "snowflake", true)]
+    [InlineData("SNOWFLAKE", "ACCOUNT", "DATABASE", "snowflake", false)]
+    [InlineData("BIGQUERY", "PROJECT_ID", "DATABASE", "bigquery", true)]
+    [InlineData("BIGQUERY", "PROJECT_ID", "DATABASE", "bigquery", false)]
+    public void AnExportWithoutServerNamesHidesTheAccountAndTheProject(string type, string placeOption, string databaseOption, string scheme, bool setBefore)
+    {
+        var source = new Moq.Mock<ETL_SQL.Data.IDataSource>();
+        source.SetupGet(s => s.ConnectorType).Returns(type);
+        source.SetupGet(s => s.Options).Returns(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [placeOption] = "hidden-place",
+            [databaseOption] = "sales"
+        });
+        var tracker = new LineageTracker(NullLogger.Instance);
+        tracker.NamespaceResolver = alias => OpenLineageExporter.ResolveConnectionNamespace(alias, source.Object, tracker.NoSaveConnection);
+        tracker.NoSaveConnection = setBefore;
+        tracker.Record("cloud.shop.orders", ["#stage"], "INSERT", "id", ["id"], line: 1);
+        if (!setBefore)
+        {
+            Assert.Contains($"\"{scheme}://hidden-place/sales\"", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+            tracker.NoSaveConnection = true;
+        }
+
+        var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
+        Assert.DoesNotContain("hidden-place", json);
+        Assert.Contains($"\"{scheme}:///sales\"", json);
+    }
+
+    /// <summary>A BigQuery table can be written with its project, as in bq.project.dataset.table.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnExportWithoutServerNamesHidesTheProjectInATableName(bool restored)
+    {
+        var source = new Moq.Mock<ETL_SQL.Data.IDataSource>();
+        source.SetupGet(s => s.ConnectorType).Returns("BIGQUERY");
+        source.SetupGet(s => s.Options).Returns(new Dictionary<string, string>());
+        var tracker = new LineageTracker(NullLogger.Instance)
+        {
+            NamespaceResolver = alias => OpenLineageExporter.ResolveConnectionNamespace(alias, source.Object)
+        };
+        tracker.Record("bq.hidden-place.shop.orders", ["bq.hidden-place.shop.items", "bq.shop.prices"], "INSERT", "id", ["id"], line: 1);
+        if (restored)
+        {
+            var next = new LineageTracker(NullLogger.Instance);
+            next.LoadState(tracker.GetFullLineage().Select(e => { e.BoundNamespaces = null; return e; }).ToList());
+            tracker = next;
+        }
+        Assert.Contains("hidden-place", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+
+        tracker.NoSaveConnection = true;
+        var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
+        Assert.DoesNotContain("hidden-place", json);
+        foreach (var table in new[] { "shop.orders", "shop.items", "shop.prices" })
+            Assert.Contains(restored ? $"\"bq.{table}\"" : $"\"{table}\"", json);
+    }
+
+    /// <summary>The type alone does not say which connection is meant.</summary>
+    [Fact]
+    public async Task AnImportDoesNotGuessAConnectionWithoutADatabaseName()
+    {
+        const string json = """
+            {"outputs":[{"namespace":"snowflake:///unknown","name":"shop.orders","facets":{"columnLineage":{"fields":{"id":{"inputFields":[]}}}}}]}
+            """;
+        var file = FileName("unknown.json");
+        await File.WriteAllTextAsync(file, json, CancellationToken.None);
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        var source = new Moq.Mock<ETL_SQL.Data.IDataSource>();
+        source.SetupGet(s => s.ConnectorType).Returns("SNOWFLAKE");
+        source.SetupGet(s => s.Options).Returns(new Dictionary<string, string> { ["ACCOUNT"] = "a1" });
+        ev.Connections["cloud"] = source.Object;
+        await ev.Evaluate(Parse($"INSERT LINEAGE FOR TABLE #stage FROM '{file.Replace("'", "''")}';"));
+        Assert.Contains(ev.LineageTracker.GetFullLineage(), e => e.TargetTable == "shop.orders");
+    }
+
     /// <summary>An export without server names still finds the connection, if only one can be meant.</summary>
     [Theory]
     [InlineData("other", "db.public.orders")]

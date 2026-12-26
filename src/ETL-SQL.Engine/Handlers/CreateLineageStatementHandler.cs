@@ -70,7 +70,7 @@ public class CreateLineageStatementHandler : IStatementHandler
         foreach (var candidates in context.Connections
             .Where(kv => kv.Value != null && namespaceAliases.ContainsValue(kv.Key))
             .GroupBy(kv => OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value, noSaveConnection: true), kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-            .Where(group => group.Count() == 1).ToList())
+            .Where(group => group.Count() == 1 && !group.Key.EndsWith("/unknown", StringComparison.Ordinal)).ToList())
             namespaceAliases.TryAdd(candidates.Key, candidates.Single());
 
         List<LineageEntry> entries;

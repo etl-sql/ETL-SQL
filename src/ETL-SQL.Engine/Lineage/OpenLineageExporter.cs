@@ -171,15 +171,7 @@ namespace ETL_SQL.Engine.Lineage
                 }
 
                 var resolved = ResolveNamespace(table, sessionId, entry.BoundNamespaces ?? connectionNamespaces);
-                int schemeEnd = resolved.ns.IndexOf("://", StringComparison.Ordinal);
-                if (tracker.NoSaveConnection && schemeEnd > 0
-                    && resolved.ns[..schemeEnd].ToLowerInvariant() is not ("file" or "etl-sql" or "snowflake" or "bigquery"))
-                {
-                    int authority = schemeEnd + 3;
-                    int slash = resolved.ns.IndexOf('/', authority);
-                    return (resolved.ns[..authority] + (slash < 0 ? "/" : resolved.ns[slash..]), resolved.name);
-                }
-                return resolved;
+                return tracker.NoSaveConnection ? WithoutPlace(resolved.ns, resolved.name) : resolved;
             }
 
             (string ns, string name) Source(LineageEntry entry, int index) =>
@@ -361,6 +353,29 @@ namespace ETL_SQL.Engine.Lineage
             return ("etl-sql://external", tableName);
         }
 
+        /// <summary>A dataset without the server, the Snowflake account or the BigQuery project.</summary>
+        private static (string ns, string name) WithoutPlace(string ns, string name)
+        {
+            int schemeEnd = ns.IndexOf("://", StringComparison.Ordinal);
+            if (schemeEnd <= 0) return (ns, name);
+
+            var parts = name.Split('.');
+            switch (ns[..schemeEnd].ToLowerInvariant())
+            {
+                case "file":
+                    return (ns, name);
+                case "etl-sql":
+                    // The type of a restored connection is not known. In alias.project.dataset.table, the project is left out.
+                    return (ns, ns == "etl-sql://external" && parts.Length > 3 ? $"{parts[0]}.{parts[^2]}.{parts[^1]}" : name);
+                case "bigquery" when parts.Length > 2:
+                    name = $"{parts[^2]}.{parts[^1]}";
+                    break;
+            }
+            int authority = schemeEnd + 3;
+            int slash = ns.IndexOf('/', authority);
+            return (ns[..authority] + (slash < 0 ? "/" : ns[slash..]), name);
+        }
+
         /// <summary>
         /// The server and port of a HOST option, which can be a web address with a user, a password or a key. Empty when an
         /// '@' after the path makes it unclear which part is the server.
@@ -445,11 +460,11 @@ namespace ETL_SQL.Engine.Lineage
                 case "SNOWFLAKE":
                     string? account = null;
                     options?.TryGetValue("ACCOUNT", out account);
-                    return $"snowflake://{account ?? "unknown"}/{database ?? "unknown"}";
+                    return $"snowflake://{(noSaveConnection ? "" : account ?? "unknown")}/{database ?? "unknown"}";
                 case "BIGQUERY":
                     string? project = null;
                     options?.TryGetValue("PROJECT_ID", out project);
-                    return $"bigquery://{project ?? "unknown"}/{database ?? "unknown"}";
+                    return $"bigquery://{(noSaveConnection ? "" : project ?? "unknown")}/{database ?? "unknown"}";
                 case "FLATFILE":
                 case "CSV":
                 case "EXCEL":
