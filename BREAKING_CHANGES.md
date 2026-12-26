@@ -17,6 +17,12 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Tables: `ROLLBACK` undoes `ALTER TABLE` on a temp table (#477)
+- **What changed**: `ADD`, `DROP COLUMN` and `RENAME COLUMN` on a `#temp` table inside a transaction are undone by `ROLLBACK`. The rows went back, but the changed columns stayed.
+- **Who is affected**: Scripts that change the columns of a temp table in a transaction, roll it back, and then use the new columns.
+- **Migration**: Run the `ALTER TABLE` before `BEGIN TRANSACTION`, or again after the `ROLLBACK`.
+- **Diagnostic**: The later statement reports that the column does not exist.
+
 ### v0.24.0 — Connector: Tables that can't be replaced safely are refused (#260)
 - **What changed**: `SELECT … INTO`, `MERGE` and the other statements that write a whole table emptied a Snowflake or BigQuery table, or a MySQL table without transactions such as MyISAM, and then wrote the rows. A failure in between lost the old rows. They are an error now, before a change.
 - **Who is affected**: Scripts that replace such a table or `MERGE` into it. `INSERT INTO`, and `UPDATE` and `DELETE` that the database runs itself, still work.

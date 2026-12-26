@@ -83,13 +83,31 @@ public sealed class SavedTableRuleTests : IDisposable
         Assert.Equal("5", await RunAsync("TRUNCATE TABLE #t; INSERT INTO #t (v) VALUES (4); SELECT id FROM #t;"));
     }
 
-    [Fact]
-    public async Task A_unique_index_still_applies()
+    [Theory]
+    [InlineData("CREATE UNIQUE INDEX ix ON #t (id);")]
+    [InlineData("CREATE UNIQUE INDEX ix ON #t (n); ALTER TABLE #t RENAME COLUMN n TO id;")]
+    public async Task A_unique_index_still_applies(string index)
     {
-        await RunAsync("CREATE TABLE #t (id INT, v INT); INSERT INTO #t VALUES (1, 1), (2, 2); CREATE UNIQUE INDEX ix ON #t (id);");
+        var column = index.Contains("RENAME") ? "n" : "id";
+        await RunAsync($"CREATE TABLE #t ({column} INT, v INT); INSERT INTO #t VALUES (1, 1), (2, 2); {index}");
         for (var i = 0; i < 2; i++)
             await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("INSERT INTO #t VALUES (1, 5);"));
         Assert.Equal("1,1,2", await RunAsync("DROP INDEX ix; INSERT INTO #t VALUES (1, 5); SELECT id FROM #t;"));
+    }
+
+    [Fact]
+    public async Task An_index_of_a_dropped_column_is_not_saved()
+    {
+        await RunAsync("CREATE TABLE #t (id INT, v INT); INSERT INTO #t VALUES (1, 1); CREATE INDEX ix ON #t (v); ALTER TABLE #t DROP COLUMN v;");
+        Assert.Equal("1", await RunAsync("SELECT id FROM #t;"));
+    }
+
+    [Fact]
+    public async Task A_column_can_be_renamed()
+    {
+        await RunAsync("CREATE TABLE #t (id INT, v INT); INSERT INTO #t VALUES (1, 10), (2, 20);");
+        Assert.Equal("10,20", await RunAsync("ALTER TABLE #t RENAME COLUMN v TO w; SELECT w FROM #t;"));
+        Assert.Equal("10,20", await RunAsync("SELECT w FROM #t;"));
     }
 
     private async Task<string> RunAsync(string sql, bool withoutCount = false)

@@ -50,22 +50,17 @@ public class AlterTableStatementHandler : IStatementHandler
 
         if (destination is InMemoryDataSource mem)
         {
-            switch (stmt.Action)
-            {
-                case AlterTableActionType.ADD:
-                    ETL_SQL.Core.Data.TypeConverter.RequireKnown(stmt.NewColumn!.DataType);
-                    if (stmt.NewColumn.DefaultExpression != null && await HasRowsAsync(mem))
-                        await AddFilledColumnAsync(context, stmt, mem);
-                    else
-                        mem.AddColumn(stmt.NewColumn);
-                    break;
-                case AlterTableActionType.DROP_COLUMN:
-                    mem.DropColumn(stmt.ColumnToDelete!);
-                    break;
-                case AlterTableActionType.RENAME_COLUMN:
-                    mem.RenameColumn(stmt.OldColumnName!, stmt.NewColumnName!);
-                    break;
-            }
+            if (stmt.Action == AlterTableActionType.ADD) ETL_SQL.Core.Data.TypeConverter.RequireKnown(stmt.NewColumn!.DataType);
+            // COMPAT_BREAK: 0.24 — the rows on disk kept the old columns, so a renamed column was NULL, and ROLLBACK did not
+            // undo RENAME and DROP (#477).
+            if (mem.SpillChunkCount > 0 || context.TranCount > 0
+                || stmt.Action == AlterTableActionType.ADD && stmt.NewColumn!.DefaultExpression != null && await HasRowsAsync(mem))
+                await ChangeCopyAsync(context, stmt, mem);
+            else
+                ChangeColumns(stmt, mem);
+            if (stmt.Action != AlterTableActionType.ADD && context.EngineContext is Evaluator evaluator)
+                evaluator.SchemaManager.ChangeIndexedColumn(stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName,
+                    (stmt.OldColumnName ?? stmt.ColumnToDelete)!, stmt.NewColumnName);
         }
         else if (destination is IDatabaseSource sqlDest)
         {
@@ -104,17 +99,33 @@ public class AlterTableStatementHandler : IStatementHandler
         return false;
     }
 
-    // COMPAT_BREAK: 0.24 — the rows of the table got NULL in the new column, not its DEFAULT (#430).
-    private static async Task AddFilledColumnAsync(IExecutionContext context, AlterTableStatement stmt, InMemoryDataSource table)
+    private static void ChangeColumns(AlterTableStatement stmt, InMemoryDataSource table)
     {
-        var column = stmt.NewColumn!;
+        switch (stmt.Action)
+        {
+            case AlterTableActionType.ADD:
+                table.AddColumn(stmt.NewColumn!);
+                break;
+            case AlterTableActionType.DROP_COLUMN:
+                table.DropColumn(stmt.ColumnToDelete!);
+                break;
+            case AlterTableActionType.RENAME_COLUMN:
+                table.RenameColumn(stmt.OldColumnName!, stmt.NewColumnName!);
+                break;
+        }
+    }
+
+    // COMPAT_BREAK: 0.24 — the rows of the table got NULL in the new column, not its DEFAULT (#430).
+    private static async Task ChangeCopyAsync(IExecutionContext context, AlterTableStatement stmt, InMemoryDataSource table)
+    {
+        var columns = (await table.GetColumnsAsync()).ToList();
         var copy = table.CreateEmptyCopy();
         try
         {
-            copy.AddColumn(column);
+            ChangeColumns(stmt, copy);
             copy.RefusesInvalidRows = true;
             copy.ReplaceOnConflict = false;
-            await MutationGuard.WriteBatches(copy, Filled(), append: true, context.CancellationToken);
+            await MutationGuard.WriteBatches(copy, Changed(), append: true, context.CancellationToken);
             copy.RefusesInvalidRows = table.RefusesInvalidRows;
             copy.ReplaceOnConflict = table.ReplaceOnConflict;
         }
@@ -126,20 +137,27 @@ public class AlterTableStatementHandler : IStatementHandler
         await DestinationReplacement.SwapTempTableAsync(
             context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, table, copy);
 
-        async IAsyncEnumerable<DataTable> Filled()
+        string NameAfter(string name) => stmt.Action == AlterTableActionType.RENAME_COLUMN
+            && name.Equals(stmt.OldColumnName, StringComparison.OrdinalIgnoreCase) ? stmt.NewColumnName! : name;
+
+        async IAsyncEnumerable<DataTable> Changed()
         {
+            var kept = columns.Where(name => stmt.Action != AlterTableActionType.DROP_COLUMN
+                || !name.Equals(stmt.ColumnToDelete, StringComparison.OrdinalIgnoreCase)).ToList();
+            var added = stmt.Action == AlterTableActionType.ADD ? stmt.NewColumn : null;
             await foreach (var batch in table.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
             {
-                var filled = new DataTable();
-                filled.SetColumns([.. batch.ColumnNames, column.ColumnName]);
+                var changed = new DataTable();
+                changed.SetColumns([.. kept.Select(NameAfter), .. added == null ? Array.Empty<string>() : [added.ColumnName]]);
                 foreach (var row in batch.Rows)
                 {
-                    var next = filled.NewRow();
-                    foreach (var name in batch.ColumnNames) next[name] = row[name];
-                    next[column.ColumnName] = await context.EvaluateOperand(column.DefaultExpression!, new Row());
-                    filled.Rows.Add(next);
+                    var next = changed.NewRow();
+                    foreach (var name in kept) next[NameAfter(name)] = row[name];
+                    if (added?.DefaultExpression != null)
+                        next[added.ColumnName] = await context.EvaluateOperand(added.DefaultExpression, new Row());
+                    changed.Rows.Add(next);
                 }
-                yield return filled;
+                yield return changed;
             }
         }
     }

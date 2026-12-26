@@ -2121,20 +2121,32 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     public async Task BeginTransaction()
     {
-        if (TranCount == 0) _watermarksBeforeTransaction = WatermarkManager.Save(this);
+        if (TranCount == 0)
+        {
+            _watermarksBeforeTransaction = WatermarkManager.Save(this);
+            SchemaManager.ForgetIndexChanges();
+        }
         await _transactionManager.BeginTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
     }
     public async Task CommitTransaction() => await _transactionManager.CommitTransaction(CancellationToken);
     public async Task RollbackTransaction(string? name = null)
     {
-        if (TranCount > 0) WatermarkManager.Restore(this, _watermarksBeforeTransaction);
+        if (TranCount > 0)
+        {
+            WatermarkManager.Restore(this, _watermarksBeforeTransaction);
+            SchemaManager.UndoIndexChanges();
+        }
         await _transactionManager.RollbackTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
     }
     /// <summary>
     /// Rolls back every open transaction and restores the state saved at BEGIN TRANSACTION. Hosts call
     /// it to recover after a run (often a cancelled one), so it does not take the last run's token (#257).
     /// </summary>
-    public async Task RollbackAllTransactions() => await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, System.Threading.CancellationToken.None);
+    public async Task RollbackAllTransactions()
+    {
+        if (TranCount > 0) SchemaManager.UndoIndexChanges();
+        await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, System.Threading.CancellationToken.None);
+    }
     internal void RegisterNewCapture(string name, IDataSource table)
         => _transactionManager.RegisterNewCapture(name, table);
 

@@ -25,6 +25,9 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
     // not by name, so without this DROP INDEX and REINDEX could not tell a real index from a typo.
     private readonly Dictionary<string, MemoryIndex> _memoryIndexes = new(StringComparer.OrdinalIgnoreCase);
 
+    // The indexes that ALTER TABLE changed in the open transaction, the last one on top.
+    private readonly Stack<(string Name, MemoryIndex Index)> _indexesBeforeAlter = new();
+
     private sealed record MemoryIndex(string Table, List<string> Columns, bool IsUnique);
 
     private void ForgetIndexesOf(string table)
@@ -41,6 +44,26 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
     internal async Task RestoreIndexesAsync(string table, InMemoryDataSource source, IEnumerable<SavedIndex> indexes)
     {
         foreach (var index in indexes) await CreateMemoryIndexAsync(source, index.Name, new MemoryIndex(table, index.Columns, index.IsUnique));
+    }
+
+    /// <summary>ALTER TABLE renamed a column, or dropped it when <paramref name="newName"/> is null.</summary>
+    internal void ChangeIndexedColumn(string table, string column, string? newName)
+    {
+        bool Is(string name) => name.Equals(column, StringComparison.OrdinalIgnoreCase);
+        foreach (var (name, index) in _memoryIndexes.Where(e => e.Value.Table.Equals(table, StringComparison.OrdinalIgnoreCase) && e.Value.Columns.Exists(Is)).ToList())
+        {
+            if (_evaluator.TranCount > 0) _indexesBeforeAlter.Push((name, index));
+            if (newName == null) _memoryIndexes.Remove(name);
+            else _memoryIndexes[name] = index with { Columns = index.Columns.ConvertAll(c => Is(c) ? newName : c) };
+        }
+    }
+
+    internal void ForgetIndexChanges() => _indexesBeforeAlter.Clear();
+
+    /// <summary>A rollback brings the table from before ALTER TABLE back, with its indexes.</summary>
+    internal void UndoIndexChanges()
+    {
+        while (_indexesBeforeAlter.TryPop(out var before)) _memoryIndexes[before.Name] = before.Index;
     }
 
     /// <summary>

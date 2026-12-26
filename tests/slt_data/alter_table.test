@@ -93,3 +93,48 @@ DROP INDEX idx_name;
 # Drop index with ON table syntax
 statement ok
 DROP INDEX idx_id ON #temp_alter;
+
+# Rows on disk keep their values when the columns change (#477)
+statement ok
+CREATE TABLE #moved (id INT, v INT, s VARCHAR(9));
+
+statement ok
+INSERT INTO #moved VALUES (1, 10, 'a'), (2, 20, 'b'), (3, 30, NULL);
+
+statement ok
+INSERT INTO #moved VALUES (4, 40, 'd');
+
+statement ok
+ALTER TABLE #moved RENAME COLUMN v TO w;
+
+query II rowsort
+SELECT id, w FROM #moved;
+----
+1
+10
+2
+20
+3
+30
+4
+40
+
+statement ok
+ALTER TABLE #moved DROP COLUMN w;
+
+statement ok
+ALTER TABLE #moved ADD w INT;
+
+query I nosort
+SELECT COUNT(w) FROM #moved;
+----
+0
+
+# ROLLBACK undoes a column change (#477)
+statement ok
+BEGIN TRANSACTION; ALTER TABLE #moved RENAME COLUMN id TO k; ROLLBACK;
+
+query I nosort
+SELECT SUM(id) FROM #moved;
+----
+10

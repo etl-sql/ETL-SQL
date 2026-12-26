@@ -34,6 +34,7 @@ See syntax above.
 - Dropping a column permanently removes it and all its data from the in-memory table. Its own rules go with it.
 - A column that another rule uses can't be dropped, such as a `CHECK` of another column or a key of two columns.
 - A renamed column keeps its rules, and the rules that use it follow the new name.
+- `ROLLBACK` undoes a column change on a temp table that was made in the transaction.
 - Column names are case-insensitive.
 - ALTER TABLE applies only to #temp tables, not external connection tables.
 - `ALTER CONNECTION name WITH (OPTION = value)` changes options of an existing connection and reopens it from the target it was declared with; `ALTER CONNECTION name AS TYPE(...)` replaces the definition.
