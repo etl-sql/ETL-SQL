@@ -951,9 +951,11 @@ namespace ETL_SQL.App
                 }
                 catch (ExecutionException ex)
                 {
+                    var hasLocation = ex.Line > 0 && ex.Column > 0;
                     if (ctx.IsJsonMode)
                     {
-                        Console.Error.WriteLine($"Execution Error at line {ex.Line}, col {ex.Column}: {ex.Message} (Code: {ex.ErrorNumber})");
+                        var location = hasLocation ? $"at line {ex.Line}, col {ex.Column}" : "(location unavailable)";
+                        Console.Error.WriteLine($"Execution Error {location}: {ex.Message} (Code: {ex.ErrorNumber})");
                         WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
                             ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
                             retryAllowed: ex is not AmbiguousGatewayWriteException));
@@ -961,7 +963,9 @@ namespace ETL_SQL.App
                     else
                     {
                         logger.WriteLine($"Execution Error: {ex.Message}", ConsoleColor.Red);
-                        logger.WriteLine($"  - Line: {ex.Line}, Column: {ex.Column}", ConsoleColor.Yellow);
+                        logger.WriteLine(hasLocation
+                            ? $"  - Line: {ex.Line}, Column: {ex.Column}"
+                            : "  - Script location unavailable", ConsoleColor.Yellow);
                         if (ex.ErrorNumber > 0) logger.WriteLine($"  - Error Number: {ex.ErrorNumber}", ConsoleColor.Yellow);
                     }
 
