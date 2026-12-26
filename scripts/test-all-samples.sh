@@ -143,6 +143,8 @@ for SCRIPT_FILE in "${SCRIPTS[@]}"; do
         PASSED=$((PASSED + 1))
     else
         echo "FAILED"
+        # The error is at the end of the output, after any result table.
+        echo "$OUTPUT" | tail -15 | sed 's/^/    | /'
         FAILED=$((FAILED + 1))
         FAILED_NAMES+=("$SCRIPT_NAME|$EXIT_CODE|$(echo "$OUTPUT" | head -6 | tr '\n' '|')")
     fi

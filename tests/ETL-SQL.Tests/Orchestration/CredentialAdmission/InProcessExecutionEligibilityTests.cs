@@ -185,6 +185,9 @@ public sealed class InProcessExecutionEligibilityTests : IDisposable
         var worse = await RunAsync("(NULL), (NULL), (3), (4)", 6);
         Assert.Equal("FAILURE", worse.Status);
         Assert.Contains("WARN_PERCENT", worse.ErrorMessage);
+
+        // A run records its end before it is finished with the database, which Dispose deletes.
+        await scheduler.StopAsync();
     }
 
     [Fact]
