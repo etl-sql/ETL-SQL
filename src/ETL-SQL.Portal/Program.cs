@@ -980,7 +980,8 @@ using (var scope = app.Services.CreateScope())
             {
                 // Forward-only, automatic on startup/upgrade. Log the applied set so an operator can
                 // confirm exactly which schema migrations ran during an upgrade.
-                var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+                var pending = (await PortalCatalogOpening.ReadAsync(
+                    () => db.Database.GetPendingMigrationsAsync(), migrationLogger)).ToList();
                 PortalDatabaseMigrationLock.ReportProgress("MigrationCheck", pending.Count);
                 if (pending.Count == 0)
                 {
@@ -1025,6 +1026,11 @@ using (var scope = app.Services.CreateScope())
                 await SeedFirstRunAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<PortalConfig>());
             },
             ownerNodeId: scope.ServiceProvider.GetRequiredService<PortalNodeIdentity>().NodeId);
+    }
+    catch (PortalCatalogUnreadableException unreadable)
+    {
+        migrationLogger.LogCritical(unreadable, "The portal will not start. {Message}", unreadable.Message);
+        throw;
     }
     catch (Exception migrationEx)
     {
