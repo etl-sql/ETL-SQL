@@ -104,10 +104,102 @@ public sealed class Academy004ProductFollowUpTests
         Assert.Contains(results, r => r.Message.Contains("Table 'missing_unqualified_table' not found in connection 'eng'.", StringComparison.Ordinal));
     }
 
-    // ── 2. FILE_LIST / DIRECTORY(...) 5-column contract vs 7-column connector ─
+    // ── 2. Shared local directory listing schema ─
 
     [Fact]
-    public async Task FileListAndDirectoryFunction_ReturnExactFiveColumnSchema()
+    public async Task DirectorySubfoldersCountsFilesAcrossBatches()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var nested = root.CreateSubdirectory("nested");
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "first.csv"), "");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "second.csv"), "");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "third.csv"), "");
+            await using var eval = CreateEvaluator(root.FullName);
+            eval.SecurityService.MaxFileOperations = 2;
+            await using var source = new DirectoryDataSource(eval, root.FullName, new() { ["SUBFOLDERS"] = "ON" });
+            await using var reader = source.ReadBatches(1).GetAsyncEnumerator();
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.True(await reader.MoveNextAsync());
+                var row = Assert.Single(reader.Current.Rows);
+                Assert.NotNull(row["Name"]);
+                Assert.Equal(row["FileName"], row["Name"]);
+            }
+            await Assert.ThrowsAsync<ETL_SQL.Services.SecurityException>(async () => { await reader.MoveNextAsync(); });
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task DirectorySubfoldersEnforcesDepthAndRejectsInvalidOption()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            root.CreateSubdirectory("a/b/c/d/e/f");
+            await using var eval = CreateEvaluator(root.FullName);
+            Assert.Throws<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() =>
+                new DirectoryDataSource(eval, root.FullName, new() { ["SUBFOLDERS"] = "maybe" }));
+            await using var source = new DirectoryDataSource(eval, root.FullName, new() { ["SUBFOLDERS"] = "ON" });
+            await Assert.ThrowsAsync<ETL_SQL.Services.SecurityException>(async () =>
+            {
+                await foreach (var batch in source.ReadBatches()) Assert.Empty(batch.Rows);
+            });
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData(", SUBFOLDERS = OFF", 1)]
+    [InlineData(", SUBFOLDERS = ON", 2)]
+    public async Task DirectoryListingAliasesAndDepth(string option, int count)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var nested = root.CreateSubdirectory("one/two");
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "top.csv"), "");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "leaf.csv"), "");
+            await using var eval = CreateEvaluator(root.FullName);
+            await eval.Evaluate(Parse($"""
+                CREATE CONNECTION listing AS DIRECTORY(PATH = '{Esc(root.FullName)}', CREATE = OFF{option});
+                SELECT Name, FileName FROM listing;
+                """));
+            Assert.Equal(count, eval.LastResult!.Rows.Count);
+            Assert.All(eval.LastResult.Rows, row =>
+            {
+                Assert.NotNull(row["FileName"]);
+                Assert.Equal(row["FileName"], row["Name"]);
+            });
+            await eval.Evaluate(Parse("SELECT d.Name AS item, d.Size FROM listing AS d WHERE d.Name = 'top.csv';"));
+            Assert.Equal("top.csv", Assert.Single(eval.LastResult!.Rows)["item"]);
+            await eval.Evaluate(Parse("SELECT * FROM listing;"));
+            Assert.Equal(9, eval.LastResult!.ColumnNames.Count());
+            foreach (var function in new[] { "DIRECTORY", "FILE_LIST" })
+            {
+                await eval.Evaluate(Parse($"SELECT FileName FROM {function}('{Esc(root.FullName)}') WHERE FileName = 'top.csv';"));
+                Assert.Equal("top.csv", Assert.Single(eval.LastResult!.Rows)["FileName"]);
+                await eval.Evaluate(Parse($"SELECT d.FileName AS item, d.Size FROM {function}('{Esc(root.FullName)}') AS d;"));
+                Assert.Equal("top.csv", Assert.Single(eval.LastResult!.Rows)["item"]);
+            }
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task LocalListingsReturnIdenticalColumnsAndValues()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"a04-schema-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
@@ -115,25 +207,49 @@ public sealed class Academy004ProductFollowUpTests
         {
             await File.WriteAllTextAsync(Path.Combine(tempRoot, "sample.csv"), "a,b\n1,2\n");
 
-            var expectedCols = new[] { "Name", "Path", "Extension", "Size", "LastModified" };
+            string[] expectedCols = ["file_name", "path", "extension", "size", "last_modified",
+                "is_read_only", "creation_time", "relative_path", "is_hidden"];
+            var nested = Directory.CreateDirectory(Path.Combine(tempRoot, "nested"));
+            var hidden = Path.Combine(nested.FullName, ".hidden.csv");
+            await File.WriteAllTextAsync(hidden, "x");
+            if (OperatingSystem.IsWindows())
+                File.SetAttributes(hidden, File.GetAttributes(hidden) | FileAttributes.Hidden);
 
             await using var eval = CreateEvaluator(tempRoot);
-            await eval.Evaluate(Parse($"SELECT * FROM FILE_LIST('{Esc(tempRoot)}');"));
-            var flTable = eval.LastResult;
-            Assert.NotNull(flTable);
-            Assert.Equal(expectedCols, flTable!.ColumnNames);
-            Assert.Single(flTable.Rows);
+            await eval.Evaluate(Parse($"CREATE CONNECTION listing AS DIRECTORY(PATH = '{Esc(tempRoot)}', SUBFOLDERS = ON);"));
+            await using var ds = new DirectoryDataSource(eval, tempRoot);
+            Assert.Equal(expectedCols, await ds.GetColumnsAsync());
+            await eval.Evaluate(Parse($"CREATE CONNECTION flat_dir AS DIRECTORY('{Esc(tempRoot)}'); SELECT * FROM flat_dir;"));
+            Assert.Equal(expectedCols, eval.LastResult!.ColumnNames);
+            Assert.Equal("sample.csv", Assert.Single(eval.LastResult.Rows)["file_name"]);
+            object?[]? baseline = null;
+            foreach (var source in new[] { "listing", $"DIRECTORY('{Esc(tempRoot)}', TRUE)", $"FILE_LIST('{Esc(tempRoot)}', TRUE)" })
+            {
+                await eval.Evaluate(Parse($"SELECT * FROM {source};"));
+                var table = eval.LastResult!;
+                Assert.Equal(expectedCols, table.ColumnNames);
+                Assert.Equal(2, table.Rows.Count);
+                var top = Assert.Single(table.Rows, row => Equals(row["file_name"], "sample.csv"));
+                Assert.Equal("sample.csv", top["relative_path"]);
+                Assert.Equal(false, top["is_hidden"]);
+                var nestedRow = Assert.Single(table.Rows, row => Equals(row["file_name"], ".hidden.csv"));
+                Assert.Equal(Path.Combine("nested", ".hidden.csv"), nestedRow["relative_path"]);
+                Assert.Equal(true, nestedRow["is_hidden"]);
+                Assert.Equal(hidden, nestedRow["path"]);
+                Assert.Equal(".csv", nestedRow["extension"]);
+                Assert.Equal(1m, nestedRow["size"]);
+                var values = expectedCols.Select(name => nestedRow[name]).ToArray();
+                baseline ??= values;
+                Assert.Equal(baseline, values);
 
-            await eval.Evaluate(Parse($"SELECT * FROM DIRECTORY('{Esc(tempRoot)}');"));
-            var dirTable = eval.LastResult;
-            Assert.NotNull(dirTable);
-            Assert.Equal(expectedCols, dirTable!.ColumnNames);
-            Assert.Single(dirTable.Rows);
-
-            // Contrast with the 7-column DIRECTORY connector schema.
-            var ds = new DirectoryDataSource(eval, tempRoot, new Dictionary<string, string> { ["CREATE"] = "OFF" });
-            var connCols = (await ds.GetColumnsAsync()).ToArray();
-            Assert.Equal(["FileName", "Path", "Extension", "Size", "LastModified", "IsReadOnly", "CreationTime"], connCols);
+                await eval.Evaluate(Parse($"SELECT Name, FileName, LastModified, IsReadOnly, CreationTime FROM {source} WHERE is_hidden = TRUE;"));
+                var legacy = Assert.Single(eval.LastResult!.Rows);
+                Assert.Equal(nestedRow["file_name"], legacy["Name"]);
+                Assert.Equal(nestedRow["file_name"], legacy["FileName"]);
+                Assert.Equal(nestedRow["last_modified"], legacy["LastModified"]);
+                Assert.Equal(nestedRow["is_read_only"], legacy["IsReadOnly"]);
+                Assert.Equal(nestedRow["creation_time"], legacy["CreationTime"]);
+            }
         }
         finally
         {
@@ -219,7 +335,7 @@ public sealed class Academy004ProductFollowUpTests
     // ── 4. Academy 004 discoverability regression ───────────────────────────
 
     [Fact]
-    public void HelpFunctionDirectory_ReturnsMarkdownWithFiveColumns()
+    public void HelpFunctionDirectory_DescribesSharedSchema()
     {
         var help = new LanguageHelpRegistry();
         var functions = new FunctionRegistry();
@@ -230,11 +346,11 @@ public sealed class Academy004ProductFollowUpTests
         Assert.True(resolved!.FromMarkdown);
         Assert.Contains("# DIRECTORY", resolved.Content, StringComparison.Ordinal);
         Assert.Contains("FILE_LIST", resolved.Content, StringComparison.Ordinal);
-        Assert.Contains("LASTMODIFIED", resolved.Content, StringComparison.Ordinal);
-        Assert.DoesNotContain("ISREADONLY", resolved.Content, StringComparison.Ordinal);
+        Assert.Contains("last_modified", resolved.Content, StringComparison.Ordinal);
+        Assert.Contains("is_read_only", resolved.Content, StringComparison.Ordinal);
 
         var fileList = AuthoritativeHelpResolver.ResolveFunction("FILE_LIST", help, functions);
         Assert.NotNull(fileList);
-        Assert.Contains("five columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, and `LASTMODIFIED`", fileList!.Content, StringComparison.Ordinal);
+        Assert.Contains("`relative_path`, `is_hidden`", fileList!.Content, StringComparison.Ordinal);
     }
 }

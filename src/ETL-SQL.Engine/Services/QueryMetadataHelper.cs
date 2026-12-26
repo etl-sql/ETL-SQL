@@ -20,21 +20,27 @@ public class QueryMetadataHelper
 
     /// <param name="tables">The joined tables in order. Null if the query reads one table.</param>
     internal (List<SelectColumn> Columns, List<string> Names) ExpandColumns(
-        SelectStatement stmt, List<string> sourceColumns, IReadOnlyList<StarSource>? tables)
+        SelectStatement stmt, List<string> sourceColumns, IReadOnlyList<StarSource>? tables, TableSchema? sourceSchema = null)
     {
         var final = new List<SelectColumn>();
         foreach (var col in stmt.Columns)
         {
             if (!StarSources.IsStar(col.Expression, out var qualifier)) { final.Add(col); continue; }
 
-            var starColumns = ColumnsOf(stmt, col, qualifier, sourceColumns, tables);
-            if (col.Expression is StarExpression star)
+            // Each side of a join can have a different meaning for the same modifier name.
+            foreach (var table in SourcesOf(stmt, col, qualifier, sourceColumns, tables))
             {
-                final.AddRange(ApplyModifiers(star, starColumns.Select(item => (item.Name, (Expression)new IdentifierExpression(item.Reference)))));
-            }
-            else
-            {
-                foreach (var (sc, reference) in starColumns) final.Add(new SelectColumn(new IdentifierExpression(reference), sc));
+                var columns = table.Columns.Select(name => (Name: name, Reference: (Expression)new IdentifierExpression(
+                    table.Qualifier == null || name.Contains('.') ? name : $"{table.Qualifier}.{name}")));
+                if (col.Expression is StarExpression star)
+                {
+                    var schema = tables == null ? sourceSchema : table.Aliases;
+                    final.AddRange(ApplyModifiers(star, columns, schema));
+                }
+                else
+                {
+                    foreach (var (name, reference) in columns) final.Add(new SelectColumn(reference, name));
+                }
             }
         }
 
@@ -50,12 +56,18 @@ public class QueryMetadataHelper
     }
 
     /// <summary>Applies <c>EXCLUDE</c>, <c>REPLACE</c>, <c>RENAME</c> and the pattern of a <c>*</c> to its columns.</summary>
-    internal static List<SelectColumn> ApplyModifiers(StarExpression star, IEnumerable<(string Name, Expression Reference)> columns)
+    internal static List<SelectColumn> ApplyModifiers(StarExpression star, IEnumerable<(string Name, Expression Reference)> columns, TableSchema? schema = null)
     {
+        string Resolve(string name)
+        {
+            int index = schema?.GetIndex(name) ?? -1;
+            return index < 0 ? name : schema!.GetName(index);
+        }
+
         var result = new List<SelectColumn>();
-        var excl = new HashSet<string>(star.Exclude, StringComparer.OrdinalIgnoreCase);
-        var replaceMap = star.Replace.ToDictionary(r => r.Column, r => r.Value, StringComparer.OrdinalIgnoreCase);
-        var renameMap = star.Rename.ToDictionary(r => r.Column, r => r.NewName, StringComparer.OrdinalIgnoreCase);
+        var excl = new HashSet<string>(star.Exclude.Select(Resolve), StringComparer.OrdinalIgnoreCase);
+        var replaceMap = star.Replace.ToDictionary(r => Resolve(r.Column), r => r.Value, StringComparer.OrdinalIgnoreCase);
+        var renameMap = star.Rename.ToDictionary(r => Resolve(r.Column), r => r.NewName, StringComparer.OrdinalIgnoreCase);
         System.Text.RegularExpressions.Regex? patternRegex = star.Pattern != null
             ? new System.Text.RegularExpressions.Regex(star.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
             : null;
@@ -79,15 +91,14 @@ public class QueryMetadataHelper
     /// The columns that one <c>*</c> stands for. In a join each one is read as <c>table.column</c>: a bare name finds the
     /// first table that has it, or the other table on a row without a match.
     /// </summary>
-    private static List<(string Name, string Reference)> ColumnsOf(
+    private static IReadOnlyList<StarSource> SourcesOf(
         SelectStatement stmt, SelectColumn star, string? qualifier, List<string> sourceColumns, IReadOnlyList<StarSource>? tables)
     {
         tables ??= stmt.FromTable == null ? [] : [StarSource.Of(stmt.FromTable, sourceColumns, joined: false)];
         var chosen = qualifier == null ? tables : tables.Where(table => table.Answers(qualifier)).ToList();
         if (qualifier != null && chosen.Count == 0)
             throw new ExecutionException($"{qualifier}.*: the query reads no table named '{qualifier}'.", null, star.Line, star.Column);
-        return chosen.SelectMany(table => table.Columns.Select(column =>
-            (column, table.Qualifier == null || column.Contains('.') ? column : $"{table.Qualifier}.{column}"))).ToList();
+        return chosen;
     }
 
     /// <summary>

@@ -23,15 +23,15 @@ PRINT 'Initiating Event-Driven Directory Watcher...';
 WHILE @fileFound = 0 AND @iterations < 10
 BEGIN
     -- Check if target exists
-    IF EXISTS (SELECT 1 FROM IncomingFtpFolder.FILE WHERE FileName LIKE 'trigger_%.csv')
+    IF EXISTS (SELECT 1 FROM IncomingFtpFolder.FILE WHERE file_name LIKE 'trigger_%.csv')
     BEGIN
         PRINT 'Signal File Discovered! Engaging Pipeline...';
         
         -- Retrieve exact file path and name
         DECLARE @targetFile VARCHAR(500);
         DECLARE @targetName VARCHAR(200);
-        SET @targetFile = (SELECT TOP 1 Path FROM IncomingFtpFolder.FILE WHERE FileName LIKE 'trigger_%.csv');
-        SET @targetName = (SELECT TOP 1 FileName FROM IncomingFtpFolder.FILE WHERE FileName LIKE 'trigger_%.csv');
+        SET @targetFile = (SELECT TOP 1 path FROM IncomingFtpFolder.FILE WHERE file_name LIKE 'trigger_%.csv');
+        SET @targetName = (SELECT TOP 1 file_name FROM IncomingFtpFolder.FILE WHERE file_name LIKE 'trigger_%.csv');
 
         -- Ad-Hoc dynamic target creation using the variable
         DECLARE @dynSql VARCHAR(1000) = 'CREATE CONNECTION Payload AS FLATFILE(''' + @targetFile + ''', HEADER=''ON'');';

@@ -80,10 +80,10 @@ IF FILE_EXISTS(@base + 'fn_dec.txt') PRINT 'DECRYPT FILE: Pass';
 
 -- 7. FILE_LIST as table
 PRINT 'Testing FILE_LIST...';
-SELECT Name, Extension, Size, LastModified
+SELECT file_name, extension, size, last_modified
 FROM FILE_LIST(@base, FALSE)
-WHERE Extension = '.txt'
-ORDER BY LastModified DESC;
+WHERE extension = '.txt'
+ORDER BY last_modified DESC;
 
 -- 8. Directory ops
 PRINT 'Testing COPY / RENAME / MOVE DIRECTORY...';

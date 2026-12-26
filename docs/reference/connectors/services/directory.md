@@ -9,18 +9,27 @@ Treats a local or UNC filesystem folder as a data source for file-management ope
 | :--- | :--- | :---: |
 | `PATH` | Directory path (absolute or relative; see [Path resolution](#path-resolution)) | Yes (structured) |
 | `CREATE` | `ON`/`OFF` — create the directory if it doesn't exist (default: `ON`) | No |
+| `SUBFOLDERS` | `ON` includes files at every nested level. `OFF` (default) lists only the named directory. | No |
+
+Recursive listings skip symbolic links and junctions and respect the session's depth and file-operation limits.
 
 ## Result-set schema
 
-Querying a `DIRECTORY` connection via `SELECT` returns:
+The connector, [DIRECTORY()](../../functions/file-path/directory.md) and [FILE_LIST()](../../functions/file-path/file_list.md) return one row per file. `SELECT *` returns these columns in order.
 
-- `FileName` (STRING) — filename with extension.
-- `Path` (STRING) — absolute path to the file.
-- `Extension` (STRING) — file extension (including dot).
-- `Size` (DECIMAL) — file size in bytes.
-- `LastModified` (DATETIME) — last write time.
-- `IsReadOnly` (BIT) — `TRUE` if the file is read-only.
-- `CreationTime` (DATETIME) — time the file was created.
+- **file_name** (STRING) — Filename including its extension.
+- **path** (STRING) — Absolute path to the file.
+- **extension** (STRING) — Extension including the leading dot, or an empty string.
+- **size** (DECIMAL) — File size in bytes.
+- **last_modified** (DATETIME) — Last write time in local time.
+- **is_read_only** (BIT) — Whether the file has the read-only attribute.
+- **creation_time** (DATETIME) — Creation time reported by the filesystem in local time.
+- **relative_path** (STRING) — Path from the listed directory using the host's path separator. For a top-level file this equals `file_name`.
+- **is_hidden** (BIT) — Whether the filesystem reports the file itself as hidden. Hidden files are included.
+
+Existing queries can still reference `Name` or `FileName` for `file_name`, `LastModified` for `last_modified`, `IsReadOnly` for `is_read_only` and `CreationTime` for `creation_time`. These aliases do not add wildcard columns.
+
+Starting in v0.24.0, wildcard results have nine columns. Use explicit column lists for positional inserts and fixed exports. After a wildcard passes through a CTE, subquery or temporary table, use the published names such as `file_name`. In a `FOREACH` loop over the result, read `@f.file_name`. Use `file_name AS Name` in the original query if a downstream consumer requires the old header.
 
 ## Authentication
 
@@ -29,10 +38,12 @@ Directory connector uses host process file system permissions.
 ## Examples
 
 ```sql
-CREATE CONNECTION data_dir AS DIRECTORY('C:\Data\Incoming', CREATE=ON);
+CREATE CONNECTION data_dir AS DIRECTORY(PATH = 'Incoming', CREATE = OFF, SUBFOLDERS = ON);
 
--- List all files in the directory as a result set
-SELECT FileName, Size, LastModified FROM data_dir;
+-- Keep the folder structure and exclude hidden files.
+SELECT relative_path, size, last_modified
+FROM data_dir
+WHERE is_hidden = FALSE;
 ```
 
 ## Path resolution

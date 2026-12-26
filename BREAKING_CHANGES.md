@@ -22,6 +22,12 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Who is affected**: Scripts that replace such a table or `MERGE` into it. `INSERT INTO`, and `UPDATE` and `DELETE` that the database runs itself, still work.
 - **Migration**: Use `TRUNCATE TABLE` and then `INSERT INTO` if the table may be empty after a failure. For `MERGE`, load a staging table and run the database's own statement inside `EXECUTE … BEGIN … END`. A MySQL table can also be converted to InnoDB.
 - **Diagnostic**: `REPLACE_UNSAFE` (also from the linter), `MYSQL_REPLACE_UNSAFE`
+
+### v0.24.0 — Connector: Local directory listings share a nine-column schema (#473, #474)
+- **What changed**: `SELECT *` now returns the same nine snake_case columns from `DIRECTORY()` and `FILE_LIST()` (previously five) and named `DIRECTORY` connections (previously seven). See the [listing schema](docs/reference/connectors/services/directory.md#result-set-schema).
+- **Who is affected**: Wildcard exports, positional loads, and scripts that read old field names from wildcard results, including `FOREACH` loops.
+- **Migration**: For `INSERT INTO … SELECT *`, provide nine matching target columns or select the required columns explicitly. Use `file_name` after a wildcard in a CTE, subquery or temp table. In `FOREACH @f IN #n`, use `@f.file_name`. To preserve a downstream header, project `file_name AS Name` explicitly.
+- **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Numbers: A whole `FLOAT`, `MONEY` or `DECIMAL` result is not an integer (#467)

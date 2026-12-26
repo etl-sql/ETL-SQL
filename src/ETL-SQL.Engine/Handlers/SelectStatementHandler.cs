@@ -253,6 +253,15 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
                 if (writeTarget is InMemoryDataSource rowStore)
                 {
+                    // A direct wildcard copy keeps the directory aliases for FOREACH row access.
+                    if (tempReplace && statement is SelectStatement
+                        {
+                            Joins: not { Count: > 0 },
+                            Columns: [{ Expression: IdentifierExpression { Name: "*" } }], FromTable: { } from
+                        }
+                        && StarSource.IsDirectory(from, context))
+                        rowStore.SourceAliases = DirectoryListing.CreateSchema();
+
                     // COMPAT_BREAK: 0.24 — a row-store temp table used to take a protected value and keep it masked (#321).
                     await MutationGuard.WriteOwnedBatches(rowStore, CountBatches(boundBatches), append: true, context.CancellationToken);
                 }
@@ -925,7 +934,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             : await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
         await using var starSources = await StarSources.ResolveAsync(stmt, batchColumns, firstBatch, context, _logger);
         stmt = starSources.Statement;
-        var (finalColumns, colNames) = metadataHelper.ExpandColumns(stmt, batchColumns, starSources.Tables);
+        var (finalColumns, colNames) = metadataHelper.ExpandColumns(stmt, batchColumns, starSources.Tables, firstBatch?.Schema);
 
         // Lateral column aliases: let a SELECT item reference an alias defined earlier in the same
         // list (e.g. SELECT a+b AS total, total*2 AS dt). Resolved by inlining the earlier alias's

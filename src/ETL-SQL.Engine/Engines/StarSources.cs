@@ -14,6 +14,17 @@ namespace ETL_SQL.Engine.Engines;
 /// <param name="Qualifier">The name that joined rows use for its columns, as in <c>b.id</c>. Null without a join.</param>
 internal sealed record StarSource(IReadOnlyList<string> Names, string? Qualifier, IReadOnlyList<string> Columns)
 {
+    public TableSchema? Aliases { get; init; }
+
+    internal static bool IsDirectory(TableReference table, IExecutionContext context)
+    {
+        if (table.Subquery != null || table.TableOperators.Count > 0) return false;
+        if (table.FunctionCall is { } call)
+            return call.FunctionName.ToUpperInvariant() is "DIRECTORY" or "FILE_LIST";
+        return context.Connections.TryGetValue(table.ConnectionName ?? table.TableName, out var source)
+            && source.ConnectorType.Equals("DIRECTORY", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static StarSource Of(TableReference table, IReadOnlyList<string> columns, bool joined)
     {
         var name = table.Alias ?? table.TableName;
@@ -96,7 +107,10 @@ internal sealed class StarSources : IAsyncDisposable
     {
         var from = Statement.FromTable;
         if (fromColumns.Count == 0) fromColumns = await OuterJoinShape.ColumnsOfAsync(from, _context) ?? [];
-        var tables = new List<StarSource> { StarSource.Of(from, fromColumns, joined: true) };
+        var tables = new List<StarSource>
+        {
+            StarSource.Of(from, fromColumns, joined: true) with { Aliases = firstBatch?.Schema }
+        };
 
         for (int i = 0; i < Statement.Joins!.Count; i++)
         {
@@ -110,7 +124,10 @@ internal sealed class StarSources : IAsyncDisposable
                     ? await RunApplyAsync(i, firstBatch, logger)
                     : await ReadOnceAsync(i);
             }
-            tables.Add(StarSource.Of(Statement.Joins[i].Table, columns, joined: true));
+            tables.Add(StarSource.Of(Statement.Joins[i].Table, columns, joined: true) with
+            {
+                Aliases = StarSource.IsDirectory(join.Table, _context) ? DirectoryListing.CreateSchema() : null
+            });
         }
         Tables = tables;
     }
@@ -131,6 +148,7 @@ internal sealed class StarSources : IAsyncDisposable
                 if (columns.Count == 0 && batch.ColumnNames.Count > 0)
                 {
                     columns = batch.ColumnNames.ToList();
+                    table.SourceAliases = batch.Schema;
                     table.SetSchema(columns.Select(column => new ColumnDefinition(column, "ANY", false)));
                 }
                 if (batch.Rows.Count > 0) yield return batch;

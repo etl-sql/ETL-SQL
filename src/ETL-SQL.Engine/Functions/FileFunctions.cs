@@ -384,9 +384,6 @@ namespace ETL_SQL.Engine.Functions
                         || s == "1"
                     : Convert.ToBoolean(arg));
 
-        private static bool IsReparseOrLink(FileSystemInfo entry) =>
-            (entry.Attributes & FileAttributes.ReparsePoint) != 0 || entry.LinkTarget != null;
-
         private static (long FileCount, long TotalBytes)? MeasureDirectory(List<object?> args, IExecutionContext context, string functionName)
         {
             if (args.Count > 2)
@@ -405,7 +402,7 @@ namespace ETL_SQL.Engine.Functions
 
             long fileCount = 0;
             long totalBytes = 0;
-            foreach (var fi in EnumerateAuthorizedDirectoryFiles(resolvedPath, recursive, depth: 0, context))
+            foreach (var fi in DirectoryListing.Enumerate(resolvedPath, recursive, depth: 0, context))
             {
                 fileCount++;
                 totalBytes += fi.Length;
@@ -413,52 +410,9 @@ namespace ETL_SQL.Engine.Functions
             return (fileCount, totalBytes);
         }
 
-        private static IEnumerable<FileInfo> EnumerateAuthorizedDirectoryFiles(
-            string currentDir,
-            bool recursive,
-            int depth,
-            IExecutionContext context)
-        {
-            context.CancellationToken.ThrowIfCancellationRequested();
-            var dirInfo = new DirectoryInfo(currentDir);
-
-            foreach (var fi in dirInfo.EnumerateFiles())
-            {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                // Skip symlink/reparse file entries so traversal never escapes the authorized root.
-                if (IsReparseOrLink(fi)) continue;
-                context.IncrementOperationCount(OperationType.FileSystem, fi.FullName);
-                yield return fi;
-            }
-
-            if (!recursive) yield break;
-
-            foreach (var subDir in dirInfo.EnumerateDirectories())
-            {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                // Never follow directory junctions or symlinks out of the authorized root.
-                if (IsReparseOrLink(subDir)) continue;
-
-                int nextDepth = depth + 1;
-                context.SecurityService.CheckDirectoryDepth(context, nextDepth, subDir.FullName);
-                if (context.ExecutionPolicy?.IsEnrolled ?? EnterprisePolicyRuntime.Current.IsEnrolled)
-                {
-                    OperationPolicyBoundary.EnforceCeiling(
-                        context,
-                        "Security:MaxRecursiveNestingDepth",
-                        nextDepth,
-                        "<recursive-nesting-depth>");
-                }
-
-                foreach (var child in EnumerateAuthorizedDirectoryFiles(subDir.FullName, recursive: true, nextDepth, context))
-                    yield return child;
-            }
-        }
-
         private static async Task<object?> FileList(List<object?> args, IExecutionContext context)
         {
-            var table = new DataTable();
-            table.SetColumns(new[] { "Name", "Path", "Extension", "Size", "LastModified" });
+            var table = DirectoryListing.CreateTable();
 
             if (args.Count < 1 || args[0] == null) return table;
             string path = AuthorizeLocalPath(context, args[0]?.ToString() ?? "", FileSystemAccessKind.Enumerate);
@@ -466,17 +420,10 @@ namespace ETL_SQL.Engine.Functions
 
             if (!Directory.Exists(path)) return table;
 
-            foreach (var fi in EnumerateAuthorizedDirectoryFiles(path, recursive, depth: 0, context))
+            foreach (var fi in DirectoryListing.Enumerate(path, recursive, depth: 0, context))
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                await table.AddRowAsync(new Row
-                {
-                    ["Name"] = fi.Name,
-                    ["Path"] = fi.FullName,
-                    ["Extension"] = fi.Extension,
-                    ["Size"] = (decimal)fi.Length,
-                    ["LastModified"] = fi.LastWriteTime
-                });
+                await table.AddRowAsync(DirectoryListing.CreateRow(table, fi, path));
             }
             return table;
         }
