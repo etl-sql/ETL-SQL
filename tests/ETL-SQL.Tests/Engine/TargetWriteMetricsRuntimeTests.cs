@@ -138,12 +138,11 @@ public sealed class TargetWriteMetricsRuntimeTests : IDisposable
                     INSERT INTO #t (Id) VALUES (1), (2), (3);
                 COMMIT;
             ROLLBACK;
+            ASSERT JOB after_rollback_zero (ROWS_WRITTEN(#t) = 0) ON FAILURE THROW;
             ASSERT JOB after_rollback (ROWS_WRITTEN(#t) > 0) ON FAILURE THROW;"));
 
         Assert.Contains("actual 0", ex.Message);
         Assert.Contains("3 rolled back", ex.Message);
-
-        await Run(eval, "ASSERT JOB after_rollback_zero (ROWS_WRITTEN(#t) = 0) ON FAILURE THROW;");
     }
 
     // ── V-08: Non-transactional file write inside ROLLBACK remains committed ─
@@ -215,8 +214,11 @@ public sealed class TargetWriteMetricsRuntimeTests : IDisposable
         using (var retry = eval.TargetWriteOutcomes.BeginWrite(target, WriteMetricKind.Written))
             retry.Complete(5, isEnlistedInOpenTransaction: false);
 
+        var script = new Parser(
+            new Lexer("ASSERT JOB resend_check (ROWS_WRITTEN(db.t) = 5) ON FAILURE THROW;").Tokenize(),
+            "ASSERT JOB resend_check (ROWS_WRITTEN(db.t) = 5) ON FAILURE THROW;").Parse();
         var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
-            Run(eval, "ASSERT JOB resend_check (ROWS_WRITTEN(db.t) = 5) ON FAILURE THROW;"));
+            eval.EvaluateStatement(script.Statements[0], CancellationToken.None));
         Assert.Contains("unevaluated:unknown", ex.Message);
     }
 
@@ -231,10 +233,9 @@ public sealed class TargetWriteMetricsRuntimeTests : IDisposable
         var source = new FakeFailingFirstBatchSource();
         eval.Connections["bisect_tgt"] = source;
 
-        await Run(eval, $"BULK INSERT bisect_tgt FROM '{csvPath.Replace('\\', '/')}' WITH (HEADER = TRUE, MAXERRORS = 2);");
-
-        var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
-            Run(eval, "ASSERT JOB bisect_check (ROWS_WRITTEN(bisect_tgt) > 0) ON FAILURE THROW;"));
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval, $@"
+            BULK INSERT bisect_tgt FROM '{csvPath.Replace('\\', '/')}' WITH (HEADER = TRUE, MAXERRORS = 2);
+            ASSERT JOB bisect_check (ROWS_WRITTEN(bisect_tgt) > 0) ON FAILURE THROW;"));
         Assert.Contains("unevaluated:unknown", ex.Message);
     }
 
@@ -264,14 +265,163 @@ public sealed class TargetWriteMetricsRuntimeTests : IDisposable
             PARALLEL
             BEGIN
                 INSERT INTO #p1 (Id) VALUES (1), (2);
-            END
-            BEGIN
                 INSERT INTO #p2 (Id) VALUES (3), (4), (5);
             END;
             ASSERT JOB parallel_check (
                 ROWS_WRITTEN(#p1) = 2,
                 ROWS_WRITTEN(#p2) = 3
             ) ON FAILURE THROW;");
+    }
+
+    [Fact]
+    public async Task ParallelForks_InsideRolledBackTransaction_CountAsRolledBackNotCommitted()
+    {
+        var eval = NewEvaluator();
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval, @"
+            CREATE TABLE #t (id INT);
+            BEGIN TRANSACTION;
+            PARALLEL BEGIN
+                INSERT INTO #t (id) VALUES (1);
+                INSERT INTO #t (id) VALUES (2);
+            END;
+            ROLLBACK;
+            ASSERT JOB parallel_rollback_zero (ROWS_WRITTEN(#t) = 0) ON FAILURE THROW;
+            ASSERT JOB parallel_rollback_fail (ROWS_WRITTEN(#t) > 0) ON FAILURE THROW;"));
+
+        Assert.Contains("actual 0", ex.Message);
+        Assert.Contains("2 rolled back", ex.Message);
+        var rows = await eval.Connections["#t"].ReadBatches().ToListAsync();
+        Assert.Equal(0, rows.Sum(b => b.Rows.Count));
+
+        var commitEval = NewEvaluator();
+        await Run(commitEval, @"
+            CREATE TABLE #t (id INT);
+            BEGIN TRANSACTION;
+            PARALLEL BEGIN
+                INSERT INTO #t (id) VALUES (1);
+                INSERT INTO #t (id) VALUES (2);
+            END;
+            COMMIT;
+            ASSERT JOB parallel_commit (ROWS_WRITTEN(#t) = 2) ON FAILURE THROW;");
+    }
+
+    [Fact]
+    public async Task ForkEvaluate_DoesNotSealParentOpenWriteScope()
+    {
+        var eval = NewEvaluator();
+        var target = new TargetIdentity(TargetKind.Temp, null, "#open", "#open");
+        using var openScope = eval.TargetWriteOutcomes.BeginWrite(target, WriteMetricKind.Written);
+
+        var fork = eval.Fork();
+        await Run((Evaluator)fork, "SELECT 1 AS x;");
+        await fork.DisposeForkAsync();
+
+        Assert.False(eval.TargetWriteOutcomes.IsSealed);
+        openScope.Complete(7);
+
+        var evaluated = eval.TargetWriteOutcomes.Evaluate(target, WriteMetricKind.Written, false, false);
+        Assert.Equal(TargetEvaluationStatus.Settled, evaluated.Status);
+        Assert.Equal(7, evaluated.Value);
+    }
+
+    [Fact]
+    public async Task SelectIntoNewTempTable_InsideTransactionRollback_LeavesEmptyTableAndObservedZero()
+    {
+        var eval = NewEvaluator();
+        await Run(eval, @"
+            CREATE TABLE #src (id INT);
+            INSERT INTO #src (id) VALUES (1), (2);
+            BEGIN TRANSACTION;
+            SELECT id INTO #new_tmp FROM #src;
+            ROLLBACK;
+            ASSERT JOB select_into_rb (ROWS_WRITTEN(#new_tmp) = 0) ON FAILURE THROW;
+            SELECT id FROM #new_tmp;");
+
+        Assert.NotNull(eval.LastResult);
+        Assert.Empty(eval.LastResult!.Rows);
+        var id = new TargetIdentity(TargetKind.Temp, null, "#new_tmp", "#new_tmp");
+        var e = eval.TargetWriteOutcomes.Evaluate(id, WriteMetricKind.Written, false, false);
+        Assert.Equal(TargetEvaluationStatus.ObservedZero, e.Status);
+        Assert.Equal(2, e.RolledBackRows);
+    }
+
+    [Fact]
+    public async Task DestinationReplacementRoutes_RecordRowsWritten()
+    {
+        var dbPath = Path.Combine(_root, "dr_routes.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE src (id INTEGER); INSERT INTO src VALUES (1), (2), (3);";
+            cmd.ExecuteNonQuery();
+        }
+
+        var eval = NewEvaluator();
+        await Run(eval, $@"
+            CREATE CONNECTION db AS SQLITE(DATABASE='{dbPath.Replace('\\', '/')}');
+            EXECUTE db INTO #t BEGIN SELECT id FROM src END;
+            INSERT INTO #t (id) VALUES (4);
+            ASSERT JOB exec_route (ROWS_WRITTEN(#t) = 4) ON FAILURE THROW;
+
+            CREATE TABLE #a (k INT, v INT);
+            CREATE TABLE #b (k INT, v INT);
+            INSERT INTO #a (k, v) VALUES (1, 10), (2, 20);
+            INSERT INTO #b (k, v) VALUES (1, 10), (2, 99);
+            COMPARE DATASETS #a WITH #b KEY (k) INTO #diff;
+            ASSERT JOB compare_route (ROWS_WRITTEN(#diff) = 1) ON FAILURE THROW;
+
+            EXPLAIN SELECT id FROM #t INTO #plan;
+            ASSERT JOB explain_route (ROWS_WRITTEN(#plan) >= 1) ON FAILURE THROW;");
+
+        var stored = new DataTable();
+        stored.SetColumns(["c"]);
+        var r = stored.NewRow();
+        r["c"] = 1;
+        await stored.AddRowAsync(r);
+        await DestinationReplacement.StoreResultAsync(eval, "#store_tbl", stored);
+        var storeEval = eval.TargetWriteOutcomes.Evaluate(
+            new TargetIdentity(TargetKind.Temp, null, "#store_tbl", "#store_tbl"),
+            WriteMetricKind.Written, false, false);
+        Assert.Equal(TargetEvaluationStatus.Settled, storeEval.Status);
+        Assert.Equal(1, storeEval.Value);
+    }
+
+    [Fact]
+    public void ManySequentialTransactions_FoldsSettledEntriesWithoutOpenSlotGrowth()
+    {
+        var outcomes = new TargetWriteOutcomes();
+        var target = new TargetIdentity(TargetKind.Temp, null, "#perf", "#perf");
+        const int txCount = 20_000;
+
+        for (int i = 0; i < txCount; i++)
+        {
+            var tx = new object();
+            using (var scope = outcomes.BeginWrite(target, WriteMetricKind.Written, tx))
+                scope.Complete(1, isEnlistedInOpenTransaction: true);
+            outcomes.ReportTransactionCommitted(tx);
+        }
+
+        Assert.Equal(0, outcomes.OpenSlotCount);
+        var e = outcomes.Evaluate(target, WriteMetricKind.Written, false, false);
+        Assert.Equal(TargetEvaluationStatus.Settled, e.Status);
+        Assert.Equal(txCount, e.Value);
+    }
+
+    [Fact]
+    public async Task MultiScriptSession_ResetsWriteOutcomesPerAttempt()
+    {
+        var eval = NewEvaluator();
+        await Run(eval, @"
+            CREATE TABLE #t (Id INT);
+            INSERT INTO #t (Id) VALUES (1), (2);
+            ASSERT JOB script1 (ROWS_WRITTEN(#t) = 2) ON FAILURE THROW;");
+        Assert.True(eval.TargetWriteOutcomes.IsSealed);
+
+        await Run(eval, @"
+            INSERT INTO #t (Id) VALUES (3);
+            ASSERT JOB script2 (ROWS_WRITTEN(#t) = 1) ON FAILURE THROW;");
+        Assert.True(eval.TargetWriteOutcomes.IsSealed);
     }
 
     // ── V-18 (D-5): WHAT IF dry run ──────────────────────────────────────────
@@ -349,8 +499,11 @@ public sealed class TargetWriteMetricsRuntimeTests : IDisposable
             FROM #src
             ON FAILURE QUARANTINE TO #q WITH (HANDLING = SCRIPT);"));
 
+        var script = new Parser(
+            new Lexer("ASSERT JOB q_fail (ROWS_QUARANTINED(#dest) = 1) ON FAILURE THROW;").Tokenize(),
+            "ASSERT JOB q_fail (ROWS_QUARANTINED(#dest) = 1) ON FAILURE THROW;").Parse();
         var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
-            Run(eval, "ASSERT JOB q_fail (ROWS_QUARANTINED(#dest) = 1) ON FAILURE THROW;"));
+            eval.EvaluateStatement(script.Statements[0], CancellationToken.None));
         Assert.Contains("unevaluated:unknown", ex.Message);
     }
 
@@ -396,12 +549,10 @@ public sealed class TargetWriteMetricsRuntimeTests : IDisposable
     public async Task V31_HashPrefixIsPartOfIdentity()
     {
         var eval = NewEvaluator();
-        await Run(eval, @"
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval, @"
             CREATE TABLE #stg (Id INT);
-            INSERT INTO #stg (Id) VALUES (1), (2);");
-
-        var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
-            Run(eval, "ASSERT JOB mismatch (ROWS_WRITTEN(stg) = 2) ON FAILURE THROW;"));
+            INSERT INTO #stg (Id) VALUES (1), (2);
+            ASSERT JOB mismatch (ROWS_WRITTEN(stg) = 2) ON FAILURE THROW;"));
         Assert.Contains("unevaluated:unobserved", ex.Message);
     }
 

@@ -155,7 +155,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                 var lastResult = ResultCapture.Select(allResultSets, stmt.IntoTable.TableName,
                     message => _logger.WriteLine(message, ConsoleColor.Yellow));
 
-                await LoadIntoTable(stmt.IntoTable, new List<DataTable> { lastResult }, evaluator);
+                await LoadIntoTable(stmt.IntoTable, new List<DataTable> { lastResult }, evaluator, stmt);
                 RecordLineage(stmt, new List<DataTable> { lastResult }, evaluator);
             }
             ResultCapture.GiveUniqueNames(evaluator);
@@ -209,7 +209,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
         }
     }
 
-    private async Task LoadIntoTable(TableReference target, List<DataTable> results, Evaluator context)
+    private async Task LoadIntoTable(TableReference target, List<DataTable> results, Evaluator context, AstNode? statement = null)
     {
         string tableName = target.TableName;
         bool createdHere = false;
@@ -240,9 +240,19 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                 await Task.CompletedTask;
             }
 
-            await DestinationReplacement.ReplaceAsync(context, tableName, targetSource, createdHere, GetBatches(), context.CancellationToken);
-
             int totalRows = results.Sum(r => r.Rows.Count);
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, target, targetSource, statement);
+            try
+            {
+                await DestinationReplacement.ReplaceAsync(context, tableName, targetSource, createdHere, GetBatches(), context.CancellationToken);
+                WriteOutcomeTracker.Complete(writeScope, totalRows, targetSource, context);
+            }
+            catch (Exception ex)
+            {
+                writeScope.Fail(totalRows, ex.Message);
+                throw;
+            }
+
             _logger.WriteLine($"Loaded {totalRows} rows into {tableName}.", ConsoleColor.Green);
             context.Telemetry.RowsProcessed += totalRows;
         }

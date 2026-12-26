@@ -116,7 +116,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
             try
             {
-                await SelectIntoAsync(statement, intoTable, destination, forClause, wmConfig, context, createdHere);
+                await SelectIntoAsync(statement, intoTable, destination, forClause, wmConfig, context);
             }
             catch
             {
@@ -160,7 +160,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
     private async Task SelectIntoAsync(
         Statement statement, TableReference intoTable, IDataSource destination, ForClause? forClause,
-        WatermarkConfig? wmConfig, IExecutionContext context, bool createdHere = false)
+        WatermarkConfig? wmConfig, IExecutionContext context)
     {
         {
             // GitHub #188, amendment 11 §5: the destination is emptied before the query ends, so a SELECT
@@ -277,16 +277,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 if (tempReplace)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
-                    if (createdHere && context.TranCount > 0 && context is Evaluator evaluator)
-                    {
-                        evaluator.RegisterNewCapture(intoTable.TableName, writeTarget);
-                        context.Connections[intoTable.TableName] = writeTarget;
-                        await destination.DisposeAsync();
-                    }
-                    else
-                    {
-                        await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
-                    }
+                    await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
                     swapped = true;
                 }
                 WriteOutcomeTracker.Complete(writeScope, totalRows, destination, context);

@@ -131,7 +131,7 @@ public class ExecuteStatementHandler : IStatementHandler
                 throw new ExecutionException($"{stmt.ProcedureName} returned no rowset to load INTO {stmt.IntoTable.TableName}.");
             var captured = ResultCapture.Select(result.ResultSets, stmt.IntoTable.TableName,
                 message => context.Log(message, ConsoleColor.Yellow));
-            await ExecStatementHandler.LoadIntoTable(stmt.IntoTable, [captured], context);
+            await ExecStatementHandler.LoadIntoTable(stmt.IntoTable, [captured], context, stmt);
         }
     }
 

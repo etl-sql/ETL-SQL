@@ -84,8 +84,10 @@ internal static class WriteOutcomeTracker
     {
         if (MutationGuard.TransactionOf(destination) is { } providerTx)
             return providerTx;
-        if (context.TranCount > 0 && DestinationReplacement.IsTempTable(destination) && context is Evaluator evaluator)
-            return evaluator.ActiveInMemoryTransactionToken;
+        if (DestinationReplacement.IsTempTable(destination)
+            && context is Evaluator evaluator
+            && evaluator.EffectiveInMemoryTransactionToken is { } inMemoryTx)
+            return inMemoryTx;
         return null;
     }
 }

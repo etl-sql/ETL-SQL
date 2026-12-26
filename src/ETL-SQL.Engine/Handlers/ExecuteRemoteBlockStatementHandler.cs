@@ -115,7 +115,10 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
         if (context.IsWhatIf)
         {
             if (stmt.IntoTable != null)
+            {
+                WriteOutcomeTracker.RecordDryRun(context, stmt.IntoTable, null, "dry-run row count not computed for EXECUTE INTO", stmt);
                 _logger.WriteLine($"WHAT IF: Would load remote block result into {stmt.IntoTable.TableName}.", ConsoleColor.Yellow);
+            }
             return;
         }
 
@@ -149,7 +152,17 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
             await Task.CompletedTask;
         }
 
-        await DestinationReplacement.ReplaceAsync(context, tableName, target, createdHere, Batches(), context.CancellationToken);
+        using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.IntoTable, target, stmt);
+        try
+        {
+            await DestinationReplacement.ReplaceAsync(context, tableName, target, createdHere, Batches(), context.CancellationToken);
+            WriteOutcomeTracker.Complete(writeScope, lastResult.Rows.Count, target, context);
+        }
+        catch (Exception ex)
+        {
+            writeScope.Fail(lastResult.Rows.Count, ex.Message);
+            throw;
+        }
         _logger.WriteLine($"Loaded {lastResult.Rows.Count} rows into {tableName}.", ConsoleColor.Green);
     }
 }

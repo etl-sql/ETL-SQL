@@ -76,12 +76,16 @@ public sealed record TargetWriteRunMetric(
 /// <summary>
 /// Thread-safe per-attempt tally of write outcomes keyed by <see cref="TargetIdentity"/>.
 /// Shared by reference across nested evaluators, included scripts, and parallel forks (E-4).
+/// Settled writes are folded into per-target counters so only open writes stay tracked in lists.
 /// Does not classify run outcomes or replace <see cref="EffectRegister"/>.
 /// </summary>
 public sealed class TargetWriteOutcomes
 {
     private readonly object _sync = new();
-    private readonly List<WriteSlot> _entries = [];
+    private readonly Dictionary<TargetIdentity, TargetCounters> _counters = new(TargetIdentityComparer.Instance);
+    private readonly HashSet<WriteSlot> _openAttempted = [];
+    private readonly Dictionary<object, List<WriteSlot>> _openByTransaction = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<TargetIdentity, List<WriteSlot>> _openByTarget = new(TargetIdentityComparer.Instance);
     private readonly List<DryRunSlot> _dryRunEntries = [];
     private readonly Dictionary<TargetIdentity, long> _quarantineRejected = new(TargetIdentityComparer.Instance);
     private readonly Dictionary<TargetIdentity, long> _quarantineBufferedPending = new(TargetIdentityComparer.Instance);
@@ -98,6 +102,20 @@ public sealed class TargetWriteOutcomes
 
     public bool IsSealed { get { lock (_sync) return _sealed; } }
 
+    /// <summary>Number of currently open (unfolded) write slots retained in memory.</summary>
+    internal int OpenSlotCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                var count = 0;
+                foreach (var list in _openByTarget.Values) count += list.Count;
+                return count;
+            }
+        }
+    }
+
     /// <summary>Begins tracking a write operation in <see cref="WriteOutcomeState.Attempted"/> state.</summary>
     public WriteOutcomeScope BeginWrite(
         TargetIdentity target,
@@ -111,7 +129,9 @@ public sealed class TargetWriteOutcomes
         {
             RememberTargetLocked(target);
             var slot = new WriteSlot(target, metricKind, transaction, position, isStreamingSink);
-            _entries.Add(slot);
+            _openAttempted.Add(slot);
+            AddOpenByTargetLocked(slot);
+            if (transaction != null) AddOpenByTransactionLocked(transaction, slot);
             return new WriteOutcomeScope(this, slot);
         }
     }
@@ -130,13 +150,13 @@ public sealed class TargetWriteOutcomes
         lock (_sync)
         {
             RememberTargetLocked(target);
-            _entries.Add(new WriteSlot(target, metricKind, null, position, isStreamingSink)
-            {
-                State = WriteOutcomeState.Unknown,
-                Rows = Math.Max(0, rows),
-                StreamingAcknowledged = streamingAcknowledged,
-                DiagnosticReason = reason,
-            });
+            var counters = GetOrCreateCountersLocked(target).For(metricKind);
+            var normalizedRows = Math.Max(0, rows);
+            counters.HasObserved = true;
+            counters.HasUnknown = true;
+            counters.Unknown += normalizedRows;
+            if (streamingAcknowledged) counters.StreamingAcknowledged += normalizedRows;
+            counters.FirstUnknownDetail ??= FormatUnknownDetail(normalizedRows, position, streamingAcknowledged, reason);
         }
     }
 
@@ -153,14 +173,22 @@ public sealed class TargetWriteOutcomes
         lock (_sync)
         {
             RememberTargetLocked(target);
-            var state = isEnlistedInOpenTransaction && transaction != null
-                ? WriteOutcomeState.Written
-                : WriteOutcomeState.Committed;
-            _entries.Add(new WriteSlot(target, metricKind, state == WriteOutcomeState.Written ? transaction : null, position, false)
+            var normalizedRows = Math.Max(0, rows);
+            if (isEnlistedInOpenTransaction && transaction != null)
             {
-                State = state,
-                Rows = Math.Max(0, rows),
-            });
+                var slot = new WriteSlot(target, metricKind, transaction, position, false)
+                {
+                    State = WriteOutcomeState.Written,
+                    Rows = normalizedRows,
+                };
+                AddOpenByTargetLocked(slot);
+                AddOpenByTransactionLocked(transaction, slot);
+                return;
+            }
+
+            var counters = GetOrCreateCountersLocked(target).For(metricKind);
+            counters.HasObserved = true;
+            counters.Committed += normalizedRows;
         }
     }
 
@@ -226,11 +254,17 @@ public sealed class TargetWriteOutcomes
         if (transaction is null) return;
         lock (_sync)
         {
-            foreach (var slot in _entries)
+            if (!_openByTransaction.TryGetValue(transaction, out var slots)) return;
+            for (int i = slots.Count - 1; i >= 0; i--)
             {
-                if (ReferenceEquals(slot.Transaction, transaction) && slot.State == WriteOutcomeState.Written)
-                    slot.State = WriteOutcomeState.Committed;
+                var slot = slots[i];
+                if (slot.State != WriteOutcomeState.Written) continue;
+                slot.State = WriteOutcomeState.Committed;
+                FoldSlotIntoCountersLocked(slot);
+                RemoveOpenByTargetLocked(slot);
+                slots.RemoveAt(i);
             }
+            if (slots.Count == 0) _openByTransaction.Remove(transaction);
         }
     }
 
@@ -240,13 +274,16 @@ public sealed class TargetWriteOutcomes
         if (transaction is null) return;
         lock (_sync)
         {
-            foreach (var slot in _entries)
+            if (!_openByTransaction.TryGetValue(transaction, out var slots)) return;
+            foreach (var slot in slots)
             {
-                if (ReferenceEquals(slot.Transaction, transaction)
-                    && slot.State is WriteOutcomeState.Attempted or WriteOutcomeState.Written)
+                if (slot.State is WriteOutcomeState.Attempted or WriteOutcomeState.Written)
                 {
+                    _openAttempted.Remove(slot);
                     slot.State = WriteOutcomeState.Unknown;
                     slot.DiagnosticReason ??= reason ?? "transaction commit outcome is unknown";
+                    // Keep in _openByTransaction and _openByTarget so a subsequent confirmed rollback
+                    // on this transaction can still transition it to RolledBack.
                 }
             }
         }
@@ -258,20 +295,38 @@ public sealed class TargetWriteOutcomes
         if (transaction is null) return;
         lock (_sync)
         {
-            foreach (var slot in _entries)
+            if (!_openByTransaction.TryGetValue(transaction, out var slots)) return;
+            for (int i = slots.Count - 1; i >= 0; i--)
             {
-                if (!ReferenceEquals(slot.Transaction, transaction)) continue;
+                var slot = slots[i];
                 if (confirmed)
                 {
                     if (slot.State is WriteOutcomeState.Written or WriteOutcomeState.Unknown or WriteOutcomeState.Attempted)
+                    {
+                        _openAttempted.Remove(slot);
                         slot.State = WriteOutcomeState.RolledBack;
+                        FoldSlotIntoCountersLocked(slot);
+                        RemoveOpenByTargetLocked(slot);
+                        slots.RemoveAt(i);
+                    }
                 }
                 else if (slot.State is WriteOutcomeState.Written or WriteOutcomeState.Attempted)
                 {
+                    _openAttempted.Remove(slot);
                     slot.State = WriteOutcomeState.Unknown;
                     slot.DiagnosticReason ??= reason ?? "transaction rollback was not confirmed";
+                    FoldSlotIntoCountersLocked(slot);
+                    RemoveOpenByTargetLocked(slot);
+                    slots.RemoveAt(i);
+                }
+                else if (slot.State == WriteOutcomeState.Unknown)
+                {
+                    FoldSlotIntoCountersLocked(slot);
+                    RemoveOpenByTargetLocked(slot);
+                    slots.RemoveAt(i);
                 }
             }
+            if (slots.Count == 0) _openByTransaction.Remove(transaction);
         }
     }
 
@@ -281,13 +336,18 @@ public sealed class TargetWriteOutcomes
         lock (_sync)
         {
             if (_sealed) return;
-            foreach (var slot in _entries)
+            if (_openAttempted.Count > 0)
             {
-                if (slot.State == WriteOutcomeState.Attempted)
+                foreach (var slot in _openAttempted)
                 {
+                    if (slot.State != WriteOutcomeState.Attempted) continue;
                     slot.State = WriteOutcomeState.Unknown;
                     slot.DiagnosticReason ??= "write was still in progress when execution ended";
+                    FoldSlotIntoCountersLocked(slot);
+                    RemoveOpenByTargetLocked(slot);
+                    if (slot.Transaction != null) RemoveOpenByTransactionLocked(slot.Transaction, slot);
                 }
+                _openAttempted.Clear();
             }
             _sealed = true;
         }
@@ -298,7 +358,10 @@ public sealed class TargetWriteOutcomes
     {
         lock (_sync)
         {
-            _entries.Clear();
+            _counters.Clear();
+            _openAttempted.Clear();
+            _openByTransaction.Clear();
+            _openByTarget.Clear();
             _dryRunEntries.Clear();
             _quarantineRejected.Clear();
             _quarantineBufferedPending.Clear();
@@ -351,12 +414,24 @@ public sealed class TargetWriteOutcomes
                     0, 0, 0, rejectedRows, 0, null);
             }
 
-            var relevant = _entries
-                .Where(e => e.MetricKind == metricKind && TargetIdentityComparer.Instance.Equals(e.Target, matched))
-                .ToList();
+            var counters = _counters.TryGetValue(matched, out var tc) ? tc.For(metricKind) : null;
+            var openSlots = _openByTarget.TryGetValue(matched, out var list) ? list : null;
+            bool hasOpenForKind = false;
+            if (openSlots != null)
+            {
+                foreach (var s in openSlots)
+                {
+                    if (s.MetricKind == metricKind)
+                    {
+                        hasOpenForKind = true;
+                        break;
+                    }
+                }
+            }
 
             var pendingBuffered = metricKind == WriteMetricKind.Quarantined ? bufferedPending : 0;
-            if (relevant.Count == 0 && pendingBuffered == 0)
+            bool hasObserved = (counters?.HasObserved ?? false) || hasOpenForKind;
+            if (!hasObserved && pendingBuffered == 0)
             {
                 return new TargetMetricEvaluation(
                     TargetEvaluationStatus.UnevaluatedUnobserved,
@@ -364,43 +439,51 @@ public sealed class TargetWriteOutcomes
                     "no write to this target was observed in this run");
             }
 
-            long committed = 0, pending = pendingBuffered, rolledBack = 0, unknown = 0, streamingAck = 0;
-            string? unknownDetail = null;
+            long committed = counters?.Committed ?? 0;
+            long pending = pendingBuffered;
+            long rolledBack = counters?.RolledBack ?? 0;
+            long unknown = counters?.Unknown ?? 0;
+            long streamingAck = counters?.StreamingAcknowledged ?? 0;
+            string? unknownDetail = counters?.FirstUnknownDetail;
             string? pendingDetail = pendingBuffered > 0
                 ? $"{pendingBuffered:N0} quarantine rows buffered awaiting flush"
                 : null;
-            bool hasUnknown = false;
+            bool hasUnknown = counters?.HasUnknown ?? false;
             bool hasPending = pendingBuffered > 0;
             bool hasOpenTxPending = false;
 
-            foreach (var entry in relevant)
+            if (openSlots != null)
             {
-                if (entry.StreamingAcknowledged) streamingAck += entry.Rows;
-                switch (entry.State)
+                foreach (var entry in openSlots)
                 {
-                    case WriteOutcomeState.Committed:
-                        committed += entry.Rows;
-                        break;
-                    case WriteOutcomeState.RolledBack:
-                        rolledBack += entry.Rows;
-                        break;
-                    case WriteOutcomeState.Written:
-                        hasPending = true;
-                        hasOpenTxPending = true;
-                        pending += entry.Rows;
-                        break;
-                    case WriteOutcomeState.Attempted:
-                        hasPending = true;
-                        pending += entry.Rows;
-                        pendingDetail ??= entry.Position is { Line: > 0 } pos
-                            ? $"write in progress at line {pos.Line}"
-                            : "write in progress";
-                        break;
-                    case WriteOutcomeState.Unknown:
-                        hasUnknown = true;
-                        unknown += entry.Rows;
-                        unknownDetail ??= FormatUnknownDetail(entry);
-                        break;
+                    if (entry.MetricKind != metricKind) continue;
+                    if (entry.StreamingAcknowledged) streamingAck += entry.Rows;
+                    switch (entry.State)
+                    {
+                        case WriteOutcomeState.Committed:
+                            committed += entry.Rows;
+                            break;
+                        case WriteOutcomeState.RolledBack:
+                            rolledBack += entry.Rows;
+                            break;
+                        case WriteOutcomeState.Written:
+                            hasPending = true;
+                            hasOpenTxPending = true;
+                            pending += entry.Rows;
+                            break;
+                        case WriteOutcomeState.Attempted:
+                            hasPending = true;
+                            pending += entry.Rows;
+                            pendingDetail ??= entry.Position is { Line: > 0 } pos
+                                ? $"write in progress at line {pos.Line}"
+                                : "write in progress";
+                            break;
+                        case WriteOutcomeState.Unknown:
+                            hasUnknown = true;
+                            unknown += entry.Rows;
+                            unknownDetail ??= FormatUnknownDetail(entry);
+                            break;
+                    }
                 }
             }
 
@@ -442,30 +525,46 @@ public sealed class TargetWriteOutcomes
             var summaries = new List<TargetWriteSummary>(targets.Count);
             foreach (var target in targets)
             {
-                long committed = 0, pending = 0, rolledBack = 0, unknown = 0, streamingAck = 0;
-                long qCommitted = 0, qPending = 0, qRolledBack = 0, qUnknown = 0;
+                _counters.TryGetValue(target, out var tc);
+                var wCounters = tc?.Written;
+                var qCounters = tc?.Quarantined;
 
-                foreach (var entry in _entries.Where(e => TargetIdentityComparer.Instance.Equals(e.Target, target)))
+                long committed = wCounters?.Committed ?? 0;
+                long pending = 0;
+                long rolledBack = wCounters?.RolledBack ?? 0;
+                long unknown = wCounters?.Unknown ?? 0;
+                long qCommitted = qCounters?.Committed ?? 0;
+                long qPending = 0;
+                long qRolledBack = qCounters?.RolledBack ?? 0;
+                long qUnknown = qCounters?.Unknown ?? 0;
+                long streamingAck = (wCounters?.StreamingAcknowledged ?? 0) + (qCounters?.StreamingAcknowledged ?? 0);
+
+                bool hasRealEntries = (wCounters?.HasObserved ?? false) || (qCounters?.HasObserved ?? false);
+                if (_openByTarget.TryGetValue(target, out var openSlots) && openSlots.Count > 0)
                 {
-                    if (entry.StreamingAcknowledged) streamingAck += entry.Rows;
-                    if (entry.MetricKind == WriteMetricKind.Written)
+                    hasRealEntries = true;
+                    foreach (var entry in openSlots)
                     {
-                        switch (entry.State)
+                        if (entry.StreamingAcknowledged) streamingAck += entry.Rows;
+                        if (entry.MetricKind == WriteMetricKind.Written)
                         {
-                            case WriteOutcomeState.Committed: committed += entry.Rows; break;
-                            case WriteOutcomeState.Attempted or WriteOutcomeState.Written: pending += entry.Rows; break;
-                            case WriteOutcomeState.RolledBack: rolledBack += entry.Rows; break;
-                            case WriteOutcomeState.Unknown: unknown += entry.Rows; break;
+                            switch (entry.State)
+                            {
+                                case WriteOutcomeState.Committed: committed += entry.Rows; break;
+                                case WriteOutcomeState.Attempted or WriteOutcomeState.Written: pending += entry.Rows; break;
+                                case WriteOutcomeState.RolledBack: rolledBack += entry.Rows; break;
+                                case WriteOutcomeState.Unknown: unknown += entry.Rows; break;
+                            }
                         }
-                    }
-                    else
-                    {
-                        switch (entry.State)
+                        else
                         {
-                            case WriteOutcomeState.Committed: qCommitted += entry.Rows; break;
-                            case WriteOutcomeState.Attempted or WriteOutcomeState.Written: qPending += entry.Rows; break;
-                            case WriteOutcomeState.RolledBack: qRolledBack += entry.Rows; break;
-                            case WriteOutcomeState.Unknown: qUnknown += entry.Rows; break;
+                            switch (entry.State)
+                            {
+                                case WriteOutcomeState.Committed: qCommitted += entry.Rows; break;
+                                case WriteOutcomeState.Attempted or WriteOutcomeState.Written: qPending += entry.Rows; break;
+                                case WriteOutcomeState.RolledBack: qRolledBack += entry.Rows; break;
+                                case WriteOutcomeState.Unknown: qUnknown += entry.Rows; break;
+                            }
                         }
                     }
                 }
@@ -477,7 +576,7 @@ public sealed class TargetWriteOutcomes
                 var dryRuns = _dryRunEntries
                     .Where(d => TargetIdentityComparer.Instance.Equals(d.Target, target))
                     .ToList();
-                bool isDryRun = dryRuns.Count > 0 && !_entries.Any(e => TargetIdentityComparer.Instance.Equals(e.Target, target));
+                bool isDryRun = dryRuns.Count > 0 && !hasRealEntries;
                 long? dryWrite = null;
                 long? dryQuarantine = null;
                 if (dryRuns.Count > 0)
@@ -547,12 +646,14 @@ public sealed class TargetWriteOutcomes
         lock (_sync)
         {
             if (slot.State != WriteOutcomeState.Attempted) return;
+            _openAttempted.Remove(slot);
             slot.Rows = Math.Max(0, rows);
 
             if (!completed)
             {
                 slot.State = WriteOutcomeState.Unknown;
                 slot.DiagnosticReason = unknownReason ?? "write did not complete";
+                FoldAndRemoveSlotLocked(slot);
                 return;
             }
 
@@ -562,6 +663,7 @@ public sealed class TargetWriteOutcomes
                 slot.StreamingAcknowledged = true;
                 slot.State = WriteOutcomeState.Unknown;
                 slot.DiagnosticReason = unknownReason ?? "receiver acknowledgment is not durable commitment (streaming sink deferred)";
+                FoldAndRemoveSlotLocked(slot);
                 return;
             }
 
@@ -569,6 +671,7 @@ public sealed class TargetWriteOutcomes
             {
                 slot.State = WriteOutcomeState.Unknown;
                 slot.DiagnosticReason = unknownReason ?? "connector did not confirm the written row count";
+                FoldAndRemoveSlotLocked(slot);
                 return;
             }
 
@@ -579,21 +682,109 @@ public sealed class TargetWriteOutcomes
             }
 
             slot.State = WriteOutcomeState.Committed;
+            FoldAndRemoveSlotLocked(slot);
         }
+    }
+
+    private void FoldAndRemoveSlotLocked(WriteSlot slot)
+    {
+        FoldSlotIntoCountersLocked(slot);
+        RemoveOpenByTargetLocked(slot);
+        if (slot.Transaction != null)
+            RemoveOpenByTransactionLocked(slot.Transaction, slot);
+    }
+
+    private void FoldSlotIntoCountersLocked(WriteSlot slot)
+    {
+        var counters = GetOrCreateCountersLocked(slot.Target).For(slot.MetricKind);
+        counters.HasObserved = true;
+        if (slot.StreamingAcknowledged) counters.StreamingAcknowledged += slot.Rows;
+
+        switch (slot.State)
+        {
+            case WriteOutcomeState.Committed:
+                counters.Committed += slot.Rows;
+                break;
+            case WriteOutcomeState.RolledBack:
+                counters.RolledBack += slot.Rows;
+                break;
+            case WriteOutcomeState.Unknown:
+                counters.HasUnknown = true;
+                counters.Unknown += slot.Rows;
+                counters.FirstUnknownDetail ??= FormatUnknownDetail(slot);
+                break;
+        }
+    }
+
+    private TargetCounters GetOrCreateCountersLocked(TargetIdentity target)
+    {
+        if (!_counters.TryGetValue(target, out var tc))
+        {
+            tc = new TargetCounters();
+            _counters[target] = tc;
+        }
+        return tc;
+    }
+
+    private void AddOpenByTargetLocked(WriteSlot slot)
+    {
+        if (!_openByTarget.TryGetValue(slot.Target, out var list))
+        {
+            list = [];
+            _openByTarget[slot.Target] = list;
+        }
+        list.Add(slot);
+    }
+
+    private void RemoveOpenByTargetLocked(WriteSlot slot)
+    {
+        if (!_openByTarget.TryGetValue(slot.Target, out var list)) return;
+        list.Remove(slot);
+        if (list.Count == 0) _openByTarget.Remove(slot.Target);
+    }
+
+    private void AddOpenByTransactionLocked(object transaction, WriteSlot slot)
+    {
+        if (!_openByTransaction.TryGetValue(transaction, out var list))
+        {
+            list = [];
+            _openByTransaction[transaction] = list;
+        }
+        list.Add(slot);
+    }
+
+    private void RemoveOpenByTransactionLocked(object transaction, WriteSlot slot)
+    {
+        if (!_openByTransaction.TryGetValue(transaction, out var list)) return;
+        list.Remove(slot);
+        if (list.Count == 0) _openByTransaction.Remove(transaction);
     }
 
     private long? ComputeSettledLocked(TargetIdentity target, WriteMetricKind metricKind)
     {
-        var relevant = _entries
-            .Where(e => e.MetricKind == metricKind && TargetIdentityComparer.Instance.Equals(e.Target, target))
-            .ToList();
-        if (relevant.Count == 0) return null;
+        var counters = _counters.TryGetValue(target, out var tc) ? tc.For(metricKind) : null;
+        bool hasObserved = counters?.HasObserved ?? false;
+        long committed = counters?.Committed ?? 0;
+
+        if (_openByTarget.TryGetValue(target, out var openSlots))
+        {
+            foreach (var entry in openSlots)
+            {
+                if (entry.MetricKind != metricKind) continue;
+                hasObserved = true;
+                if (entry.State is WriteOutcomeState.Attempted or WriteOutcomeState.Written or WriteOutcomeState.Unknown)
+                    return null;
+                if (entry.State == WriteOutcomeState.Committed)
+                    committed += entry.Rows;
+            }
+        }
+
+        if (!hasObserved) return null;
         if (metricKind == WriteMetricKind.Quarantined
             && _quarantineBufferedPending.TryGetValue(target, out var buffered) && buffered > 0)
             return null;
-        if (relevant.Any(e => e.State is WriteOutcomeState.Attempted or WriteOutcomeState.Written or WriteOutcomeState.Unknown))
-            return null;
-        return relevant.Where(e => e.State == WriteOutcomeState.Committed).Sum(e => e.Rows);
+        if (counters?.HasUnknown == true) return null;
+        return committed;
     }
 
     private TargetIdentity ResolveMatchedTargetLocked(
@@ -603,10 +794,16 @@ public sealed class TargetWriteOutcomes
         bool isUnqualifiedPredicate,
         string? jobName)
     {
-        bool HasMatch(TargetIdentity t) => isWhatIf
-            ? _dryRunEntries.Any(d => d.MetricKind == metricKind && TargetIdentityComparer.Instance.Equals(d.Target, t))
-            : _entries.Any(e => e.MetricKind == metricKind && TargetIdentityComparer.Instance.Equals(e.Target, t))
-                || (metricKind == WriteMetricKind.Quarantined && _quarantineBufferedPending.ContainsKey(t));
+        bool HasMatch(TargetIdentity t)
+        {
+            if (isWhatIf)
+                return _dryRunEntries.Any(d => d.MetricKind == metricKind && TargetIdentityComparer.Instance.Equals(d.Target, t));
+            if (_counters.TryGetValue(t, out var tc) && tc.For(metricKind).HasObserved)
+                return true;
+            if (_openByTarget.TryGetValue(t, out var open) && open.Any(e => e.MetricKind == metricKind))
+                return true;
+            return metricKind == WriteMetricKind.Quarantined && _quarantineBufferedPending.ContainsKey(t);
+        }
 
         if (HasMatch(queryTarget))
             return _knownTargets.TryGetValue(queryTarget, out var known) ? known : queryTarget;
@@ -640,18 +837,41 @@ public sealed class TargetWriteOutcomes
             _knownTargets[target] = target;
     }
 
-    private static string FormatUnknownDetail(WriteSlot slot)
+    private static string FormatUnknownDetail(WriteSlot slot) =>
+        FormatUnknownDetail(slot.Rows, slot.Position, slot.StreamingAcknowledged, slot.DiagnosticReason);
+
+    private static string FormatUnknownDetail(long rows, StatementPosition? position, bool streamingAcknowledged, string? diagnosticReason)
     {
-        var location = slot.Position is { Line: > 0 } pos ? $" at line {pos.Line}" : string.Empty;
-        if (slot.StreamingAcknowledged)
-            return slot.DiagnosticReason ?? $"receiver acknowledgment is not durable commitment ({slot.Rows:N0} acknowledged{location})";
-        if (!string.IsNullOrWhiteSpace(slot.DiagnosticReason))
-            return slot.DiagnosticReason.Contains("line ", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(location)
-                ? slot.DiagnosticReason
-                : $"{slot.DiagnosticReason}{location}";
-        return slot.Rows > 0
-            ? $"outcome of {slot.Rows:N0} rows unknown{location}"
+        var location = position is { Line: > 0 } pos ? $" at line {pos.Line}" : string.Empty;
+        if (streamingAcknowledged)
+            return diagnosticReason ?? $"receiver acknowledgment is not durable commitment ({rows:N0} acknowledged{location})";
+        if (!string.IsNullOrWhiteSpace(diagnosticReason))
+            return diagnosticReason.Contains("line ", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(location)
+                ? diagnosticReason
+                : $"{diagnosticReason}{location}";
+        return rows > 0
+            ? $"outcome of {rows:N0} rows unknown{location}"
             : $"write outcome is unknown{location}";
+    }
+
+    private sealed class TargetCounters
+    {
+        public MetricCounters Written { get; } = new();
+        public MetricCounters Quarantined { get; } = new();
+
+        public MetricCounters For(WriteMetricKind kind) =>
+            kind == WriteMetricKind.Quarantined ? Quarantined : Written;
+    }
+
+    private sealed class MetricCounters
+    {
+        public bool HasObserved { get; set; }
+        public long Committed { get; set; }
+        public long RolledBack { get; set; }
+        public long Unknown { get; set; }
+        public bool HasUnknown { get; set; }
+        public string? FirstUnknownDetail { get; set; }
+        public long StreamingAcknowledged { get; set; }
     }
 
     internal sealed class WriteSlot(

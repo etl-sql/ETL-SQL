@@ -141,6 +141,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// <summary>Current transaction nesting level.</summary>
     public int TranCount => _transactionManager.TranCount;
     internal object? ActiveInMemoryTransactionToken => _transactionManager.ActiveInMemoryTransactionToken;
+    internal object? EffectiveInMemoryTransactionToken =>
+        _transactionManager.ActiveInMemoryTransactionToken
+        ?? _forkParent?.EffectiveInMemoryTransactionToken;
     public Task EnlistInTransaction(IDataSource source) => _transactionManager.EnlistDataSource(source, CancellationToken);
 
     private readonly EvaluatorOptions _options;
@@ -1256,6 +1259,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 lock (_messagesLock) { Messages.Clear(); }
             }
         }
+        if (_evaluateNesting == 0 && _forkParent is null && QuarantineReplayDepth == 0)
+            TargetWriteOutcomes.Clear();
         _evaluateNesting++;
         bool runFaulted = false;
         try
@@ -1320,10 +1325,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (IsResuming && QuarantineReplayDepth == 0 && MutationGuard.Current is not null)
                 throw new ExecutionException(
                     "Hosted runs do not resume from a saved checkpoint. Resume the session manually outside the hosted run.");
-
-            // PO D-8: resumed runs report current-attempt metrics only.
-            if (IsResuming && QuarantineReplayDepth == 0 && _evaluateNesting == 1)
-                TargetWriteOutcomes.Clear();
 
             if (IsResuming && VarContext.ContainsVariable("@_LAST_CHECKPOINT_LABEL"))
             {
@@ -1489,7 +1490,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 }
             }
 
-            if (_evaluateNesting == 0)
+            if (_evaluateNesting == 0 && _forkParent is null)
             {
                 TargetWriteOutcomes.Seal();
             }
