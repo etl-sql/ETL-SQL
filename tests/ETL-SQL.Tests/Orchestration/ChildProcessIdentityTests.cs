@@ -12,8 +12,6 @@ public class ChildProcessIdentityTests : IDisposable
     private static readonly ChildProcessTracker.OrchestratorProcessIdentity DeadOrchestrator = new(999_999, 100L);
     private readonly FakeFactory _factory = new();
 
-    private ChildProcessTracker Tracker() => new(NullLogger<ChildProcessTracker>.Instance, Store, _factory);
-
     private ChildProcessTracker DeadOwnerTracker() => new(
         NullLogger<ChildProcessTracker>.Instance,
         Store,
