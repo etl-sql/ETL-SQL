@@ -125,6 +125,33 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         Assert.Contains("mongodb:///shop", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
     }
 
+    /// <summary>The HOST of a connection can be a web address, which can hold a password.</summary>
+    [Theory]
+    [InlineData("https://user:pw-in-url@portal.invalid:8443/base?key=k1", "portal://portal.invalid:8443/default")]
+    [InlineData("https://portal.invalid/base", "portal://portal.invalid/default")]
+    [InlineData("https://[::1]:8443", "portal://[::1]:8443/default")]
+    [InlineData("user:pw-in-url@portal.invalid", "portal://portal.invalid/default")]
+    [InlineData("portal.invalid/base/path", "portal://portal.invalid/default")]
+    [InlineData("https://user:pw/in-url@portal.invalid/base", "portal:///default")]
+    [InlineData("https://portal.invalid/base?mail=a@b.invalid&key=k1", "portal:///default")]
+    public void AnAddressAsHostShowsOnlyTheServer(string host, string expected)
+    {
+        var source = new Moq.Mock<ETL_SQL.Data.IDataSource>();
+        source.SetupGet(s => s.ConnectorType).Returns("PORTAL");
+        source.SetupGet(s => s.Options).Returns(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["HOST"] = host });
+        var tracker = new LineageTracker(NullLogger.Instance)
+        {
+            NamespaceResolver = alias => OpenLineageExporter.ResolveConnectionNamespace(alias, source.Object)
+        };
+        tracker.Record("p.jobs", ["#stage"], "INSERT", "id", ["id"], line: 1);
+        Assert.Contains($"\"{expected}\"", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+
+        tracker.NoSaveConnection = true;
+        var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
+        Assert.Contains("\"portal:///default\"", json);
+        Assert.DoesNotContain("invalid", json);
+    }
+
     /// <summary>An export without server names still finds the connection, if only one can be meant.</summary>
     [Theory]
     [InlineData("other", "db.public.orders")]

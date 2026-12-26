@@ -361,6 +361,23 @@ namespace ETL_SQL.Engine.Lineage
             return ("etl-sql://external", tableName);
         }
 
+        /// <summary>
+        /// The server and port of a HOST option, which can be a web address with a user, a password or a key. Empty when an
+        /// '@' after the path makes it unclear which part is the server.
+        /// </summary>
+        private static string ServerOf(string host)
+        {
+            int scheme = host.IndexOf("://", StringComparison.Ordinal);
+            if (scheme >= 0) host = host[(scheme + 3)..];
+            int end = host.IndexOfAny(['/', '?', '#']);
+            if (end >= 0)
+            {
+                if (host.IndexOf('@', end) >= 0) return "";
+                host = host[..end];
+            }
+            return host[(host.LastIndexOf('@') + 1)..];
+        }
+
         public static string ResolveConnectionNamespace(string alias, IDataSource source, bool noSaveConnection = false)
         {
             var connectorType = source.ConnectorType?.ToUpperInvariant() ?? "";
@@ -389,6 +406,9 @@ namespace ETL_SQL.Engine.Lineage
                 database = location.Database ?? database;
                 if (host.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase)) host = host[4..];
             }
+
+            host = ServerOf(host);
+            if (LineageTracker.IsAddress(database)) database = null;
 
             int separator = host.LastIndexOfAny([':', ',']);
             if (separator > 0 && (host[separator] == ',' || host.IndexOf(':') == separator || host[separator - 1] == ']')
