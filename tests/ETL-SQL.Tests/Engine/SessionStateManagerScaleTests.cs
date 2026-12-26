@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Execution;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -37,6 +38,40 @@ public class SessionStateManagerScaleTests : IDisposable
         Assert.True(measured.IsSizeCalculated);
         Assert.True(measured.TotalSizeBytes >= 1026);
         Assert.NotNull(measured.SizeMB);
+    }
+
+    [Fact]
+    public async Task ClearSession_WaitsForAFileThatIsInUseForAMoment()
+    {
+        var sessionDir = SessionWithDatabase("session-busy");
+        var held = new FileStream(Path.Combine(sessionDir, "metadata.db"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var clear = Task.Run(() => CreateManager().ClearSession("session-busy"));
+        await Task.WhenAny(clear, Task.Delay(200));
+        held.Dispose();
+        await clear;
+
+        Assert.False(Directory.Exists(sessionDir));
+    }
+
+    [WindowsFact] // Linux deletes a file that is in use.
+    public void ClearSession_NamesTheSessionWhenAFileStaysInUse()
+    {
+        var sessionDir = SessionWithDatabase("session-held");
+        using var held = new FileStream(Path.Combine(sessionDir, "metadata.db"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var error = Assert.Throws<ExecutionException>(() => CreateManager().ClearSession("session-held"));
+
+        Assert.Contains("Session 'session-held' was not cleared completely", error.Message);
+        Assert.Contains("metadata.db", error.Message);
+    }
+
+    private string SessionWithDatabase(string sessionId)
+    {
+        var sessionDir = Path.Combine(_root, sessionId);
+        Directory.CreateDirectory(sessionDir);
+        File.WriteAllText(Path.Combine(sessionDir, "metadata.db"), "db");
+        return sessionDir;
     }
 
     [Fact]

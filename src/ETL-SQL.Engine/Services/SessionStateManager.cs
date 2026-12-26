@@ -270,10 +270,36 @@ public class SessionStateManager : ISessionStateManager
             var sessionDir = GetSessionDirectory(sessionId);
             if (Directory.Exists(sessionDir))
             {
-                Directory.Delete(sessionDir, true);
+                DeleteSessionDirectory(sessionId, sessionDir);
                 _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
             }
         });
+    }
+
+    /// <summary>
+    /// Virus scanners and indexers open new files for a moment, and Windows does not delete an open file.
+    /// </summary>
+    private static void DeleteSessionDirectory(string sessionId, string sessionDir)
+    {
+        for (var delayMs = 50; ; delayMs *= 2)
+        {
+            try
+            {
+                Directory.Delete(sessionDir, true);
+                return;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (delayMs > 800)
+                    throw new ExecutionException(
+                        $"Session '{sessionId}' was not cleared completely: {ex.Message} Close the program that uses the file, then clear the session again.", ex);
+                Thread.Sleep(delayMs);
+            }
+        }
     }
 
     /// <summary>Returns a list of all managed sessions on disk.</summary>

@@ -110,7 +110,15 @@ namespace ETL_SQL.App
                     return 1;
                 }
                 var sessionManager = Program.ServiceProvider.GetRequiredService<ETL_SQL.Engine.Services.SessionStateManager>();
-                sessionManager.ClearSession(ctx.SessionId);
+                try
+                {
+                    sessionManager.ClearSession(ctx.SessionId);
+                }
+                catch (ExecutionException ex)
+                {
+                    logger.WriteLine(ex.Message, ConsoleColor.Red);
+                    return 1;
+                }
                 logger.WriteLine($"Session {ctx.SessionId} cleared.", ConsoleColor.Green);
                 return 0;
             }
