@@ -20,6 +20,8 @@ public static partial class LineageName
     // They separate the parts of a table's name, a server or a path.
     private static readonly char[] Separators = ['.', ':', '/', '\\'];
 
+    public static bool IsOption(string key) => key.Trim().Equals(Option, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The name without spaces around it, or an error that says what is wrong with it.</summary>
     public static string Validate(string? value)
     {

@@ -179,9 +179,11 @@ namespace ETL_SQL.Engine.Lineage
                 {
                     string? bound = null;
                     bool known = (entry.BoundNamespaces ?? connectionNamespaces)?.TryGetValue(alias, out bound) == true || physical != null;
-                    if (LineageName.TryFromNamespace(bound, out _)) return (bound!, table[(alias.Length + 1)..]);
                     if (known && bound?.StartsWith("file://", StringComparison.OrdinalIgnoreCase) != true)
-                        return (LineageName.AliasNamespace(alias), tracker.NameInScript(entry, table)[(alias.Length + 1)..]);
+                    {
+                        var hidden = tracker.NameInScript(entry, table);
+                        return (LineageName.TryFromNamespace(bound, out _) ? bound! : LineageName.AliasNamespace(alias), hidden[(hidden.IndexOf('.') + 1)..]);
+                    }
                 }
 
                 // Older persisted entries retain their physical label but no connector scheme.

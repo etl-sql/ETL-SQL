@@ -58,11 +58,15 @@ public static partial class ProtectionBoundary
     /// Evaluates a connection option. A protected value is opened only for an option that holds a credential;
     /// a path, host or database name would show it in errors and catalog views. A sealed literal, which is how
     /// script encryption stores connection details, is opened in any option and noted in <paramref name="opened"/>.
+    /// A lineage name is the exception: it is shown, and script encryption leaves it as it is.
     /// </summary>
     public static ValueTask<object?> EvaluateConnectionOption(
         this IEvaluationContext context, string key, Expression? expression, Row row, ISet<string>? opened = null)
     {
         var isSealed = IsSealedLiteral(expression);
+        if (isSealed && LineageName.IsOption(key))
+            throw new ProtectedValueException(ProtectedValueException.ToDestination,
+                $"{LineageName.Option} is shown in lineage, so it can't be an encrypted value. Write the name as plain text.");
         if (isSealed) opened?.Add(key);
         return isSealed || IsCredentialOption(key)
             ? context.EvaluateValue(expression, row, decryptSensitive: true)

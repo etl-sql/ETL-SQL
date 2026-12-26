@@ -47,8 +47,9 @@ EXPORT LINEAGE FOR dw.dbo.Orders AS MARKDOWN TO 'exports/orders.md';
 
 - A name has 1 to 200 characters, without `.`, `:`, `/`, `\` or control characters. Upper and lower case are the same in
   ETL-SQL. Other lineage tools can tell them apart, so write the name the same way everywhere.
-- The name is meant to be seen. `SET NO_SAVE_CONNECTION = ON` doesn't hide it, and a saved script keeps it. Don't put a
-  server name or a secret in it.
+- The name is meant to be seen. `SET NO_SAVE_CONNECTION = ON` doesn't hide it, and a saved script keeps it as
+  plain text, also with [`SET CONNECTION_ENCRYPTION = ON`](../../set-commands/set-connection-encryption.md). An
+  encrypted value or a protected variable is refused. Don't put a server name or a secret in it.
 - Two databases can share a name, for example development and production. If one script uses a name for two databases,
   there is a warning, because lineage shows them as one.
 - `CREATE OR ALTER CONNECTION` without the option keeps the name.

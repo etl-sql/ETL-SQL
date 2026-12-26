@@ -442,12 +442,59 @@ public sealed class LineageNameTests : IAsyncDisposable
         Assert.DoesNotContain("hidden-place", saved);
     }
 
-    /// <summary>CONNECTION_ENCRYPTION seals every option, and the run opens them again.</summary>
+    /// <summary>A name is shown, so a sealed password that someone moved to it must not be opened.</summary>
+    [Theory]
+    [InlineData("CREATE CONNECTION x AS MOCKDB(LINEAGE_NAME='{0}');")]
+    [InlineData("CREATE CONNECTION x AS MOCKDB(); ALTER CONNECTION x WITH (LINEAGE_NAME='{0}');")]
+    [InlineData("CREATE CONNECTION x AS MOCKDB(LINEAGE_NAME='{0}' + '');")]
+    [InlineData("DECLARE @p SENSITIVE = '{0}'; CREATE CONNECTION x AS MOCKDB(LINEAGE_NAME='${{@p}}');")]
+    public async Task ASealedValueIsNotAName(string sql)
+    {
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, sql, ETL_SQL.Common.CryptoUtils.Encrypt("secret value", "save-pass"));
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("USE PASSWORD = 'save-pass';\n" + text));
+        Assert.DoesNotContain("secret value", error.ToString());
+        Assert.DoesNotContain("Unexpected token", error.Message);
+    }
+
+    /// <summary>A tag has an entry of its own, which must know its connection as the others do.</summary>
+    [Theory]
+    [InlineData("BIGQUERY(PROJECT_ID='p', DATASET='shop', LINEAGE_NAME='Shop')", "Shop.shop.Orders", "etl-sql://connection/Shop", "shop.Orders")]
+    [InlineData("BIGQUERY(PROJECT_ID='p', DATASET='shop')", "dw.shop.Orders", "etl-sql://alias/dw", "shop.Orders")]
+    [InlineData("MSSQL(SERVER='s.invalid', DATABASE='Sales', LINEAGE_NAME='Shop')", "Shop.hidden.shop.Orders", "etl-sql://connection/Shop", "hidden.shop.Orders")]
+    public async Task ATagHidesTheProjectToo(string connection, string shown, string space, string name)
+    {
+        foreach (var remove in new[] { false, true })
+        {
+            var tracker = (await RunAsync($"CREATE CONNECTION dw AS {connection};")).LineageTracker;
+            if (remove) tracker.RemoveTags("dw.hidden.shop.Orders", null, ["owner"]);
+            else tracker.ApplyTags("dw.hidden.shop.Orders", null, new Dictionary<string, string> { ["owner"] = "me" });
+            tracker.NoSaveConnection = true;
+
+            Assert.Equal(shown, Assert.Single(tracker.GetFullLineage()).TargetTableDisplay);
+            Assert.Equal(shown, Assert.Single(tracker.GetLineageToStore()).TargetTable);
+            Assert.Contains($"\"namespace\":\"{space}\",\"name\":\"{name}\"", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+        }
+    }
+
+    /// <summary>An entry of an older session has no names of its own, so the export gets them from the live connections.</summary>
     [Fact]
-    public async Task ASealedNameStillWorks()
+    public void ANameFromALiveConnectionHidesTheProject()
+    {
+        var tracker = new LineageTracker(NullLogger.Instance) { NoSaveConnection = true };
+        tracker.ApplyTags("dw.hidden.shop.Orders", null, new Dictionary<string, string> { ["owner"] = "me" });
+        var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job",
+            connectionNamespaces: new Dictionary<string, string> { ["dw"] = LineageName.ToNamespace("Shop") });
+        Assert.DoesNotContain("hidden", json);
+        Assert.Contains("\"name\":\"shop.Orders\"", json);
+    }
+
+    /// <summary>CONNECTION_ENCRYPTION seals every other option.</summary>
+    [Fact]
+    public async Task ASavedScriptKeepsTheNameReadable()
     {
         var saved = new SecurityService(NullLogger.Instance).SecureScriptForSave("SET CONNECTION_ENCRYPTION = ON;\n" + Named, "save-pass");
-        Assert.DoesNotContain("Sales Warehouse", saved);
+        Assert.Contains("LINEAGE_NAME='Sales Warehouse'", saved);
+        Assert.DoesNotContain("DATABASE='Sales'", saved);
         var ev = await RunAsync("USE PASSWORD = 'save-pass';\n" + saved);
         Assert.Equal("Sales Warehouse.dbo.Orders", Shown(ev, "dw.dbo.Orders"));
     }

@@ -1445,7 +1445,7 @@ public partial class SecurityService
             var newContent = ReplaceFirstQuotedString(parenContent, (q, _) => $"{q}<connection>{q}");
             // A lineage name is made to be seen, and without it the saved script would start another history.
             newContent = StringOptionRegex().Replace(newContent, opt =>
-                opt.Groups["key"].Value.Equals(LineageName.Option, StringComparison.OrdinalIgnoreCase)
+                LineageName.IsOption(opt.Groups["key"].Value)
                     ? opt.Value
                     : $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
@@ -1497,7 +1497,7 @@ public partial class SecurityService
             newContent = StringOptionRegex().Replace(newContent, opt =>
             {
                 var value = opt.Groups[3].Value;
-                if (IsSealedOrIndirectCredential(value)) return opt.Value;
+                if (LineageName.IsOption(opt.Groups["key"].Value) || IsSealedOrIndirectCredential(value)) return opt.Value;
                 return $"{opt.Groups[1].Value}{opt.Groups[2].Value}{CryptoUtils.Encrypt(value, password)}{opt.Groups[2].Value}";
             });
             return m.Groups[1].Value + newContent + m.Groups[3].Value;

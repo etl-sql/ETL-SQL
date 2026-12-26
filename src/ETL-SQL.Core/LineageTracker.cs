@@ -691,7 +691,7 @@ public class LineageTracker : ILineageTracker
                 foreach (var kv in tags) cm[kv.Key] = kv.Value;
             }
 
-            AddEntry(new LineageEntry(table, "TABLE_TAGS")
+            AddTagEntry(new LineageEntry(table, "TABLE_TAGS")
             {
                 TargetColumn = column,
                 Metadata = new Dictionary<string, string>(tags, StringComparer.OrdinalIgnoreCase)
@@ -718,7 +718,7 @@ public class LineageTracker : ILineageTracker
                 foreach (var tagName in tagNames) cm.Remove(tagName);
             }
 
-            AddEntry(new LineageEntry(table, "TABLE_TAG_DELETE")
+            AddTagEntry(new LineageEntry(table, "TABLE_TAG_DELETE")
             {
                 TargetColumn = column,
                 Metadata = tagNames.ToDictionary(tagName => tagName, _ => "", StringComparer.OrdinalIgnoreCase)
@@ -757,6 +757,13 @@ public class LineageTracker : ILineageTracker
             WalkAncestors(tableName, columnName, visited, path, ancestors);
             return ancestors;
         }
+    }
+
+    /// <summary>Adds the entry of a tag, with the place of its table like any other entry.</summary>
+    private void AddTagEntry(LineageEntry entry)
+    {
+        CurrentBinding(entry.TargetTable, []).ApplyTo(entry);
+        AddEntry(entry);
     }
 
     private void AddEntry(LineageEntry entry)
