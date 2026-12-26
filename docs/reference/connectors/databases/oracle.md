@@ -20,6 +20,7 @@ connection pooling.
 | `MIN_POOL_SIZE` | Minimum connections in the pool | No |
 | `MAX_POOL_SIZE` | Maximum connections in the pool | No |
 | `CONNECTION_LIFETIME` | Seconds a connection stays alive in the pool | No |
+| `DBMS_OUTPUT` | `TRUE`/`FALSE` — log what native statements and procedures write with `DBMS_OUTPUT` (default: `FALSE`) | No |
 
 > [!CAUTION]
 > `TNS_NAME` and `SERVICE_NAME` are **mutually exclusive**. Using both in the same connection raises a
@@ -40,6 +41,27 @@ CREATE CONNECTION o_dev AS ORACLE(HOST='oradb.local', PORT=1521, SERVICE_NAME='O
 -- TNS Name pattern (traditional)
 CREATE CONNECTION o_prod AS ORACLE('Data Source=MyTNS;User Id=app_user;Password=pwd;');
 ```
+
+## Messages from DBMS_OUTPUT
+
+Oracle keeps the lines that PL/SQL writes with `DBMS_OUTPUT` until the client asks for them. With `DBMS_OUTPUT = TRUE`,
+the lines of an `EXECUTE` block or a procedure call appear in the output of the run and in the job history:
+
+```sql
+CREATE CONNECTION o_log AS ORACLE(HOST='oradb.local', SERVICE_NAME='ORCL', USER='app_user', PASSWORD='SECRET:prod/oracle/app_user', DBMS_OUTPUT=TRUE);
+
+EXECUTE o_log
+BEGIN
+    BEGIN
+        DBMS_OUTPUT.PUT_LINE('Step 1 done');
+    END;
+END
+```
+
+- The lines appear when a statement ends, not while it runs. If it fails, the lines it wrote before the failure still
+  appear.
+- Known secrets are hidden, as in all output. Other data that a procedure prints is not.
+- Each statement needs a few more round trips, so turn the option on only where you need the lines.
 
 ## Oracle SQL dialect notes
 

@@ -212,6 +212,8 @@ namespace ETL_SQL.Connectors.Oracle
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
+            await using var output = await OracleServerOutput.StartAsync(conn, _context!, _options, timeoutSeconds ?? _commandTimeout, effectiveCancellationToken);
+
             var paramList = parameters?.ToList() ?? new List<object?>();
 
             // Translate the markers across the whole block first, so bare ? markers keep counting
@@ -271,6 +273,7 @@ namespace ETL_SQL.Connectors.Oracle
                     await resultBatch.AddRowAsync(row);
                 }
                 resultBatch.RowsAffected = (int)reader.RecordsAffected;
+                if (output != null) await output.LogAsync(effectiveCancellationToken);
                 yield return resultBatch;
             }
         }
@@ -491,6 +494,7 @@ namespace ETL_SQL.Connectors.Oracle
             try
             {
                 using var conn = await OpenConnectionAsync(effectiveCancellationToken);
+                await using var output = await OracleServerOutput.StartAsync(conn, _context!, _options, _commandTimeout, effectiveCancellationToken);
                 using var cmd = CreateCommand(procedureName, conn);
                 return await StoredProcedureCall.RunAsync(
                     cmd, c => OracleCommandBuilder.DeriveParameters((OracleCommand)c), arguments, value => value, effectiveCancellationToken);

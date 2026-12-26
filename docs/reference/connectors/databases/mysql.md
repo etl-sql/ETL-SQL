@@ -64,6 +64,20 @@ server.
 The keywords `TOP`, `ROWNUM`, and `PERCENT` are excluded. The T-SQL 2-argument `ISNULL` function is
 excluded (use MySQL's `IFNULL` or `COALESCE`).
 
+## Warnings
+
+A MySQL warning, such as `Truncated incorrect INTEGER value`, appears in the output of the run and in the job history.
+This covers `EXECUTE` blocks, procedure calls and queries that ETL-SQL sends to the server as a whole:
+
+```text
+MySQL warning 1292: Truncated incorrect INTEGER value: '12abc'
+```
+
+- MySQL keeps the warnings of the last statement only. To see them for each statement, use one `EXECUTE` block for each.
+- At most 20 warnings are shown, followed by the number of the others.
+- Notes, such as `Unknown table` from `DROP TABLE IF EXISTS`, are not shown.
+- The text comes from the server and can contain a value from the data. Known secrets are hidden.
+
 ## Write Path & Transactions
 
 - **Writes** — Cross-source writes use batched, parameterized `INSERT` by default. Same-connection queries can use native MySQL pushdown.

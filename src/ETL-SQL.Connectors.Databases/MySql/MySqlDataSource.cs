@@ -215,6 +215,7 @@ namespace ETL_SQL.Connectors.MySql
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
 
+            using var warnings = new ServerWarnings(conn, _context!);
             try
             {
                 await using var cmd = CreateCommand(sql, conn);
@@ -239,8 +240,10 @@ namespace ETL_SQL.Connectors.MySql
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 
                 int resultSetIndex = 0;
+                bool endsWithRows;
                 do
                 {
+                    endsWithRows = reader.FieldCount > 0;
                     var columns = new List<string>();
                     for (int i = 0; i < reader.FieldCount; i++)
                     {
@@ -279,6 +282,9 @@ namespace ETL_SQL.Connectors.MySql
                     }
                     resultSetIndex++;
                 } while (await reader.NextResultAsync(effectiveCancellationToken));
+
+                await reader.DisposeAsync();
+                if (endsWithRows) await warnings.LogAfterRowsAsync(_activeTransaction, effectiveCancellationToken);
             }
             finally
             {
@@ -569,12 +575,15 @@ namespace ETL_SQL.Connectors.MySql
             StoredProcedureCall.ValidateName(procedureName);
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            using var warnings = new ServerWarnings(conn, _context!);
             try
             {
                 await using var cmd = CreateCommand(procedureName, conn);
                 if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
-                return await StoredProcedureCall.RunAsync(
+                var result = await StoredProcedureCall.RunAsync(
                     cmd, c => MySqlCommandBuilder.DeriveParameters((MySqlCommand)c), arguments, value => value, effectiveCancellationToken);
+                if (result.ResultSets.Count > 0) await warnings.LogAfterRowsAsync(_activeTransaction, effectiveCancellationToken);
+                return result;
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

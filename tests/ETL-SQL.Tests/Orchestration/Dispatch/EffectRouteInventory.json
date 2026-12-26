@@ -231,6 +231,12 @@
         "sql": 4
       }
     },
+    "ETL-SQL.Connectors.Databases/MySql/ServerWarnings.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 1
+      }
+    },
     "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
@@ -253,6 +259,12 @@
       "route": "SQL-NATIVE",
       "sites": {
         "sql": 6
+      }
+    },
+    "ETL-SQL.Connectors.Databases/Oracle/OracleServerOutput.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 2
       }
     },
     "ETL-SQL.Connectors.Databases/Postgres/PostgresCatalogProvider.cs": {
