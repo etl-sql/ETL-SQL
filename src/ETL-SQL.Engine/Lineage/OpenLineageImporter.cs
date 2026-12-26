@@ -77,6 +77,10 @@ namespace ETL_SQL.Engine.Lineage
                 : name;
         }
 
+        /// <summary>A BigQuery table that no connection of the script fits keeps its project: project.dataset.table.</summary>
+        private static bool StartsWithProject(string? ns, string name, string table) =>
+            table == name && ns?.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase) == true && name.Split('.').Length > 2;
+
         private static void ImportRunEvent(JsonElement root, List<LineageEntry> entries, IReadOnlyDictionary<string, string>? namespaceAliases)
         {
             if (root.ValueKind != JsonValueKind.Object) return;
@@ -94,8 +98,12 @@ namespace ETL_SQL.Engine.Lineage
                 if (!output.TryGetProperty("facets", out var facets) || facets.ValueKind != JsonValueKind.Object)
                     continue;
 
+                int start = entries.Count;
                 ImportColumnLineage(table, facets, entries, namespaceAliases);
                 ImportTableTags(table, facets, entries);
+                if (!StartsWithProject(ns, rawName, table)) continue;
+                foreach (var entry in entries.Skip(start))
+                    entry.ProjectTables = [table, .. entry.ProjectTables ?? []];
             }
         }
 
@@ -108,6 +116,7 @@ namespace ETL_SQL.Engine.Lineage
             {
                 var srcTables = new List<string>();
                 var srcColumns = new List<string>();
+                var projectTables = new List<string>();
                 var kind = TransformationKind.Unknown;
                 string? transformExpr = null;
 
@@ -120,7 +129,9 @@ namespace ETL_SQL.Engine.Lineage
 
                         var srcNs = inp.TryGetProperty("namespace", out var snsEl) ? snsEl.GetString() : null;
                         var sc = inp.TryGetProperty("field", out var f) ? f.GetString() : null;
-                        srcTables.Add(Qualify(srcNs, st, namespaceAliases));
+                        var source = Qualify(srcNs, st, namespaceAliases);
+                        srcTables.Add(source);
+                        if (StartsWithProject(srcNs, st, source)) projectTables.Add(source);
                         srcColumns.Add(sc ?? string.Empty);
 
                         if (kind == TransformationKind.Unknown
@@ -159,7 +170,8 @@ namespace ETL_SQL.Engine.Lineage
                     SourceTables = srcTables,
                     SourceColumns = srcColumns,
                     TransformationKind = kind,
-                    TransformationExpression = transformExpr
+                    TransformationExpression = transformExpr,
+                    ProjectTables = projectTables.Count > 0 ? projectTables : null
                 });
             }
         }

@@ -66,6 +66,10 @@ public class LineageEntry
     /// <summary>Physical identifiers for <see cref="SourceTables"/>, positionally aligned. An entry is null when that source has no resolvable connection.</summary>
     public List<string?> SourceTablesPhysical { get; set; } = new();
 
+    /// <summary>Imported tables of this entry whose name starts with a BigQuery project, so that an export can leave it out.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ProjectTables { get; set; }
+
     /// <summary>Display form of the target — physical when resolved, else the logical name.</summary>
     public string TargetTableDisplay => TargetTablePhysical ?? TargetTable;
 
@@ -452,6 +456,8 @@ public class LineageTracker : ILineageTracker
                     existing.SourceTablesPhysical[i] ??= Source(existing.SourceTables[i]);
                 }
                 if (captured == null) existing.BoundNamespaces ??= Namespaces(target, existing.SourceTables);
+                if (captured?.ProjectTables is { } projectTables)
+                    existing.ProjectTables = [.. projectTables.Union(existing.ProjectTables ?? [], StringComparer.OrdinalIgnoreCase)];
 
                 // Tags merged into an existing entry still have to reach the metadata indexes, or
                 // a column tagged by a second observation of the same statement would be
@@ -478,7 +484,8 @@ public class LineageTracker : ILineageTracker
                 SourceFile = sourceFile,
                 TransformationKind = transformationKind,
                 TransformationExpression = transformationExpression,
-                FunctionsApplied = functionsApplied
+                FunctionsApplied = functionsApplied,
+                ProjectTables = captured?.ProjectTables
             };
 
             // Merge global metadata

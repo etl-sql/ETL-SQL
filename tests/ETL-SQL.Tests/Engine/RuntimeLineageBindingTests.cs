@@ -211,6 +211,58 @@ public sealed class RuntimeLineageBindingTests : IDisposable
             Assert.Contains(restored ? $"\"bq.{table}\"" : $"\"{table}\"", json);
     }
 
+    /// <summary>The formula of a column can name a table, for example in a subquery.</summary>
+    [Theory]
+    [InlineData("(SELECT MAX(id) FROM bq.hidden-place.shop.items)", "(SELECT MAX(id) FROM bq.shop.items)")]
+    [InlineData("(SELECT MAX(id) FROM bq.[hidden-place].shop.items)", "(SELECT MAX(id) FROM bq.shop.items)")]
+    [InlineData("other.`hidden-place`.shop.items.id + 1", "other.shop.items.id + 1")]
+    [InlineData("dw.Sales.dbo.Orders.id + 1.5", "dw.Sales.dbo.Orders.id + 1.5")]
+    public void AnExportWithoutServerNamesHidesTheProjectInAFormula(string formula, string expected)
+    {
+        var tracker = new LineageTracker(NullLogger.Instance)
+        {
+            NamespaceResolver = alias => alias switch { "bq" => "bigquery://p/d", "dw" => "mssql://s/Sales", _ => null }
+        };
+        tracker.Record("#stage", ["bq.shop.prices", "dw.dbo.Orders"], "SELECT", "id", ["id"], line: 1, transformationExpression: formula);
+        Assert.Contains(Description(formula), OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+
+        tracker.NoSaveConnection = true;
+        Assert.Contains(Description(expected), OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+
+        static string Description(string text) => $"\"description\":{System.Text.Json.JsonSerializer.Serialize(text)}";
+    }
+
+    /// <summary>An imported BigQuery table has its project in front, and no alias of this script.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExportWithoutServerNamesHidesTheProjectOfAnImportedTable(bool restored)
+    {
+        const string json = """
+            {"outputs":[{"namespace":"bigquery://hidden-place/shop","name":"hidden-place.shop.orders","facets":{"columnLineage":{"fields":{"id":{"inputFields":[
+              {"namespace":"bigquery://hidden-place/shop","name":"hidden-place.shop.items","field":"id"},
+              {"namespace":"mssql://s/Sales","name":"Sales.dbo.prices","field":"id"}]}}}}}]}
+            """;
+        var file = FileName("project.json");
+        await File.WriteAllTextAsync(file, json.ReplaceLineEndings(""), CancellationToken.None);
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        await ev.Evaluate(Parse($"INSERT LINEAGE FOR TABLE #stage FROM '{file.Replace("'", "''")}';"));
+
+        var entries = ev.LineageTracker.GetFullLineage().ToList();
+        if (restored)
+            entries = System.Text.Json.JsonSerializer.Deserialize<List<LineageEntry>>(System.Text.Json.JsonSerializer.Serialize(entries))!;
+        var tracker = new LineageTracker(NullLogger.Instance);
+        tracker.LoadState(entries);
+        Assert.Contains("\"hidden-place.shop.orders\"", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+
+        tracker.NoSaveConnection = true;
+        var export = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
+        Assert.DoesNotContain("hidden-place", export);
+        foreach (var table in new[] { "shop.orders", "shop.items", "Sales.dbo.prices" })
+            Assert.Contains($"\"{table}\"", export);
+    }
+
     /// <summary>The type alone does not say which connection is meant.</summary>
     [Fact]
     public async Task AnImportDoesNotGuessAConnectionWithoutADatabaseName()

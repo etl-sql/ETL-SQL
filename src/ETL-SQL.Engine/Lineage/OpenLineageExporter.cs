@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
@@ -18,7 +19,7 @@ namespace ETL_SQL.Engine.Lineage
     /// Serializes ETL-SQL lineage data to the OpenLineage RunEvent format (Linux Foundation standard).
     /// Supports file (.jsonl append) and HTTP endpoint export modes.
     /// </summary>
-    public static class OpenLineageExporter
+    public static partial class OpenLineageExporter
     {
         private static readonly HttpClient _http = PolicyBoundHttp.CreateClient();
 
@@ -170,12 +171,30 @@ namespace ETL_SQL.Engine.Lineage
                     return ("etl-sql://external", name);
                 }
 
+                if (tracker.NoSaveConnection && entry.ProjectTables?.Contains(table, StringComparer.OrdinalIgnoreCase) == true)
+                    return ("etl-sql://external", string.Join('.', table.Split('.')[^2..]));
+
                 var resolved = ResolveNamespace(table, sessionId, entry.BoundNamespaces ?? connectionNamespaces);
                 return tracker.NoSaveConnection ? WithoutPlace(resolved.ns, resolved.name) : resolved;
             }
 
             (string ns, string name) Source(LineageEntry entry, int index) =>
                 Resolve(entry, entry.SourceTables[index], entry.SourceTablesPhysical.ElementAtOrDefault(index));
+
+            // The formula of a column can name a table with its project: alias.project.dataset.table.
+            string Formula(LineageEntry entry)
+            {
+                if (entry.TransformationExpression is not { } text) return "";
+                if (!tracker.NoSaveConnection) return text;
+                return TableWithProject().Replace(text, match =>
+                {
+                    var alias = match.Groups["alias"].Value;
+                    string? ns = null;
+                    bool otherType = (entry.BoundNamespaces?.TryGetValue(alias, out ns) == true || connectionNamespaces?.TryGetValue(alias, out ns) == true)
+                        && ns?.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase) == false;
+                    return otherType ? match.Value : alias + match.Groups["table"].Value;
+                });
+            }
 
             // OpenLineage identifies a dataset by its namespace and name. Resolve each occurrence
             // before grouping so a later binding cannot change earlier inputs or column facets.
@@ -191,7 +210,7 @@ namespace ETL_SQL.Engine.Lineage
             {
                 var (targetNs, targetName) = group.Key;
                 var targetEntries = group.ToList();
-                var colLineageJson = BuildColumnLineageFacet(targetEntries, Source);
+                var colLineageJson = BuildColumnLineageFacet(targetEntries, Source, Formula);
                 var tagsJson = BuildTagsFacet(targetEntries);
 
                 var facetParts = new List<string>();
@@ -227,7 +246,8 @@ namespace ETL_SQL.Engine.Lineage
 
         private static string? BuildColumnLineageFacet(
             List<LineageEntry> entries,
-            Func<LineageEntry, int, (string ns, string name)> source)
+            Func<LineageEntry, int, (string ns, string name)> source,
+            Func<LineageEntry, string> formula)
         {
             var byCol = entries
                 .Where(e => e.TargetColumn != null)
@@ -253,7 +273,7 @@ namespace ETL_SQL.Engine.Lineage
                         foreach (var srcCol in srcCols)
                         {
                             var (tType, tSubtype) = MapTransformationType(entry.TransformationKind);
-                            var desc = entry.TransformationExpression ?? "";
+                            var desc = formula(entry);
                             // OpenLineage's subtype vocabulary is smaller than ours and the mapping
                             // is many-to-one — StringOperation and FunctionCall both become
                             // FUNCTION, CaseExpression and Conditional both become CONDITIONAL — so
@@ -352,6 +372,9 @@ namespace ETL_SQL.Engine.Lineage
             }
             return ("etl-sql://external", tableName);
         }
+
+        [GeneratedRegex("""(?<![\w.\]"`])(?<alias>[^\W\d]\w*)\.(?:[\w-]+|\[[^\]]+\]|"[^"]+"|`[^`]+`)(?<table>(?:\.(?:\w+|\[[^\]]+\]|"[^"]+"|`[^`]+`)){2,})""")]
+        private static partial Regex TableWithProject();
 
         /// <summary>A dataset without the server, the Snowflake account or the BigQuery project.</summary>
         private static (string ns, string name) WithoutPlace(string ns, string name)
