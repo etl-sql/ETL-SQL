@@ -27,6 +27,8 @@ public enum SqlParameterDialect
     Snowflake,
     /// <summary>BigQuery: backtick identifiers, <c>#</c> comments, triple-quoted and escaped strings.</summary>
     BigQuery,
+    /// <summary>Neo4j: <c>//</c> comments, backslash escapes and backtick names. <c>--</c> is a relationship.</summary>
+    Cypher,
 }
 
 /// <summary>
@@ -324,6 +326,7 @@ public static class ParameterUtility
         "SQLITE" => SqlParameterDialect.Sqlite,
         "SNOWFLAKE" => SqlParameterDialect.Snowflake,
         "BIGQUERY" => SqlParameterDialect.BigQuery,
+        "NEO4J" => SqlParameterDialect.Cypher,
         _ => SqlParameterDialect.Generic,
     };
 
@@ -383,9 +386,9 @@ public static class ParameterUtility
         char c = s[start];
         char next = start + 1 < s.Length ? s[start + 1] : '\0';
 
-        if (c == '-' && next == '-') return SkipLine(s, start + 2);
+        if (c == '-' && next == '-' && dialect != SqlParameterDialect.Cypher) return SkipLine(s, start + 2);
         if (c == '#' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery) return SkipLine(s, start + 1);
-        if (c == '/' && next == '/' && dialect == SqlParameterDialect.Snowflake) return SkipLine(s, start + 2);
+        if (c == '/' && next == '/' && dialect is SqlParameterDialect.Snowflake or SqlParameterDialect.Cypher) return SkipLine(s, start + 2);
         if (c == '/' && next == '*')
             return SkipBlockComment(s, start + 2, nested: dialect is SqlParameterDialect.Postgres or SqlParameterDialect.SqlServer);
 
@@ -397,14 +400,14 @@ public static class ParameterUtility
 
         if (c == '\'')
         {
-            bool backslash = dialect is SqlParameterDialect.MySql or SqlParameterDialect.Snowflake or SqlParameterDialect.BigQuery
+            bool backslash = dialect is SqlParameterDialect.MySql or SqlParameterDialect.Snowflake or SqlParameterDialect.BigQuery or SqlParameterDialect.Cypher
                 || (dialect == SqlParameterDialect.Postgres && start > 0 && (s[start - 1] == 'E' || s[start - 1] == 'e')
                     && (start == 1 || !IsIdentifierChar(s[start - 2])));
             return SkipQuoted(s, start + 1, '\'', backslash);
         }
         if (c == '"')
-            return SkipQuoted(s, start + 1, '"', backslash: dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery);
-        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite or SqlParameterDialect.BigQuery)
+            return SkipQuoted(s, start + 1, '"', backslash: dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery or SqlParameterDialect.Cypher);
+        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite or SqlParameterDialect.BigQuery or SqlParameterDialect.Cypher)
             return SkipQuoted(s, start + 1, '`', backslash: dialect == SqlParameterDialect.BigQuery);
         if (c == '[' && dialect is SqlParameterDialect.SqlServer or SqlParameterDialect.Sqlite)
         {

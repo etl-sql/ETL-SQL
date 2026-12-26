@@ -222,4 +222,28 @@ public sealed class NativeNamedParameterTests : IDisposable
             """));
         Assert.Contains("AT <connection>", ex.Message);
     }
+
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task LocalExec_RejectsPositionalWithParameters()
+    {
+        var (ev, _) = CreateEvaluator();
+        var ex = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(ev, """
+            DECLARE @sql VARCHAR(100) = 'SELECT ? AS a';
+            EXEC (@sql) WITH (1);
+            """));
+        Assert.Contains("AT <connection>", ex.Message);
+    }
+
+    [Fact]
+    public async Task LocalExec_ReadsTheVariablesOfTheScript()
+    {
+        var (ev, _) = CreateEvaluator();
+        await RunAsync(ev, """
+            DECLARE @id INT = 7;
+            DECLARE @sql VARCHAR(100) = 'SELECT @id AS a';
+            EXEC (@sql) INTO #r;
+            IF (SELECT a FROM #r) <> 7 THROW 50001, 'the variable was not read', 1;
+            """);
+    }
 }

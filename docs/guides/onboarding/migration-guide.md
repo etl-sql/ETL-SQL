@@ -225,6 +225,8 @@ compare the results with the ones of the old version. A difference is usually a 
   the transaction, and remove native `COMMIT` and `ROLLBACK` from inside it. Oracle is unchanged.
 - **`INTO` from native SQL loads only the last rowset.** Run one query per `INTO`, or combine them with
   `UNION ALL`.
+- **`WITH` values that cannot be used are an error.** Remove `WITH` from MongoDB commands and from a local
+  `EXEC (@sql)`, and give each Neo4j marker a value.
 - **`gen-script` enforces the published specification.** Use either the single-dataset or the multi-dataset
   shape, set `nullable` on every column, and leave out optional fields that have no value. Without a
   `naming_pattern`, `path` is now the output file, not a directory. Scripts you already generated keep working.

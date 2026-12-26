@@ -128,4 +128,29 @@ public sealed class MongodbExecuteTests
             l => l.WriteLine(It.Is<string>(s => s.Contains("WHAT IF", StringComparison.Ordinal) && s.Contains("products", StringComparison.Ordinal)), It.IsAny<ConsoleColor>()),
             Times.Once);
     }
+
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ExecuteRawSql_WithValues_IsAnErrorBeforeAnythingIsSent()
+    {
+        var (ctx, _) = CreateContext();
+        var ds = CreateUnreachable(ctx);
+
+        var ex = await Assert.ThrowsAsync<ExecutionException>(async () =>
+        {
+            await foreach (var _ in ds.ExecuteRawSql("""{ "collection": "orders", "filter": { "id": "?1" } }""", [42])) { }
+        });
+
+        Assert.Contains("WITH", ex.Message);
+        Assert.DoesNotContain("42", ex.Message);
+    }
+
+    [Fact]
+    public async Task ExecuteRawSql_WithAnEmptyValueList_StillRuns()
+    {
+        var (ctx, _) = CreateContext(whatIf: true);
+        var ds = CreateUnreachable(ctx);
+
+        await foreach (var _ in ds.ExecuteRawSql("""{ "collection": "orders", "filter": {} }""", [])) { }
+    }
 }

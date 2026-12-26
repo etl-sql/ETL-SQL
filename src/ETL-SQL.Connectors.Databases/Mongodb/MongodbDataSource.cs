@@ -111,7 +111,7 @@ namespace ETL_SQL.Connectors.Mongodb
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, cancellationToken),
                 "MongoDB",
                 ShouldWrapProviderException);
 
@@ -293,8 +293,13 @@ namespace ETL_SQL.Connectors.Mongodb
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string commandJson,
+            IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            // COMPAT_BREAK: 0.24.0 — the values were left out without a message (#497).
+            if (parameters?.Any() == true)
+                throw new ExecutionException("MongoDB commands do not support WITH parameters. Remove WITH, and write the values in the JSON command.");
+
             var parsed = ParseAndValidateCommand(commandJson);
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
 

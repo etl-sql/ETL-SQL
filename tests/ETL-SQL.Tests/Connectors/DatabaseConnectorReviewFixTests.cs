@@ -551,4 +551,40 @@ public sealed class DatabaseConnectorReviewFixTests
 
         Assert.Contains(named, ex.Message);
     }
+
+    // ── #497: Neo4j markers without a value ──
+
+    [Theory]
+    [InlineData("RETURN ?0", "?0 is not valid")]
+    [InlineData("RETURN ?3", "?3 has no value: WITH supplies 2 values")]
+    [InlineData("RETURN ?, ?, ?", "bare marker number 3 has no value: WITH supplies 2 values")]
+    [InlineData("RETURN ?99999999999", "?99999999999 is not valid")]
+    [Trait("CompatBreak", "0.24")]
+    public void Neo4j_AMarkerWithoutAValue_IsAnErrorThatNamesIt(string cypher, string message)
+    {
+        var ex = Assert.Throws<ExecutionException>(
+            () => Neo4jDataSource.RewritePositionalParameters(cypher, [1m, 2m], []));
+
+        Assert.Contains(message, ex.Message);
+    }
+
+    [Fact]
+    public void Neo4j_WithoutValues_SendsTheQueryAsWritten()
+    {
+        var bound = new Dictionary<string, object?>();
+
+        Assert.Equal("RETURN ?, ?1", Neo4jDataSource.RewritePositionalParameters("RETURN ?, ?1", [], bound));
+        Assert.Empty(bound);
+    }
+
+    [Fact]
+    public void Neo4j_ARelationshipWithoutADirection_IsNotAComment()
+    {
+        var bound = new Dictionary<string, object?>();
+
+        Assert.Equal("MATCH (a {id: $p2})--(b {id: $p1}) RETURN b // -- it's ?",
+            Neo4jDataSource.RewritePositionalParameters("MATCH (a {id: ?2})--(b {id: ?1}) RETURN b // -- it's ?", [1m, 2m], bound));
+        Assert.Equal(1m, bound["p1"]);
+        Assert.Equal(2m, bound["p2"]);
+    }
 }

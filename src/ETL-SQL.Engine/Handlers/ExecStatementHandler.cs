@@ -143,8 +143,9 @@ public class ExecStatementHandler : IStatementHandler
         }
         else
         {
-            if (stmt.NamedParameters.Count > 0)
-                throw new ExecutionException("Named WITH parameters on EXEC require an AT <connection> target.");
+            // COMPAT_BREAK: 0.24.0 — positional values were left out without a message (#497).
+            if (stmt.NamedParameters.Count > 0 || stmt.Parameters.Count > 0)
+                throw new ExecutionException("WITH parameters on EXEC require an AT <connection> target. A local EXEC can use the variables of the script in its text.");
 
             var parser = new Parser(new Lexer(sql).Tokenize(), sql);
             var script = parser.Parse();

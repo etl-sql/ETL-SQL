@@ -75,7 +75,10 @@ END
 - Without `WITH`, the body is sent as written and no marker is translated.
 - `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
   with an error that names the marker. Unused positional values are allowed.
-- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE, SNOWFLAKE, BIGQUERY and ODBC.
+- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE, SNOWFLAKE, BIGQUERY, NEO4J and ODBC. On NEO4J,
+  a Cypher query can also use the values as `$p1`, `$p2`.
+- `WITH` is an error on MONGODB, whose commands are JSON, and on a local `EXEC (@sql)`, which can use
+  the script's variables directly.
 - BigQuery types a `NULL` value as `STRING`. Where the column has another type, cast it:
   `CAST(? AS INT64)`.
 

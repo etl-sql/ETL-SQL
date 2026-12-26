@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 using Neo4j.Driver;
@@ -926,68 +927,19 @@ namespace ETL_SQL.Connectors.Neo4j
         }
 
         /// <summary>
-        /// Rewrites positional <c>?</c> and <c>?N</c> placeholders to Cypher <c>$pN</c> parameters,
-        /// skipping string literals, backtick identifiers and comments: a <c>?</c> inside
-        /// <c>'what?'</c> is text, not a parameter. Every supplied value is also bound as
-        /// <c>$p1..$pN</c>, so a query may name the parameters directly.
+        /// Rewrites the markers <c>?</c> and <c>?1</c> to the Cypher parameters <c>$p1</c>, <c>$p2</c>. A marker in
+        /// a string, a backtick name or a comment is text. Every value is bound as <c>$p1..$pN</c>, so a query may
+        /// also name the parameters directly. Without values the query is sent as written.
         /// </summary>
         internal static string RewritePositionalParameters(
             string cypher, IReadOnlyList<object?>? parameters, Dictionary<string, object?> bound)
         {
-            var sb = new System.Text.StringBuilder(cypher.Length + 8);
-            int sequential = 1;
-            int len = cypher.Length;
-            for (int i = 0; i < len; i++)
-            {
-                char c = cypher[i];
-                if (c is '\'' or '"' or '`')
-                {
-                    int end = i + 1;
-                    while (end < len)
-                    {
-                        if (c != '`' && cypher[end] == '\\' && end + 1 < len) { end += 2; continue; }
-                        if (cypher[end] == c)
-                        {
-                            if (end + 1 < len && cypher[end + 1] == c) { end += 2; continue; }
-                            break;
-                        }
-                        end++;
-                    }
-                    int stop = Math.Min(end, len - 1);
-                    sb.Append(cypher, i, stop - i + 1);
-                    i = stop;
-                    continue;
-                }
-                if (c == '/' && i + 1 < len && (cypher[i + 1] == '/' || cypher[i + 1] == '*'))
-                {
-                    bool block = cypher[i + 1] == '*';
-                    int end = block ? cypher.IndexOf("*/", i + 2, StringComparison.Ordinal) : cypher.IndexOf('\n', i + 2);
-                    int stop = end < 0 ? len - 1 : (block ? end + 1 : end);
-                    sb.Append(cypher, i, stop - i + 1);
-                    i = stop;
-                    continue;
-                }
-                if (c == '?')
-                {
-                    int j = i + 1;
-                    while (j < len && char.IsAsciiDigit(cypher[j])) j++;
-                    int index = j > i + 1 ? int.Parse(cypher.AsSpan(i + 1, j - i - 1), System.Globalization.CultureInfo.InvariantCulture) : sequential++;
-                    var name = $"p{index}";
-                    sb.Append('$').Append(name);
-                    if (parameters != null)
-                        bound[name] = index >= 1 && index <= parameters.Count ? parameters[index - 1] : null;
-                    i = j - 1;
-                    continue;
-                }
-                sb.Append(c);
-            }
+            if (parameters is null or { Count: 0 }) return cypher;
 
-            if (parameters != null)
-            {
-                for (int p = 0; p < parameters.Count; p++)
-                    bound.TryAdd($"p{p + 1}", parameters[p]);
-            }
-            return sb.ToString();
+            for (int p = 0; p < parameters.Count; p++) bound[$"p{p + 1}"] = parameters[p];
+            // COMPAT_BREAK: 0.24.0 — a marker without a value was null (#497).
+            return ParameterUtility.ProcessParameters(
+                cypher, index => $"$p{index + 1}", SqlParameterDialect.Cypher, parameters.Count);
         }
 
         internal static object? NormalizePropertyValue(object? value, string columnName)

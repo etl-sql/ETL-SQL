@@ -236,4 +236,12 @@ public class ParameterUtilityTests
     {
         Assert.Equal(expected, ParameterUtility.OrdinaryOracleQuotes(sql));
     }
+
+    [Fact]
+    public void ACypherRelationshipWithoutADirection_IsNotAComment()
+    {
+        const string cypher = "MATCH (a)--(b {id: ?id}) WHERE a.name <> 'it\\'s ?id' RETURN `?id` // ?id";
+        Assert.Equal(cypher.Replace("{id: ?id}", "{id: ?1}"),
+            ParameterUtility.ResolveNamedParameters(cypher, ["id"], ParameterUtility.DialectOf("NEO4J")));
+    }
 }

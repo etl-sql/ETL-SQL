@@ -17,6 +17,12 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Runtime: `WITH` values that cannot be used are an error (#497)
+- **What changed**: A `WITH` value for a MongoDB command or for a local `EXEC (@sql)` was ignored without a message. A Neo4j marker without a value, such as `?0`, or `?3` with two values, was `NULL`. All of these are errors now, before anything is sent.
+- **Who is affected**: Scripts that pass `WITH` to a MongoDB connection or to `EXEC (@sql)` without `AT`, and Cypher blocks with more markers than values.
+- **Migration**: Remove `WITH` from the MongoDB command. In a local `EXEC (@sql)`, use the script's variables in the text, as in `SELECT @id`. In Cypher, supply a value for each marker; markers start at `?1`.
+- **Diagnostic**: `MongoDB commands do not support WITH parameters`, `WITH parameters on EXEC require an AT <connection> target`, `Parameter marker ?3 has no value: WITH supplies 2 values`
+
 ### v0.24.0 — Semantic: Lineage with hidden servers shows the alias (#266)
 - **What changed**: With `SET NO_SAVE_CONNECTION = ON`, lineage shows the alias of a connection instead of its database: `dw.dbo.Orders` instead of `Sales.dbo.Orders`. A BigQuery project in a table name is left out.
 - **Who is affected**: Scripts that use this setting and read `target_physical` or `source_physical` from `eng.lineage`, and tools that read their lineage reports.
