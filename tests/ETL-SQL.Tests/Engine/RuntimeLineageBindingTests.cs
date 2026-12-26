@@ -211,13 +211,18 @@ public sealed class RuntimeLineageBindingTests : IDisposable
             Assert.Contains(restored ? $"\"bq.{table}\"" : $"\"{table}\"", json);
     }
 
-    /// <summary>The formula of a column can name a table, for example in a subquery.</summary>
+    /// <summary>The formula of a column can name a table with its project, in many spellings. The setting then leaves it out.</summary>
     [Theory]
-    [InlineData("(SELECT MAX(id) FROM bq.hidden-place.shop.items)", "(SELECT MAX(id) FROM bq.shop.items)")]
-    [InlineData("(SELECT MAX(id) FROM bq.[hidden-place].shop.items)", "(SELECT MAX(id) FROM bq.shop.items)")]
-    [InlineData("other.`hidden-place`.shop.items.id + 1", "other.shop.items.id + 1")]
-    [InlineData("dw.Sales.dbo.Orders.id + 1.5", "dw.Sales.dbo.Orders.id + 1.5")]
-    public void AnExportWithoutServerNamesHidesTheProjectInAFormula(string formula, string expected)
+    [InlineData("(SELECT MAX(id) FROM bq.hidden-place.shop.items)", false)]
+    [InlineData("(select max(id) from items)", false)]
+    [InlineData("other.`hidden-place`.shop.items.id + 1", false)]
+    [InlineData("hidden-place . shop . items.id", false)]
+    [InlineData("`hidden-place.shop.items`.id", false)]
+    [InlineData("[example.com:hidden-place.shop.items].id", false)]
+    [InlineData("dw.hidden-place.shop.items.id", false)]
+    [InlineData("ROUND(o.price * 1.5, 2) + [unit price]", true)]
+    [InlineData("selected + o.[from]", true)]
+    public void AnExportWithoutServerNamesHasNoFormulaThatNamesATable(string formula, bool kept)
     {
         var tracker = new LineageTracker(NullLogger.Instance)
         {
@@ -227,16 +232,17 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         Assert.Contains(Description(formula), OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
 
         tracker.NoSaveConnection = true;
-        Assert.Contains(Description(expected), OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+        Assert.Contains(Description(kept ? formula : ""), OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
 
         static string Description(string text) => $"\"description\":{System.Text.Json.JsonSerializer.Serialize(text)}";
     }
 
     /// <summary>An imported BigQuery table has its project in front, and no alias of this script.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnExportWithoutServerNamesHidesTheProjectOfAnImportedTable(bool restored)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AnExportWithoutServerNamesHidesTheProjectOfAnImportedTable(bool restored, bool importedTwice)
     {
         const string json = """
             {"outputs":[{"namespace":"bigquery://hidden-place/shop","name":"hidden-place.shop.orders","facets":{"columnLineage":{"fields":{"id":{"inputFields":[
@@ -254,6 +260,12 @@ public sealed class RuntimeLineageBindingTests : IDisposable
             entries = System.Text.Json.JsonSerializer.Deserialize<List<LineageEntry>>(System.Text.Json.JsonSerializer.Serialize(entries))!;
         var tracker = new LineageTracker(NullLogger.Instance);
         tracker.LoadState(entries);
+        if (importedTwice)
+        {
+            var next = new LineageTracker(NullLogger.Instance);
+            next.LoadState(OpenLineageImporter.Import(OpenLineageExporter.BuildRunEvent(tracker, "run", "job")));
+            tracker = next;
+        }
         Assert.Contains("\"hidden-place.shop.orders\"", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
 
         tracker.NoSaveConnection = true;

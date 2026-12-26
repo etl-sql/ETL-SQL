@@ -78,8 +78,10 @@ namespace ETL_SQL.Engine.Lineage
         }
 
         /// <summary>A BigQuery table that no connection of the script fits keeps its project: project.dataset.table.</summary>
-        private static bool StartsWithProject(string? ns, string name, string table) =>
-            table == name && ns?.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase) == true && name.Split('.').Length > 2;
+        private static bool StartsWithProject(JsonElement dataset, string? ns, string name, string table) =>
+            table == name && name.Split('.').Length > 2
+            && (ns?.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase) == true
+                || (dataset.TryGetProperty("etlSqlProject", out var mark) && mark.ValueKind == JsonValueKind.True));
 
         private static void ImportRunEvent(JsonElement root, List<LineageEntry> entries, IReadOnlyDictionary<string, string>? namespaceAliases)
         {
@@ -101,7 +103,7 @@ namespace ETL_SQL.Engine.Lineage
                 int start = entries.Count;
                 ImportColumnLineage(table, facets, entries, namespaceAliases);
                 ImportTableTags(table, facets, entries);
-                if (!StartsWithProject(ns, rawName, table)) continue;
+                if (!StartsWithProject(output, ns, rawName, table)) continue;
                 foreach (var entry in entries.Skip(start))
                     entry.ProjectTables = [table, .. entry.ProjectTables ?? []];
             }
@@ -131,7 +133,7 @@ namespace ETL_SQL.Engine.Lineage
                         var sc = inp.TryGetProperty("field", out var f) ? f.GetString() : null;
                         var source = Qualify(srcNs, st, namespaceAliases);
                         srcTables.Add(source);
-                        if (StartsWithProject(srcNs, st, source)) projectTables.Add(source);
+                        if (StartsWithProject(inp, srcNs, st, source)) projectTables.Add(source);
                         srcColumns.Add(sc ?? string.Empty);
 
                         if (kind == TransformationKind.Unknown

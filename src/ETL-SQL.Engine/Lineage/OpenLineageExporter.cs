@@ -181,20 +181,14 @@ namespace ETL_SQL.Engine.Lineage
             (string ns, string name) Source(LineageEntry entry, int index) =>
                 Resolve(entry, entry.SourceTables[index], entry.SourceTablesPhysical.ElementAtOrDefault(index));
 
-            // The formula of a column can name a table with its project: alias.project.dataset.table.
-            string Formula(LineageEntry entry)
-            {
-                if (entry.TransformationExpression is not { } text) return "";
-                if (!tracker.NoSaveConnection) return text;
-                return TableWithProject().Replace(text, match =>
-                {
-                    var alias = match.Groups["alias"].Value;
-                    string? ns = null;
-                    bool otherType = (entry.BoundNamespaces?.TryGetValue(alias, out ns) == true || connectionNamespaces?.TryGetValue(alias, out ns) == true)
-                        && ns?.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase) == false;
-                    return otherType ? match.Value : alias + match.Groups["table"].Value;
-                });
-            }
+            // The formula of a column can name a table with its server or project. Quotes and spaces allow
+            // many spellings, so a formula that may name a table is left out as a whole.
+            string Formula(LineageEntry entry) =>
+                entry.TransformationExpression is { } text && !(tracker.NoSaveConnection && MayNameATable().IsMatch(text)) ? text : "";
+
+            // Tells the importer that a name starts with a BigQuery project, which the "external" namespace does not say.
+            string ProjectMark(LineageEntry entry, string table) =>
+                !tracker.NoSaveConnection && entry.ProjectTables?.Contains(table, StringComparer.OrdinalIgnoreCase) == true ? ",\"etlSqlProject\":true" : "";
 
             // OpenLineage identifies a dataset by its namespace and name. Resolve each occurrence
             // before grouping so a later binding cannot change earlier inputs or column facets.
@@ -210,7 +204,7 @@ namespace ETL_SQL.Engine.Lineage
             {
                 var (targetNs, targetName) = group.Key;
                 var targetEntries = group.ToList();
-                var colLineageJson = BuildColumnLineageFacet(targetEntries, Source, Formula);
+                var colLineageJson = BuildColumnLineageFacet(targetEntries, Source, Formula, ProjectMark);
                 var tagsJson = BuildTagsFacet(targetEntries);
 
                 var facetParts = new List<string>();
@@ -220,7 +214,7 @@ namespace ETL_SQL.Engine.Lineage
                 var facets = facetParts.Count > 0
                     ? $",\"facets\":{{{string.Join(",", facetParts)}}}"
                     : "";
-                outputs.Add($"{{\"namespace\":{JsonStr(targetNs)},\"name\":{JsonStr(targetName)}{facets}}}");
+                outputs.Add($"{{\"namespace\":{JsonStr(targetNs)},\"name\":{JsonStr(targetName)}{targetEntries.Select(e => ProjectMark(e, e.TargetTable)).Max()}{facets}}}");
             }
 
             var sb = new StringBuilder();
@@ -247,7 +241,8 @@ namespace ETL_SQL.Engine.Lineage
         private static string? BuildColumnLineageFacet(
             List<LineageEntry> entries,
             Func<LineageEntry, int, (string ns, string name)> source,
-            Func<LineageEntry, string> formula)
+            Func<LineageEntry, string> formula,
+            Func<LineageEntry, string, string> projectMark)
         {
             var byCol = entries
                 .Where(e => e.TargetColumn != null)
@@ -286,7 +281,7 @@ namespace ETL_SQL.Engine.Lineage
                                 $"\"etlSqlKind\":{JsonStr(entry.TransformationKind.ToString())}," +
                                 $"\"description\":{JsonStr(desc)},\"masking\":false}}";
                             inputFields.Add(
-                                $"{{\"namespace\":{JsonStr(srcNs.ns)},\"name\":{JsonStr(srcNs.name)},\"field\":{JsonStr(srcCol)},\"transformations\":[{transformJson}]}}");
+                                $"{{\"namespace\":{JsonStr(srcNs.ns)},\"name\":{JsonStr(srcNs.name)},\"field\":{JsonStr(srcCol)}{projectMark(entry, entry.SourceTables[i])},\"transformations\":[{transformJson}]}}");
                         }
                     }
                 }
@@ -373,8 +368,9 @@ namespace ETL_SQL.Engine.Lineage
             return ("etl-sql://external", tableName);
         }
 
-        [GeneratedRegex("""(?<![\w.\]"`])(?<alias>[^\W\d]\w*)\.(?:[\w-]+|\[[^\]]+\]|"[^"]+"|`[^`]+`)(?<table>(?:\.(?:\w+|\[[^\]]+\]|"[^"]+"|`[^`]+`)){2,})""")]
-        private static partial Regex TableWithProject();
+        /// <summary>A subquery, a name with three parts or more, or a quoted name with a dot in it.</summary>
+        [GeneratedRegex("""\bSELECT\b|\.\s*(?:[\w-]+|\[[^\]]*\]|"[^"]*"|`[^`]*`)\s*\.|[\["`][^\]"`]*\.""", RegexOptions.IgnoreCase)]
+        private static partial Regex MayNameATable();
 
         /// <summary>A dataset without the server, the Snowflake account or the BigQuery project.</summary>
         private static (string ns, string name) WithoutPlace(string ns, string name)

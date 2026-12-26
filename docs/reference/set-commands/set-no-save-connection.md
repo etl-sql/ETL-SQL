@@ -21,7 +21,7 @@ CREATE CONNECTION SalesDB AS MSSQL(SERVER='prod-server', DATABASE='Sales', USER=
 
 ## Notes
 - Takes precedence over `SET CONNECTION_ENCRYPTION` when both are ON.
-- Lineage output leaves out server names while this is ON, including names captured earlier or restored from a saved session. An OpenLineage export also leaves out Snowflake accounts and BigQuery projects.
+- Lineage output leaves out server names while this is ON, including names captured earlier or restored from a saved session. An OpenLineage export also leaves out Snowflake accounts, BigQuery projects, and column formulas that contain a subquery or a name with more than two parts.
 - Corresponding `appsettings.json` key: `Engine:NoSaveConnection`.
 - See also: `SET NO_SAVE_SENSITIVE`, `SET CONNECTION_ENCRYPTION`.
 - Default: OFF.
