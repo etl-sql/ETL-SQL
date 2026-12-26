@@ -70,13 +70,14 @@ A MySQL warning, such as `Truncated incorrect INTEGER value`, appears in the out
 This covers `EXECUTE` blocks, procedure calls and queries that ETL-SQL sends to the server as a whole:
 
 ```text
-MySQL warning 1292: Truncated incorrect INTEGER value: '12abc'
+MySQL warning 1292: Truncated incorrect INTEGER value: '***'
 ```
 
 - MySQL keeps the warnings of the last statement only. To see them for each statement, use one `EXECUTE` block for each.
 - At most 20 warnings are shown, followed by the number of the others.
 - Notes, such as `Unknown table` from `DROP TABLE IF EXISTS`, are not shown.
-- The text comes from the server and can contain a value from the data. Known secrets are hidden.
+- Values in the text are masked, because more people can read the output of a run than the table. To see them, put
+  `SHOW WARNINGS;` as the last statement in the `EXECUTE` block.
 
 ## Write Path & Transactions
 

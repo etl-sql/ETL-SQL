@@ -60,6 +60,7 @@ END
 
 - The lines appear when a statement ends, not while it runs. If it fails, the lines it wrote before the failure still
   appear.
+- At most 10,000 lines of a statement are shown.
 - Known secrets are hidden, as in all output. Other data that a procedure prints is not.
 - Each statement needs a few more round trips, so turn the option on only where you need the lines.
 

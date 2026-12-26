@@ -25,10 +25,19 @@ public sealed class MySqlServerWarningTests(MySqlFixture fixture)
         await using var ev = await Connect();
         await Run(ev, "EXECUTE db\nBEGIN\n    SELECT CAST('12abc' AS SIGNED) AS n;\nEND");
         Assert.Equal(12, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["n"]));
-        Assert.Contains("MySQL warning 1292: Truncated incorrect INTEGER value: '12abc'", Assert.Single(Warnings(ev)));
+        Assert.Contains("MySQL warning 1292: Truncated incorrect INTEGER value: '***'", Assert.Single(Warnings(ev)));
 
         await Run(ev, "EXECUTE db\nBEGIN\n    SELECT 1 AS n;\nEND");
         Assert.Empty(Warnings(ev));
+    }
+
+    [Fact]
+    public async Task SHOW_WARNINGS_in_the_block_returns_the_full_text()
+    {
+        await using var ev = await Connect();
+        await Run(ev, "EXECUTE db\nBEGIN\n    SELECT CAST('12abc' AS SIGNED) AS n;\n    SHOW WARNINGS;\nEND");
+        Assert.Contains("'12abc'", Assert.Single(ev.LastResultSets[^1].Rows)["Message"]!.ToString());
+        Assert.DoesNotContain(Warnings(ev), w => w.Contains("12abc"));
     }
 
     [Fact]
@@ -47,7 +56,7 @@ public sealed class MySqlServerWarningTests(MySqlFixture fixture)
             END
             COMMIT;
             """);
-        Assert.Collection(Warnings(ev), w => Assert.Contains("'1x'", w), w => Assert.Contains("'2x'", w));
+        Assert.Collection(Warnings(ev), w => Assert.Contains("1292", w), w => Assert.Contains("1292", w));
     }
 
     [Fact]
@@ -85,7 +94,7 @@ public sealed class MySqlServerWarningTests(MySqlFixture fixture)
             END
             EXECUTE db.rows_218;
             """);
-        Assert.Contains("'7rows'", Assert.Single(Warnings(ev)));
+        Assert.EndsWith("value: '***'", Assert.Single(Warnings(ev)));
         Assert.Equal(7, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["n"]));
     }
 
@@ -172,6 +181,29 @@ public sealed class OracleServerOutputTests(DatabaseFixture fixture)
         await Run(ev, "EXECUTE db\nBEGIN\n    SELECT 1 AS n FROM DUAL;\nEND");
         Assert.Empty(Output(ev));
         Assert.Equal(1, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["N"]));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("RAISE_APPLICATION_ERROR(-20218, ''stop'');")]
+    public async Task Very_long_output_is_cut_with_a_notice(string ending)
+    {
+        await using var ev = await Connect();
+        ev.MaxMessages = 50_000;
+        var failure = await Record.ExceptionAsync(() => Run(ev, $"""
+            EXECUTE db
+            BEGIN
+                BEGIN
+                    EXECUTE IMMEDIATE 'BEGIN FOR i IN 1..10250 LOOP DBMS_OUTPUT.PUT_LINE(''o218 '' || i); END LOOP; {ending} END;';
+                END;
+            END
+            """));
+        Assert.Equal(ending != "", failure != null);
+        Assert.Equal(10_000, Output(ev).Length);
+        Assert.Single(ev.Messages, m => m.Message.Contains("The rest of the DBMS_OUTPUT lines is not shown"));
+
+        await Run(ev, "EXECUTE db\nBEGIN\n    SELECT 1 AS n FROM DUAL;\nEND");
+        Assert.Empty(Output(ev));
     }
 
     [Fact]

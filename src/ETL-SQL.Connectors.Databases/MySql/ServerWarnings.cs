@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using MySqlConnector;
@@ -9,7 +10,7 @@ namespace ETL_SQL.Connectors.MySql
 {
     /// <summary>
     /// Logs the warnings of a native statement. A note, such as "Unknown table" from DROP TABLE IF EXISTS, is left
-    /// out. MySQL keeps the warnings of the last statement only, so a block shows those.
+    /// out, and values are masked, because nobody asked for them in the log. MySQL keeps the warnings of the last statement only, so a block shows those.
     /// </summary>
     internal sealed class ServerWarnings : IDisposable
     {
@@ -56,11 +57,27 @@ namespace ETL_SQL.Connectors.MySql
             }
         }
 
+        // Everything before the first quoted text that isn't a column or key name.
+        private static readonly Regex BeforeValue = new(
+            @"^(?>(?:\b(?:column|key) '[^']*'|[^'])*)(?=')", RegexOptions.CultureInvariant);
+
+        // The last such name at the end. The server doesn't escape a quote in a value, so an earlier one can be data.
+        private static readonly Regex AfterValue = new(
+            @"^.*'(?<name> for (?:column|key) '[^']*'(?: at row \d+)?)$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+        /// <summary>The message with its value masked. The names of a column and a key stay.</summary>
+        internal static string WithoutValues(string message)
+        {
+            var before = BeforeValue.Match(message);
+            if (!before.Success) return message;
+            return $"{before.Value}'***'{AfterValue.Match(message[(before.Length + 1)..]).Groups["name"].Value}";
+        }
+
         private void Log(IEnumerable<(string Level, int Code, string Message)> messages)
         {
             var warnings = messages.Where(m => m.Level != "Note").ToList();
             foreach (var warning in warnings.Take(MaxLogged))
-                _context.Log($"MySQL warning {warning.Code}: {warning.Message}", ConsoleColor.Yellow);
+                _context.Log($"MySQL warning {warning.Code}: {WithoutValues(warning.Message)}", ConsoleColor.Yellow);
             if (warnings.Count > MaxLogged)
                 _context.Log($"{warnings.Count - MaxLogged} more MySQL warnings are not shown.", ConsoleColor.Yellow);
         }

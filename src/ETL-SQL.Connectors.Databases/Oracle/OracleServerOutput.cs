@@ -18,6 +18,9 @@ namespace ETL_SQL.Connectors.Oracle
         internal const string Option = "DBMS_OUTPUT";
         private const int LinesPerRead = 100;
         private const int LongestLine = 32767;
+        private const int MaxLines = 10_000;
+        private const int MaxCharacters = 10_000_000;
+        private const string Restart = "BEGIN DBMS_OUTPUT.DISABLE; DBMS_OUTPUT.ENABLE(NULL); END;";
         private const int CleanupTimeoutSeconds = 10;
 
         private readonly OracleConnection _connection;
@@ -40,12 +43,12 @@ namespace ETL_SQL.Connectors.Oracle
 
             var output = new OracleServerOutput(connection, context, timeoutSeconds);
             // A pooled session can still hold lines of an earlier run. DISABLE drops them.
-            await output.RunAsync("BEGIN DBMS_OUTPUT.DISABLE; DBMS_OUTPUT.ENABLE(NULL); END;", timeoutSeconds, cancellationToken);
+            await output.RunAsync(Restart, timeoutSeconds, cancellationToken);
             return output;
         }
 
         /// <summary>
-        /// Logs the lines written so far. The statement has already run, so a failure here is logged and doesn't fail it.
+        /// Logs the lines written so far, up to a limit. The statement has already run, so a failure here is logged and doesn't fail it.
         /// </summary>
         public Task LogAsync(CancellationToken cancellationToken) => LogAsync(_timeoutSeconds, cancellationToken);
 
@@ -67,16 +70,28 @@ namespace ETL_SQL.Connectors.Oracle
                 command.Parameters.Add(lines);
                 command.Parameters.Add(count);
 
-                int read;
+                int read, logged = 0;
+                long characters = 0;
                 do
                 {
                     count.Value = LinesPerRead;
                     await command.ExecuteNonQueryAsync(cancellationToken);
                     read = ((OracleDecimal)count.Value).ToInt32();
                     if (read == 0) break;
+                    if (logged >= MaxLines || characters >= MaxCharacters)
+                    {
+                        _context.Log($"The rest of the DBMS_OUTPUT lines is not shown after {logged} lines.", ConsoleColor.Yellow);
+                        await RunAsync(Restart, timeoutSeconds, cancellationToken);
+                        break;
+                    }
                     var values = (OracleString[])lines.Value;
                     for (int i = 0; i < read; i++)
-                        _context.Log(values[i].IsNull ? string.Empty : values[i].Value, ConsoleColor.Cyan);
+                    {
+                        var line = values[i].IsNull ? string.Empty : values[i].Value;
+                        _context.Log(line, ConsoleColor.Cyan);
+                        logged++;
+                        characters += line.Length;
+                    }
                 } while (read == LinesPerRead);
             }
             catch (Exception ex) when (IsProviderFailure(ex) && !cancellationToken.IsCancellationRequested)
@@ -87,15 +102,17 @@ namespace ETL_SQL.Connectors.Oracle
 
         public async ValueTask DisposeAsync()
         {
-            // Without the token of the run, so that a cancelled statement still shows how far it came.
-            await LogAsync(CleanupTimeoutSeconds, CancellationToken.None);
+            // Without the token of the run, so that a cancelled statement still shows how far it came. One deadline
+            // covers all of it, so that it can't hold up the run.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(CleanupTimeoutSeconds));
             try
             {
-                await RunAsync("BEGIN DBMS_OUTPUT.DISABLE; END;", CleanupTimeoutSeconds, CancellationToken.None);
+                await LogAsync(CleanupTimeoutSeconds, deadline.Token);
+                await RunAsync("BEGIN DBMS_OUTPUT.DISABLE; END;", CleanupTimeoutSeconds, deadline.Token);
             }
-            catch (Exception ex) when (IsProviderFailure(ex))
+            catch (Exception ex) when (IsProviderFailure(ex) || ex is OperationCanceledException)
             {
-                _context.Logger.Debug("DBMS_OUTPUT could not be turned off; the next use of the session clears it: {Message}", ex.Message);
+                _context.Log($"Reading the DBMS_OUTPUT lines of an Oracle statement did not finish: {ex.Message}", ConsoleColor.Yellow);
             }
         }
 
