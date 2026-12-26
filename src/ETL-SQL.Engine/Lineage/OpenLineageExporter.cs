@@ -173,7 +173,7 @@ namespace ETL_SQL.Engine.Lineage
                 var resolved = ResolveNamespace(table, sessionId, entry.BoundNamespaces ?? connectionNamespaces);
                 int schemeEnd = resolved.ns.IndexOf("://", StringComparison.Ordinal);
                 if (tracker.NoSaveConnection && schemeEnd > 0
-                    && resolved.ns[..schemeEnd].ToLowerInvariant() is "mssql" or "postgresql" or "mysql" or "oracle")
+                    && resolved.ns[..schemeEnd].ToLowerInvariant() is not ("file" or "etl-sql" or "snowflake" or "bigquery"))
                 {
                     int authority = schemeEnd + 3;
                     int slash = resolved.ns.IndexOf('/', authority);

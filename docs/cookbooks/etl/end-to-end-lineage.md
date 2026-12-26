@@ -145,7 +145,11 @@ path, because every file connector shares one `file://` namespace.
 - **Encrypted connections resolve to nothing.** A connection declared with `ENC:` yields no physical
   identifier rather than a guess — the resolver reads the script, not the vault.
 - **Sharing lineage without disclosing where it was read**: `SET NO_SAVE_CONNECTION = ON` omits the
-  server from physical identifiers (`EDW.dbo.Patient` rather than `localhost:EDW.dbo.Patient`).
+  server from physical identifiers (`EDW.dbo.Patient` rather than `localhost:EDW.dbo.Patient`). An import of such an
+  export finds your connection by the type and the database name. If two connections fit, the table keeps its name
+  without a connection.
+- **Loops over files**: if a statement reads another file in each round, each file is a source, up to 1,000 for one
+  statement. After that a warning says that the lineage is not complete.
 - **Cleanup**: delete `output/lineage_cookbook_edw.db` and `output/patient.openlineage.jsonl`.
   Part 1 recreates both.
 

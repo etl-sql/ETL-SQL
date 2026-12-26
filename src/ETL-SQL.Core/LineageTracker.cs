@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using ETL_SQL.Common;
@@ -73,6 +74,17 @@ public class LineageEntry
         (index < SourceTablesPhysical.Count ? SourceTablesPhysical[index] : null) ?? SourceTables[index];
 
     public LineageEntry() { }
+
+    /// <summary>The same step of the script, to be bound to another place.</summary>
+    internal LineageEntry CopyForNewBinding()
+    {
+        var copy = (LineageEntry)MemberwiseClone();
+        copy.Metadata = new(Metadata, StringComparer.OrdinalIgnoreCase);
+        copy.SourceTables = [.. SourceTables];
+        copy.SourceColumns = [.. SourceColumns];
+        copy.Timestamp = DateTime.UtcNow;
+        return copy;
+    }
 
     public LineageEntry(string targetTable, string operation)
     {
@@ -242,7 +254,17 @@ public class LineageTracker : ILineageTracker
 
     // A script can create or replace an alias between two statements. Resolve each statement's
     // analyzed entries once, when the engine reaches it, before the handler can change the binding.
-    private readonly ConditionalWeakTable<Statement, List<LineageEntry>> _pending = new();
+    private readonly ConditionalWeakTable<Statement, StatementEntries> _pending = new();
+
+    private sealed class StatementEntries(List<LineageEntry> entries)
+    {
+        public List<LineageEntry> Entries => entries;
+        public List<string> Aliases { get; } = entries.SelectMany(e => e.SourceTables.Prepend(e.TargetTable))
+            .Select(table => table.Split('.', 2)[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        /// <summary>Where the aliases pointed when the statement ran last. A loop looks them up once in each round, not for each column.</summary>
+        public List<(LineageSourceDescriptor?, string?, bool)>? Last { get; set; }
+    }
     private bool _analyzing;
 
     public void AnalyzeForExecution(Statement statement, Action<Statement> analyze)
@@ -261,7 +283,7 @@ public class LineageTracker : ILineageTracker
             {
                 analyze(statement);
                 if (_entries.Count > start)
-                    _pending.AddOrUpdate(statement, _entries.GetRange(start, _entries.Count - start));
+                    _pending.AddOrUpdate(statement, new(_entries.GetRange(start, _entries.Count - start)));
             }
             finally
             {
@@ -272,11 +294,69 @@ public class LineageTracker : ILineageTracker
 
     public Func<string, string?>? NamespaceResolver { get; set; }
 
-    private void BindNamespaces(LineageEntry entry)
+    /// <summary>Where the tables of an entry physically are. One statement can have several, for example in a loop over files.</summary>
+    private sealed record Binding(string? Target, List<string?> Sources, IReadOnlyDictionary<string, string>? Namespaces)
     {
-        if (NamespaceResolver == null) return;
+        public static Binding Of(LineageEntry entry) => new(entry.TargetTablePhysical, entry.SourceTablesPhysical, entry.BoundNamespaces);
+
+        /// <summary>The entry with this binding. A restored entry has no namespaces.</summary>
+        public LineageEntry? FindIn(Dictionary<string, LineageEntry> others) =>
+            others.GetValueOrDefault(Key) ?? others.GetValueOrDefault((this with { Namespaces = null }).Key);
+
+        public string Key => string.Join('\n', Sources.Prepend(Target).Concat((Namespaces ?? ReadOnlyDictionary<string, string>.Empty)
+            .OrderBy(n => n.Key, StringComparer.OrdinalIgnoreCase).Select(n => $"{n.Key}={n.Value}")));
+
+        /// <summary>True if both places are known and are not the same.</summary>
+        public bool DiffersFrom(LineageEntry entry)
+        {
+            static bool Differ(string? a, string? b) => a != null && b != null && !a.Equals(b, StringComparison.Ordinal);
+            return Differ(Target, entry.TargetTablePhysical)
+                || Sources.Where((source, i) => Differ(source, entry.SourceTablesPhysical.ElementAtOrDefault(i))).Any()
+                || Namespaces != null && entry.BoundNamespaces != null
+                    && Namespaces.Any(n => entry.BoundNamespaces.TryGetValue(n.Key, out var bound) && Differ(n.Value, bound));
+        }
+
+        public void ApplyTo(LineageEntry entry)
+        {
+            entry.TargetTablePhysical = Target;
+            entry.SourceTablesPhysical = Sources;
+            entry.BoundNamespaces = Namespaces;
+        }
+    }
+
+    /// <summary>How many places one step of the script keeps. A loop over many thousands of files must not fill the memory.</summary>
+    internal const int MaxBindings = 1000;
+
+    // The entries of a step after its first place. The first one is in _lookup.
+    private readonly Dictionary<(string table, string op, string? col, int l, int c, string? f), Dictionary<string, LineageEntry>> _otherBindings = new();
+    private bool _reportedMaxBindings;
+
+    private Binding CurrentBinding(string target, List<string> sources) =>
+        new(Physical(target), sources.Select(Physical).ToList(), Namespaces(target, sources));
+
+    private bool CanAddBinding(Dictionary<string, LineageEntry> others)
+    {
+        if (others.Count < MaxBindings - 1) return true;
+        if (!_reportedMaxBindings)
+            _logger.Warning("The lineage of a statement keeps {Max} different files or databases. This run used more, and they are not in the lineage.", MaxBindings);
+        _reportedMaxBindings = true;
+        return false;
+    }
+
+    private static (string table, string op, string? col, int l, int c, string? f) KeyOf(LineageEntry entry) =>
+        (entry.TargetTable.ToLowerInvariant(), entry.Operation.ToLowerInvariant(), entry.TargetColumn?.ToLowerInvariant(), entry.Line, entry.Column, entry.SourceFile);
+
+    private Dictionary<string, LineageEntry> OtherBindings((string table, string op, string? col, int l, int c, string? f) key)
+    {
+        if (!_otherBindings.TryGetValue(key, out var others)) _otherBindings[key] = others = new(StringComparer.Ordinal);
+        return others;
+    }
+
+    private Dictionary<string, string>? Namespaces(string target, IEnumerable<string> sources)
+    {
+        if (NamespaceResolver == null || _analyzing) return null;
         Dictionary<string, string>? bindings = null;
-        foreach (var table in entry.SourceTables.Prepend(entry.TargetTable))
+        foreach (var table in sources.Prepend(target))
         {
             int dot = table.IndexOf('.');
             if (dot <= 0 || table[0] is '#' or '@' or '&') continue;
@@ -285,21 +365,31 @@ public class LineageTracker : ILineageTracker
             bindings ??= new(StringComparer.OrdinalIgnoreCase);
             bindings[alias] = ns;
         }
-        entry.BoundNamespaces = bindings;
+        return bindings;
     }
 
     public void BindForExecution(Statement statement)
     {
         lock (_lock)
         {
-            if (!_pending.TryGetValue(statement, out var entries)) return;
-            _pending.Remove(statement);
-            foreach (var entry in entries)
+            if (!_pending.TryGetValue(statement, out var pending)) return;
+            var places = pending.Aliases.ConvertAll(alias => (ConnectionResolver?.Invoke(alias), NamespaceResolver?.Invoke(alias), NoSaveConnection));
+            if (pending.Last?.SequenceEqual(places) == true) return;
+            pending.Last = places;
+            foreach (var entry in pending.Entries)
             {
-                BindNamespaces(entry);
-                entry.TargetTablePhysical = Physical(entry.TargetTable);
-                for (int i = 0; i < entry.SourceTables.Count; i++)
-                    entry.SourceTablesPhysical[i] = Physical(entry.SourceTables[i]);
+                var binding = CurrentBinding(entry.TargetTable, entry.SourceTables);
+                if (!binding.DiffersFrom(entry))
+                {
+                    binding.ApplyTo(entry);
+                    continue;
+                }
+                var others = OtherBindings(KeyOf(entry));
+                if (binding.FindIn(others) != null || !CanAddBinding(others)) continue;
+                var copy = entry.CopyForNewBinding();
+                binding.ApplyTo(copy);
+                others[binding.Key] = copy;
+                AddEntry(copy);
             }
         }
     }
@@ -329,7 +419,18 @@ public class LineageTracker : ILineageTracker
             }
 
             var key = (target.ToLowerInvariant(), operation.ToLowerInvariant(), targetColumn?.ToLowerInvariant(), line, column, sourceFile);
-            if (_lookup.TryGetValue(key, out var existing))
+            Binding Current(List<string> names) => captured == null
+                ? CurrentBinding(target, names)
+                : new(Target(), names.Select(Source).ToList(), captured.BoundNamespaces);
+
+            Dictionary<string, LineageEntry>? others = null;
+            if (_lookup.TryGetValue(key, out var existing) && Current(existing.SourceTables) is var current && current.DiffersFrom(existing))
+            {
+                others = OtherBindings(key);
+                existing = current.FindIn(others);
+                if (existing == null && !CanAddBinding(others)) return;
+            }
+            if (existing != null)
             {
                 if (metadata != null)
                 {
@@ -350,6 +451,7 @@ public class LineageTracker : ILineageTracker
                 {
                     existing.SourceTablesPhysical[i] ??= Source(existing.SourceTables[i]);
                 }
+                if (captured == null) existing.BoundNamespaces ??= Namespaces(target, existing.SourceTables);
 
                 // Tags merged into an existing entry still have to reach the metadata indexes, or
                 // a column tagged by a second observation of the same statement would be
@@ -389,9 +491,10 @@ public class LineageTracker : ILineageTracker
             AddEntry(entry);
             // An empty snapshot distinguishes restored history without a scheme from static
             // analysis, where the caller supplies the connection map at export.
-            if (captured != null) entry.BoundNamespaces = captured.BoundNamespaces ?? System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty;
-            else if (!_analyzing) BindNamespaces(entry);
-            _lookup[key] = entry;
+            entry.BoundNamespaces = captured == null ? Namespaces(target, sourceList)
+                : captured.BoundNamespaces ?? ReadOnlyDictionary<string, string>.Empty;
+            if (others == null) _lookup[key] = entry;
+            else others[Current(sourceList).Key] = entry;
             ApplyMetadataFromEntry(entry);
         }
     }
@@ -837,6 +940,7 @@ public class LineageTracker : ILineageTracker
         _tableWideEntriesByTable.Clear();
         _entriesByColumn.Clear();
         _lookup.Clear();
+        _otherBindings.Clear();
         _latestTableMetadata.Clear();
         _latestColumnMetadata.Clear();
         _detectedCycles.Clear();
@@ -844,7 +948,7 @@ public class LineageTracker : ILineageTracker
         foreach (var entry in _entries)
         {
             IndexEntry(entry);
-            _lookup[(entry.TargetTable.ToLowerInvariant(), entry.Operation.ToLowerInvariant(), entry.TargetColumn?.ToLowerInvariant(), entry.Line, entry.Column, entry.SourceFile)] = entry;
+            if (!_lookup.TryAdd(KeyOf(entry), entry)) OtherBindings(KeyOf(entry))[Binding.Of(entry).Key] = entry;
             ApplyMetadataFromEntry(entry);
         }
     }
@@ -854,11 +958,13 @@ public class LineageTracker : ILineageTracker
         lock (_lock)
         {
             _pending.Clear();
+            _reportedMaxBindings = false;
             _entries.Clear();
             _entriesByTable.Clear();
             _tableWideEntriesByTable.Clear();
             _entriesByColumn.Clear();
             _lookup.Clear();
+            _otherBindings.Clear();
             _latestTableMetadata.Clear();
             _latestColumnMetadata.Clear();
             _detectedCycles.Clear();

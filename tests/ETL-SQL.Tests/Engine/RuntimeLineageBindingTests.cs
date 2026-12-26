@@ -34,9 +34,11 @@ public sealed class RuntimeLineageBindingTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OpenLineageNamespacesFollowEachBinding(bool suppressServer)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OpenLineageNamespacesFollowEachBinding(bool suppressServer, bool sameLine)
     {
         await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         ev.LineageEnabled = true;
@@ -45,7 +47,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         {
             ev.Connections["db"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev,
                 $"Host=host{i}.invalid;Database=clinic{i}", options: new() { ["PORT"] = "5433" });
-            ev.LineageTracker.Record("db.public.orders", ["db.public.items"], "SELECT INTO", "id", ["id"], line: i);
+            ev.LineageTracker.Record("db.public.orders", ["db.public.items"], "SELECT INTO", "id", ["id"], line: sameLine ? 1 : i);
         }
 
         var json = OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job", connectionNamespaces:
@@ -63,6 +65,89 @@ public sealed class RuntimeLineageBindingTests : IDisposable
             var fields = output.GetProperty("facets").GetProperty("columnLineage").GetProperty("fields");
             Assert.Equal(expected, fields.GetProperty("id").GetProperty("inputFields")[0].GetProperty("namespace").GetString());
         }
+    }
+
+    /// <summary>The same statement reads another file in each round, so each file is a source.</summary>
+    [Fact]
+    public async Task ALoopKeepsTheFileOfEachRound()
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        var files = new[] { FileName("one.csv"), FileName("two.csv"), FileName("three.csv") };
+        foreach (var file in files) await File.WriteAllTextAsync(file, "id\n1\n", CancellationToken.None);
+        string Quoted(int i) => files[i].Replace("'", "''");
+        await ev.Evaluate(Parse($"""
+            CREATE TABLE #all (id INT);
+            DECLARE @file VARCHAR(500);
+            FOR @i = 1 TO 6
+            BEGIN
+                SET @file = CASE @i % 3 WHEN 0 THEN '{Quoted(0)}' WHEN 1 THEN '{Quoted(1)}' ELSE '{Quoted(2)}' END;
+                CREATE OR REPLACE CONNECTION feed AS FLATFILE(PATH=@file, HEADER=TRUE);
+                INSERT INTO #all (id) SELECT id FROM feed.FILE;
+            END;
+            """));
+
+        var entries = ev.LineageTracker.GetFullLineage().ToList();
+        Assert.Equal(files.Order(), entries.Where(e => e.TargetTable == "#all" && e.TargetColumn == "id")
+            .Select(e => e.SourceTableDisplay(0)["FLATFILE ".Length..]).Distinct().Order());
+        Assert.All(entries.CountBy(e => (e.TargetTable, e.TargetColumn, e.Line, e.Column, e.SourceTablesPhysical.FirstOrDefault())), step => Assert.Equal(1, step.Value));
+        using var document = System.Text.Json.JsonDocument.Parse(OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job"));
+        Assert.Equal(files.Order(), document.RootElement.GetProperty("inputs").EnumerateArray().Select(i => i.GetProperty("name").GetString()!).Order());
+
+        // A saved history keeps them too.
+        var restored = new LineageTracker(NullLogger.Instance);
+        restored.LoadState(entries);
+        Assert.Equal(entries.Count, restored.GetFullLineage().Count());
+    }
+
+    [Fact]
+    public void AVeryLongLoopKeepsALimitedNumberOfPlaces()
+    {
+        var round = 0;
+        var tracker = new LineageTracker(NullLogger.Instance)
+        {
+            ConnectionResolver = _ => new LineageSourceDescriptor("FLATFILE", FilePath: $"/in/{round}.csv")
+        };
+        for (round = 0; round < LineageTracker.MaxBindings + 50; round++)
+            for (var again = 0; again < 2; again++)
+                tracker.Record("#all", ["feed.FILE"], "INSERT", "id", ["id"], line: 1);
+        Assert.Equal(LineageTracker.MaxBindings, tracker.GetFullLineage().Count());
+    }
+
+    /// <summary>The server is left out too if the setting came on after the statement ran.</summary>
+    [Fact]
+    public void AnExportNamesNoServerThatWasKnownBeforeTheSetting()
+    {
+        var tracker = new LineageTracker(NullLogger.Instance) { NamespaceResolver = _ => "mongodb://db1.invalid:27017/shop" };
+        tracker.Record("db.orders", ["#stage"], "INSERT", "id", ["id"], line: 1);
+        Assert.Contains("db1.invalid", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+        tracker.NoSaveConnection = true;
+        Assert.Contains("mongodb:///shop", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+    }
+
+    /// <summary>An export without server names still finds the connection, if only one can be meant.</summary>
+    [Theory]
+    [InlineData("other", "db.public.orders")]
+    [InlineData("clinic", "public.orders")]
+    public async Task AnImportWithoutServerNamesFindsTheConnection(string otherDatabase, string expected)
+    {
+        await using var producer = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        producer.LineageEnabled = true;
+        producer.NoSaveConnection = true;
+        producer.Connections["source"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(producer, "Host=one.invalid;Database=clinic");
+        producer.LineageTracker.Record("source.public.orders", ["#stage"], "INSERT", "id", ["id"], line: 1);
+        var json = OpenLineageExporter.BuildRunEvent(producer.LineageTracker, "run", "job");
+        Assert.DoesNotContain(".invalid", json);
+        var file = FileName("lineage.json");
+        await File.WriteAllTextAsync(file, json, CancellationToken.None);
+
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.Connections["db"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev, "Host=one.invalid;Database=clinic");
+        ev.Connections["second"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(ev, $"Host=two.invalid;Database={otherDatabase}");
+        await ev.Evaluate(Parse($"INSERT LINEAGE FOR TABLE #stage FROM '{file.Replace("'", "''")}';"));
+
+        Assert.Contains(ev.LineageTracker.GetFullLineage(), e => e.TargetTable == expected && e.TargetColumn == "id");
     }
 
     [Fact]

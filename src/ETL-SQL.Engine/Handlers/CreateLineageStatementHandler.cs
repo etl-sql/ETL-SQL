@@ -66,6 +66,12 @@ public class CreateLineageStatementHandler : IStatementHandler
             if (ns.StartsWith("file://", StringComparison.OrdinalIgnoreCase)) continue;
             namespaceAliases[ns] = kv.Key;
         }
+        // SET NO_SAVE_CONNECTION leaves the server out of an export. The rest is enough if only one connection fits.
+        foreach (var candidates in context.Connections
+            .Where(kv => kv.Value != null && namespaceAliases.ContainsValue(kv.Key))
+            .GroupBy(kv => OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value, noSaveConnection: true), kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() == 1).ToList())
+            namespaceAliases.TryAdd(candidates.Key, candidates.Single());
 
         List<LineageEntry> entries;
         try
