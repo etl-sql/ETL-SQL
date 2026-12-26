@@ -49,7 +49,10 @@ EXPORT LINEAGE FOR dw.dbo.Orders AS MARKDOWN TO 'exports/orders.md';
   ETL-SQL. Other lineage tools can tell them apart, so write the name the same way everywhere.
 - The name is meant to be seen. `SET NO_SAVE_CONNECTION = ON` doesn't hide it, and a saved script keeps it as
   plain text, also with [`SET CONNECTION_ENCRYPTION = ON`](../../set-commands/set-connection-encryption.md). An
-  encrypted value or a protected variable is refused. Don't put a server name or a secret in it.
+  encrypted value or a protected variable is an error.
+- Use a general name that tells your users where the data comes from, such as `Sales Warehouse`. There is a warning, in
+  the editor and in the run, if the name contains the server name or looks like a connection string. The warning doesn't
+  compare a server that comes from a protected value or a shared connection, because that would confirm it.
 - Two databases can share a name, for example development and production. If one script uses a name for two databases,
   there is a warning, because lineage shows them as one.
 - `CREATE OR ALTER CONNECTION` without the option keeps the name.

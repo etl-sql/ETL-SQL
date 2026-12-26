@@ -17,6 +17,12 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: Lineage with hidden servers shows the alias (#266)
+- **What changed**: With `SET NO_SAVE_CONNECTION = ON`, lineage shows the alias of a connection instead of its database: `dw.dbo.Orders` instead of `Sales.dbo.Orders`. A BigQuery project in a table name is left out.
+- **Who is affected**: Scripts that use this setting and read `target_physical` or `source_physical` from `eng.lineage`, and tools that read their lineage reports.
+- **Migration**: Give the connection a `LINEAGE_NAME`, such as `LINEAGE_NAME='Sales'`. Lineage then shows `Sales.dbo.Orders` again.
+- **Diagnostic**: N/A.
+
 ### v0.24.0 — Tables: `ROLLBACK` undoes `ALTER TABLE` on a temp table (#477)
 - **What changed**: `ADD`, `DROP COLUMN` and `RENAME COLUMN` on a `#temp` table inside a transaction are undone by `ROLLBACK`. The rows went back, but the changed columns stayed.
 - **Who is affected**: Scripts that change the columns of a temp table in a transaction, roll it back, and then use the new columns.

@@ -35,7 +35,8 @@ public class ConnectionTransportSecurityRule : ILintRule
         return Task.FromResult<IEnumerable<LintResult>>(results);
     }
 
-    private static IEnumerable<Statement> Flatten(Statement statement)
+    /// <summary>The statement and every statement in its blocks.</summary>
+    internal static IEnumerable<Statement> Flatten(Statement statement)
     {
         yield return statement;
         IEnumerable<Statement?> children = statement switch

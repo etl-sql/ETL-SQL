@@ -53,6 +53,17 @@ internal static class ConnectionDeclarations
         return LineageName.Validate(value);
     }
 
+    /// <summary>
+    /// What to warn about the lineage name of a connection, or null. The server is compared only if the script
+    /// itself says it openly: for a protected or shared one, the warning would confirm a guess.
+    /// </summary>
+    public static string? LineageNameWarning(
+        string alias, string? lineageName, IDataSource? previous, IReadOnlySet<string> opened, bool isShared, string? type, string? target, IReadOnlyDictionary<string, string>? options)
+    {
+        bool isOpen = !isShared && ProtectionBoundary.OnlyCredentials(opened) && (previous is null || Find(previous)?.BuiltBy is not null);
+        return LineageName.WarningFor(alias, lineageName ?? (previous is null ? null : LineageNameOf(previous)), isOpen ? LineageName.ServersIn(type, target, options) : []);
+    }
+
     private static Declaration? Find(IDataSource dataSource) =>
         Declarations.TryGetValue(dataSource, out var declaration) ? declaration : null;
 

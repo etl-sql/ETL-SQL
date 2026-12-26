@@ -88,7 +88,11 @@ because it can mean something else here. Files that were exported before still i
 - On a shared connection, a name that the administrator set can't be changed in a script. If there is none, a script can
   add one. The existing rule for shared options already does this.
 - The name is meant to be seen. `SET NO_SAVE_CONNECTION = ON` neither hides it nor replaces it with a placeholder when
-  the script is saved.
+  the script is saved, and `SET CONNECTION_ENCRYPTION = ON` leaves it as plain text.
+- An encrypted or protected value is an error, because it would have to be opened to be shown.
+- A name that contains the server name or looks like a connection string gives a warning, in the editor and in the run.
+  It is not an error, because a server can be called `sales`. A server from a protected value or a shared connection is
+  not compared: the warning would confirm a guess.
 
 ## What changes for users
 

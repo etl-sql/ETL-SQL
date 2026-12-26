@@ -168,6 +168,7 @@ public class LineageTracker : ILineageTracker
     /// </summary>
     private static string? HiddenName(LineageEntry entry, string table, bool resolved)
     {
+        // COMPAT_BREAK: 0.24 — the database used to be shown in place of the alias.
         int parts = table.Split('.').Length;
         bool withProject = WrittenWithProject(entry, table);
         if (withProject && parts <= 3) return WithoutProject(table);

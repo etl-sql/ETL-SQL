@@ -63,15 +63,25 @@ public static partial class ProtectionBoundary
     public static ValueTask<object?> EvaluateConnectionOption(
         this IEvaluationContext context, string key, Expression? expression, Row row, ISet<string>? opened = null)
     {
+        if (LineageName.IsOption(key)) return EvaluateLineageName(context, expression, row);
         var isSealed = IsSealedLiteral(expression);
-        if (isSealed && LineageName.IsOption(key))
-            throw new ProtectedValueException(ProtectedValueException.ToDestination,
-                $"{LineageName.Option} is shown in lineage, so it can't be an encrypted value. Write the name as plain text.");
         if (isSealed) opened?.Add(key);
         return isSealed || IsCredentialOption(key)
             ? context.EvaluateValue(expression, row, decryptSensitive: true)
             : context.EvaluateOperand(expression, row);
     }
+
+    private static async ValueTask<object?> EvaluateLineageName(IEvaluationContext context, Expression? expression, Row row)
+    {
+        var value = IsSealedLiteral(expression) ? null : await context.EvaluateValue(expression, row);
+        return value is ProtectedValue || IsSealedLiteral(expression)
+            ? throw new ProtectedValueException(ProtectedValueException.ToDestination,
+                $"{LineageName.Option} is shown in lineage as plain text, so it can't be an encrypted or protected value. Use a general name that tells your users where the data comes from, such as 'Sales Warehouse', without a server name or connection string.")
+            : value;
+    }
+
+    /// <summary>True if no setting other than a credential was opened from a protected value.</summary>
+    public static bool OnlyCredentials(IEnumerable<string> opened) => opened.All(IsCredentialOption);
 
     /// <summary>The name that stands for a connection's target in a set of opened settings.</summary>
     public const string TargetSetting = "";
@@ -109,7 +119,7 @@ public static partial class ProtectionBoundary
     {
         var settings = new List<string> { type.ToUpperInvariant() };
         // A target built from options repeats them, so one opened setting keeps the whole target out.
-        if (opened.All(IsCredentialOption)) settings.Add(WithoutCredentials(target ?? ""));
+        if (OnlyCredentials(opened)) settings.Add(WithoutCredentials(target ?? ""));
         foreach (var (name, value) in (options ?? new Dictionary<string, string>()).OrderBy(o => o.Key, StringComparer.OrdinalIgnoreCase))
             if (!IsCredentialOption(name) && !opened.Contains(name))
                 settings.Add(name.ToUpperInvariant() + "=" + WithoutCredentials(value));

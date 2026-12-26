@@ -124,6 +124,8 @@ public class AlterConnectionStatementHandler(
             context, connectionType ?? string.Empty, connector.GetHost(target, options), target);
 
         var newDs = connector.CreateDataSource(context, target, options);
+        if (ConnectionDeclarations.LineageNameWarning(stmt.ConnectionName, lineageName, existingDs, opened, isShared: false, connectionType, target, options) is { } warning)
+            _logger.Warning("{Warning}", warning);
 
         if (context.IsWhatIf)
         {

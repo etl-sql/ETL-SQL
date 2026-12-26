@@ -213,6 +213,12 @@ compare the results with the ones of the old version. A difference is usually a 
 - **PGP output uses AES-256 and SHA-512.** Check that partners can read it. If not, set `PGP_CIPHER` and
   `PGP_HASH` on the statement.
 
+### Lineage
+
+- **With `SET NO_SAVE_CONNECTION = ON`, lineage shows the alias of a connection and not its database**, such as
+  `dw.dbo.Orders` instead of `Sales.dbo.Orders`. Give the connection a
+  [`LINEAGE_NAME`](../../reference/statements/ddl/lineage-name.md) to choose what is shown.
+
 ### Native SQL and generated scripts
 
 - **Native SQL joins an open ETL-SQL transaction**, so `ROLLBACK` undoes it. Move SQL that must persist outside

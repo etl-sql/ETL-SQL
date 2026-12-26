@@ -174,7 +174,9 @@ public sealed class LineageNameTests : IAsyncDisposable
         Assert.Contains("LINEAGE_NAME", Assert.Single(log.Warnings));
     }
 
+    /// <summary>It was Sales.dbo.Orders before.</summary>
     [Theory]
+    [Trait("CompatBreak", "0.24")]
     [InlineData("MSSQL(SERVER='hidden-place.invalid', DATABASE='Sales')", "db.dbo.Orders", "db.dbo.Orders")]
     [InlineData("MSSQL(SERVER='hidden-place.invalid', DATABASE='Sales')", "db.Archive.dbo.Orders", "db.Archive.dbo.Orders")]
     [InlineData("SNOWFLAKE(ACCOUNT='hidden-place', DATABASE='Sales', USER='u', PASSWORD='p')", "db.dbo.Orders", "db.dbo.Orders")]
@@ -454,6 +456,78 @@ public sealed class LineageNameTests : IAsyncDisposable
         var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("USE PASSWORD = 'save-pass';\n" + text));
         Assert.DoesNotContain("secret value", error.ToString());
         Assert.DoesNotContain("Unexpected token", error.Message);
+    }
+
+    /// <summary>The name is public, so it must not tell what NO_SAVE_CONNECTION hides.</summary>
+    [Theory]
+    [InlineData("MSSQL(SERVER='prod-sql01', DATABASE='Sales', LINEAGE_NAME='prod-sql01')", "server name")]
+    [InlineData("MSSQL(SERVER='tcp:PROD-SQL01.corp.example,1433', DATABASE='Sales', LINEAGE_NAME='Sales (prod-sql01)')", "server name")]
+    [InlineData("MSSQL(SERVER='prod-sql01\\inst', DATABASE='Sales', LINEAGE_NAME='prod-sql01_sales')", "server name")]
+    [InlineData("MSSQL('Server=prod-sql01;Database=Sales', LINEAGE_NAME='prod-sql01')", "server name")]
+    [InlineData("MSSQL('Data Source=prod-sql01.corp.example;Initial Catalog=Sales', LINEAGE_NAME='prod-sql01')", "server name")]
+    [InlineData("POSTGRES(HOST='pg7.corp.example', DATABASE='Sales', LINEAGE_NAME='pg7 Sales')", "server name")]
+    [InlineData("MSSQL(SERVER='prod-sql01', DATABASE='Sales', LINEAGE_NAME='Server=other;Database=Sales')", "connection string")]
+    [InlineData("MSSQL(SERVER='prod-sql01', DATABASE='Sales', LINEAGE_NAME='Sales Warehouse')", null)]
+    [InlineData("MSSQL(SERVER='prod', DATABASE='Sales', LINEAGE_NAME='Products')", null)]
+    [InlineData("MSSQL(SERVER='10.0.0.5', DATABASE='Sales', LINEAGE_NAME='Top 10')", null)]
+    [InlineData("MSSQL(SERVER='localhost', DATABASE='Sales', LINEAGE_NAME='localhost')", null)]
+    [InlineData("SQLITE('Data Source=orders.db', LINEAGE_NAME='Orders')", null)]
+    public async Task ANameThatShowsTheServerGivesAWarning(string connection, string? reason)
+    {
+        var sql = $"CREATE CONNECTION dw AS {connection};";
+        var linter = new ETL_SQL.Analysis.Linting.Linter();
+        linter.AddRule(new ETL_SQL.Analysis.Linting.Rules.LineageNameRule());
+        var found = (await linter.AnalyzeAsync(new Parser(new Lexer(sql).Tokenize(), sql).Parse(), new ETL_SQL.Analysis.Linting.DefaultLintContext()))
+            .Select(r => r.Message).ToList();
+        foreach (var messages in new[] { found, await NameWarningsAsync(sql) })
+        {
+            if (reason == null) Assert.Empty(messages);
+            else Assert.Contains(reason, Assert.Single(messages));
+            Assert.All(messages, m => Assert.DoesNotContain("sql01", m, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Theory]
+    [InlineData("DECLARE @s VARCHAR(50) = 'prod-sql01'; CREATE CONNECTION dw AS MSSQL(SERVER=@s, DATABASE='d', LINEAGE_NAME='prod-sql01');", 1)]
+    [InlineData("CREATE CONNECTION dw AS MSSQL(SERVER='prod-sql01', DATABASE='d'); ALTER CONNECTION dw WITH (LINEAGE_NAME='prod-sql01');", 1)]
+    [InlineData("CREATE CONNECTION dw AS MSSQL(SERVER='other', DATABASE='d', LINEAGE_NAME='prod-sql01'); CREATE OR ALTER CONNECTION dw AS MSSQL(SERVER='prod-sql01');", 1)]
+    // A warning would confirm a server that the script keeps secret.
+    [InlineData("CREATE CONNECTION dw AS MSSQL(SERVER='{0}', DATABASE='d', LINEAGE_NAME='secret-place');", 0)]
+    [InlineData("CREATE CONNECTION dw AS MSSQL(SERVER='{0}', DATABASE='d'); ALTER CONNECTION dw WITH (LINEAGE_NAME='secret-place');", 0)]
+    public async Task TheWarningKnowsWhatTheRunKnows(string sql, int warnings)
+    {
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, sql, ETL_SQL.Common.CryptoUtils.Encrypt("secret-place", "save-pass"));
+        Assert.Equal(warnings, (await NameWarningsAsync("USE PASSWORD = 'save-pass';\n" + text)).Count);
+    }
+
+    [Fact]
+    public async Task AWarningDoesNotConfirmTheServerOfASharedConnection()
+    {
+        var ev = await WithSharedAsync("", ("SERVER", "secret-place"));
+        Assert.Empty(await NameWarningsAsync("CREATE CONNECTION dw AS MOCKDB('SHARED:sales', LINEAGE_NAME='secret-place');", ev));
+        Assert.Single(await NameWarningsAsync("CREATE CONNECTION open AS MOCKDB(SERVER='secret-place', LINEAGE_NAME='secret-place');", ev));
+    }
+
+    [Theory]
+    [InlineData("USE PASSWORD = 'save-pass'; CREATE CONNECTION x AS MOCKDB(LINEAGE_NAME='{0}');")]
+    [InlineData("DECLARE @n SENSITIVE = 'secret value'; CREATE CONNECTION x AS MOCKDB(LINEAGE_NAME=@n);")]
+    public async Task TheErrorForAProtectedNameSaysWhatToDo(string sql)
+    {
+        var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, sql, ETL_SQL.Common.CryptoUtils.Encrypt("secret value", "save-pass"));
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(text));
+        Assert.Contains("Use a general name that tells your users where the data comes from, such as 'Sales Warehouse'", error.Message);
+    }
+
+    private async Task<List<string>> NameWarningsAsync(string sql, Evaluator? ev = null)
+    {
+        ev ??= await RunAsync("");
+        var messages = new List<string>();
+        void Keep(string message, string? session, ConsoleColor color) => messages.Add(message);
+        ev.Logger.OnMessage += Keep;
+        await RunAsync(sql, ev);
+        ev.Logger.OnMessage -= Keep;
+        Assert.Contains(messages, m => m.Contains("created"));
+        return messages.Where(m => m.Contains("LINEAGE_NAME")).ToList();
     }
 
     /// <summary>A tag has an entry of its own, which must know its connection as the others do.</summary>
