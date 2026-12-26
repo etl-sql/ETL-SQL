@@ -382,7 +382,7 @@ exit ([int]$env:FIXTURE_EXIT)
       assert.equal(result.status, exit === 0 ? 0 : 1, `${rid}/${exit}: ${result.stdout} ${result.stderr}`);
       const actual = JSON.parse(readFileSync(receipt, 'utf8'));
       assert.equal(actual.ScriptPath, rid === 'win-x64' ? 'scripts/Build-WindowsNativePackages.ps1' : 'scripts/publish-release.ps1');
-      const expectedArgs = rid === 'win-x64' ? [] : ['-Platforms', rid];
+      const expectedArgs = rid === 'win-x64' ? [] : ['-Platforms', rid, '-IncludeStandaloneCli'];
       assert.deepEqual(actual.ScriptArguments ?? [], expectedArgs);
       assert.equal(actual.TimeoutSeconds, 4500);
       assert.equal(actual.EvidenceDirectory, `artifacts/native-packages/${rid}/publish-process`);
