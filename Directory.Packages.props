@@ -32,6 +32,8 @@
     <PackageVersion Include="MailKit" Version="4.17.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.0.2" />
     <PackageVersion Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="7.0.2" />
+    <!-- This metapackage supplies the native bundle and no DLL. Keep its dependency graph stable
+         while pinning the actual Microsoft.Data.Sqlite.dll via Core below. -->
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <!-- Share the same transitive runtime files across Portal, CLI and the service. -->
     <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="$(EFCoreVersion)" />

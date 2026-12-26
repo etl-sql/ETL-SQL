@@ -189,7 +189,18 @@ try {
 
     # 3. Link MSI
     Write-Host "Linking MSI package..." -ForegroundColor Gray
-    & $WixToolset.Light Installer.wixobj wwwroot.wixobj runtime.wixobj -o "ETL-SQL-v$Version.msi" -ext WixUIExtension
+    # The native SQLite binary has a version but no MSI language. Keep ICE60 active
+    # for every other file and preserve the original diagnostic in verbose output.
+    [xml]$harvest = Get-Content -LiteralPath 'runtime.wxs' -Raw
+    $sqlite = $harvest.SelectSingleNode('//*[local-name()="File" and @Source="$(var.RuntimeSource)\e_sqlite3.dll"]')
+    & $WixToolset.Light Installer.wixobj wwwroot.wixobj runtime.wixobj -o "ETL-SQL-v$Version.msi" -ext WixUIExtension |
+        ForEach-Object {
+            if ($sqlite -and $_ -cmatch 'warning LGHT1076 : ICE60: The file (\w+) .*Language column\.$' -and $Matches[1] -ceq $sqlite.Id) {
+                Write-Verbose $_
+            } else {
+                $_
+            }
+        }
     if ($LASTEXITCODE -ne 0) {
         Write-Error "light.exe failed (exit code $LASTEXITCODE)"
         exit $LASTEXITCODE

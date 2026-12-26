@@ -103,6 +103,14 @@ function Get-Command {
 function Invoke-FakeWix {
     param($Tool)
     $global:SharedWindowsFixtureWixCalls.Add(@{ tool = $Tool; arguments = @($args) })
+    if ($Tool -eq 'heat' -and $args -contains 'SharedRuntime') {
+        Set-Content -LiteralPath 'runtime.wxs' -Value '<Wix><File Id="filSqlite" Source="$(var.RuntimeSource)\e_sqlite3.dll" /></Wix>'
+    }
+    if ($Tool -eq 'light') {
+        'warning LGHT1076 : ICE60: The file filSqlite should have a language specified in the Language column.'
+        'warning LGHT1076 : ICE60: The file filOther should have a language specified in the Language column.'
+        'warning LGHT1076 : ICE30: The file filSqlite has another problem.'
+    }
     if ($Tool -eq 'light') { [IO.File]::WriteAllText((Join-Path $fixture 'src/ETL-SQL.Installer/ETL-SQL-v0.22.0.msi'), 'synthetic MSI') }
     $global:LASTEXITCODE = 0
 }
@@ -151,7 +159,9 @@ return $output
     }
     if (Test-Path -LiteralPath (Join-Path $payload 'bin/web.config')) { throw 'A host owns the shared IIS configuration.' }
     $original = (Get-FileHash -LiteralPath (Join-Path $payload 'bin/ETL-SQL.exe')).Hash
-    & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
+    $linkOutput = & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
+    if (($linkOutput -match 'ICE60: The file filSqlite') -or !($linkOutput -match 'ICE60: The file filOther') -or
+        !($linkOutput -match 'ICE30: The file filSqlite')) { throw 'Unexpected WiX diagnostic filtering.' }
     if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:SharedWindowsFixtureWixCalls.Count -ne 4) { throw 'MSI packaging republished or skipped WiX.' }
     $candle = $global:SharedWindowsFixtureWixCalls | Where-Object tool -eq 'candle'
     if ($candle.arguments -notcontains "-dPublishDir=$(Join-Path $payload 'bin')") { throw 'WiX did not consume the shared payload.' }
