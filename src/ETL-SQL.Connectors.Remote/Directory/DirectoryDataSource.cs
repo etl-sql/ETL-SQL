@@ -55,7 +55,7 @@ namespace ETL_SQL.Connectors.Directory
             }
         }
 
-        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult((IEnumerable<string>)new[] { "FileName", "Path", "Extension", "Size", "LastModified", "IsReadOnly", "CreationTime" });
+        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(DirectoryListing.Columns);
 
         public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) =>
             ReadBatches(batchSize, CancellationToken.None);
@@ -68,16 +68,7 @@ namespace ETL_SQL.Connectors.Directory
             if (!System.IO.Directory.Exists(Path)) yield break;
 
             int count = 0;
-            var columns = await GetColumnsAsync();
-            DataTable NewBatch()
-            {
-                var batch = new DataTable();
-                batch.SetColumns(columns);
-                batch.Schema.AddAlias("Name", batch.Schema.GetIndex("FileName"));
-                return batch;
-            }
-
-            var currentBatch = NewBatch();
+            var currentBatch = DirectoryListing.CreateTable();
             var files = _subfolders
                 ? DirectoryListing.Enumerate(Path, true, 0, _context, effectiveCancellationToken)
                 : new DirectoryInfo(Path).EnumerateFiles();
@@ -85,22 +76,13 @@ namespace ETL_SQL.Connectors.Directory
             foreach (var info in files)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                var row = currentBatch.NewRow();
-                row["FileName"] = info.Name;
-                row["Path"] = info.FullName;
-                row["Extension"] = info.Extension;
-                row["Size"] = (decimal)info.Length;
-                row["LastModified"] = info.LastWriteTime;
-                row["IsReadOnly"] = info.IsReadOnly;
-                row["CreationTime"] = info.CreationTime;
-
-                await currentBatch.AddRowAsync(row);
+                await currentBatch.AddRowAsync(DirectoryListing.CreateRow(currentBatch, info, Path));
                 count++;
 
                 if (count >= batchSize)
                 {
                     yield return currentBatch;
-                    currentBatch = NewBatch();
+                    currentBatch = DirectoryListing.CreateTable();
                     count = 0;
                 }
             }

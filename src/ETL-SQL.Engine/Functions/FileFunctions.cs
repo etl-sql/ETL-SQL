@@ -412,9 +412,7 @@ namespace ETL_SQL.Engine.Functions
 
         private static async Task<object?> FileList(List<object?> args, IExecutionContext context)
         {
-            var table = new DataTable();
-            table.SetColumns(new[] { "Name", "Path", "Extension", "Size", "LastModified" });
-            table.Schema.AddAlias("FileName", table.Schema.GetIndex("Name"));
+            var table = DirectoryListing.CreateTable();
 
             if (args.Count < 1 || args[0] == null) return table;
             string path = AuthorizeLocalPath(context, args[0]?.ToString() ?? "", FileSystemAccessKind.Enumerate);
@@ -425,14 +423,7 @@ namespace ETL_SQL.Engine.Functions
             foreach (var fi in DirectoryListing.Enumerate(path, recursive, depth: 0, context))
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                await table.AddRowAsync(new Row
-                {
-                    ["Name"] = fi.Name,
-                    ["Path"] = fi.FullName,
-                    ["Extension"] = fi.Extension,
-                    ["Size"] = (decimal)fi.Length,
-                    ["LastModified"] = fi.LastWriteTime
-                });
+                await table.AddRowAsync(DirectoryListing.CreateRow(table, fi, path));
             }
             return table;
         }

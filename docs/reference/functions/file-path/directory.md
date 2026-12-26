@@ -15,11 +15,9 @@ DIRECTORY(path [, recursive])
 
 ## Returns
 
-Returns a table of directory entries with five columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, and `LASTMODIFIED` (same schema as [`FILE_LIST`](file_list.md)).
+Returns a table with one row per file. The columns in order are `file_name`, `path`, `extension`, `size`, `last_modified`, `is_read_only`, `creation_time`, `relative_path`, `is_hidden`.
 
-You can also select `FileName` as an alias for `Name`. `SELECT *` keeps the five columns above.
-
-For a named directory connection with a seven-column schema (`FileName`, `Path`, `Extension`, `Size`, `LastModified`, `IsReadOnly`, `CreationTime`), see the [`DIRECTORY` connector](../../connectors/services/directory.md).
+See the [DIRECTORY listing schema](../../connectors/services/directory.md#result-set-schema) for types and legacy aliases. The result matches both local listing functions and named directory connections.
 
 ## Null Behavior
 
@@ -43,7 +41,7 @@ FROM DIRECTORY('inbound');
 ```
 
 ```sql
-SELECT path, size
+SELECT relative_path, size
 FROM DIRECTORY('inbound', TRUE)
 WHERE path LIKE '%.csv';
 ```

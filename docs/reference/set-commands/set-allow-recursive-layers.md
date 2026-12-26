@@ -21,7 +21,7 @@ For a script and input directory in approved safe zones, allow up to seven level
 
 ```sql
 SET ALLOW_RECURSIVE_LAYERS = 7;
-SELECT Name FROM FILE_LIST('input', TRUE);
+SELECT file_name FROM FILE_LIST('input', TRUE);
 ```
 
 ## References

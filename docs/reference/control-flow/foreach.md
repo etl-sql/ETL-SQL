@@ -67,10 +67,10 @@ CREATE CONNECTION landing_dir AS DIRECTORY(PATH='C:\etl\landing');
 CREATE CONNECTION dest_db     AS MSSQL(SERVER='dw.internal', DATABASE='analytics');
 
 -- 1. Discover all unprocessed daily CSV drops
-SELECT file_name, file_path, file_size_bytes 
+SELECT file_name, path, size
 INTO #files_to_process
-FROM landing_dir.files
-WHERE file_extension = '.csv' AND file_name LIKE 'orders_%';
+FROM landing_dir
+WHERE extension = '.csv' AND file_name LIKE 'orders_%';
 
 -- 2. Process each file in an isolated batch loop
 FOREACH @f IN #files_to_process
@@ -79,7 +79,7 @@ BEGIN
 
   BEGIN TRY
     -- Ingest and stage current file
-    CREATE CONNECTION current_csv AS FLATFILE(PATH=@f.file_path);
+    CREATE CONNECTION current_csv AS FLATFILE(PATH=@f.path);
     SELECT order_id, customer_id, amount, order_date INTO #batch_stage FROM current_csv.data;
 
     -- Load into analytics warehouse
@@ -87,12 +87,12 @@ BEGIN
     SELECT order_id, customer_id, amount, order_date FROM #batch_stage;
 
     -- Archive successfully processed file
-    MOVE FILE @f.file_path TO 'C:\etl\archive\' + @f.file_name;
+    MOVE FILE @f.path TO 'C:\etl\archive\' + @f.file_name;
     DROP TABLE #batch_stage;
   END TRY
   BEGIN CATCH
     PRINT 'Error processing ' + @f.file_name + ': ' + ERROR_MESSAGE();
-    MOVE FILE @f.file_path TO 'C:\etl\quarantine\' + @f.file_name;
+    MOVE FILE @f.path TO 'C:\etl\quarantine\' + @f.file_name;
   END CATCH
 END;
 

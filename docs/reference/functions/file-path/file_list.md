@@ -16,12 +16,9 @@ FILE_LIST(path, recursive)
 
 ## Returns
 
-Returns a table with five columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, and `LASTMODIFIED`.
+Returns a table with one row per file. The columns in order are `file_name`, `path`, `extension`, `size`, `last_modified`, `is_read_only`, `creation_time`, `relative_path`, `is_hidden`.
 
-You can also select `FileName` as an alias for `Name`. `SELECT *` keeps the five columns above.
-
-> [!NOTE]
-> Use [`FILE_CREATED`](file_created.md) or [`FILE_READONLY`](file_readonly.md) when you need creation time or read-only status for a specific file, or use a named [`DIRECTORY` connection](../../connectors/services/directory.md) for the seven-column connector schema (`FileName`, `Path`, `Extension`, `Size`, `LastModified`, `IsReadOnly`, `CreationTime`).
+See the [DIRECTORY listing schema](../../connectors/services/directory.md#result-set-schema) for types and legacy aliases. The result matches both local listing functions and named directory connections.
 
 ## Null Behavior
 
@@ -32,23 +29,23 @@ Returns no rows when `path` is `NULL` or the directory cannot be listed.
 - `path` must pass the engine path-resolution guardrails.
 - Symbolic links and directory junctions are skipped during enumeration and recursion so traversal never leaves the authorized root.
 - Each enumerated file counts toward the script's file-operation limit (`SET ALLOW_FILE_OPERATIONS`), and recursive traversal defaults to five levels. Raising the limit with [SET ALLOW_RECURSIVE_LAYERS](../../set-commands/set-allow-recursive-layers.md) requires approved safe zones for the script and directory.
-- Use `WHERE EXTENSION = '.csv'` to filter by file type.
+- Use `WHERE extension = '.csv'` to filter by file type.
 - Static schema validation treats `FILE_LIST` as an opaque scope: qualified columns on joined physical tables are still validated, while unqualified columns in mixed queries with `FILE_LIST` are indeterminate and do not warn.
 
 ## Examples
 
 ```sql
-SELECT NAME, SIZE, LASTMODIFIED
+SELECT file_name, size, last_modified
 INTO #incoming
 FROM FILE_LIST('C:\Data\Incoming\')
-WHERE EXTENSION = '.csv'
-ORDER BY LASTMODIFIED DESC;
+WHERE extension = '.csv'
+ORDER BY last_modified DESC;
 ```
 
 ```sql
 SELECT *
 FROM FILE_LIST('C:\Reports\', TRUE)
-WHERE SIZE > 1048576;
+WHERE size > 1048576;
 ```
 
 ## References

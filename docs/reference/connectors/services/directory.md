@@ -15,17 +15,19 @@ Recursive listings skip symbolic links and junctions and respect the session's d
 
 ## Result-set schema
 
-Querying a `DIRECTORY` connection via `SELECT` returns:
+The connector, [DIRECTORY()](../../functions/file-path/directory.md) and [FILE_LIST()](../../functions/file-path/file_list.md) return one row per file. `SELECT *` returns these columns in order.
 
-- `FileName` (STRING) â€” filename with extension.
-- `Path` (STRING) â€” absolute path to the file.
-- `Extension` (STRING) â€” file extension (including dot).
-- `Size` (DECIMAL) â€” file size in bytes.
-- `LastModified` (DATETIME) â€” last write time.
-- `IsReadOnly` (BIT) â€” `TRUE` if the file is read-only.
-- `CreationTime` (DATETIME) â€” time the file was created.
+- **file_name** (STRING) — Filename including its extension.
+- **path** (STRING) — Absolute path to the file.
+- **extension** (STRING) — Extension including the leading dot, or an empty string.
+- **size** (DECIMAL) — File size in bytes.
+- **last_modified** (DATETIME) — Last write time in local time.
+- **is_read_only** (BIT) — Whether the file has the read-only attribute.
+- **creation_time** (DATETIME) — Creation time reported by the filesystem in local time.
+- **relative_path** (STRING) — Path from the listed directory using the host's path separator. For a top-level file this equals `file_name`.
+- **is_hidden** (BIT) — Whether the filesystem reports the file itself as hidden. Hidden files are included.
 
-You can also select `Name` as an alias for `FileName`. `SELECT *` keeps the seven columns above.
+Existing queries can still reference `Name` or `FileName` for `file_name`, `LastModified` for `last_modified`, `IsReadOnly` for `is_read_only` and `CreationTime` for `creation_time`. These aliases do not add wildcard columns.
 
 ## Authentication
 
@@ -36,8 +38,10 @@ Directory connector uses host process file system permissions.
 ```sql
 CREATE CONNECTION data_dir AS DIRECTORY(PATH = 'Incoming', CREATE = OFF, SUBFOLDERS = ON);
 
--- Include the full path to distinguish files with the same name.
-SELECT Name, Path, Size, LastModified FROM data_dir;
+-- Keep the folder structure and exclude hidden files.
+SELECT relative_path, size, last_modified
+FROM data_dir
+WHERE is_hidden = FALSE;
 ```
 
 ## Path resolution
