@@ -143,7 +143,17 @@ public static class OutputClauseHelper
                 {
                     alignedBatches = context.AlignColumns(alignedBatches, targetCols);
                 }
-                await DestinationReplacement.StoreResultAsync(context, output.IntoTable.TableName, intoDest, alignedBatches);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, output.IntoTable, intoDest, output);
+                try
+                {
+                    await DestinationReplacement.StoreResultAsync(context, output.IntoTable.TableName, intoDest, alignedBatches);
+                    WriteOutcomeTracker.Complete(writeScope, outputRows.Count, intoDest, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(outputRows.Count, ex.Message);
+                    throw;
+                }
             }
             else
             {

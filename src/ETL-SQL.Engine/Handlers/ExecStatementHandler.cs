@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
@@ -73,6 +74,8 @@ public class ExecStatementHandler : IStatementHandler
                 context.Log($"Executing remote SQL on {connName}{paramSummary}...");
                 if (context.IsWhatIf)
                 {
+                    if (stmt.IntoTable != null)
+                        WriteOutcomeTracker.RecordDryRun(context, stmt.IntoTable, null, "dry-run row count not computed for EXEC INTO", stmt);
                     context.Log($"WHAT IF: Would execute remote SQL on {connName}{paramSummary}:\n{displaySql}", ConsoleColor.Yellow);
                     return;
                 }
@@ -126,7 +129,7 @@ public class ExecStatementHandler : IStatementHandler
                         // every rowset under the first one's columns.
                         var captured = ResultCapture.Select(resultSets, stmt.IntoTable.TableName,
                             message => context.Log(message, ConsoleColor.Yellow));
-                        await LoadIntoTable(stmt.IntoTable, [captured], context);
+                        await LoadIntoTable(stmt.IntoTable, [captured], context, stmt);
                         context.Telemetry.RowsProcessed += captured.Rows.Count;
                     }
                     ResultCapture.GiveUniqueNames(context);
@@ -154,6 +157,7 @@ public class ExecStatementHandler : IStatementHandler
             {
                 if (context.IsWhatIf)
                 {
+                    WriteOutcomeTracker.RecordDryRun(context, stmt.IntoTable, null, "dry-run row count not computed for EXEC INTO", stmt);
                     context.Log($"WHAT IF: Would load EXEC result into {stmt.IntoTable.TableName}.", ConsoleColor.Yellow);
                     return;
                 }
@@ -162,7 +166,7 @@ public class ExecStatementHandler : IStatementHandler
                 var result = context.LastResult;
                 if (result == null || ReferenceEquals(result, resultBefore))
                     throw new ExecutionException($"EXEC ... INTO {stmt.IntoTable.TableName} at Line {stmt.Line}: the SQL returned no result set to load.");
-                await LoadIntoTable(stmt.IntoTable, [result], context);
+                await LoadIntoTable(stmt.IntoTable, [result], context, stmt);
             }
         }
     }
@@ -184,7 +188,7 @@ public class ExecStatementHandler : IStatementHandler
         return grouped;
     }
 
-    internal static async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context)
+    internal static async Task LoadIntoTable(TableReference target, List<DataTable> results, IExecutionContext context, AstNode? statement = null)
     {
         if (context.IsWhatIf)
             return;
@@ -217,8 +221,18 @@ public class ExecStatementHandler : IStatementHandler
                 await Task.CompletedTask;
             }
 
-            await DestinationReplacement.ReplaceAsync(context, tableName, targetSource, createdHere, GetBatches(), context.CancellationToken);
             int totalRows = results.Sum(r => r.Rows.Count);
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, target, targetSource, statement);
+            try
+            {
+                await DestinationReplacement.ReplaceAsync(context, tableName, targetSource, createdHere, GetBatches(), context.CancellationToken);
+                WriteOutcomeTracker.Complete(writeScope, totalRows, targetSource, context);
+            }
+            catch (Exception ex)
+            {
+                writeScope.Fail(totalRows, ex.Message);
+                throw;
+            }
             context.Log($"Loaded {totalRows} rows into {tableName}.");
         }
         else

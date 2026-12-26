@@ -159,7 +159,8 @@ namespace ETL_SQL.App
                 execution.DataQualityRuleFailures,
                 statementMetrics,
                 execution.RetryAllowed,
-                execution.RowsValidated);
+                execution.RowsValidated,
+                execution.TargetWriteMetrics);
         }
     }
 
@@ -191,5 +192,6 @@ namespace ETL_SQL.App
         IReadOnlyList<DataQualityRuleFailureMetric>? DataQualityRuleFailures = null,
         IReadOnlyList<StatementMetricsPayload>? StatementMetrics = null,
         bool RetryAllowed = true,
-        long? RowsValidated = null);
+        long? RowsValidated = null,
+        IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>? TargetWriteMetrics = null);
 }

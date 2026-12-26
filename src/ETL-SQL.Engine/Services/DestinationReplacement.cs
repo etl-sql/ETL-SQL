@@ -231,12 +231,23 @@ internal static class DestinationReplacement
     /// Replaces the named destination with a result that is already built, for <c>SHOW … INTO</c> and similar statements.
     /// A name that is not known yet becomes a temporary table.
     /// </summary>
-    public static async Task StoreResultAsync(IExecutionContext context, string destinationName, DataTable result)
+    public static async Task StoreResultAsync(IExecutionContext context, string destinationName, DataTable result, AstNode? statement = null)
     {
         var createdHere = !context.Connections.ContainsKey(destinationName);
         if (createdHere) context.Connections[destinationName] = new InMemoryDataSource();
-        var destination = await context.ResolveDataSourceAsync(new TableReference(destinationName));
-        await StoreResultAsync(context, destinationName, destination, One(result), createdHere);
+        var targetRef = new TableReference(destinationName);
+        var destination = await context.ResolveDataSourceAsync(targetRef);
+        using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, targetRef, destination, statement);
+        try
+        {
+            await StoreResultAsync(context, destinationName, destination, One(result), createdHere);
+            WriteOutcomeTracker.Complete(writeScope, result.Rows.Count, destination, context);
+        }
+        catch (Exception ex)
+        {
+            writeScope.Fail(result.Rows.Count, ex.Message);
+            throw;
+        }
     }
 
     /// <summary>Replaces an already resolved destination with a result that is already built.</summary>

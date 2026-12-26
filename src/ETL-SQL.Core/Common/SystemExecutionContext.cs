@@ -158,6 +158,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public bool CaseSensitiveComparison { get; set; }
     public bool DataQualityDryRun { get; set; }
     public Quality.DataQualityReport DataQuality { get; } = new();
+    public Execution.Effects.TargetWriteOutcomes TargetWriteOutcomes { get; } = new();
 
     public Stack<Row> OuterRowStack { get; } = new();
     public LruCache<SubqueryCacheKey, Data.SubqueryResult> SubqueryCache { get; } = new(5000);

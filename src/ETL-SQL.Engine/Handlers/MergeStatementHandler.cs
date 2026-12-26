@@ -112,14 +112,24 @@ public class MergeStatementHandler : IStatementHandler
             var compiled = context.CompileQuery(stmt, targetSql.Dialect);
             if (context.IsWhatIf)
             {
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run count not supported for pushed-down MERGE", stmt);
                 _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown merge on {targetConnName}:\n{compiled.ToEscapedSql(targetSql.Dialect)}", ConsoleColor.Yellow);
             }
             else
             {
+                long affected = 0;
                 await foreach (var batch in MutationGuard.Statement(targetSql, () => targetSql.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values)))
                 {
-                    if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
+                    if (batch.RowsAffected >= 0)
+                    {
+                        context.Telemetry.RowsProcessed += batch.RowsAffected;
+                        affected += batch.RowsAffected;
+                    }
                 }
+                // PO D-4 / V-33: pushed-down MERGE does not separate inserts from updates/deletes.
+                WriteOutcomeTracker.RecordUnknown(
+                    context, stmt.TargetTable, targetSql, affected,
+                    "MERGE insert count not reported by the connector", stmt);
             }
             return;
         }
@@ -279,6 +289,7 @@ public class MergeStatementHandler : IStatementHandler
         // Apply Mutations
         if (context.IsWhatIf)
         {
+            WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, rowsToAdd.Count, statement: stmt);
             _logger.WriteLine($"WHAT IF: Would perform in-memory merge on {target.GetType().Name}. Actions: {processedCount}.", ConsoleColor.Yellow);
         }
         else
@@ -287,8 +298,19 @@ public class MergeStatementHandler : IStatementHandler
 
             _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
             var finalBatch = await CreateDataTable(finalRows, await target.GetColumnsAsync(context.CancellationToken));
-            await DestinationReplacement.RewriteAsync(
-                context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
+            // PO D-4: initial ROWS_WRITTEN counts inserted rows only (rowsToAdd.Count), not updates or deletes.
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, target, stmt);
+            try
+            {
+                await DestinationReplacement.RewriteAsync(
+                    context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
+                WriteOutcomeTracker.Complete(writeScope, rowsToAdd.Count, target, context);
+            }
+            catch (Exception ex)
+            {
+                writeScope.Fail(rowsToAdd.Count, ex.Message);
+                throw;
+            }
         }
 
         context.Telemetry.RowsProcessed += processedCount;

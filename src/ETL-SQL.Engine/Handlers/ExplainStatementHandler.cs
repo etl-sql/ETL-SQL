@@ -127,7 +127,17 @@ public class ExplainStatementHandler : IStatementHandler
         if (stmt.IntoTable != null)
         {
             var destination = await context.ResolveDataSourceAsync(stmt.IntoTable);
-            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable.TableName, destination, new[] { plan }.ToAsyncEnumerable());
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.IntoTable, destination, stmt);
+            try
+            {
+                await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable.TableName, destination, new[] { plan }.ToAsyncEnumerable());
+                WriteOutcomeTracker.Complete(writeScope, plan.Rows.Count, destination, context);
+            }
+            catch (Exception ex)
+            {
+                writeScope.Fail(plan.Rows.Count, ex.Message);
+                throw;
+            }
             context.Log($"Query plan stored in {stmt.IntoTable.TableName}.");
         }
         else

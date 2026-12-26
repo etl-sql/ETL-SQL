@@ -88,6 +88,10 @@ public record ScriptExecutionResult(
     /// <summary>False when resource counters could not be captured (e.g. OOM, kill, timeout, or missing envelope).</summary>
     bool CountersAvailable = true,
     /// <summary>
+    /// Settled non-dry-run per-target write metrics for <c>ASSERT JOB</c> history.
+    /// </summary>
+    IReadOnlyList<Execution.Effects.TargetWriteRunMetric>? TargetWriteMetrics = null,
+    /// <summary>
     /// The sealed summary of the run's effect register, for a run that recorded its
     /// effects; null otherwise. Produced in the executing process, never read from the run's output.
     /// </summary>

@@ -396,6 +396,7 @@ public interface IJobHistoryStore
     /// </summary>
     Task<long> ImportJobHistoryAsync(JobHistoryEntry entry);
     Task SaveJobColumnMetricsAsync(long entryId, IEnumerable<DataQualityColumnMetric> metrics) => Task.CompletedTask;
+    Task SaveJobTargetWriteMetricsAsync(long entryId, IEnumerable<Core.Execution.Effects.TargetWriteRunMetric> metrics) => Task.CompletedTask;
 
     /// <summary>
     /// Persists the run's per-statement measurements — the flight recorder.
@@ -461,6 +462,9 @@ public interface IJobHistoryStore
         Task.FromResult<IReadOnlyList<JobDataQualityStatus>>(Array.Empty<JobDataQualityStatus>());
     Task<IReadOnlyList<ColumnRunMetrics>> GetRecentColumnMetricsAsync(JobId jobId, string? targetTable, string columnName, int limit = 100) =>
         Task.FromResult<IReadOnlyList<ColumnRunMetrics>>(Array.Empty<ColumnRunMetrics>());
+    Task<IReadOnlyList<Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(JobId jobId, string targetKey, int limit = 100) =>
+        Task.FromResult<IReadOnlyList<Core.Execution.Effects.TargetWriteRunMetric>>(
+            Array.Empty<Core.Execution.Effects.TargetWriteRunMetric>());
     Task<IEnumerable<JobHistoryEntry>> GetHistoryAsync(JobId jobId = default, int limit = 100);
 
     /// <summary>

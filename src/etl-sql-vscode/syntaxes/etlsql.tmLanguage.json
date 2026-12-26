@@ -108,7 +108,7 @@
                 },
                 {
                     "name": "keyword.operator.quality.etlsql",
-                    "match": "(?i)\\b(NOT\\s+NULL|NOT\\s+BLANK|UNIQUE_FIRST|UNIQUE_LAST|UNIQUE|MATCHES|CASTABLE|EXPR|EXISTS|LENGTH|BETWEEN|ROW_COUNT|NULL_PERCENT|FRESHNESS|QUARANTINE_PERCENT|WARN_PERCENT)\\b"
+                    "match": "(?i)\\b(NOT\\s+NULL|NOT\\s+BLANK|UNIQUE_FIRST|UNIQUE_LAST|UNIQUE|MATCHES|CASTABLE|EXPR|EXISTS|LENGTH|BETWEEN|ROW_COUNT|ROWS_WRITTEN|ROWS_QUARANTINED|NULL_PERCENT|FRESHNESS|QUARANTINE_PERCENT|WARN_PERCENT)\\b"
                 },
                 {
                     "name": "support.class.etlsql",

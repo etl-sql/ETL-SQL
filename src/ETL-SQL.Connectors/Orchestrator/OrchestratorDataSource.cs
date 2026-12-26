@@ -1474,6 +1474,16 @@ namespace ETL_SQL.Connectors.Orchestrator
                     $"ASSERT JOB {jobName}: historical NULL_PERCENT({columnName}) requires column run history, " +
                     "which is not exposed over an ORCHESTRATOR HTTP connection.");
 
+            public Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+                string? tenantId,
+                string jobName,
+                string targetKey,
+                int limit,
+                CancellationToken cancellationToken = default) =>
+                throw new ExecutionException(
+                    $"ASSERT JOB {jobName}: historical ROWS_WRITTEN/ROWS_QUARANTINED requires target write history, " +
+                    "which is not exposed over an ORCHESTRATOR HTTP connection.");
+
             public async Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(
                 string? tenantId,
                 string jobName,

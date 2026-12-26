@@ -21,6 +21,7 @@ public static class RunRecordServiceContract
     /// <summary>Earlier successful runs of a job, as <c>ASSERT JOB … OF HISTORICAL</c> compares with them.</summary>
     public const string RunMetrics = "metrics.runs";
     public const string ColumnMetrics = "metrics.columns";
+    public const string TargetWriteMetrics = "metrics.target-writes";
 
     public const string AlertState = "metrics.alert-state";
     public const string SaveAlertState = "metrics.save-alert-state";
@@ -59,6 +60,8 @@ public sealed record JobAnswer(JobRow? Found);
 public sealed record RunMetricsRequest(string Job, int Limit);
 
 public sealed record ColumnMetricsRequest(string Job, string? Target, string Column, int Limit);
+
+public sealed record TargetWriteMetricsRequest(string Job, string TargetKey, int Limit);
 
 public sealed record RecordList<T>(IReadOnlyList<T> Rows);
 

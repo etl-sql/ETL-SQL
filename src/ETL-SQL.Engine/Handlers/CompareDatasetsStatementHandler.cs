@@ -107,6 +107,7 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         // #234 C-5: a preview stops here, before the destination is emptied or written.
         if (await DestinationReplacement.StopForWhatIfAsync(context, stmt.TargetTable.TableName, createdHere))
         {
+            WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run row count not computed for COMPARE DATASETS", stmt);
             _logger.WriteLine($"WHAT IF: Would replace {stmt.TargetTable.TableName} with the differences found.", ConsoleColor.Yellow);
             return;
         }
@@ -122,7 +123,17 @@ public class CompareDatasetsStatementHandler(ILogger logger) : IStatementHandler
         int totalDiffs = 0;
 
         // #234 C-1, #259: staged file targets and temp tables keep their old contents until every diff row is written.
-        await DestinationReplacement.ReplaceAsync(context, stmt.TargetTable.TableName, targetDs, createdHere, DiffBatches(), context.CancellationToken);
+        using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, targetDs, stmt);
+        try
+        {
+            await DestinationReplacement.ReplaceAsync(context, stmt.TargetTable.TableName, targetDs, createdHere, DiffBatches(), context.CancellationToken);
+            WriteOutcomeTracker.Complete(writeScope, totalDiffs, targetDs, context);
+        }
+        catch (Exception ex)
+        {
+            writeScope.Fail(totalDiffs, ex.Message);
+            throw;
+        }
 
         context.Telemetry.RowsProcessed += totalDiffs;
         _logger.Info("COMPARE DATASETS complete: {DiffCount} diff rows staged into {Target}", totalDiffs, stmt.TargetTable.TableName);

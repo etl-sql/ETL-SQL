@@ -21,7 +21,8 @@ public static class QualityRunReporter
         string status,
         long rowsProcessed,
         DataQualityReport? report,
-        string? error = null) =>
+        string? error = null,
+        ETL_SQL.Core.Execution.Effects.TargetWriteOutcomes? targetWriteOutcomes = null) =>
         new(
             SchemaVersion,
             DateTimeOffset.UtcNow,
@@ -38,7 +39,8 @@ public static class QualityRunReporter
                 f.Column, f.Rule, f.Action.ToString().ToUpperInvariant(), f.Count, f.Owner)).ToArray()
                 ?? Array.Empty<QualityRuleEvidence>(),
             report?.ColumnMetrics.ToArray() ?? Array.Empty<DataQualityColumnMetric>(),
-            string.IsNullOrWhiteSpace(error) ? null : SecretRedactor.Redact(error));
+            string.IsNullOrWhiteSpace(error) ? null : SecretRedactor.Redact(error),
+            targetWriteOutcomes?.GetSummaries());
 
     public static async Task WriteAsync(
         string outputPath,
@@ -68,6 +70,27 @@ public static class QualityRunReporter
         foreach (var rule in evidence.RuleFailures)
             writer.WriteLine($"- {rule.Column} | {rule.Action} | {rule.Rule} | {rule.Count:N0}" +
                 (string.IsNullOrWhiteSpace(rule.Owner) ? string.Empty : $" | owner={rule.Owner}"));
+        if (evidence.TargetWrites is { Count: > 0 } targetWrites)
+        {
+            writer.WriteLine("Target Write Outcomes");
+            foreach (var target in targetWrites)
+            {
+                if (target.IsDryRun)
+                {
+                    var writeText = target.DryRunWouldWrite?.ToString("N0") ?? "unsupported";
+                    var qText = target.DryRunWouldQuarantine?.ToString("N0") ?? "0";
+                    writer.WriteLine($"- {target.DisplayName} | DRY RUN | would_write={writeText} | would_quarantine={qText}");
+                }
+                else
+                {
+                    var line = $"- {target.DisplayName} | committed={target.Committed:N0} | pending={target.Pending:N0} | " +
+                        $"rolled_back={target.RolledBack:N0} | unknown={target.Unknown:N0} | quarantined={target.Quarantined:N0}";
+                    if (target.StreamingAcknowledged > 0)
+                        line += $" | streaming_ack={target.StreamingAcknowledged:N0}";
+                    writer.WriteLine(line);
+                }
+            }
+        }
     }
 }
 
@@ -85,7 +108,8 @@ public sealed record QualityRunEvidence(
     long TotalFailures,
     IReadOnlyList<QualityRuleEvidence> RuleFailures,
     IReadOnlyList<DataQualityColumnMetric> ColumnMetrics,
-    string? Error);
+    string? Error,
+    IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteSummary>? TargetWrites = null);
 
 public sealed record QualityRuleEvidence(
     string Column,

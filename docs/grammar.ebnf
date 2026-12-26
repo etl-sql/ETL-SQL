@@ -200,6 +200,7 @@ assert_table_option = ( ( "IGNORE_ORDER" | "ORDERED" ) "=" ( "TRUE" | "FALSE" ) 
                     | ( "IGNORE_COLUMNS" "=" string_literal )
                     | ( "MESSAGE" "=" string_literal ) ;
 job_metric_predicate = "ROW_COUNT" ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
+                     | ( "ROWS_WRITTEN" | "ROWS_QUARANTINED" ) "(" table_reference ")" ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
                      | ( "QUARANTINE_PERCENT" | "WARN_PERCENT" ) ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
                      | "NULL_PERCENT" "(" table_column_reference ")" ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
                      | "FRESHNESS" "(" table_column_reference ")" job_comparison_operator retention_literal ;

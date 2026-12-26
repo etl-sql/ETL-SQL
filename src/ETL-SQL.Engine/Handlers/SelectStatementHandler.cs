@@ -109,6 +109,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             {
                 SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
                 await DestinationReplacement.StopForWhatIfAsync(context, intoName, createdHere);
+                WriteOutcomeTracker.RecordDryRun(context, intoTable, null, "dry-run row count not computed for SELECT INTO", statement);
                 context.Logger.Info($"WHAT IF: Would replace {intoTable.TableName} with the query result.");
                 return;
             }
@@ -173,6 +174,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             var tempReplace = DestinationReplacement.IsTempTable(destination);
             var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;
             var swapped = false;
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, intoTable, destination, statement);
             try
             {
                 // Import DB catalog metadata first so source comments inherit onto derived columns.
@@ -278,10 +280,12 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
                     swapped = true;
                 }
+                WriteOutcomeTracker.Complete(writeScope, totalRows, destination, context);
                 RecordSelectIntoCompletion(intoTable, context, totalRows);
             }
-            catch
+            catch (Exception ex)
             {
+                writeScope.Fail(0, ex.Message);
                 if (tempReplace && !swapped)
                 {
                     try { await writeTarget.DisposeAsync(); }

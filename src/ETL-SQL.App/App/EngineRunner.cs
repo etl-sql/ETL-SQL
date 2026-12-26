@@ -912,6 +912,8 @@ namespace ETL_SQL.App
                                     : null,
                                 evaluator.DataQuality.RowsValidated);
                             await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
+                            if (!evaluator.IsWhatIf)
+                                await historyStore.SaveJobTargetWriteMetricsAsync(auditHistoryId, evaluator.TargetWriteOutcomes.GetSettledHistoryMetrics());
                             await historyStore.SaveJobDataQualityFailuresAsync(auditHistoryId, evaluator.DataQuality.FailureMetrics);
                             await historyStore.SaveJobStatementMetricsAsync(
                                 auditHistoryId, CollectStatementMetrics(evaluator, runFailed: false));
@@ -1140,6 +1142,9 @@ namespace ETL_SQL.App
                     ? evaluator.DataQuality.ToHistoryPayload()
                     : null,
                 dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
+                targetWriteMetrics = evaluator is { IsWhatIf: false }
+                    ? evaluator.TargetWriteOutcomes.GetSettledHistoryMetrics()
+                    : null,
                 dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
                 statementMetrics = CollectStatementMetrics(evaluator, runFailed),
                 totalSpillReadBytes,
@@ -1180,7 +1185,8 @@ namespace ETL_SQL.App
                 status,
                 evaluator?.Telemetry.RowsProcessed ?? 0,
                 evaluator?.DataQuality,
-                error);
+                error,
+                evaluator?.TargetWriteOutcomes);
             if (ctx.QualitySummary && !ctx.IsSilentMode)
                 QualityRunReporter.WriteSummary(Console.Out, evidence);
             if (!string.IsNullOrWhiteSpace(ctx.OutputJsonPath))

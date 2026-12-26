@@ -112,6 +112,20 @@ public interface IJobMetricsProvider
         CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<ColumnRunMetrics>>(Array.Empty<ColumnRunMetrics>());
 
+    /// <summary>
+    /// Returns recent successfully completed non-replay per-target write metrics for
+    /// <paramref name="targetKey"/>. Missing storage in an older orchestrator returns an empty
+    /// list rather than failing a rolling upgrade (AC-6).
+    /// </summary>
+    Task<IReadOnlyList<Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+        string? tenantId,
+        string jobName,
+        string targetKey,
+        int limit,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Execution.Effects.TargetWriteRunMetric>>(
+            Array.Empty<Execution.Effects.TargetWriteRunMetric>());
+
     Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(
         string? tenantId,
         string jobName,

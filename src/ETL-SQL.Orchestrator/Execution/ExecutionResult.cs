@@ -32,6 +32,8 @@ namespace ETL_SQL.Orchestrator.Execution
         public string? DataQualityFailures { get; set; }
         /// <summary>Column-level run metrics collected for ASSERT JOB predicates.</summary>
         public List<DataQualityColumnMetric> DataQualityColumnMetrics { get; set; } = new();
+        /// <summary>Settled non-dry-run per-target write metrics for ASSERT JOB ROWS_WRITTEN/ROWS_QUARANTINED history.</summary>
+        public List<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric> TargetWriteMetrics { get; set; } = new();
         /// <summary>Structured counts-only rule failures; never contains sample values.</summary>
         public List<DataQualityRuleFailureMetric> DataQualityRuleFailures { get; set; } = new();
         public bool Success { get; set; }

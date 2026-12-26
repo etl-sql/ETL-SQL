@@ -142,6 +142,10 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Current transaction nesting level.</summary>
     public int TranCount => _transactionManager.TranCount;
+    internal object? ActiveInMemoryTransactionToken => _transactionManager.ActiveInMemoryTransactionToken;
+    internal object? EffectiveInMemoryTransactionToken =>
+        _transactionManager.ActiveInMemoryTransactionToken
+        ?? _forkParent?.EffectiveInMemoryTransactionToken;
     public Task EnlistInTransaction(IDataSource source) => _transactionManager.EnlistDataSource(source, CancellationToken);
 
     private readonly EvaluatorOptions _options;
@@ -292,6 +296,12 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// (and costs nothing) when no statement carries rules.
     /// </summary>
     public ETL_SQL.Core.Quality.DataQualityReport DataQuality { get; } = new();
+
+    /// <summary>
+    /// Per-attempt target write outcomes for <c>ASSERT JOB ROWS_WRITTEN</c> and <c>ROWS_QUARANTINED</c>.
+    /// Shared by reference across nested evaluators and parallel forks (E-4).
+    /// </summary>
+    public ETL_SQL.Core.Execution.Effects.TargetWriteOutcomes TargetWriteOutcomes { get; private set; } = new();
 
     private ETL_SQL.Core.Data.IJobMetricsProvider? _jobMetrics;
     private bool _jobMetricsAssigned;
@@ -704,6 +714,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _procedureExecutor = _registry.ProcedureExecutor;
         _constraintValidator = new DataConstraintValidator(_expressionEvaluator, _connections);
         _spillCoordinator = new EvaluatorSpillCoordinator(this, _logger);
+        _transactionManager.AttachWriteOutcomes(TargetWriteOutcomes);
 
         var ledgerFactory = _serviceProvider?.GetService(typeof(ETL_SQL.Core.Execution.IOperationLedgerFactory)) as ETL_SQL.Core.Execution.IOperationLedgerFactory;
         if (ledgerFactory != null)
@@ -1250,6 +1261,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 lock (_messagesLock) { Messages.Clear(); }
             }
         }
+        if (_evaluateNesting == 0 && _forkParent is null && QuarantineReplayDepth == 0)
+            TargetWriteOutcomes.Clear();
         _evaluateNesting++;
         bool runFaulted = false;
         try
@@ -1479,6 +1492,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                     // rollback failure is reported beside it rather than replacing it.
                     Log($"Emergency rollback was incomplete: {ex.Message}", ConsoleColor.Red);
                 }
+            }
+
+            if (_evaluateNesting == 0 && _forkParent is null)
+            {
+                TargetWriteOutcomes.Seal();
             }
         }
     }
@@ -2212,6 +2230,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             IsPersistentSession = IsPersistentSession,
             SpillMinimumFreeBytes = SpillMinimumFreeBytes,
             DataQualityDryRun = DataQualityDryRun,
+            TargetWriteOutcomes = TargetWriteOutcomes,
             DatasetRegistry = DatasetRegistry,
             DatasetCallerContext = DatasetCallerContext,
             DatasetOwningReportId = DatasetOwningReportId,
@@ -2231,6 +2250,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         // but for a manual Fork we set it explicitly.
         fork.CurrentNodeId = CurrentNodeId;
         fork._forkParent = this;
+        fork._transactionManager.AttachWriteOutcomes(TargetWriteOutcomes);
         fork.UsePreflight(_preflight);
         return fork;
     }
@@ -2580,6 +2600,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         ClearResults();
         LastResultSets.Clear();
         Telemetry.Clear();
+        TargetWriteOutcomes.Clear();
         _subqueryCache.Clear();
 
         // 6. Clear Lineage

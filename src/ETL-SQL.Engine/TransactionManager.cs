@@ -15,8 +15,16 @@ public class TransactionManager
 {
     private int _trancount = 0;
     private readonly Stack<TransactionSnapshot> _snapshots = new();
+    private object? _inMemoryTransactionToken;
+    private TargetWriteOutcomes? _writeOutcomes;
 
     public int TranCount => _trancount;
+
+    /// <summary>Token associating engine-local writes with the active root script transaction.</summary>
+    internal object? ActiveInMemoryTransactionToken => _trancount > 0 ? _inMemoryTransactionToken : null;
+
+    /// <summary>Wires the attempt's <see cref="TargetWriteOutcomes"/> tally to receive E-3 commit/rollback transitions.</summary>
+    internal void AttachWriteOutcomes(TargetWriteOutcomes? outcomes) => _writeOutcomes = outcomes;
 
     /// <summary>Starts a new transaction by creating a snapshot of current variables and in-memory data.</summary>
     public Task BeginTransaction(IDictionary<string, object?> variables, IDictionary<string, IDataSource> connections) =>
@@ -67,6 +75,7 @@ public class TransactionManager
         }
 
         _snapshots.Push(snapshot);
+        _inMemoryTransactionToken = new object();
         _trancount++;
         await Task.CompletedTask;
     }
@@ -148,15 +157,40 @@ public class TransactionManager
             var snapshot = _snapshots.Count > 0 ? _snapshots.Peek() : null;
             if (snapshot != null)
             {
-                foreach (var tds in snapshot.EnlistedDataSources)
+                for (int i = 0; i < snapshot.EnlistedDataSources.Count; i++)
                 {
-                    await MutationGuard.CommitAsync(tds, cancellationToken);
+                    var tds = snapshot.EnlistedDataSources[i];
+                    var tx = tds.ActiveTransaction;
+                    try
+                    {
+                        await MutationGuard.CommitAsync(tds, cancellationToken);
+                        _writeOutcomes?.ReportTransactionCommitted(tx);
+                    }
+                    catch (Exception ex)
+                    {
+                        // E-3: source i's commit is uncertain, and subsequent unattempted sources are also uncertain.
+                        // Sources 0..i-1 already returned committed and stay committed (V-09).
+                        _writeOutcomes?.ReportTransactionCommitUncertain(tx, ex.Message);
+                        for (int j = i + 1; j < snapshot.EnlistedDataSources.Count; j++)
+                        {
+                            var remainingTx = snapshot.EnlistedDataSources[j].ActiveTransaction;
+                            if (remainingTx != null)
+                            {
+                                MutationGuard.Current?.ReportCommitUncertain(remainingTx);
+                                _writeOutcomes?.ReportTransactionCommitUncertain(remainingTx, "commit halted after an earlier source failed to commit");
+                            }
+                        }
+                        _writeOutcomes?.ReportTransactionCommitUncertain(_inMemoryTransactionToken, "commit halted after an earlier source failed to commit");
+                        throw;
+                    }
                 }
             }
 
             _trancount--;
             if (_trancount == 0)
             {
+                _writeOutcomes?.ReportTransactionCommitted(_inMemoryTransactionToken);
+                _inMemoryTransactionToken = null;
                 if (snapshot != null)
                 {
                     foreach (var replacement in snapshot.DataSourceReplacements)
@@ -199,6 +233,8 @@ public class TransactionManager
         // #257: once started, a rollback reaches every enlisted connection and restores the saved state,
         // whatever the token does and whichever connection fails; failures are reported together at the end.
         var failures = new List<Exception>();
+        var inMemoryToken = _inMemoryTransactionToken;
+        bool inMemoryRestoreFailed = false;
         try
         {
             if (_snapshots.Count > 0)
@@ -209,12 +245,15 @@ public class TransactionManager
                 {
                     foreach (var tds in snapshot.EnlistedDataSources)
                     {
+                        var tx = tds.ActiveTransaction;
                         try
                         {
                             await MutationGuard.RollbackAsync(tds, CancellationToken.None);
+                            _writeOutcomes?.ReportTransactionRolledBack(tx, confirmed: tx != null);
                         }
                         catch (Exception ex)
                         {
+                            _writeOutcomes?.ReportTransactionCommitUncertain(tx, ex.Message);
                             failures.Add(new ExecutionException(
                                 $"ROLLBACK failed on connection '{ConnectionName(tds, connections)}': {ex.Message}", ex));
                         }
@@ -257,6 +296,7 @@ public class TransactionManager
                         }
                         catch (Exception ex)
                         {
+                            inMemoryRestoreFailed = true;
                             failures.Add(new ExecutionException($"ROLLBACK could not restore table '{kvp.Key}': {ex.Message}", ex));
                         }
                         saved.ReleaseSnapshot();
@@ -266,6 +306,9 @@ public class TransactionManager
         }
         finally
         {
+            if (inMemoryToken != null)
+                _writeOutcomes?.ReportTransactionRolledBack(inMemoryToken, confirmed: !inMemoryRestoreFailed);
+            _inMemoryTransactionToken = null;
             _trancount = 0;
             _snapshots.Clear();
         }

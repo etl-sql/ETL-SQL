@@ -365,6 +365,12 @@ public interface IDataContext
     Quality.DataQualityReport DataQuality { get; }
 
     /// <summary>
+    /// Per-attempt target write outcomes for <c>ASSERT JOB ROWS_WRITTEN</c> and
+    /// <c>ROWS_QUARANTINED</c>. Shared across nested evaluators and parallel forks.
+    /// </summary>
+    Execution.Effects.TargetWriteOutcomes TargetWriteOutcomes { get; }
+
+    /// <summary>
     /// Access to previous runs' recorded metrics, for <c>ASSERT JOB … WITHIN … OF HISTORICAL</c>.
     /// Null outside an orchestrator-hosted run (pure engine, CLI): <c>HISTORICAL</c> predicates
     /// then fail with a clear message while collector-backed predicates still evaluate.

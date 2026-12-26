@@ -16,6 +16,7 @@ using ETL_SQL.Core.Execution;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -447,14 +448,29 @@ public partial class ExecuteToolStatementHandler(ILogger logger, IToolCatalogPro
                 {
                     context.Connections[targetName] = stagedOutput;
                     ownedOutput = null;
+                    long stagedCount = 0;
+                    await foreach (var b in stagedOutput.ReadBatches(1000, cts.Token)) stagedCount += b.Rows.Count;
+                    WriteOutcomeTracker.RecordCompleted(context, stmt.TargetTable, stagedOutput, stagedCount, stmt);
                 }
                 else
                 {
                     if (context.Connections.TryGetValue(targetName, out var realTarget))
                     {
-                        await foreach (var batch in stagedOutput.ReadBatches(1000, cts.Token))
+                        long writtenRows = 0;
+                        using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, realTarget, stmt);
+                        try
                         {
-                            await MutationGuard.WriteBatches(realTarget, new[] { batch }.ToAsyncEnumerable(), append: true, cts.Token);
+                            await foreach (var batch in stagedOutput.ReadBatches(1000, cts.Token))
+                            {
+                                await MutationGuard.WriteBatches(realTarget, new[] { batch }.ToAsyncEnumerable(), append: true, cts.Token);
+                                writtenRows += batch.Rows.Count;
+                            }
+                            WriteOutcomeTracker.Complete(writeScope, writtenRows, realTarget, context);
+                        }
+                        catch (Exception ex)
+                        {
+                            writeScope.Fail(writtenRows, ex.Message);
+                            throw;
                         }
                     }
                 }

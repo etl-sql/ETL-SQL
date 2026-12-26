@@ -84,6 +84,13 @@ public class AssertJobStatementHandler(
         var failures = new List<string>();
         foreach (var predicate in stmt.Predicates)
         {
+            if (predicate.Metric is JobMetricKind.RowsWritten or JobMetricKind.RowsQuarantined)
+            {
+                await EvaluateWriteMetricPredicateAsync(
+                    stmt, predicate, context, metricsProvider, historyRuns, minHistoryRuns, minSigmaHistoryRuns, failures);
+                continue;
+            }
+
             var current = ResolveCurrentValue(predicate, context, report, stmt.JobName);
             if (current is null)
             {
@@ -176,6 +183,115 @@ public class AssertJobStatementHandler(
 
         if (stmt.ThrowOnFailure)
             throw new ExecutionException(summary, null, stmt.Line, stmt.Column);
+    }
+
+    private async Task EvaluateWriteMetricPredicateAsync(
+        AssertJobStatement stmt,
+        JobMetricPredicate predicate,
+        IExecutionContext context,
+        IJobMetricsProvider? metricsProvider,
+        int historyRuns,
+        int minHistoryRuns,
+        int minSigmaHistoryRuns,
+        List<string> failures)
+    {
+        var metricKind = predicate.Metric == JobMetricKind.RowsQuarantined
+            ? WriteMetricKind.Quarantined
+            : WriteMetricKind.Written;
+        var targetRef = predicate.TargetReference ?? new TableReference(predicate.TargetName!);
+        var targetId = TargetIdentityResolver.Resolve(targetRef, context, out var isUnqualified);
+        var eval = context.TargetWriteOutcomes.Evaluate(targetId, metricKind, context.IsWhatIf, isUnqualified, stmt.JobName);
+        var dryVerb = metricKind == WriteMetricKind.Quarantined ? "quarantine" : "write";
+
+        switch (eval.Status)
+        {
+            case TargetEvaluationStatus.UnevaluatedUnobserved:
+                failures.Add($"{predicate.Describe()} could not be evaluated [unevaluated:unobserved]: {eval.DiagnosticDetail}");
+                return;
+            case TargetEvaluationStatus.UnevaluatedPending:
+                failures.Add($"{predicate.Describe()} could not be evaluated [unevaluated:pending]: {eval.DiagnosticDetail}");
+                return;
+            case TargetEvaluationStatus.UnevaluatedUnknown:
+                failures.Add($"{predicate.Describe()} could not be evaluated [unevaluated:unknown]: {eval.DiagnosticDetail}");
+                return;
+            case TargetEvaluationStatus.DryRunUnsupported:
+                failures.Add($"DRY RUN: {predicate.Describe()} could not be evaluated [unevaluated:dry_run_unsupported]: {eval.DiagnosticDetail}");
+                return;
+            case TargetEvaluationStatus.DryRunSettled:
+                if (!predicate.IsHistorical)
+                {
+                    if (Compare(eval.Value, predicate.Op!.Value, predicate.Bound!.Value))
+                    {
+                        context.Log(
+                            $"DRY RUN PASS: {predicate.Describe()} (would {dryVerb} {Format(eval.Value)})",
+                            ConsoleColor.Yellow);
+                    }
+                    else
+                    {
+                        failures.Add($"DRY RUN: {predicate.Describe()} (would {dryVerb} {Format(eval.Value)})");
+                    }
+                    return;
+                }
+                break;
+        }
+
+        if (!predicate.IsHistorical)
+        {
+            if (!Compare(eval.Value, predicate.Op!.Value, predicate.Bound!.Value))
+            {
+                var detail = BuildOutcomeDetailSuffix(metricKind, eval);
+                failures.Add($"{predicate.Describe()} (actual {Format(eval.Value)}{detail})");
+            }
+            return;
+        }
+
+        var writeHistoryLimit = predicate.UsesSigma
+            ? Math.Max(historyRuns, minSigmaHistoryRuns)
+            : historyRuns;
+        if (metricsProvider is null)
+        {
+            throw new ExecutionException(
+                $"ASSERT JOB {stmt.JobName}: '{predicate.Describe()}' requires orchestrator target write history, " +
+                "which is not available in this execution context.",
+                null, stmt.Line, stmt.Column);
+        }
+
+        var writeHistory = await metricsProvider.GetRecentTargetWriteMetricsAsync(
+            CatalogStatementSupport.ActingTenant(context), stmt.JobName, targetId.HistoryKey, writeHistoryLimit, context.CancellationToken);
+        var series = writeHistory
+            .Where(h => !h.IsReplayRun)
+            .Select(h => metricKind == WriteMetricKind.Quarantined ? h.RowsQuarantined : h.RowsWritten)
+            .Where(v => v.HasValue)
+            .Select(v => (decimal)v!.Value)
+            .ToList();
+
+        var beforeCount = failures.Count;
+        EvaluateHistoricalSeries(stmt, predicate, eval.Value, series, minHistoryRuns, minSigmaHistoryRuns, failures, context);
+        if (eval.Status == TargetEvaluationStatus.DryRunSettled)
+        {
+            if (failures.Count > beforeCount)
+                failures[failures.Count - 1] = "DRY RUN: " + failures[failures.Count - 1];
+            else
+                context.Log(
+                    $"DRY RUN PASS: {predicate.Describe()} (would {dryVerb} {Format(eval.Value)})",
+                    ConsoleColor.Yellow);
+        }
+    }
+
+    private static string BuildOutcomeDetailSuffix(WriteMetricKind metricKind, TargetMetricEvaluation eval)
+    {
+        if (metricKind == WriteMetricKind.Quarantined)
+        {
+            if (eval.RejectedRows > 0 && eval.RolledBackRows > 0)
+                return $"; {eval.RejectedRows:N0} rejected, {eval.RolledBackRows:N0} quarantine rows rolled back";
+            if (eval.RolledBackRows > 0)
+                return $"; {eval.RolledBackRows:N0} quarantine rows rolled back";
+            if (eval.RejectedRows > 0 && eval.RejectedRows != eval.Value)
+                return $"; {eval.RejectedRows:N0} rejected";
+            return string.Empty;
+        }
+
+        return eval.RolledBackRows > 0 ? $"; {eval.RolledBackRows:N0} rolled back" : string.Empty;
     }
 
     /// <summary>
