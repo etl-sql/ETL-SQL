@@ -5,6 +5,7 @@ param(
     [ValidateSet('win-x64', 'linux-x64', 'osx-x64', 'osx-arm64')]
     [string[]]$Platforms = @("win-x64", "linux-x64", "osx-x64", "osx-arm64"),
     [switch]$SkipVsix,
+    [switch]$IncludeStandaloneCli,
     [string]$CertificationEvidenceRoot,
     [psobject]$OutputTransaction,
     [string]$WindowsPayloadDirectory,
@@ -317,6 +318,10 @@ try {
         $ZipFileName = "ETL-SQL-v$Version-$Platform.zip"
         $ZipDest = Join-Path $ReleaseRoot $ZipFileName
         New-VerifiedArchive -SourceDirectory $PlatformFolder -DestinationPath $ZipDest
+
+        if ($IncludeStandaloneCli) {
+            Publish-StandaloneCli -RepoRoot $RepoRoot -RuntimeIdentifier $Platform -Version $Version -ReleaseRoot $ReleaseRoot -ReadyToRun $readyToRun
+        }
 
         Write-Host "  Platform $Platform complete. Archive: $ZipFileName" -ForegroundColor Green
         if ($WindowsPayloadDirectory) {

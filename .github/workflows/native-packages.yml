@@ -184,7 +184,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $log = "artifacts/native-packages/$env:PACKAGE_RID/publish.log"
           $script = if ($env:PACKAGE_RID -eq 'win-x64') { 'scripts/Build-WindowsNativePackages.ps1' } else { 'scripts/publish-release.ps1' }
-          $arguments = if ($env:PACKAGE_RID -eq 'win-x64') { @() } else { @('-Platforms', $env:PACKAGE_RID) }
+          $arguments = if ($env:PACKAGE_RID -eq 'win-x64') { @() } else { @('-Platforms', $env:PACKAGE_RID, '-IncludeStandaloneCli') }
           & ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath $script `
             -ScriptArguments $arguments `
             -EvidenceDirectory "artifacts/native-packages/$env:PACKAGE_RID/publish-process" -TimeoutSeconds 4500 *>&1 |

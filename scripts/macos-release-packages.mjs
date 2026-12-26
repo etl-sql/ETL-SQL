@@ -9,7 +9,7 @@ export async function macosPackages(mode, directory, sourceSha, version, platfor
   const target = platform === 'osx-x64' ? 'darwin-x64' : 'darwin-arm64';
   await packageManifest(mode, directory, sourceSha, version, {
     platform, manifestName: `${platform}-package-inputs.json`,
-    required: [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`],
+    required: [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`, `ETL-SQL-CLI-v${version}-${platform}.zip`],
     optional: platform === 'osx-x64' ? [`ETL-SQL_v${version}.dmg`] : [],
     includeOptional: digestOrOption === '--include-dmg',
   }, mode === 'verify' ? digestOrOption : undefined, options);

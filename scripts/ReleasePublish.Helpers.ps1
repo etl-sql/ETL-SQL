@@ -167,3 +167,64 @@ function Merge-ReleaseHost {
         }
     }
 }
+
+# A separate, self-contained CLI for deployments that copy only the executable.
+function Publish-StandaloneCli {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$RuntimeIdentifier,
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$ReleaseRoot,
+        [bool]$ReadyToRun = $true
+    )
+    if ([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier -ne $RuntimeIdentifier) {
+        throw 'The standalone CLI must be verified on its native runner.'
+    }
+    $project = Join-Path $RepoRoot 'src/ETL-SQL.App/ETL-SQL.App.csproj'
+    $optimization = $ReadyToRun.ToString().ToLowerInvariant()
+    $name = if ($RuntimeIdentifier -eq 'win-x64') { 'ETL-SQL.exe' } else { 'ETL-SQL' }
+    $sha = (& git -C $RepoRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -or $sha -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot identify standalone CLI source.' }
+    $scratch = [IO.Directory]::CreateTempSubdirectory('etl-sql-cli-')
+    try {
+        $publish = Join-Path $scratch.FullName 'publish'
+        $package = Join-Path $scratch.FullName 'package'
+        $probe = Join-Path $scratch.FullName 'probe'
+        Restore-ReleasePublishInputs -Projects @($project) -RuntimeIdentifier $RuntimeIdentifier -ReadyToRun $ReadyToRun
+        & dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true `
+            -p:PublishSingleFile=true "-p:PublishReadyToRun=$optimization" -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o $publish --no-restore --nologo | Out-Host
+        if ($LASTEXITCODE) { throw 'Standalone CLI publish failed.' }
+        [IO.Directory]::CreateDirectory($package) | Out-Null
+        [IO.File]::Copy((Join-Path $publish $name), (Join-Path $package $name))
+        foreach ($notice in 'LICENSE.md', 'NOTICE.md', 'THIRD-PARTY-NOTICES.md') {
+            [IO.File]::Copy((Join-Path $RepoRoot $notice), (Join-Path $package $notice))
+        }
+        $zip = Join-Path $ReleaseRoot "ETL-SQL-CLI-v$Version-$RuntimeIdentifier.zip"
+        New-VerifiedArchive -SourceDirectory $package -DestinationPath $zip
+        # Production publishes run on the target OS. Check the extracted executable in isolation.
+        [IO.Directory]::CreateDirectory($probe) | Out-Null
+        $exe = Join-Path $probe $name
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            $entry = $archive.GetEntry($name)
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe)
+            if (!$IsWindows) {
+                # Use the ZIP permissions so a lost executable bit fails the probe.
+                [IO.File]::SetUnixFileMode($exe, [IO.UnixFileMode](($entry.ExternalAttributes -shr 16) -band 0x1ff))
+            }
+        } finally { $archive.Dispose() }
+        Push-Location $probe
+        try {
+            $reported = & $exe --version
+            if ($LASTEXITCODE -or @($reported | ForEach-Object { $_.Trim() }) -cnotcontains "$Version+$sha") {
+                throw 'Standalone CLI did not report the expected version and commit.'
+            }
+        } finally { Pop-Location }
+        Write-Host "Standalone CLI verified for $RuntimeIdentifier at $sha"
+    } finally {
+        if ($scratch.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath())) -or
+            $scratch.Name -notlike 'etl-sql-cli-*') { throw 'Invalid CLI staging directory.' }
+        Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
+    }
+}

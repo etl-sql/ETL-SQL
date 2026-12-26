@@ -40,6 +40,12 @@ DLLs, runtime configuration files and subdirectories together in `bin`. These bu
 To move the CLI to another workstation, copy the complete program folder and point your shortcut
 or PATH at the new location. Copying just `ETL-SQL.exe` or `ETL-SQL` leaves its dependencies behind.
 
+For a scheduled job that copies one executable, choose the standalone CLI download from the same
+release, `ETL-SQL-CLI-v<version>-<rid>.zip`. Match the platform to your machine (`win-x64`,
+`linux-x64`, `osx-x64` or `osx-arm64`). Verify the ZIP checksum, then extract `ETL-SQL.exe` on
+Windows or `ETL-SQL` on Linux and macOS. The executable includes .NET. It can run on its own.
+Use the full package if you also need the Portal, services or language server.
+
 The Windows installer manages these files for you. Use the installer to upgrade a managed deployment.
 The ZIP and native package launch paths stay the same. In shared ZIP builds, generated IIS settings
 are named by project (for example, `ETL-SQL.Portal.web.config`). The shared folder does not select

@@ -8,13 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { verifyDeb, verifyLinuxPackages, debScope, debFreshScope } from '../check-deb-candidate.mjs';
 
 const bytes = Buffer.from('candidate package fixture');
-const packages = { deb: bytes, zip: Buffer.from('candidate zip'), vsix: Buffer.from('candidate vsix') };
+const packages = { deb: bytes, cli: Buffer.from('CLI'), zip: Buffer.from('candidate zip'), vsix: Buffer.from('candidate vsix') };
 const hash = value => createHash('sha256').update(value).digest('hex');
 const now = Date.now();
 const expected = { sha: 'a'.repeat(40), version: '0.22.0', artifactId: '123', now };
 const candidate = { schemaVersion: 1, sourceSha: expected.sha, version: expected.version,
   previousTag: 'v0.21.0', currentSha256: hash(bytes), previousSha256: 'b'.repeat(64),
-  linuxZipSha256: hash(packages.zip), linuxVsixSha256: hash(packages.vsix) };
+  linuxCliSha256: hash(packages.cli), linuxZipSha256: hash(packages.zip), linuxVsixSha256: hash(packages.vsix) };
 const receipt = { ...candidate, artifactId: expected.artifactId, status: 'Passed', scope: debScope,
   runId: '456', runAttempt: '2', completedAt: new Date(now - 1000).toISOString() };
 verifyDeb(candidate, receipt, bytes, expected);
@@ -51,12 +51,12 @@ assert.throws(() => verifyDeb(candidate, receipt, bytes, { ...expected, sha: 'c'
 assert.throws(() => verifyDeb(candidate, receipt, bytes, { ...expected, version: '0.23.0' }), /identity/);
 assert.throws(() => verifyDeb(candidate, receipt, bytes, { ...expected, artifactId: '' }), /identity/);
 verifyLinuxPackages(candidate, receipt, packages, expected);
-for (const name of ['deb', 'zip', 'vsix']) {
+for (const name of ['deb', 'zip', 'vsix', 'cli']) {
   assert.throws(() => verifyLinuxPackages(candidate, receipt, { ...packages, [name]: Buffer.from('rebuilt') }, expected), /bytes/);
   const missing = { ...packages }; delete missing[name];
   assert.throws(() => verifyLinuxPackages(candidate, receipt, missing, expected));
 }
-for (const key of ['linuxZipSha256', 'linuxVsixSha256']) {
+for (const key of ['linuxCliSha256', 'linuxZipSha256', 'linuxVsixSha256']) {
   assert.throws(() => verifyLinuxPackages(candidate, { ...receipt, [key]: 'd'.repeat(64) }, packages, expected), /mismatch/);
   assert.throws(() => verifyLinuxPackages({ ...candidate, [key]: '' }, receipt, packages, expected), /hash/);
 }
@@ -67,7 +67,7 @@ try {
   writeFileSync(path.join(directory, 'receipt.json'), JSON.stringify(receipt));
   const args = [fileURLToPath(new URL('../check-deb-candidate.mjs', import.meta.url)),
     path.join(directory, 'candidate.json'), path.join(directory, 'receipt.json'), expected.sha, expected.version, expected.artifactId,
-    ...['deb', 'zip', 'vsix'].map(name => path.join(directory, `current.${name}`))];
+    ...['deb', 'zip', 'vsix', 'cli'].map(name => path.join(directory, `current.${name}`))];
   const execute = values => spawnSync(process.execPath, values, { encoding: 'utf8', windowsHide: true, timeout: 10000 });
   const passed = execute(args);
   assert.equal(passed.error, undefined);

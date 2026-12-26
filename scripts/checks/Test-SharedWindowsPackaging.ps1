@@ -196,12 +196,21 @@ return $output
         if ($null -eq $zip.GetEntry('docs/QUICK-REFERENCE.md')) { throw 'ZIP has no offline quick reference.' }
     } finally { $zip.Dispose() }
     $acceptedHash = (Get-FileHash -LiteralPath $archive).Hash
+    # Keep the standalone build separate from the eight original shared publishes.
+    Add-Content -LiteralPath (Join-Path $fixture 'scripts/ReleasePublish.Helpers.ps1') -Value @'
+
+function Publish-StandaloneCli {
+    param($RepoRoot, $RuntimeIdentifier, $Version, $ReleaseRoot, $ReadyToRun)
+    if ($RuntimeIdentifier -cne 'win-x64' -or $Version -cne '0.22.0' -or !$ReadyToRun) { throw 'Wrong standalone build inputs.' }
+    [IO.File]::WriteAllText((Join-Path $ReleaseRoot "ETL-SQL-CLI-v$Version-$RuntimeIdentifier.zip"), 'standalone fixture')
+}
+'@
     Write-Fixture 'scripts/Invoke-CertificationProcess.ps1' @'
 param($ScriptPath, [string[]]$ScriptArguments, $EvidenceDirectory, $TimeoutSeconds)
 if ($TimeoutSeconds -ne 1800) { throw 'Unexpected packaging budget.' }
-if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
-    $ScriptArguments[2] -cne '-WindowsPayloadDirectory' -or $ScriptArguments[4] -cne '-WindowsPayloadHash') { throw 'Unexpected consumer arguments.' }
-& $ScriptPath -Platforms $ScriptArguments[1] -WindowsPayloadDirectory $ScriptArguments[3] -WindowsPayloadHash $ScriptArguments[5]
+if ($ScriptArguments.Count -ne 7 -or $ScriptArguments[0] -cne '-Platforms' -or
+    $ScriptArguments[2] -cne '-IncludeStandaloneCli' -or $ScriptArguments[3] -cne '-WindowsPayloadDirectory' -or $ScriptArguments[5] -cne '-WindowsPayloadHash') { throw 'Unexpected consumer arguments.' }
+& $ScriptPath -IncludeStandaloneCli -Platforms $ScriptArguments[1] -WindowsPayloadDirectory $ScriptArguments[4] -WindowsPayloadHash $ScriptArguments[6]
 '@
     Write-Fixture 'artifacts/native-packages/win-x64/certification.json' '{"schemaVersion":1,"status":"Incomplete"}'
     $global:SharedWindowsFixturePayload = $payload
@@ -209,6 +218,9 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     $global:SharedWindowsFixtureFailSelection = $false
     $env:CANDIDATE_SHA = 'a' * 40
     & (Join-Path $fixture 'scripts/Build-WindowsNativePackages.ps1')
+    $cliName = 'ETL-SQL-CLI-v0.22.0-win-x64.zip'
+    $cliDigest = (Get-FileHash -LiteralPath (Join-Path $fixture "release/$cliName")).Hash
+    if ((Get-Content (Join-Path $fixture 'release/sha256sums.txt')) -notcontains "$cliDigest  $cliName") { throw 'Standalone CLI checksum missing.' }
     $summary = Get-Content (Join-Path $fixture 'artifacts/native-packages/win-x64/certification.json') -Raw | ConvertFrom-Json
     if ($summary.windowsPayload.manifestSha256 -cne $hash -or $summary.windowsPayload.artifactId -ne 123 -or
         $summary.windowsPayload.PSObject.Properties.Name -contains 'payloadDirectory' -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Windows consumer lost original payload identity or republished.' }

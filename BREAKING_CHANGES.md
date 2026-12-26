@@ -20,7 +20,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ### Unreleased — Runtime: keep portable programs with their shared runtime (#326)
 - **What changed**: The portable CLI and companion programs now share .NET and the engine in the program folder. Copying only the executable no longer works.
 - **Who is affected**: Users who copy an executable out of the archive or stage it alone for deployment or rollback.
-- **Migration**: Copy the complete `bin` folder, including its subdirectories. Keep shortcuts and scheduled jobs pointed at the executable in that folder. No separate .NET installation is needed.
+- **Migration**: Copy the complete `bin` folder, including its subdirectories. Keep shortcuts and scheduled jobs pointed at the executable in that folder. For jobs that copy one executable, use the separate `ETL-SQL-CLI-v<version>-<rid>.zip` from the same release. Neither option requires a separate .NET installation.
 - **Diagnostic**: N/A. This happens before script execution.
 - **Earliest removal**: N/A.
 
