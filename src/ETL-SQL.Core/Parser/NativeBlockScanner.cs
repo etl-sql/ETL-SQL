@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 namespace ETL_SQL.Core.Parser;
 
@@ -9,7 +10,7 @@ namespace ETL_SQL.Core.Parser;
 /// backtick, bracket and double-quoted identifiers. It finds where a native
 /// <c>EXECUTE conn BEGIN ... END</c> block ends, with the parser's nesting rule (<c>BEGIN</c> and
 /// <c>CASE</c> open a level, <c>END</c> closes one, <c>END CASE</c> closes one, and a <c>BEGIN</c>
-/// that starts a transaction opens none), and whether native SQL ends a transaction itself.
+/// that starts a transaction opens none), except that it also knows <c>END IF;</c> and the like, and whether native SQL ends a transaction itself.
 /// </summary>
 public static class NativeBlockScanner
 {
@@ -19,6 +20,12 @@ public static class NativeBlockScanner
         // BEGIN ISOLATION LEVEL (PostgreSQL, MySQL), BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE (SQLite).
         "TRAN", "TRANSACTION", "WORK", "DISTRIBUTED", "ISOLATION", "DEFERRED", "IMMEDIATE", "EXCLUSIVE"
     };
+
+    // The rest of END IF; or END LOOP label; after its END, which closes no BEGIN. An ETL-SQL IF or WHILE after the block
+    // has a condition, so it doesn't match (#515). FOR takes no label, because of CASE ... END FOR UPDATE;.
+    private static readonly Regex ProceduralEnd = new(
+        """\G\s+(?:FOR|(?:IF|LOOP|WHILE|REPEAT)(?:\s+(?:[\w$#]+|`[^`]*`|"[^"]*"))?)\s*;""",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// True when the word after <c>BEGIN</c> makes it a transaction start rather than a block. A
@@ -54,6 +61,7 @@ public static class NativeBlockScanner
             previous = word.ToString();
             if (word.Equals("END", StringComparison.OrdinalIgnoreCase))
             {
+                if (ProceduralEnd.IsMatch(s, end)) return false;
                 if (--depth == 0) { found = start; return true; }
             }
             else if (word.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) && !StartsTransaction(NextWord(s, end)))

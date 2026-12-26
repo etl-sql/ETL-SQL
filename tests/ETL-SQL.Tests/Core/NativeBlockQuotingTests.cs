@@ -66,6 +66,40 @@ public sealed class NativeBlockQuotingTests
         Assert.Equal(body, Block($"EXECUTE db\nBEGIN\n    {body}\nEND").SqlText);
     }
 
+    // The END of END LOOP, END IF and the like closes no BEGIN (#515).
+    [Theory]
+    [InlineData("BEGIN IF 1 = 1 THEN NULL; END IF; END;")]
+    [InlineData("BEGIN FOR i IN 1..3 LOOP NULL; END LOOP; END;")]
+    [InlineData("BEGIN <<outer>> LOOP EXIT; END LOOP outer; END;")]
+    [InlineData("BEGIN l: LOOP LEAVE l; END LOOP `l`; END;")]
+    [InlineData("BEGIN WHILE x < 3 DO SET x = x + 1; END WHILE; END;")]
+    [InlineData("BEGIN REPEAT SET x = x + 1; UNTIL x > 3 END REPEAT; END;")]
+    [InlineData("BEGIN FOR r IN c DO NULL; END FOR; END;")]
+    [InlineData("BEGIN IF a THEN NULL; end\n if ; END;")]
+    [InlineData("BEGIN CASE x WHEN 1 THEN IF a THEN SELECT 1; END IF; END CASE; END;")]
+    [InlineData("CREATE PROCEDURE p() BEGIN IF 1 = 1 THEN SELECT 'it''s END'; END IF; END;")]
+    [InlineData("SELECT id FROM t ORDER BY CASE WHEN id = 1 THEN 0 END FOR UPDATE;")]
+    [InlineData("BEGIN SELECT 1; END IF 1 = 1 SELECT 2;")]
+    public void ProceduralEnds_DoNotCloseTheBlock(string body)
+    {
+        var script = ParseWithSource($"EXECUTE db\nBEGIN\n    {body}\nEND\nPRINT 'after';");
+        Assert.Equal(2, script.Statements.Count);
+        Assert.Equal(body, Assert.IsType<ExecutePushdownStatement>(script.Statements[0]).SqlText);
+    }
+
+    [Theory]
+    [InlineData("END\nIF @x = 1 PRINT 'a';", typeof(IfStatement))]
+    [InlineData("END IF @x = 1 PRINT 'a';", typeof(IfStatement))]
+    [InlineData("END;\nIF @x = 1 PRINT 'a';", typeof(IfStatement))]
+    [InlineData("END\nWHILE @x < 1 BEGIN SET @x = 1; END", typeof(WhileStatement))]
+    [InlineData("END WHILE @x < 1 BEGIN SET @x = 1; END", typeof(WhileStatement))]
+    public void AnIfOrWhileAfterTheBlock_IsTheNextStatement(string rest, System.Type expected)
+    {
+        var script = ParseWithSource("EXECUTE db\nBEGIN\n    BEGIN IF 1 = 1 THEN NULL; END IF; END;\n" + rest);
+        Assert.Equal(2, script.Statements.Count);
+        Assert.IsType(expected, script.Statements[1]);
+    }
+
     [Fact]
     public void ETLSqlReadableBodies_StillLexAsTokens()
     {

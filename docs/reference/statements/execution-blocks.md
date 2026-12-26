@@ -247,12 +247,11 @@ to find the closing `END`, and it reads the database's quoting: PostgreSQL `E'it
 `$$ ... $$`, MySQL `'it\'s'` and `#` comments, Oracle `q'[it's]'`, and `[...]`, `` `...` `` and
 `"..."` identifiers. `BEGIN` and `CASE` inside the body open a level that `END` closes, while a
 `BEGIN` that starts a transaction (`BEGIN TRANSACTION`, `BEGIN TRAN`, `BEGIN;`, `BEGIN WORK`)
-opens none.
+opens none. The `END` of a procedural `END IF;`, `END LOOP;`, `END WHILE;`, `END REPEAT;` or
+`END FOR;` closes none. The `;` is needed, because an ETL-SQL `IF` or `WHILE` can follow the block.
 
-Two cases can still end the block at the wrong `END`:
+One case can still end the block at the wrong `END`:
 
-- A procedural `END IF`, `END LOOP` or `END WHILE` closes a level that nothing opened. Create the
-  procedure on the database and call it instead.
 - On a database where a backslash is plain text, a string that ends in a backslash with a letter
   right after its closing quote (`'C:\'AS dir`) is read as MySQL escaping. Put a space after
   the quote (`'C:\' AS dir`).

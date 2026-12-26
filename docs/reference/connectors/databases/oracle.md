@@ -50,12 +50,7 @@ the lines of an `EXECUTE` block or a procedure call appear in the output of the 
 ```sql
 CREATE CONNECTION o_log AS ORACLE(HOST='oradb.local', SERVICE_NAME='ORCL', USER='app_user', PASSWORD='SECRET:prod/oracle/app_user', DBMS_OUTPUT=TRUE);
 
-EXECUTE o_log
-BEGIN
-    BEGIN
-        DBMS_OUTPUT.PUT_LINE('Step 1 done');
-    END;
-END
+EXEC o_log.app.load_orders;
 ```
 
 - The lines appear when a statement ends, not while it runs. If it fails, the lines it wrote before the failure still

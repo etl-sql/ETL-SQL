@@ -32,6 +32,31 @@ public sealed class MySqlServerWarningTests(MySqlFixture fixture)
     }
 
     [Fact]
+    public async Task A_procedure_with_a_loop_and_an_IF_can_be_created_and_called()
+    {
+        await using var ev = await Connect();
+        await Run(ev, """
+            EXECUTE db
+            BEGIN
+                DROP PROCEDURE IF EXISTS p515;
+                CREATE PROCEDURE p515()
+                BEGIN
+                    DECLARE i INT DEFAULT 0;
+                    l: LOOP
+                        SET i = i + 1;
+                        IF i = 3 THEN LEAVE l; END IF;
+                    END LOOP l;
+                    WHILE i < 5 DO SET i = i + 1; END WHILE;
+                    SELECT i AS n;
+                END;
+                CALL p515();
+            END
+            """);
+        Assert.Equal("5", Assert.Single(ev.LastResultSets[^1].Rows)["n"]!.ToString());
+        await Run(ev, "EXECUTE db\nBEGIN\n    DROP PROCEDURE p515;\nEND");
+    }
+
+    [Fact]
     public async Task SHOW_WARNINGS_in_the_block_returns_the_full_text()
     {
         await using var ev = await Connect();
@@ -181,6 +206,23 @@ public sealed class OracleServerOutputTests(DatabaseFixture fixture)
         await Run(ev, "EXECUTE db\nBEGIN\n    SELECT 1 AS n FROM DUAL;\nEND");
         Assert.Empty(Output(ev));
         Assert.Equal(1, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["N"]));
+    }
+
+    [Fact]
+    public async Task A_loop_and_an_IF_run_in_the_block()
+    {
+        await using var ev = await Connect();
+        await Run(ev, """
+            EXECUTE db
+            BEGIN
+                BEGIN
+                    FOR i IN 1..3 LOOP
+                        IF i > 1 THEN DBMS_OUTPUT.PUT_LINE('o218 loop ' || i); END IF;
+                    END LOOP;
+                END;
+            END
+            """);
+        Assert.Equal(["o218 loop 2", "o218 loop 3"], Output(ev));
     }
 
     [Theory]
