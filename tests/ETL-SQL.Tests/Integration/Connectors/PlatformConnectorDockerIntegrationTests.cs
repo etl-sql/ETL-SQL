@@ -188,9 +188,9 @@ namespace ETL_SQL.Tests.Integration.Connectors
 
         public async Task InitializeAsync()
         {
-            await PlatformFixtureHelpers.BuildDockerImageAsync(
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "build", () => PlatformFixtureHelpers.BuildDockerImageAsync(
                 "src/ETL-SQL.Orchestrator.Service/Dockerfile",
-                ImageName);
+                ImageName));
 
             _container = new ContainerBuilder(ImageName)
                 .WithName("etl-sql-orchestrator")
@@ -210,7 +210,7 @@ namespace ETL_SQL.Tests.Integration.Connectors
                     r.ForPort(ServicePort).ForPath("/health")))
                 .Build();
 
-            await _container.StartAsync();
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "start", () => _container.StartAsync());
             Port = _container.GetMappedPublicPort(ServicePort);
         }
 
@@ -219,11 +219,11 @@ namespace ETL_SQL.Tests.Integration.Connectors
             // DisposeAsync removes the container (and its anonymous volumes); StopAsync would leak
             // both if Ryuk never runs (e.g. a killed/crashed test process).
             if (_container != null)
-                await _container.DisposeAsync();
+                await PlatformFixtureHelpers.MeasureAsync(ImageName, "dispose", () => _container.DisposeAsync().AsTask());
 
             // The image is built fresh every run via raw `docker build`, so Ryuk does not track it.
             // Remove it on teardown to stop dangling `<none>` layers from accumulating run over run.
-            await PlatformFixtureHelpers.RemoveDockerImageAsync(ImageName);
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "remove", () => PlatformFixtureHelpers.RemoveDockerImageAsync(ImageName));
         }
     }
 
@@ -242,9 +242,9 @@ namespace ETL_SQL.Tests.Integration.Connectors
 
         public async Task InitializeAsync()
         {
-            await PlatformFixtureHelpers.BuildDockerImageAsync(
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "build", () => PlatformFixtureHelpers.BuildDockerImageAsync(
                 "src/ETL-SQL.Portal/Dockerfile",
-                ImageName);
+                ImageName));
 
             _container = new ContainerBuilder(ImageName)
                 .WithName("etl-sql-portal")
@@ -263,17 +263,17 @@ namespace ETL_SQL.Tests.Integration.Connectors
                     r.ForPort(PortalPort).ForPath("/health")))
                 .Build();
 
-            await _container.StartAsync();
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "start", () => _container.StartAsync());
             Port = _container.GetMappedPublicPort(PortalPort);
-            await ChangeInitialPasswordAsync();
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "setup", ChangeInitialPasswordAsync);
         }
 
         public async Task DisposeAsync()
         {
             if (_container != null)
-                await _container.DisposeAsync();
+                await PlatformFixtureHelpers.MeasureAsync(ImageName, "dispose", () => _container.DisposeAsync().AsTask());
 
-            await PlatformFixtureHelpers.RemoveDockerImageAsync(ImageName);
+            await PlatformFixtureHelpers.MeasureAsync(ImageName, "remove", () => PlatformFixtureHelpers.RemoveDockerImageAsync(ImageName));
         }
 
         private async Task ChangeInitialPasswordAsync()
@@ -309,6 +309,41 @@ namespace ETL_SQL.Tests.Integration.Connectors
                 !File.Exists(Path.Combine(dir, ".git")))
                 dir = Path.GetDirectoryName(dir);
             return dir ?? throw new InvalidOperationException("Cannot find repo root (.git directory or worktree file).");
+        }
+
+        public static async Task MeasureAsync(string image, string phase, Func<Task> action)
+        {
+            var directory = Environment.GetEnvironmentVariable("ETLSQL_FIXTURE_TIMINGS");
+            if (!Path.IsPathFullyQualified(directory ?? string.Empty))
+            {
+                await action();
+                return;
+            }
+
+            var started = DateTimeOffset.UtcNow;
+            var timer = Stopwatch.StartNew();
+            var completed = false;
+            try
+            {
+                await action();
+                completed = true;
+            }
+            finally
+            {
+                timer.Stop();
+                try
+                {
+                    Directory.CreateDirectory(directory!);
+                    var path = Path.Combine(directory!, $"platform-{Guid.NewGuid():N}.json");
+                    var record = new { image, phase, started, elapsedMs = timer.Elapsed.TotalMilliseconds, completed };
+                    await File.WriteAllTextAsync(path, JsonSerializer.Serialize(record), System.Threading.CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    // Optional diagnostics must preserve the fixture outcome and cleanup.
+                    Trace.TraceWarning("Could not write platform fixture timing.");
+                }
+            }
         }
 
         public static async Task BuildDockerImageAsync(string dockerfile, string imageName)

@@ -1238,6 +1238,8 @@ jobs:
           if (-not (Test-Path release-validation/integration/hardened-runtime.json)) { throw 'The hardened runtime record is missing.' }
 
       - name: Run Docker Integration Tests
+        env:
+          ETLSQL_FIXTURE_TIMINGS: ${{ github.workspace }}/release-validation/integration/fixture-timings
         shell: pwsh
         timeout-minutes: 52
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'integration', '-Configuration', 'Release', '-NoRestore', '-NoBuild') -EvidenceDirectory release-validation/integration/tests -TimeoutSeconds 3000
