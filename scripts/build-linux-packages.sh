@@ -318,7 +318,7 @@ if [ -f "$SECRETS" ] && [ ! -L "$SECRETS" ]; then
 fi
 systemctl daemon-reload
 systemctl enable etl-sql-orchestrator.service etl-sql-portal.service || true
-# restart, not start: on an upgrade the running services still execute the replaced binaries.
+# Start fresh processes against the complete new runtime, including on upgrades.
 systemctl restart etl-sql-orchestrator.service etl-sql-portal.service || true
 
 echo ""
@@ -337,6 +337,11 @@ chmod 755 "$BUILD_ROOT/DEBIAN/postinst"
 cat <<'PREINST' > "$BUILD_ROOT/DEBIAN/preinst"
 #!/bin/bash
 set -e
+# The old package owns prerm. Stop both hosts here before dpkg replaces any shared library.
+# A failed stop must abort unpacking. Workstations without systemd have no managed services.
+if [ "$1" = "upgrade" ] && [ -d /run/systemd/system ]; then
+    systemctl stop etl-sql-portal.service etl-sql-orchestrator.service
+fi
 # Root-only directory: the service user owns /var/lib/etl-sql and could plant a link there.
 SAVED_DIR=/var/lib/etl-sql-upgrade
 if [ "$1" = "upgrade" ] && [ -f /usr/lib/etl-sql/bin/appsettings.json ]; then

@@ -12,7 +12,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Installer source validation failed.' }
 & node (Join-Path $PSScriptRoot 'sync-assets.js')
 if ($LASTEXITCODE -ne 0) { throw 'Browser asset preparation failed. Run npm ci --prefix scripts/typecheck first.' }
 $Version = if ($env:ETL_SQL_VERSION) { $env:ETL_SQL_VERSION } else { "0.24.0" }
-$BuildDir = Join-Path $PSScriptRoot "..\src\ETL-SQL.Installer\publish\win-x64\bin"
 $InstallerDir = Join-Path $PSScriptRoot "..\src\ETL-SQL.Installer"
 $PayloadSourceSha = $null
 if ($WindowsPayloadDirectory) {
@@ -119,95 +118,105 @@ if (-not $WixToolset) {
     exit 1
 }
 
-# 1. Publish all components
-Write-Host "Preparing installer inputs from $BuildDir..." -ForegroundColor Gray
-$Projects = @(
-    "..\src\ETL-SQL.App\ETL-SQL.App.csproj",
-    "..\src\ETL-SQL.LanguageServer\ETL-SQL.LanguageServer.csproj",
-    "..\src\ETL-SQL.ReportBuilder.CLI\ETL-SQL.ReportBuilder.CLI.csproj",
-    "..\src\ETL-SQL.ReportPlayer\ETL-SQL.ReportPlayer.csproj",
-    "..\src\ETL-SQL.Orchestrator.Service\ETL-SQL.Orchestrator.Service.csproj",
-    "..\src\ETL-SQL.Portal\ETL-SQL.Portal.csproj"
-)
-
-if (-not $WindowsPayloadDirectory) {
-    # Self-contained hosts embed the runtime packs that restore selects. Restore every host through the
-    # shared release helper first, which refuses vulnerable, missing or unrecognized runtime packs (#201),
-    # then publish with --no-restore so exactly the verified packs are embedded.
-    . (Join-Path $PSScriptRoot 'ReleasePublish.Helpers.ps1')
-    $readyToRun = Get-ReleasePublishReadyToRun
-    $BuildDir = Join-Path $InstallerDir ('publish/' + [guid]::NewGuid().ToString('N') + '/bin')
-    Publish-ReleaseHosts -Projects @($Projects | ForEach-Object { Join-Path $PSScriptRoot $_ }) -RuntimeIdentifier win-x64 -ReadyToRun $readyToRun -BinFolder $BuildDir
-}
-
-# Ensure appsettings.json is copied to the build directory
-$appsettingsSrc = Join-Path $PSScriptRoot "..\src\appsettings.json"
-$appsettingsDest = Join-Path $BuildDir "appsettings.json"
-if (-not $WindowsPayloadDirectory -and (Test-Path $appsettingsSrc)) {
-    Write-Host "Copying appsettings.json to $BuildDir" -ForegroundColor Gray
-    Copy-Item $appsettingsSrc $appsettingsDest -Force
-}
-
-Assert-InstallerInputFiles -InputDir $BuildDir
-
-# 2. Compile WiX Manifest
-Write-Host "Compiling WiX manifest (using $($WixToolset.Candle))..." -ForegroundColor Gray
-Push-Location $InstallerDir
+# Only temporary build inputs belong to this invocation. Never clean the caller's verified payload.
+$scratch = [IO.Directory]::CreateTempSubdirectory('etl-sql-msi-').FullName
 try {
-    $WixVersion = Get-WixProductVersion -InputVersion $Version
-    Write-Host "  ProductVersion: $WixVersion" -ForegroundColor Gray
+    # 1. Publish all components
+    Write-Host "Preparing installer inputs..." -ForegroundColor Gray
+    $Projects = @(
+        "..\src\ETL-SQL.App\ETL-SQL.App.csproj",
+        "..\src\ETL-SQL.LanguageServer\ETL-SQL.LanguageServer.csproj",
+        "..\src\ETL-SQL.ReportBuilder.CLI\ETL-SQL.ReportBuilder.CLI.csproj",
+        "..\src\ETL-SQL.ReportPlayer\ETL-SQL.ReportPlayer.csproj",
+        "..\src\ETL-SQL.Orchestrator.Service\ETL-SQL.Orchestrator.Service.csproj",
+        "..\src\ETL-SQL.Portal\ETL-SQL.Portal.csproj"
+    )
 
-    # Harvest the portal's static web assets (wwwroot) into the PortalWwwroot component group.
-    $heat = Join-Path (Split-Path -Parent $WixToolset.Candle) 'heat.exe'
-    $wwwrootSource = Join-Path $BuildDir 'wwwroot'
-    & $heat dir $wwwrootSource -cg PortalWwwroot -dr INSTALLFOLDER -ag -g1 -scom -sreg -sfrag -var var.WwwrootSource -out wwwroot.wxs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "heat.exe failed (exit code $LASTEXITCODE)"
-        exit $LASTEXITCODE
-    }
-
-    # Harvest binaries only. Configuration and web assets have separate ownership and upgrade rules.
-    $runtime = Join-Path $InstallerDir ('publish/runtime-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $runtime -ErrorAction Stop | Out-Null
-    foreach ($file in Get-ChildItem -LiteralPath $BuildDir -File -Recurse -Force) {
-        $relative = [IO.Path]::GetRelativePath($BuildDir, $file.FullName)
-        if ($relative -notmatch '^(?:[^\\/]+(?:\.dll|\.deps\.json|\.runtimeconfig\.json)|createdump\.exe|[\w-]+[\\/][^\\/]+\.resources\.dll)$') { continue }
-        $target = Join-Path $runtime $relative
-        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
-        [IO.File]::Copy($file.FullName, $target)
-    }
-    foreach ($required in 'coreclr.dll','hostfxr.dll','ETL-SQL.dll','ETL-SQL.Engine.dll','ETL-SQL.deps.json','ETL-SQL.runtimeconfig.json') {
-        if (!(Test-Path -LiteralPath (Join-Path $runtime $required) -PathType Leaf)) { throw "Missing MSI runtime file $required" }
-    }
-    & $heat dir $runtime -cg SharedRuntime -dr INSTALLFOLDER -srd -ag -g1 -scom -sreg -sfrag -var var.RuntimeSource -out runtime.wxs
-    if ($LASTEXITCODE -ne 0) { throw 'WiX runtime harvest failed.' }
-    & $WixToolset.Candle Installer.wxs wwwroot.wxs runtime.wxs "-dRuntimeSource=$runtime" "-dProductVersion=$WixVersion" "-dWwwrootSource=$wwwrootSource" "-dPublishDir=$BuildDir" -arch x64
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "candle.exe failed (exit code $LASTEXITCODE)"
-        exit $LASTEXITCODE
+    if (-not $WindowsPayloadDirectory) {
+        # Self-contained hosts embed the runtime packs that restore selects. Restore every host through the
+        # shared release helper first, which refuses vulnerable, missing or unrecognized runtime packs (#201),
+        # then publish with --no-restore so exactly the verified packs are embedded.
+        . (Join-Path $PSScriptRoot 'ReleasePublish.Helpers.ps1')
+        $readyToRun = Get-ReleasePublishReadyToRun
+        $BuildDir = Join-Path $scratch 'bin'
+        Publish-ReleaseHosts -Projects @($Projects | ForEach-Object { Join-Path $PSScriptRoot $_ }) -RuntimeIdentifier win-x64 -ReadyToRun $readyToRun -BinFolder $BuildDir
     }
 
-    # 3. Link MSI
-    Write-Host "Linking MSI package..." -ForegroundColor Gray
-    # The native SQLite binary has a version but no MSI language. Keep ICE60 active
-    # for every other file and preserve the original diagnostic in verbose output.
-    [xml]$harvest = Get-Content -LiteralPath 'runtime.wxs' -Raw
-    $sqlite = $harvest.SelectSingleNode('//*[local-name()="File" and @Source="$(var.RuntimeSource)\e_sqlite3.dll"]')
-    & $WixToolset.Light Installer.wixobj wwwroot.wixobj runtime.wixobj -o "ETL-SQL-v$Version.msi" -ext WixUIExtension |
-        ForEach-Object {
-            if ($sqlite -and $_ -cmatch 'warning LGHT1076 : ICE60: The file (\w+) .*Language column\.$' -and $Matches[1] -ceq $sqlite.Id) {
-                Write-Verbose $_
-            } else {
-                $_
-            }
+    # Ensure appsettings.json is copied to the build directory
+    $appsettingsSrc = Join-Path $PSScriptRoot "..\src\appsettings.json"
+    $appsettingsDest = Join-Path $BuildDir "appsettings.json"
+    if (-not $WindowsPayloadDirectory -and (Test-Path $appsettingsSrc)) {
+        Write-Host "Copying appsettings.json to $BuildDir" -ForegroundColor Gray
+        Copy-Item $appsettingsSrc $appsettingsDest -Force
+    }
+
+    Assert-InstallerInputFiles -InputDir $BuildDir
+
+    # 2. Compile WiX Manifest
+    Write-Host "Compiling WiX manifest (using $($WixToolset.Candle))..." -ForegroundColor Gray
+    Push-Location $InstallerDir
+    try {
+        $WixVersion = Get-WixProductVersion -InputVersion $Version
+        Write-Host "  ProductVersion: $WixVersion" -ForegroundColor Gray
+
+        # Harvest the portal's static web assets (wwwroot) into the PortalWwwroot component group.
+        $heat = Join-Path (Split-Path -Parent $WixToolset.Candle) 'heat.exe'
+        $wwwrootSource = Join-Path $BuildDir 'wwwroot'
+        & $heat dir $wwwrootSource -cg PortalWwwroot -dr INSTALLFOLDER -ag -g1 -scom -sreg -sfrag -var var.WwwrootSource -out wwwroot.wxs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "heat.exe failed (exit code $LASTEXITCODE)"
+            exit $LASTEXITCODE
         }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "light.exe failed (exit code $LASTEXITCODE)"
-        exit $LASTEXITCODE
-    }
 
+        # Harvest binaries only. Configuration and web assets have separate ownership and upgrade rules.
+        $runtime = Join-Path $scratch 'runtime'
+        New-Item -ItemType Directory -Path $runtime -ErrorAction Stop | Out-Null
+        foreach ($file in Get-ChildItem -LiteralPath $BuildDir -File -Recurse -Force) {
+            $relative = [IO.Path]::GetRelativePath($BuildDir, $file.FullName)
+            if ($relative -notmatch '^(?:[^\\/]+(?:\.dll|\.deps\.json|\.runtimeconfig\.json)|createdump\.exe|[\w-]+[\\/][^\\/]+\.resources\.dll)$') { continue }
+            # The CLI loads both assemblies in-process. Only the absent apphosts need these JSON files.
+            if ($relative -match '^ETL-SQL-(TUI|Editor)\.(deps|runtimeconfig)\.json$') { continue }
+            $target = Join-Path $runtime $relative
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+            [IO.File]::Copy($file.FullName, $target)
+        }
+        foreach ($required in 'coreclr.dll','hostfxr.dll','ETL-SQL.dll','ETL-SQL.Engine.dll','ETL-SQL-TUI.dll','ETL-SQL-Editor.dll','ETL-SQL.deps.json','ETL-SQL.runtimeconfig.json') {
+            if (!(Test-Path -LiteralPath (Join-Path $runtime $required) -PathType Leaf)) { throw "Missing MSI runtime file $required" }
+        }
+        & $heat dir $runtime -cg SharedRuntime -dr INSTALLFOLDER -srd -ag -g1 -scom -sreg -sfrag -var var.RuntimeSource -out runtime.wxs
+        if ($LASTEXITCODE -ne 0) { throw 'WiX runtime harvest failed.' }
+        & $WixToolset.Candle Installer.wxs wwwroot.wxs runtime.wxs "-dRuntimeSource=$runtime" "-dProductVersion=$WixVersion" "-dWwwrootSource=$wwwrootSource" "-dPublishDir=$BuildDir" -arch x64
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "candle.exe failed (exit code $LASTEXITCODE)"
+            exit $LASTEXITCODE
+        }
+
+        # 3. Link MSI
+        Write-Host "Linking MSI package..." -ForegroundColor Gray
+        # The native SQLite binary has a version but no MSI language. Keep ICE60 active
+        # for every other file and preserve the original diagnostic in verbose output.
+        [xml]$harvest = Get-Content -LiteralPath 'runtime.wxs' -Raw
+        $sqlite = $harvest.SelectSingleNode('//*[local-name()="File" and @Source="$(var.RuntimeSource)\e_sqlite3.dll"]')
+        & $WixToolset.Light Installer.wixobj wwwroot.wixobj runtime.wixobj -o "ETL-SQL-v$Version.msi" -ext WixUIExtension |
+            ForEach-Object {
+                if ($sqlite -and $_ -cmatch 'warning LGHT1076 : ICE60: The file (\w+) .*Language column\.$' -and $Matches[1] -ceq $sqlite.Id) {
+                    Write-Verbose $_
+                } else {
+                    $_
+                }
+            }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "light.exe failed (exit code $LASTEXITCODE)"
+            exit $LASTEXITCODE
+        }
+
+    } finally {
+        Pop-Location
+    }
 } finally {
-    Pop-Location
+    if ([IO.Path]::GetDirectoryName($scratch) -ne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath())) -or
+        [IO.Path]::GetFileName($scratch) -notlike 'etl-sql-msi-*') { throw 'Invalid MSI scratch directory.' }
+    Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Stop
 }
 
 if ($WindowsPayloadDirectory) {

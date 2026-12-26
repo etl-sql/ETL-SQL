@@ -44,6 +44,26 @@ grep -F 'dpkg-deb is required' missing-tool.log
 mkdir caller
 (cd caller; bash -euo pipefail "$FIXTURE/scripts/build-linux-packages.sh" 0.22.0 "$FIXTURE/payload")
 PACKAGE=etl-sql_0.22.0_amd64.deb
+# Exercise only the service-stop boundary with a fake systemctl and no installed paths.
+dpkg-deb --control "$PACKAGE" control
+bash -n control/preinst
+sed -e 's|/run/systemd/system|./fake-systemd|g' -e 's|/usr/lib/etl-sql/bin/appsettings.json|./no-settings|g' \
+    -e 's|/var/lib/etl-sql-upgrade|./saved|g' control/preinst > test-preinst
+mkdir fake-systemd fake-bin
+cat > fake-bin/systemctl <<'FAKE'
+#!/bin/bash
+echo "$*" >> calls
+exit "${STOP_RESULT:-0}"
+FAKE
+chmod +x fake-bin/systemctl
+PATH="$PWD/fake-bin:$PATH" bash test-preinst install
+test ! -e calls
+PATH="$PWD/fake-bin:$PATH" bash test-preinst upgrade 0.21.0
+test "$(cat calls)" = 'stop etl-sql-portal.service etl-sql-orchestrator.service'
+if PATH="$PWD/fake-bin:$PATH" STOP_RESULT=1 bash test-preinst upgrade 0.21.0; then
+    echo 'The package would replace files after a failed service stop.' >&2
+    exit 1
+fi
 dpkg-deb --contents "$PACKAGE" > contents.txt
 awk '
     $NF ~ /^\.\/usr\/lib\/etl-sql\/bin\// && substr($1,1,1) == "-" &&

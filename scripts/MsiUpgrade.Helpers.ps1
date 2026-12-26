@@ -160,12 +160,53 @@ function Assert-MsiWorkstationPlayerAssets {
     }
 }
 
+# Late removal of the old product can leave a shared DLL missing if Windows Installer
+# skips the incoming copy because its File table version is lower.
+function Get-MsiLibraryVersions([string]$Path) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $view = $record = $null
+    $versions = @{}
+    try {
+        $database = $installer.OpenDatabase($Path, 0)
+        $view = $database.OpenView('SELECT `File`.`FileName`, `File`.`Version`, `Component`.`Directory_` FROM `File`, `Component` WHERE `File`.`Component_` = `Component`.`Component`')
+        [void]$view.Execute()
+        while ($null -ne ($record = $view.Fetch())) {
+            try {
+                $name = ([string]$record.StringData(1)).Split('|')[-1]
+                if ($name -notlike '*.dll') { continue }
+                $key = "$($record.StringData(3))\$name"
+                if ($versions.ContainsKey($key)) { throw "Duplicate MSI library target $key" }
+                $versions[$key] = [string]$record.StringData(2)
+            } finally {
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($record)
+            }
+        }
+        return $versions
+    } finally {
+        if ($null -ne $view) { try { [void]$view.Close() } catch { } }
+        foreach ($item in @($view, $database, $installer)) {
+            if ($null -ne $item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+        }
+    }
+}
+
+function Assert-MsiLibraryVersions([hashtable]$Previous, [hashtable]$Current) {
+    foreach ($key in $Previous.Keys) {
+        if (!$Current.ContainsKey($key) -or !$Previous[$key]) { continue }
+        $old = $new = $null
+        if (![version]::TryParse($Previous[$key], [ref]$old) -or
+            ![version]::TryParse($Current[$key], [ref]$new) -or $new -lt $old) {
+            throw "MSI library version decreased or cannot be compared for $key ($($Previous[$key]) -> $($Current[$key]))."
+        }
+    }
+}
+
 <#
 .SYNOPSIS
-    The static upgrade contract: same UpgradeCode, ascending ProductVersion.
+    The static upgrade contract: same UpgradeCode, ascending ProductVersion and no shared DLL downgrades.
 
 .DESCRIPTION
-    These rule out the most common cause of a silent side-by-side install and nothing else — they
+    These check identity and version ordering before installation. They
     are a cheap complement to the install sequence, never a substitute for it. A mis-scheduled
     `RemoveExistingProducts` passes every check here and still clobbers a live deployment.
 #>
@@ -189,6 +230,8 @@ function Test-MsiUpgradeContract {
     if ([version]$currentVersionText -le [version]$previousVersionText) {
         throw "Current MSI version $currentVersionText must be greater than previous $previousVersionText."
     }
+
+    Assert-MsiLibraryVersions -Previous (Get-MsiLibraryVersions $PreviousMsi) -Current (Get-MsiLibraryVersions $CurrentMsi)
 
     return [pscustomobject]@{
         UpgradeCode     = $currentUpgradeCode
