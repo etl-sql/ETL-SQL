@@ -372,11 +372,6 @@ public partial class SecurityService
         return session;
     }
 
-    /// <summary>
-    /// Flag to indicate the current operation is performed by an internal engine component 
-    /// (e.g. SessionManager) and should bypass metadata protection.
-    /// </summary>
-    public bool IsInternalOperation { get; set; }
     public bool IsTestMode { get; set; }
 
     /// <summary>
@@ -425,8 +420,6 @@ public partial class SecurityService
     public void ValidateHost(string host)
     {
         if (string.IsNullOrEmpty(host)) return;
-        if (IsInternalOperation) return;
-
         // Egress filtering for cloud metadata IP (169.254.169.254, fd00:ec2::254 IPv6)
         // and hosting infrastructure. Non-bypassable even when AllowedHosts contains "*".
         InfrastructureEgressFence.EnforceHost(host);
@@ -472,9 +465,6 @@ public partial class SecurityService
 
         // Security Hardening: Canonicalize symlinks (including in parent components) to prevent sandbox escapes.
         fullPath = ResolvePathSymlinks(fullPath, strict: true);
-
-        // 0. Internal Bypass
-        if (IsInternalOperation) return;
 
         EnforceApplicationFileProtection(fullPath);
         EnforceAdditionalBlockedPaths(fullPath);
@@ -808,7 +798,7 @@ public partial class SecurityService
     /// </summary>
     public void ValidateWriteAccess(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || IsInternalOperation) return;
+        if (string.IsNullOrWhiteSpace(path)) return;
 
         var ext = Path.GetExtension(path)?.ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) return;
@@ -864,8 +854,6 @@ public partial class SecurityService
     /// </param>
     public void CheckRunawayProtection(OperationType type, int count, int depth, bool allowLargeCount = false, bool allowDeepRecursion = false, string? path = null)
     {
-        if (IsInternalOperation) return;
-
         int maxOps = (type == OperationType.FileSystem) ? MaxFileOperations : MaxInternalOperations;
         int maxDepth = MaxRecursiveDepth;
 
@@ -931,7 +919,7 @@ public partial class SecurityService
     /// </summary>
     public void ValidateThresholdOverride(ThresholdType type, object newValue, IExecutionContext context)
     {
-        if (IsInternalOperation || IsTestMode) return;
+        if (IsTestMode) return;
 
         bool isExceeding = false;
         string limitName = type.ToString();
@@ -988,40 +976,6 @@ public partial class SecurityService
         }
 
         _logger.Warning("Security Override: {Limit} increased to {Value} authorized via safe zone '{Path}'.", limitName, newValue, context.CurrentScriptPath);
-    }
-
-    /// <summary>
-    /// Executes an internal operation with elevated privileges, ensuring the bypass flag is reset.
-    /// </summary>
-    public void ExecuteInternal(Action action)
-    {
-        var wasInternal = IsInternalOperation;
-        IsInternalOperation = true;
-        try
-        {
-            action();
-        }
-        finally
-        {
-            IsInternalOperation = wasInternal;
-        }
-    }
-
-    /// <summary>
-    /// Executes an internal operation with elevated privileges, ensuring the bypass flag is reset.
-    /// </summary>
-    public async Task ExecuteInternalAsync(Func<Task> action)
-    {
-        var wasInternal = IsInternalOperation;
-        IsInternalOperation = true;
-        try
-        {
-            await action();
-        }
-        finally
-        {
-            IsInternalOperation = wasInternal;
-        }
     }
 
     /// <summary>

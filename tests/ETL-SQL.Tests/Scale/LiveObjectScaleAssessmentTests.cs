@@ -85,7 +85,6 @@ public sealed class LiveObjectScaleAssessmentTests
         var security = new SecurityService(logger.Object) { IsTestMode = true };
         var sessions = new Mock<SessionStateManager>(
             logger.Object,
-            security,
             new Mock<IConfiguration>().Object,
             new ETL_SQL.Core.Execution.SqliteSessionMetadataStoreFactory(),
             null!);

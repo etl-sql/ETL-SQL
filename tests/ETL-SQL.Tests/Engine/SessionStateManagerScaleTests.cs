@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Execution;
@@ -44,12 +45,25 @@ public class SessionStateManagerScaleTests : IDisposable
     public async Task ClearSession_WaitsForAFileThatIsInUseForAMoment()
     {
         var sessionDir = SessionWithDatabase("session-busy");
-        var held = new FileStream(Path.Combine(sessionDir, "metadata.db"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var held = new FileStream(Path.Combine(sessionDir, "metadata.db"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var refused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnException(object? sender, FirstChanceExceptionEventArgs e)
+        {
+            if (e.Exception is IOException && e.Exception.Message.Contains("metadata.db")) refused.TrySetResult();
+        }
 
-        var clear = Task.Run(() => CreateManager().ClearSession("session-busy"));
-        await Task.WhenAny(clear, Task.Delay(200));
-        held.Dispose();
-        await clear;
+        AppDomain.CurrentDomain.FirstChanceException += OnException;
+        try
+        {
+            var clear = Task.Run(() => CreateManager().ClearSession("session-busy"));
+            await Task.WhenAny(clear, refused.Task); // Linux deletes the file at the first attempt.
+            held.Dispose();
+            await clear;
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= OnException;
+        }
 
         Assert.False(Directory.Exists(sessionDir));
     }
@@ -107,12 +121,11 @@ public class SessionStateManagerScaleTests : IDisposable
     private SessionStateManager CreateManager()
     {
         var logger = NullLogger.Instance;
-        var security = new SecurityService(logger) { IsTestMode = true };
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new[] { new KeyValuePair<string, string?>("Session:PersistentSessionTTLHours", "24") })
             .Build();
 
-        return new SessionStateManager(logger, security, config, new SqliteSessionMetadataStoreFactory(), _root);
+        return new SessionStateManager(logger, config, new SqliteSessionMetadataStoreFactory(), _root);
     }
 
     public void Dispose()

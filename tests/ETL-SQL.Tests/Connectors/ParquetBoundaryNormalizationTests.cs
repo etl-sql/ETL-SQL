@@ -602,8 +602,7 @@ public sealed class ParquetBoundaryNormalizationTests : IDisposable
         var sessionId = $"pq176_{Guid.NewGuid():N}";
 
         var config = new ConfigurationBuilder().Build();
-        var security = new SecurityService(NullLogger.Instance);
-        var sessionManager = new SessionStateManager(NullLogger.Instance, security, config, new SqliteSessionMetadataStoreFactory(), sessionDir);
+        var sessionManager = new SessionStateManager(NullLogger.Instance, config, new SqliteSessionMetadataStoreFactory(), sessionDir);
 
         // Step 1: Load uncast Parquet into #p_sess and save session (Manifestation 5)
         await using (var sp1 = await BuildServicesAsync())

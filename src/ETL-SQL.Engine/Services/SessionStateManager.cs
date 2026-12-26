@@ -25,7 +25,6 @@ public class SessionStateManager : ISessionStateManager
 {
     public string SessionRoot { get; }
     private readonly ILogger _logger;
-    private readonly ETL_SQL.Services.SecurityService _securityService;
     private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
     private readonly ISessionMetadataStoreFactory _metadataStoreFactory;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionLocks = new();
@@ -34,13 +33,11 @@ public class SessionStateManager : ISessionStateManager
 
     public SessionStateManager(
         ILogger logger,
-        ETL_SQL.Services.SecurityService securityService,
         Microsoft.Extensions.Configuration.IConfiguration configuration,
         ISessionMetadataStoreFactory metadataStoreFactory,
         string? customSessionDir = null)
     {
         _logger = logger;
-        _securityService = securityService;
         _configuration = configuration;
         _metadataStoreFactory = metadataStoreFactory;
         SessionRoot = InitializeSessionRoot(customSessionDir);
@@ -265,15 +262,12 @@ public class SessionStateManager : ISessionStateManager
             return;
         }
 
-        _securityService.ExecuteInternal(() =>
+        var sessionDir = GetSessionDirectory(sessionId);
+        if (Directory.Exists(sessionDir))
         {
-            var sessionDir = GetSessionDirectory(sessionId);
-            if (Directory.Exists(sessionDir))
-            {
-                DeleteSessionDirectory(sessionId, sessionDir);
-                _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
-            }
-        });
+            DeleteSessionDirectory(sessionId, sessionDir);
+            _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
+        }
     }
 
     /// <summary>

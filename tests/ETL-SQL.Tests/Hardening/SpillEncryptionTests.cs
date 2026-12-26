@@ -52,7 +52,7 @@ namespace ETL_SQL.Tests.Hardening
 
             services.AddSingleton<ISessionStateManager>(sp =>
             {
-                return new SessionStateManager(logger.Object, security, config, new SqliteSessionMetadataStoreFactory(), sessionRoot);
+                return new SessionStateManager(logger.Object, config, new SqliteSessionMetadataStoreFactory(), sessionRoot);
             });
             services.AddSingleton<SessionStateManager>(sp => (SessionStateManager)sp.GetRequiredService<ISessionStateManager>());
 
@@ -107,9 +107,8 @@ namespace ETL_SQL.Tests.Hardening
         public void GetSpillKey_ShouldBeDeterministic()
         {
             var logger = new Mock<ILogger>();
-            var security = new SecurityService(logger.Object);
             var config = new ConfigurationBuilder().Build();
-            var manager = new SessionStateManager(logger.Object, security, config, new SqliteSessionMetadataStoreFactory());
+            var manager = new SessionStateManager(logger.Object, config, new SqliteSessionMetadataStoreFactory());
 
             var key1 = manager.GetSpillKey("session1");
             var key2 = manager.GetSpillKey("session1");
@@ -132,9 +131,8 @@ namespace ETL_SQL.Tests.Hardening
             try
             {
                 var logger = new Mock<ILogger>();
-                var security = new SecurityService(logger.Object) { IsTestMode = true };
                 var config = new ConfigurationBuilder().Build();
-                var manager = new SessionStateManager(logger.Object, security, config, new SqliteSessionMetadataStoreFactory(), sessionRoot);
+                var manager = new SessionStateManager(logger.Object, config, new SqliteSessionMetadataStoreFactory(), sessionRoot);
                 var maliciousId = Path.Combine("..", Path.GetFileName(sibling));
 
                 Assert.Throws<ExecutionException>(() => manager.ClearSession(maliciousId));
