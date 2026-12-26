@@ -492,15 +492,9 @@ namespace ETL_SQL.Connectors.Xml
             IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            if (sql.Trim().ToUpperInvariant().StartsWith("SELECT * FROM ROOT"))
-            {
-                await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
-                    yield return batch;
-            }
-            else
-            {
-                throw new ExecutionException("Xml connector only supports 'SELECT * FROM ROOT' as native SQL.");
-            }
+            FileNativeSql.EnsureWholeRead(sql, parameters, "XML", "SELECT * FROM ROOT");
+            await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
+                yield return batch;
         }
 
         public string ConnectionString => _filePath;

@@ -17,6 +17,12 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Connector: Native SQL on a file runs only the whole read (#499)
+- **What changed**: Text after `SELECT * FROM FILE` in a native block on a CSV, JSON, Avro or Parquet connection was ignored, so `SELECT * FROM FILE WHERE id = 1` returned every row. The same was true for `SELECT * FROM ROOT` on XML, and for `WITH` values. It is an error now.
+- **Who is affected**: Scripts with `EXECUTE … BEGIN … END` or `EXEC … AT` on a file connection that write more than the plain read.
+- **Migration**: Use an ordinary query on the connection, such as `SELECT * INTO #t FROM f WHERE id = 1`.
+- **Diagnostic**: `This FLATFILE connection cannot run SQL statements of its own`
+
 ### v0.24.0 — Runtime: `WITH` values that cannot be used are an error (#497)
 - **What changed**: A `WITH` value for a MongoDB command or for a local `EXEC (@sql)` was ignored without a message. A Neo4j marker without a value, such as `?0`, or `?3` with two values, was `NULL`. All of these are errors now, before anything is sent.
 - **Who is affected**: Scripts that pass `WITH` to a MongoDB connection or to `EXEC (@sql)` without `AT`, and Cypher blocks with more markers than values.

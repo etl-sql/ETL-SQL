@@ -227,6 +227,8 @@ compare the results with the ones of the old version. A difference is usually a 
   `UNION ALL`.
 - **`WITH` values that cannot be used are an error.** Remove `WITH` from MongoDB commands and from a local
   `EXEC (@sql)`, and give each Neo4j marker a value.
+- **Native SQL on a file connection runs only `SELECT * FROM FILE`** (`ROOT` for XML). A `WHERE` after it was
+  ignored, and is an error now. Use an ordinary query, such as `SELECT * INTO #t FROM f WHERE id = 1`.
 - **`gen-script` enforces the published specification.** Use either the single-dataset or the multi-dataset
   shape, set `nullable` on every column, and leave out optional fields that have no value. Without a
   `naming_pattern`, `path` is now the output file, not a directory. Scripts you already generated keep working.
