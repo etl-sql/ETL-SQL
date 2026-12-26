@@ -68,7 +68,8 @@ END
   PostgreSQL's `?|`, `?&`, `@?`, `?-` and `?#` operators are left alone.
 - Each connection's own quoting counts too: `$$ ... $$` bodies and `//` comments on Snowflake;
   `#` comments and backslash escapes on MySQL and BigQuery; triple-quoted strings
-  (`'''...'''`, `"""..."""`) on BigQuery.
+  (`'''...'''`, `"""..."""`) on BigQuery; `q'[...]'` and `nq'[...]'` strings on Oracle; comments
+  inside comments on SQL Server and PostgreSQL.
 - Without `WITH`, the body is sent as written and no marker is translated.
 - `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
   with an error that names the marker. Unused positional values are allowed.

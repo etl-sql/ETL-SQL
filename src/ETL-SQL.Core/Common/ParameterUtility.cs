@@ -13,13 +13,13 @@ public enum SqlParameterDialect
 {
     /// <summary>Standard quoting and comments only.</summary>
     Generic,
-    /// <summary>SQL Server: <c>[identifiers]</c>.</summary>
+    /// <summary>SQL Server: <c>[identifiers]</c> and nested comments.</summary>
     SqlServer,
     /// <summary>PostgreSQL: dollar quoting, <c>E''</c> escapes, nested comments and <c>?</c> operators.</summary>
     Postgres,
     /// <summary>MySQL and MariaDB: backslash escapes, backtick identifiers and <c>#</c> comments.</summary>
     MySql,
-    /// <summary>Oracle: <c>q'[...]'</c> quoting.</summary>
+    /// <summary>Oracle: <c>q'[...]'</c> and <c>nq'[...]'</c> quoting.</summary>
     Oracle,
     /// <summary>SQLite: <c>[identifiers]</c> and backtick identifiers.</summary>
     Sqlite,
@@ -386,7 +386,8 @@ public static class ParameterUtility
         if (c == '-' && next == '-') return SkipLine(s, start + 2);
         if (c == '#' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery) return SkipLine(s, start + 1);
         if (c == '/' && next == '/' && dialect == SqlParameterDialect.Snowflake) return SkipLine(s, start + 2);
-        if (c == '/' && next == '*') return SkipBlockComment(s, start + 2, nested: dialect == SqlParameterDialect.Postgres);
+        if (c == '/' && next == '*')
+            return SkipBlockComment(s, start + 2, nested: dialect is SqlParameterDialect.Postgres or SqlParameterDialect.SqlServer);
 
         // BigQuery strings may be triple-quoted. Its r'' and b'' prefixes change nothing here: a
         // backslash keeps the next quote inside the string in a raw string too.
@@ -414,9 +415,12 @@ public static class ParameterUtility
             return close < 0 ? s.Length : close + 1;
         }
 
-        if (dialect == SqlParameterDialect.Oracle && (c == 'q' || c == 'Q') && next == '\''
-            && (start == 0 || !IsIdentifierChar(s[start - 1])) && start + 2 < s.Length)
-            return SkipOracleQuote(s, start + 2);
+        if (dialect == SqlParameterDialect.Oracle && (start == 0 || !IsIdentifierChar(s[start - 1])))
+        {
+            // q'[...]', or nq'[...]' for national characters.
+            int q = c is 'n' or 'N' ? start + 1 : start;
+            if (q + 2 < s.Length && s[q] is 'q' or 'Q' && s[q + 1] == '\'') return SkipOracleQuote(s, q + 2);
+        }
 
         if (dialect == SqlParameterDialect.Postgres && c == '$')
             return SkipDollarQuote(s, start);

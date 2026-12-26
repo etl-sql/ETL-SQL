@@ -121,6 +121,20 @@ public sealed class ExecuteParameterContractTests(DatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task SqlServer_ANestedCommentIsSkippedWhole()
+    {
+        var ev = await Connect($"CREATE CONNECTION db AS MSSQL('{fixture.SqlConnectionString}');");
+        var row = await Row(ev, """
+            EXECUTE db INTO #out WITH (3, 4)
+            BEGIN
+                SELECT /* outer ? /* inner ? */ still ? and ?9 */ ? AS a, ? AS b;
+            END
+            """);
+        Assert.Equal(3L, Convert.ToInt64(row["a"]));
+        Assert.Equal(4L, Convert.ToInt64(row["b"]));
+    }
+
+    [Fact]
     public async Task Oracle_MarkersBindAndQuotedTextStays()
     {
         var ev = await Connect($"CREATE CONNECTION db AS ORACLE('{fixture.OracleConnectionString}');");
