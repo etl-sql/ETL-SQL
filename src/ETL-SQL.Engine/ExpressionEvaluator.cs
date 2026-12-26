@@ -1320,7 +1320,7 @@ public class ExpressionEvaluator
         // A row that may lack columns (an outer-join row with no match, a spilled row) reads NULL.
         if (context is { MayLackColumns: true }) return null;
 
-        throw EvaluationUtils.UnknownName(id.Name, context);
+        throw EvaluationUtils.UnknownName(id.Name, context, id.Line, id.Column);
     }
 
     /// <summary>Evaluates a binary operation (arithmetic or logical).</summary>
