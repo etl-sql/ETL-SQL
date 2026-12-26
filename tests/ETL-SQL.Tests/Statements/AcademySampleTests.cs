@@ -19,6 +19,45 @@ namespace ETL_SQL.Tests.Statements
             "samples", "11_Academy", "001_Cross_Source_Join"));
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task QuarantineLesson_SeparatesRejectedOrders(bool corrected)
+        {
+            var lesson = Path.GetFullPath(Path.Combine(SampleDirectory, "..", "002_Quarantine_Rows"));
+            var sql = await File.ReadAllTextAsync(Path.Combine(lesson, "check_orders.etlsql"));
+            var csv = await File.ReadAllTextAsync(Path.Combine(lesson, "orders.csv"));
+            var workspace = Directory.CreateTempSubdirectory("academy-orders-");
+            try
+            {
+                await File.WriteAllTextAsync(Path.Combine(workspace.FullName, "orders.csv"),
+                    corrected ? csv.Replace("Wset", "West") : csv);
+                await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+                services.GetRequiredService<SecurityService>().IsTestMode = true;
+                var evaluator = services.GetRequiredService<Evaluator>();
+                evaluator.WorkingDirectory = workspace.FullName;
+                await evaluator.Evaluate(TestHelpers.Parse(sql));
+                var accepted = evaluator.LastResult!.Rows;
+                string[] expected = corrected ? ["101:North", "102:West", "103:South"] : ["101:North", "103:South"];
+                Assert.Equal(expected, accepted.Select(row => $"{row["order_id"]}:{row["region"]}"));
+
+                await evaluator.Evaluate(TestHelpers.Parse("SELECT order_id, region, __dq_rule FROM #rejected;"));
+                var rejected = evaluator.LastResult!.Rows;
+                if (corrected) Assert.Empty(rejected);
+                else
+                {
+                    var row = Assert.Single(rejected);
+                    Assert.Equal("102", row["order_id"]?.ToString());
+                    Assert.Equal("Wset", row["region"]);
+                    Assert.Equal("IN ('North', 'South', 'West')", row["__dq_rule"]);
+                }
+            }
+            finally
+            {
+                workspace.Delete(recursive: true);
+            }
+        }
+
+        [Theory]
         [InlineData("direct.etlsql")]
         [InlineData("staged.etlsql")]
         public async Task CrossSourceJoin_RefreshesExpectedOutputOnRepeatRuns(string fileName)
