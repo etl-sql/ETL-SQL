@@ -172,6 +172,38 @@ public sealed class ExecuteParameterContractTests(DatabaseFixture fixture)
         Assert.Equal("it's; ?1", row["n"]);
     }
 
+    [Connectors.SqlServerOdbcFact]
+    [Trait("Connector", "ODBC")]
+    public async Task Odbc_MarkersInCommentsAndQuotedNamesNeitherShiftNorSuppressValues()
+    {
+        var sql = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(fixture.SqlConnectionString);
+        var odbc = new System.Data.Odbc.OdbcConnectionStringBuilder
+        {
+            ["Driver"] = Connectors.SqlServerOdbcFactAttribute.Driver,
+            ["Server"] = sql.DataSource,
+            ["UID"] = sql.UserID,
+            ["PWD"] = sql.Password,
+            ["TrustServerCertificate"] = "yes"
+        };
+        var ev = await Connect($"CREATE CONNECTION db AS ODBC('{odbc.ConnectionString}');");
+        var row = await Row(ev, """
+            EXECUTE db INTO #out WITH (3, 4, 'O''Brien?')
+            BEGIN
+                -- it's @p2 or ?
+                SELECT CAST(?2 AS INT) - CAST(?1 AS INT) AS diff, ?3 AS name, '?' AS q, 1 AS [it's ?] /* it's ?2 */,
+                       CAST(?1 AS INT) AS again;
+            END
+            """);
+        Assert.Equal(1L, Convert.ToInt64(row["diff"]));
+        Assert.Equal("O'Brien?", row["name"]);
+        Assert.Equal("?", row["q"]);
+        Assert.Equal(1, Convert.ToInt32(row["it's ?"]));
+        Assert.Equal(3, Convert.ToInt32(row["again"]));
+
+        // A value that no marker uses is not sent.
+        Assert.Equal(7, Convert.ToInt32((await Row(ev, "EXECUTE db INTO #out WITH (3) BEGIN SELECT 7 AS a -- @p0\nEND"))["a"]));
+    }
+
     [Fact]
     public async Task Postgres_NamedParametersReuseAcrossStatementsAndAllowJsonbQuestionMark()
     {

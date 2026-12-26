@@ -469,4 +469,86 @@ public sealed class DatabaseConnectorReviewFixTests
         Assert.Equal(1800, ETL_SQL.Connectors.Shared.DataWarehouseTimeouts.DefaultSeconds(Context().Object));
         Assert.Equal(1800, ETL_SQL.Connectors.Shared.DataWarehouseTimeouts.DefaultSeconds(null));
     }
+
+    // ── #494: ODBC markers in comments and in the quoting of the database behind the driver ──
+
+    [Theory]
+    [InlineData("SELECT a -- it's ? or @p1\nFROM t WHERE x = ")]
+    [InlineData("SELECT a /* it's ? or @p1 */ FROM t WHERE x = ")]
+    [InlineData("SELECT a AS \"it's ? or @p1\" FROM t WHERE x = ")]
+    [InlineData("SELECT a AS [it's ? or @p1] FROM t WHERE x = ")]
+    [InlineData("SELECT a AS `it's ? or @p1` FROM t WHERE x = ")]
+    [InlineData("SELECT 'it''s ? or @p1' FROM t WHERE x = ")]
+    public void Odbc_AMarkerOutsideTheCode_NeitherShiftsNorSuppressesAValue(string before)
+    {
+        foreach (var (marker, value) in new[] { ("?", "zero"), ("?2", "one"), ("@p1", "one") })
+        {
+            var (sql, values) = OdbcDataSource.BindPositionally(before + marker, ["zero", "one"]);
+
+            Assert.Equal(before + "?", sql);
+            Assert.Equal([value], values);
+        }
+    }
+
+    [Theory]
+    [InlineData("SELECT 1")]
+    [InlineData("SELECT 1 -- @p0 and ?")]
+    [InlineData("SELECT '?', '@p0'")]
+    public void Odbc_AValueThatNoMarkerUses_IsNotAttached(string text)
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally(text, ["zero"]);
+
+        Assert.Equal(text, sql);
+        Assert.Empty(values);
+    }
+
+    [Fact]
+    public void Odbc_RepeatedAndUnorderedMarkers_BindInOrderOfUse()
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally(
+            "SELECT ?3, ?, @p0, ?3, ? /* it's */ -- it's\n, @p2", ["a", "b", "c"]);
+
+        Assert.Equal("SELECT ?, ?, ?, ?, ? /* it's */ -- it's\n, ?", sql);
+        Assert.Equal(["c", "a", "a", "c", "b", "c"], values);
+    }
+
+    [Theory]
+    [InlineData("MySQL", @"SELECT 'it\'s ?2', # it's ?2")]
+    [InlineData("MariaDB", @"SELECT 'it\'s ?2', # it's ?2")]
+    [InlineData("PostgreSQL", "SELECT $$it's ?2$$, E'it\\'s ?2', /* a /* b */ it's ?2 */")]
+    [InlineData("Microsoft SQL Server", "SELECT [it's ?2], /* a /* b */ it's ?2 */")]
+    [InlineData("Oracle", "SELECT q'[it's ?2]', nq'[it's ?2]',")]
+    [InlineData("Snowflake", "SELECT $$it's ?2$$, // it's ?2")]
+    [InlineData("Google BigQuery", "SELECT \"\"\"it's \"?2\" \"\"\", # it's ?2")]
+    [InlineData("SQLite", "SELECT `it's ?2`, [it's ?2],")]
+    [InlineData("ACCESS", "SELECT `it's ?2`, [it's ?2],")]
+    [InlineData("", "SELECT `it's ?2`, [it's ?2],")]
+    public void Odbc_UsesTheQuotingOfTheDatabaseBehindTheDriver(string product, string before)
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally(before + "\n?1", ["zero", "one"], OdbcDataSource.ScannerDialect(product));
+
+        Assert.Equal(before + "\n?", sql);
+        Assert.Equal(["zero"], values);
+    }
+
+    [Fact]
+    public void Odbc_AMarkerInAPostgresArraySubscript_IsBound()
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally("SELECT a[?1]", [2], OdbcDataSource.ScannerDialect("PostgreSQL"));
+
+        Assert.Equal("SELECT a[?]", sql);
+        Assert.Equal([2], values);
+    }
+
+    [Theory]
+    [InlineData("SELECT ?, ?", "bare marker number 2")]
+    [InlineData("SELECT ?2", "marker ?2")]
+    [InlineData("SELECT @p1", "marker @p1")]
+    [InlineData("SELECT @p99999999999", "@p99999999999")]
+    public void Odbc_AMarkerWithoutAValue_IsAnErrorThatNamesIt(string sql, string named)
+    {
+        var ex = Assert.Throws<ExecutionException>(() => OdbcDataSource.BindPositionally(sql, ["zero"]));
+
+        Assert.Contains(named, ex.Message);
+    }
 }

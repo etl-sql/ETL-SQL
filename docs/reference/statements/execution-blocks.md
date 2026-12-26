@@ -69,7 +69,9 @@ END
 - Each connection's own quoting counts too: `$$ ... $$` bodies and `//` comments on Snowflake;
   `#` comments and backslash escapes on MySQL and BigQuery; triple-quoted strings
   (`'''...'''`, `"""..."""`) on BigQuery; `q'[...]'` and `nq'[...]'` strings on Oracle; comments
-  inside comments on SQL Server and PostgreSQL.
+  inside comments on SQL Server and PostgreSQL. An ODBC connection uses the rules of the database that
+  its driver names. For a database that ETL-SQL does not know, only standard quoting, `[...]` and
+  `` `...` `` count.
 - Without `WITH`, the body is sent as written and no marker is translated.
 - `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
   with an error that names the marker. Unused positional values are allowed.
