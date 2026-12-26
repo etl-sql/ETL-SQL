@@ -69,6 +69,7 @@ public class SessionStateManagerScaleTests : IDisposable
     }
 
     [WindowsFact] // Linux deletes a file that is in use.
+    [Trait("Platform", "Windows")]
     public void ClearSession_NamesTheSessionWhenAFileStaysInUse()
     {
         var sessionDir = SessionWithDatabase("session-held");

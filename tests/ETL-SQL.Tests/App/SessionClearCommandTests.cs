@@ -7,6 +7,7 @@ namespace ETL_SQL.Tests.App;
 public class SessionClearCommandTests
 {
     [WindowsFact] // Linux deletes a file that is in use.
+    [Trait("Platform", "Windows")]
     public async Task AFileInUse_IsAnErrorWithoutAStackTrace()
     {
         var root = Directory.CreateTempSubdirectory("session-clear-");
