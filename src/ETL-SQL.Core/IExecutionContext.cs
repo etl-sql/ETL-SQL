@@ -157,6 +157,11 @@ public interface ILoggingContext
     int MaxMessages { get; set; }
     void Log(string message, ConsoleColor color = ConsoleColor.White, bool forwardToLogger = true);
     /// <summary>
+    /// Logs a notice about something the running statement reads or writes. A second notice with the same
+    /// <paramref name="key"/> from that statement is dropped, also when a loop runs the statement again.
+    /// </summary>
+    void LogOncePerStatement(string key, string message) => Log(message, ConsoleColor.Yellow);
+    /// <summary>
     /// Optional interactive prompt callback. Returns true to proceed, false to abort.
     /// Null means non-interactive (auto-proceed).
     /// </summary>

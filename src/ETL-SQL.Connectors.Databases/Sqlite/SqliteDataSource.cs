@@ -218,6 +218,7 @@ namespace ETL_SQL.Connectors.Sqlite
 
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            SqliteDeclaredTypeCheck? typeCheck = null;
             try
             {
                 using var cmd = CreateCommand($"SELECT * FROM \"{_tableName.Replace("\"", "\"\"")}\"", conn);
@@ -229,6 +230,7 @@ namespace ETL_SQL.Connectors.Sqlite
                 {
                     columns.Add(reader.GetName(i));
                 }
+                typeCheck = SqliteDeclaredTypeCheck.For(reader, _tableName);
 
                 var currentBatch = new DataTable();
                 currentBatch.SetColumns(columns);
@@ -241,7 +243,9 @@ namespace ETL_SQL.Connectors.Sqlite
                     for (int i = 0; i < reader.FieldCount; i++)
                     {
                         row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                        typeCheck?.Check(i, row[i]);
                     }
+                    typeCheck?.EndRow();
                     await currentBatch.AddRowAsync(row);
 
                     if (currentBatch.Rows.Count >= batchSize)
@@ -260,6 +264,8 @@ namespace ETL_SQL.Connectors.Sqlite
             }
             finally
             {
+                // Here, so that a query that stops early or fails on such a value reports it too.
+                typeCheck?.Report(_context);
                 if (!isShared) await conn.DisposeAsync();
             }
         }
@@ -653,6 +659,7 @@ namespace ETL_SQL.Connectors.Sqlite
             var execToken = timeoutCts?.Token ?? callerToken;
 
             var (conn, isShared) = await GetConnectionAsync();
+            SqliteDeclaredTypeCheck? typeCheck = null;
             try
             {
                 using var cmd = CreateCommand(sql, conn);
@@ -704,6 +711,9 @@ namespace ETL_SQL.Connectors.Sqlite
                         columns.Add(reader.GetName(i));
                     }
 
+                    typeCheck?.Report(_context);
+                    typeCheck = SqliteDeclaredTypeCheck.For(reader, tableName: null);
+
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
 
@@ -715,7 +725,9 @@ namespace ETL_SQL.Connectors.Sqlite
                         for (int i = 0; i < reader.FieldCount; i++)
                         {
                             row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                            typeCheck?.Check(i, row[i]);
                         }
+                        typeCheck?.EndRow();
                         await currentBatch.AddRowAsync(row);
 
                         if (currentBatch.Rows.Count >= 10000)
@@ -747,6 +759,7 @@ namespace ETL_SQL.Connectors.Sqlite
             }
             finally
             {
+                typeCheck?.Report(_context);
                 if (!isShared) await conn.DisposeAsync();
             }
         }

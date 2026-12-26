@@ -273,6 +273,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     // expression) keep the outer statement's date; only an outermost statement fixes a new one.
     private int _statementDateDepth;
 
+    // The statement that LogOncePerStatement reports for, and what each statement has reported. The
+    // key is the statement in the script, so a loop that runs it again doesn't repeat its notices.
+    private Statement? _noticeStatement;
+    private System.Runtime.CompilerServices.ConditionalWeakTable<Statement, HashSet<string>> _statementNotices = new();
+
     /// <summary>
     /// Statements that only run other statements. Each statement they run fixes its own date, as
     /// each would on its own; a container never holds one date over its body.
@@ -1865,22 +1870,37 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         ETL_SQL.Core.Common.StackGuard.Check();
         // FND-024 D-6: one date for the whole statement, read when it starts, for every
         // date-relative comparison, hash key, parallel worker and spill pass it runs.
-        if (_statementDateDepth > 0 || IsStatementContainer(statement))
+        if (_statementDateDepth > 0)
         {
             await EvaluateStatementCore(statement, cancellationToken);
             return;
         }
 
-        StatementDate = StatementClock.GetLocalNow().Date;
-        _statementDateDepth++;
+        var outerStatement = _noticeStatement;
+        _noticeStatement = statement;
         try
         {
-            await EvaluateStatementCore(statement, cancellationToken);
+            if (IsStatementContainer(statement))
+            {
+                await EvaluateStatementCore(statement, cancellationToken);
+                return;
+            }
+
+            StatementDate = StatementClock.GetLocalNow().Date;
+            _statementDateDepth++;
+            try
+            {
+                await EvaluateStatementCore(statement, cancellationToken);
+            }
+            finally
+            {
+                _statementDateDepth--;
+                StatementDate = null;
+            }
         }
         finally
         {
-            _statementDateDepth--;
-            StatementDate = null;
+            _noticeStatement = outerStatement;
         }
     }
 
@@ -2270,7 +2290,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             // A branch reads the same clock; inside a running statement it keeps that statement's date.
             StatementClock = StatementClock,
             StatementDate = StatementDate,
-            _statementDateDepth = _statementDateDepth
+            _statementDateDepth = _statementDateDepth,
+            _noticeStatement = _noticeStatement,
+            _statementNotices = _statementNotices
         };
 
         fork.Telemetry.TelemetryEnabled = Telemetry.TelemetryEnabled;

@@ -678,13 +678,13 @@ public class AggregateEngine
                     {
                         var nonNulls = valsByArg[0].Where(v => v is not null and not DBNull).ToList();
                         if (nonNulls.Count == 0) return null;
-                        return nonNulls.Min();
+                        return nonNulls.Min(Comparer<object?>.Create(_context.CompareConstants));
                     }
                 case "MAX":
                     {
                         var nonNulls = valsByArg[0].Where(v => v is not null and not DBNull).ToList();
                         if (nonNulls.Count == 0) return null;
-                        return nonNulls.Max();
+                        return nonNulls.Max(Comparer<object?>.Create(_context.CompareConstants));
                     }
                 case "EVERY":
                     return EvaluateBooleanAggregate(valsByArg[0], requireAll: true);
@@ -1266,7 +1266,8 @@ public class AggregateEngine
             var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
-                if (_min == null || ((IComparable)CompoundKey.NormalizeValue(val)!).CompareTo(CompoundKey.NormalizeValue(_min!)) < 0)
+                // COMPAT_BREAK: 0.24 — text used to order by the language of the machine, and numbers with text failed.
+                if (_min == null || context.CompareConstants(val, _min) < 0)
                 {
                     long delta = Math.Max(0, Row.EstimateValueBytes(val) - (_min == null ? 0 : Row.EstimateValueBytes(_min)));
                     _min = val;
@@ -1289,7 +1290,7 @@ public class AggregateEngine
             var val = await Operand(context, f.Arguments[0], row);
             if (val is not null and not DBNull)
             {
-                if (_max == null || ((IComparable)CompoundKey.NormalizeValue(val)!).CompareTo(CompoundKey.NormalizeValue(_max!)) > 0)
+                if (_max == null || context.CompareConstants(val, _max) > 0)
                 {
                     long delta = Math.Max(0, Row.EstimateValueBytes(val) - (_max == null ? 0 : Row.EstimateValueBytes(_max)));
                     _max = val;

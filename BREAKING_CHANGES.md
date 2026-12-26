@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: `MIN` and `MAX` order values as `ORDER BY` does (#350)
+- **What changed**: `MIN` and `MAX` compared text by the language of the machine, and read `'00123'` as text where `ORDER BY` reads it as a number. They use the order of `ORDER BY` now: numbers, then dates, then other text. `MAX` of `'Zebra'` and `'_x'` was `'Zebra'` and is `'_x'`. They also follow `SET CASE_SENSITIVE`.
+- **Who is affected**: Scripts that use `MIN` or `MAX` on text with punctuation, accents or leading zeros, or that differs only in case. Numbers and dates give the same result as before.
+- **Migration**: None in most scripts. Compare the result with `SELECT TOP 1 ... ORDER BY` on the same column.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: Native SQL on a file runs only the whole read (#499)
 - **What changed**: Text after `SELECT * FROM FILE` in a native block on a CSV, JSON, Avro or Parquet connection was ignored, so `SELECT * FROM FILE WHERE id = 1` returned every row. The same was true for `SELECT * FROM ROOT` on XML, and for `WITH` values. It is an error now.
 - **Who is affected**: Scripts with `EXECUTE … BEGIN … END` or `EXEC … AT` on a file connection that write more than the plain read.

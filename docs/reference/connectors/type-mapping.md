@@ -145,7 +145,8 @@ the BigQuery REST streaming SDK does not accept CLR `decimal` directly.
 ## SQLite (`SQLITE`)
 
 Reads pass directly through `Microsoft.Data.Sqlite` (`reader.GetValue(i)`). SQLite types values by
-their stored **storage class**, not declared column affinity.
+their stored **storage class**, not declared column affinity. A value that doesn't fit the declared type gives the notice
+[`SQLITE_TYPE_MISMATCH`](databases/sqlite.md#values-that-dont-fit-their-column).
 
 | Storage Class | Engine CLR Type | Notes |
 | :--- | :--- | :--- |

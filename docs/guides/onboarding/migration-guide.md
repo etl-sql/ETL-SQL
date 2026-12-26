@@ -130,6 +130,8 @@ the backup have to be entered or run again.
 - **Load other destinations through a `#temp` table.** A query that reads SQLite can't write directly to a
   file or another database.
 - **Check queries over text columns.** ETL-SQL's comparison rules now apply, not SQLite's.
+- **Look for `SQLITE_TYPE_MISMATCH` in the run's output.** It names the columns that hold another kind of value than
+  they declare. See [Values that don't fit their column](../../reference/connectors/databases/sqlite.md#values-that-dont-fit-their-column).
 
 [What is refused](../../reference/connectors/databases/sqlite.md#what-is-refused) has the full list, with
 alternatives.

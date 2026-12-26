@@ -70,6 +70,46 @@ END
 - Re-running `CREATE CONNECTION` in an interactive session (VS Code, the TUI) reopens the same
   database; change `DATABASE` in the re-run to point the connection at another file.
 
+## Values that don't fit their column
+
+SQLite lets a column hold any kind of value, whatever type it declares. An `INTEGER` column can hold `abc` or `12.5`.
+ETL-SQL reads such a value as it is and gives one notice for each table and statement:
+
+```text
+SQLITE_TYPE_MISMATCH: Table t holds values that don't fit their column. In 3 row(s) read: n (INTEGER) has text (1), numbers with a fraction (1). ...
+```
+
+The notice never shows a value, because the output of a run can be read by more people than the table. It counts the
+rows that the statement read, so a query that stops early may count fewer. The connector reads whole rows, so the notice
+can name a column that the query doesn't use.
+
+| Declared type | Values that fit |
+| :--- | :--- |
+| `INTEGER`, `INT`, `BIGINT` and the other integer types | Whole numbers of 64 bits |
+| `REAL`, `FLOAT`, `DOUBLE` | Numbers |
+| `DECIMAL`, `NUMERIC`, `MONEY` | Numbers, and text that is a number |
+| `BOOLEAN`, `BIT` | 0, 1, `true` and `false` |
+| `DATE`, `DATETIME`, `TIMESTAMP` | Text that ETL-SQL reads as a date. A number, such as a Unix time, gives the notice |
+| `TIME` | Text that ETL-SQL reads as a time |
+| `TEXT`, `VARCHAR`, `CHAR` | Everything but binary data |
+
+Other types, such as `GUID` or `BLOB`, and columns without a type are not checked. Neither are the length of text, the
+digits of a `DECIMAL` and the range of a small integer type: SQLite ignores them for every table. An `EXECUTE` block
+gives the notice for a column that it returns as stored, not for an expression.
+
+Convert the values before you compare or write them:
+
+```sql
+-- NULL where the value is not a number. The fraction is kept.
+SELECT id, TRY_CAST(n AS DECIMAL(10, 2)) AS n INTO #clean FROM local_db.t;
+
+-- The rows to correct in SQLite.
+EXECUTE local_db INTO #wrong BEGIN SELECT id, n, typeof(n) AS kind FROM t WHERE typeof(n) <> 'integer'; END
+```
+
+Without a conversion, an `INT` column of a temporary table refuses text and drops a fraction. `MIN`, `MAX` and
+`ORDER BY` put numbers before text, and `SUM` stops at text.
+
 ## Minimal Execution Profile
 
 SQLite has no exact decimal type. `DECIMAL`, `NUMERIC` and `MONEY` column declarations are only an
