@@ -36,7 +36,7 @@ DELETE FILE @tf;
 PRINT 'DELETE FILE: Pass';
 
 -- 6. Directory Ops
-CREATE DIRECTORY 'samples/kitchen_sinks/smoke_dir\';
-IF DIRECTORY_EXISTS('samples/kitchen_sinks/smoke_dir\') PRINT 'CREATE DIRECTORY: Pass';
-DELETE DIRECTORY 'samples/kitchen_sinks/smoke_dir\';
+CREATE DIRECTORY 'samples/kitchen_sinks/smoke_dir/';
+IF DIRECTORY_EXISTS('samples/kitchen_sinks/smoke_dir/') PRINT 'CREATE DIRECTORY: Pass';
+DELETE DIRECTORY 'samples/kitchen_sinks/smoke_dir/';
 PRINT 'DELETE DIRECTORY: Pass';

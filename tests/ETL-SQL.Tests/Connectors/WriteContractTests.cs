@@ -70,6 +70,7 @@ public class WriteContractTests
         ["Handlers/AlterConnectionStatementHandler.cs"] = "which connections have a path",
         ["Handlers/FileOperationStatementHandler.cs"] = "which connections have a path",
         ["Services/FileConnectorOptionValidator.cs"] = "the options of the file formats",
+        ["Engines/StarSources.cs"] = "the DIRECTORY function, and the old column names of a directory listing",
         ["Functions/FileFunctions.cs"] = "a function that lists Excel sheets",
         ["Handlers/BulkInsertStatementHandler.cs"] = "the format that BULK INSERT reads",
         ["Handlers/CreateDatasetStatementHandler.cs"] = "the format that datasets are stored in",

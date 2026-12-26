@@ -209,7 +209,7 @@ namespace ETL_SQL.Tests.Engine
                 CREATE TABLE #dim (Name VARCHAR(100));
                 INSERT INTO #dim (Name) VALUES ('divert');
                 import_joined_rows:
-                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, #src.Name
                 INTO #clean FROM #src
                 JOIN #dim ON #src.Name = #dim.Name
                 ON FAILURE QUARANTINE TO #q;");
@@ -875,7 +875,7 @@ namespace ETL_SQL.Tests.Engine
                 CREATE TABLE #dim (Name VARCHAR(100));
                 INSERT INTO #dim (Name) VALUES ('divert');
                 import_joined_rows:
-                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, #src.Name
                 INTO #clean FROM #src
                 JOIN #dim ON #src.Name = #dim.Name
                 ON FAILURE QUARANTINE TO #q;");

@@ -20,7 +20,7 @@ public class GroupByColumnNameTests
     [InlineData("SELECT 5 - a AS a, COUNT(*) AS c FROM #x GROUP BY ROLLUP (a);", "a,c: 2,1 | 3,2 | 4,2 | null,5")]
     [InlineData("SELECT COALESCE(a, 0) AS a, COUNT(*) AS c FROM #x GROUP BY ROLLUP (a) HAVING a IS NULL;", "a,c: 0,5")]
     [InlineData("SELECT a % 2 AS a, x % 2 AS x, COUNT(*) AS c FROM #x GROUP BY GROUPING SETS ((a), (x));", "a,x,c: 0,null,2 | 1,null,1 | 1,null,2 | null,0,1 | null,0,1 | null,0,2 | null,1,1")]
-    [InlineData("SELECT t.a % 2 AS a, COUNT(*) AS c FROM #x t JOIN #x u ON t.x = u.x AND t.a = u.a GROUP BY a;", "a,c: 0,2 | 1,1 | 1,2")]
+    [InlineData("SELECT t.a % 2 AS a, COUNT(*) AS c FROM #x t JOIN (SELECT a AS k, x AS y FROM #x) u ON t.x = u.y AND t.a = u.k GROUP BY a;", "a,c: 0,2 | 1,1 | 1,2")]
     [InlineData("SELECT q.a % 2 AS a, COUNT(*) AS c FROM (SELECT a FROM #x) q GROUP BY a;", "a,c: 0,2 | 1,1 | 1,2")]
     [InlineData("SELECT a % 2 AS a, COUNT(*) AS c FROM #x WHERE 1 = 0 GROUP BY a;", "a,c: ")]
     public Task The_column_comes_first(string query, string expected) =>

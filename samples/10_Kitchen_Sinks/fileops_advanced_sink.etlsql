@@ -13,9 +13,9 @@ DECLARE @ren   STRING = @base + 'adv_renamed.txt';
 DECLARE @comp  STRING = @base + 'adv_compressed.gz';
 DECLARE @enc   STRING = @base + 'adv_encrypted.enc';
 DECLARE @dec   STRING = @base + 'adv_decrypted.txt';
-DECLARE @dir1  STRING = @base + 'adv_dir1\';
-DECLARE @dir2  STRING = @base + 'adv_dir2\';
-DECLARE @dir3  STRING = @base + 'adv_dir3\';
+DECLARE @dir1  STRING = @base + 'adv_dir1/';
+DECLARE @dir2  STRING = @base + 'adv_dir2/';
+DECLARE @dir3  STRING = @base + 'adv_dir3/';
 DECLARE @compd STRING = @base + 'adv_dir_compressed.zip';
 
 -- Setup: write source file via FLATFILE

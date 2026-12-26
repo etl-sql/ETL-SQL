@@ -58,7 +58,7 @@ public class ToolingReviewSqlPathTests
                 UNION ALL
                 SELECT 2 AS Id, 'no' AS RightVal, 'keep' AS Status
             ) r ON l.Id = r.Id
-            WHERE Status = 'keep'
+            WHERE l.Status = 'keep'
             ORDER BY l.Id;
             """);
 
