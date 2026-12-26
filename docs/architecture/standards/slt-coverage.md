@@ -423,6 +423,7 @@ history. Review coordinated file and manifest edits together. Run
 | index/view/10000/slt_good_0.test | 10380 | 332 | I | Memory (index lane) | — | Mirror |
 | insert.test | 19 | 11 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | join.test | 18 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| join_ambiguous_name.test | 19 | 8 | I | Memory and spill | Arrow and JSON eligible | Local |
 | join_method_and_aggregate_paths.test | 6 | 79 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | join_using.test | 27 | 51 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | json_xml.test | 6 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |

@@ -148,6 +148,21 @@ FROM #orders o JOIN #customers c ON o.customer_id = c.id;
 - An outer query, a CTE or a `FOREACH` body uses the new name, for example `status_1`. A CTE column list, such as `q(order_status, customer_status)`, replaces the names by position.
 - `INTO` does not add numbers, because a stored table keeps its column names. The statement stops with an error, and its destination stays as it was. Give each column its own name with `AS`, or leave one out with `* EXCLUDE`.
 
+## A Name That Two Tables Have
+
+If two joined tables have a column with the same name, name the table. Without it, the query stops with an error:
+
+```sql
+SELECT status FROM #orders o JOIN #customers c ON o.customer_id = c.id;
+-- Ambiguous column name 'status': o and c have it. Name the table, as in o.status.
+```
+
+The name alone is allowed in these places:
+
+- The column that [`USING` or `NATURAL JOIN`](../query-syntax/join-using.md) shares.
+- An `ORDER BY` item that is the name of one output column, as in `SELECT o.id, c.status ... ORDER BY status`. An expression such as `ORDER BY UPPER(status)` needs the table.
+- `HAVING` and `ORDER BY` of a grouped query, and the result of a window function in `QUALIFY`, if one output column has the name.
+
 ## A Comma in FROM
 
 `FROM a, b` joins like `CROSS JOIN`. A comma can also come after a join: `FROM a JOIN b ON a.id = b.id, c`.

@@ -38,6 +38,8 @@ internal static class SelectColumnBinder
         "uniqueidentifier", "varbinary", "binary", "json", "xml",
     };
 
+    internal static bool IsFunctionKeyword(string name) => FunctionKeywords.Contains(name);
+
     public static async Task ValidateAsync(SelectStatement stmt, IExecutionContext context)
     {
         if (stmt.Ctes is { Count: > 0 } || stmt.FromTable == null) return;

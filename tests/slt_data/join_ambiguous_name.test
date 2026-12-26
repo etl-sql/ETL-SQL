@@ -1,0 +1,123 @@
+# A column name without a table that two joined tables have (#475). It meant the left table in memory and the right table
+# when the join spilled. SQL Server, PostgreSQL, MySQL, SQLite, Oracle and DuckDB refuse it. The expected values are worked
+# out by hand from the rows below.
+
+statement ok
+CREATE TABLE d(id INT, v INT, a INT)
+
+statement ok
+INSERT INTO d VALUES (1,1,5),(2,2,6),(3,3,7)
+
+statement ok
+CREATE TABLE p(id INT, v INT, b INT)
+
+statement ok
+INSERT INTO p VALUES (1,40,8),(2,30,9),(4,20,10)
+
+# Every clause.
+
+statement error Ambiguous column name 'v': d and p have it. Name the table, as in d.v
+SELECT v FROM d JOIN p ON d.id = p.id
+
+statement error Ambiguous column name 'v'
+SELECT SUM(v) FROM d JOIN p ON d.id = p.id
+
+statement error Ambiguous column name 'v'
+SELECT d.id FROM d, p WHERE d.id = p.id AND v = 2
+
+statement error Ambiguous column name 'v'
+SELECT d.id FROM d LEFT JOIN p ON d.id = p.id WHERE v IS NULL
+
+statement error Ambiguous column name 'v'
+SELECT COUNT(*) FROM d JOIN p ON d.id = p.id GROUP BY v
+
+statement error Ambiguous column name 'v'
+SELECT d.id FROM d JOIN p ON d.id = p.id GROUP BY d.id HAVING MAX(v) > 1
+
+statement error Ambiguous column name 'v'
+SELECT d.id FROM d JOIN p ON d.id = p.id ORDER BY v
+
+statement error Ambiguous column name 'v'
+SELECT d.v, p.v FROM d JOIN p ON d.id = p.id ORDER BY v
+
+statement error Ambiguous column name 'v'
+SELECT p.v FROM d JOIN p ON d.id = p.id ORDER BY -v
+
+statement error Ambiguous column name 'v'
+SELECT d.id FROM d JOIN p ON d.id = p.id AND v = 40
+
+statement error Ambiguous column name 'v'
+SELECT d.id, ROW_NUMBER() OVER (ORDER BY v) FROM d JOIN p ON d.id = p.id
+
+statement error Ambiguous column name 'id'
+SELECT id FROM d FULL JOIN p ON d.id = p.id
+
+# Subqueries, also one that uses a column of the outer query.
+
+statement error Ambiguous column name 'v'
+SELECT v FROM d JOIN (SELECT id, v FROM p) q ON d.id = q.id
+
+statement error Ambiguous column name 'v'
+WITH q AS (SELECT id, v FROM p) SELECT v FROM d JOIN q ON d.id = q.id
+
+statement error Ambiguous column name 'v'
+SELECT d.id FROM d JOIN p ON d.id = p.id WHERE EXISTS (SELECT 1 FROM (SELECT 40 AS w) z WHERE z.w = v)
+
+# A clear name.
+
+query III rowsort
+SELECT a, b, d.v FROM d JOIN p ON d.id = p.id
+----
+5
+8
+1
+6
+9
+2
+
+query I rowsort
+SELECT SUM(d.v) + SUM(p.v) FROM d JOIN p ON d.id = p.id
+----
+73
+
+query I rowsort
+SELECT d.id FROM d LEFT JOIN p ON d.id = p.id WHERE p.id IS NULL
+----
+3
+
+# The name of one output column is clear in ORDER BY, and in HAVING after grouping.
+
+query II nosort
+SELECT d.id, p.v FROM d JOIN p ON d.id = p.id ORDER BY v
+----
+2
+30
+1
+40
+
+query II nosort
+SELECT p.id, SUM(p.v) AS v FROM d JOIN p ON d.id = p.id GROUP BY p.id HAVING v > 35 ORDER BY v
+----
+1
+40
+
+# USING shares the name, and a SEMI join returns the columns of one table.
+
+query II nosort
+SELECT id, d.v FROM d JOIN p USING (id) ORDER BY id
+----
+1
+1
+2
+2
+
+query I rowsort
+SELECT v FROM d WHERE id IN (SELECT id FROM p WHERE v = 30)
+----
+2
+
+query I rowsort
+SELECT v FROM d LEFT SEMI JOIN p ON d.id = p.id
+----
+1
+2

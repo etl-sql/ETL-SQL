@@ -153,6 +153,8 @@ public class JoinEngine
         }
 
         var joinRows = await GetJoinRows(join, shape, requiredColumns); // Buffer right side (usually smaller)
+        // A table function has named its columns now.
+        if (join.Table.FunctionCall != null || join.Table.TableOperators.Count > 0) await AmbiguousColumns.RefuseAsync(stmt, _context);
         if (joinRows.Count > 0) shape.SeeRight(joinRows[0]);
         else await DeclareEmptyRightAsync(join, shape, rightSource);
 

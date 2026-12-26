@@ -23,6 +23,12 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration**: Use `TRUNCATE TABLE` and then `INSERT INTO` if the table may be empty after a failure. For `MERGE`, load a staging table and run the database's own statement inside `EXECUTE … BEGIN … END`. A MySQL table can also be converted to InnoDB.
 - **Diagnostic**: `REPLACE_UNSAFE` (also from the linter), `MYSQL_REPLACE_UNSAFE`
 
+### v0.24.0 — Semantic: A column name that two joined tables have is an error (#475)
+- **What changed**: A name without a table, such as `v` in `SELECT v FROM #d d JOIN #p p ON d.id = p.id`, meant the left table when the join ran in memory and the right table when it spilled to disk. It is an error now if both tables have the column.
+- **Who is affected**: Joins that use such a name in any clause, also from a subquery. For large joins the old answer was often the wrong one. The old column names of a directory listing, such as `Name`, count too.
+- **Migration**: Name the table, as in `d.v`. A column shared by `USING` or `NATURAL JOIN`, and an `ORDER BY` item that is the name of one output column, need no table.
+- **Diagnostic**: `Ambiguous column name 'v': d and p have it. Name the table, as in d.v.`
+
 ### v0.24.0 — Connector: Local directory listings share a nine-column schema (#473, #474)
 - **What changed**: `SELECT *` now returns the same nine snake_case columns from `DIRECTORY()` and `FILE_LIST()` (previously five) and named `DIRECTORY` connections (previously seven). See the [listing schema](docs/reference/connectors/services/directory.md#result-set-schema).
 - **Who is affected**: Wildcard exports, positional loads, and scripts that read old field names from wildcard results, including `FOREACH` loops.

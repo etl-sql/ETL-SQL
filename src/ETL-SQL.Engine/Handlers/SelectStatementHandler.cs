@@ -438,6 +438,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.IntoTable == null)
             RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt);
 
+        // A database reports such a name itself, so this comes after the pushdown.
+        await AmbiguousColumns.RefuseAsync(stmt, context);
+
         aggregateEngine.RequireOneArgument(stmt);
         // HAVING without GROUP BY makes one group of all rows. Before #365, it was ignored.
         if (stmt.HavingClause != null && stmt.GroupBy == null && stmt.GroupingSet == null && !stmt.GroupByAll)
