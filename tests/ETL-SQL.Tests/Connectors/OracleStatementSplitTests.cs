@@ -51,4 +51,57 @@ public sealed class OracleStatementSplitTests
         Assert.Equal(["SELECT 'BEGIN; x' FROM dual", "SELECT 2 FROM dual"],
             OracleDataSource.SplitOracleStatements("SELECT 'BEGIN; x' FROM dual; SELECT 2 FROM dual"));
     }
+
+    // ── #495: comments, alternative quotes and quoted names ──
+
+    [Theory]
+    [InlineData("SELECT 1 -- first; it's one\nFROM dual")]
+    [InlineData("SELECT 1 /* a; b's */ FROM dual")]
+    [InlineData("SELECT q'[it's; here]' FROM dual")]
+    [InlineData("SELECT nq'{it's; here}' FROM dual")]
+    [InlineData("SELECT NQ'!it's; here!' FROM dual")]
+    [InlineData("SELECT x AS \"a;b's\" FROM t")]
+    public void ASemicolonOrApostropheOutsideTheCode_DoesNotSplit(string statement)
+    {
+        Assert.Equal([statement, "SELECT 2 FROM dual"],
+            OracleDataSource.SplitOracleStatements(statement + ";\nSELECT 2 FROM dual;"));
+    }
+
+    [Fact]
+    public void AComment_IsNotAStatementOfItsOwn()
+    {
+        Assert.Equal(["SELECT 1 FROM dual", "-- second\nSELECT 2 FROM dual"],
+            OracleDataSource.SplitOracleStatements("SELECT 1 FROM dual;\n-- second\nSELECT 2 FROM dual;\n/* done; */ -- end"));
+    }
+
+    [Theory]
+    [InlineData("-- load; then count\n")]
+    [InlineData("/* it's a block; */ ")]
+    public void ACommentBeforeAProgramUnit_KeepsTheUnitWhole(string comment)
+    {
+        var unit = comment + "BEGIN\n  INSERT INTO t VALUES (1);\n  UPDATE t SET x = 2;\nEND;";
+        Assert.Equal(["SELECT 1 FROM dual", unit, "SELECT 2 FROM dual"],
+            OracleDataSource.SplitOracleStatements("SELECT 1 FROM dual;" + unit + "\n/\nSELECT 2 FROM dual"));
+    }
+
+    [Theory]
+    [InlineData("SELECT ':p0' FROM t WHERE a = :p1")]
+    [InlineData("SELECT 'it''s :p0' FROM t WHERE a = :p1")]
+    [InlineData("SELECT q'[it's :p0]' FROM t WHERE a = :p1")]
+    [InlineData("SELECT nq'(it's :p0)' FROM t WHERE a = :p1")]
+    [InlineData("SELECT x AS \"it's :p0\" FROM t WHERE a = :p1")]
+    [InlineData("SELECT 1 -- it's :p0\nFROM t WHERE a = :p1")]
+    [InlineData("SELECT 1 /* it's :p0 */ FROM t WHERE a = :p1")]
+    public void AParameterNameOutsideTheCode_IsNotBound(string statement)
+    {
+        Assert.Equal([1], OracleDataSource.ReferencedParameterIndexes(statement, 2));
+    }
+
+    [Fact]
+    public void ReferencedParameters_AreEachBoundOnceInOrderOfUse()
+    {
+        Assert.Equal([2, 0, 10], OracleDataSource.ReferencedParameterIndexes(
+            "SELECT :p2, :p0, :p2, :p10, :p11, :p1x, t:p1 FROM t", 11));
+        Assert.Empty(OracleDataSource.ReferencedParameterIndexes("SELECT :p0 FROM dual", 0));
+    }
 }

@@ -152,6 +152,27 @@ public sealed class ExecuteParameterContractTests(DatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Oracle_CommentsAndAlternativeQuotesNeitherSplitNorBind()
+    {
+        var ev = await Connect($"CREATE CONNECTION db AS ORACLE('{fixture.OracleConnectionString}');");
+        var row = await Row(ev, """
+            EXECUTE db INTO #out WITH (3, 4)
+            BEGIN
+                -- first; it's a check of :p1 and ?
+                SELECT 0 AS a FROM dual WHERE 1 = ?;
+                -- a unit; with a comment before it
+                DECLARE n NUMBER; BEGIN n := 1; NULL; END;
+            /
+                SELECT ?2 AS a, q'[it's; :p0 ?]' AS s, nq'{it's; ?1}' AS n /* c; :p0 */ FROM dual;
+                /* done; it's over */
+            END
+            """);
+        Assert.Equal(4L, Convert.ToInt64(row["a"]));
+        Assert.Equal("it's; :p0 ?", row["s"]);
+        Assert.Equal("it's; ?1", row["n"]);
+    }
+
+    [Fact]
     public async Task Postgres_NamedParametersReuseAcrossStatementsAndAllowJsonbQuestionMark()
     {
         var ev = await Connect($"CREATE CONNECTION db AS POSTGRES('{fixture.PostgresConnectionString}');");

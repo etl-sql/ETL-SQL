@@ -378,7 +378,7 @@ public static class ParameterUtility
     /// dollar-quoted body, returns the index just past it; otherwise returns <paramref name="start"/>.
     /// An unterminated construct runs to the end of the text, which the database then rejects.
     /// </summary>
-    private static int SkipNonCode(string s, int start, SqlParameterDialect dialect)
+    public static int SkipNonCode(string s, int start, SqlParameterDialect dialect)
     {
         char c = s[start];
         char next = start + 1 < s.Length ? s[start + 1] : '\0';
@@ -495,10 +495,45 @@ public static class ParameterUtility
 
     private static int SkipOracleQuote(string s, int delimiterIndex)
     {
+        int end = OracleQuoteEnd(s, delimiterIndex);
+        return end < 0 ? s.Length : end + 2;
+    }
+
+    /// <summary>The index of the closing delimiter, or -1 when the string does not end.</summary>
+    private static int OracleQuoteEnd(string s, int delimiterIndex)
+    {
         char open = s[delimiterIndex];
         char close = open switch { '[' => ']', '(' => ')', '{' => '}', '<' => '>', _ => open };
-        int end = s.IndexOf(close + "'", delimiterIndex + 1, StringComparison.Ordinal);
-        return end < 0 ? s.Length : end + 2;
+        return s.IndexOf(close + "'", delimiterIndex + 1, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Writes Oracle's <c>q'[it's]'</c> as <c>'it''s'</c> and <c>nq'[it's]'</c> as <c>N'it''s'</c>, which mean the
+    /// same. A string that does not end stays as it is, so the database rejects it.
+    /// </summary>
+    public static string OrdinaryOracleQuotes(string sql)
+    {
+        var output = new StringBuilder(sql.Length);
+        for (int i = 0; i < sql.Length;)
+        {
+            int next = Math.Max(i + 1, SkipNonCode(sql, i, SqlParameterDialect.Oracle));
+            // Only an alternative quote starts with a letter.
+            if (next > i + 1 && char.IsAsciiLetter(sql[i]))
+            {
+                bool national = sql[i] is 'n' or 'N';
+                int delimiter = i + (national ? 3 : 2);
+                int end = OracleQuoteEnd(sql, delimiter);
+                if (end >= 0)
+                {
+                    output.Append(national ? "N'" : "'").Append(sql[(delimiter + 1)..end].Replace("'", "''")).Append('\'');
+                    i = next;
+                    continue;
+                }
+            }
+            output.Append(sql, i, next - i);
+            i = next;
+        }
+        return output.ToString();
     }
 
     private static int SkipDollarQuote(string s, int start)

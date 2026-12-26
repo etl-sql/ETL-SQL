@@ -228,11 +228,14 @@ namespace ETL_SQL.Connectors.Oracle
             int resultSetIndex = 0;
             foreach (var stmtSql in statements)
             {
-                using var cmd = CreateCommand(stmtSql, conn);
+                var usedParameters = ReferencedParameterIndexes(stmtSql, paramList.Count).ToList();
+                // ODP.NET takes the apostrophe in q'[it's]' for the end of the string, and then refuses the values (#495).
+                using var cmd = CreateCommand(
+                    usedParameters.Count == 0 ? stmtSql : ETL_SQL.Core.Common.ParameterUtility.OrdinaryOracleQuotes(stmtSql), conn);
                 if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
                 // Bound by name, so each statement gets only the values it names: ODP.NET rejects
                 // a command that carries a parameter its text does not use.
-                foreach (var index in ReferencedParameterIndexes(stmtSql, paramList.Count))
+                foreach (var index in usedParameters)
                 {
                     var param = paramList[index];
                     var p = new OracleParameter($"p{index}", param ?? DBNull.Value);
@@ -272,18 +275,34 @@ namespace ETL_SQL.Connectors.Oracle
             }
         }
 
-        // The :pN names a translated statement uses, each once, in first-use order.
-        private static IEnumerable<int> ReferencedParameterIndexes(string statementSql, int parameterCount)
+        private static readonly System.Text.RegularExpressions.Regex ParameterName = new(
+            @"\G(?<![\w:]):p(\d+)(?!\w)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The :pN names a translated statement uses, each once, in first-use order. Text in strings, quoted
+        /// names and comments does not count (#495).
+        /// </summary>
+        internal static IEnumerable<int> ReferencedParameterIndexes(string statementSql, int parameterCount)
         {
             if (parameterCount == 0) yield break;
             var seen = new HashSet<int>();
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
-                         statementSql, @"(?<![\w:]):p(\d+)(?!\w)"))
+            for (int i = 0; i < statementSql.Length;)
             {
-                if (int.TryParse(m.Groups[1].Value, out var index) && index < parameterCount && seen.Add(index))
+                int skipped = SkipNonCode(statementSql, i);
+                if (skipped > i)
+                {
+                    i = skipped;
+                    continue;
+                }
+                if (statementSql[i] == ':' && ParameterName.Match(statementSql, i) is { Success: true } name
+                    && int.TryParse(name.Groups[1].Value, out var index) && index < parameterCount && seen.Add(index))
                     yield return index;
+                i++;
             }
         }
+
+        private static int SkipNonCode(string sql, int start) =>
+            ETL_SQL.Core.Common.ParameterUtility.SkipNonCode(sql, start, ETL_SQL.Core.Common.SqlParameterDialect.Oracle);
 
         // A PL/SQL unit: an anonymous block, or CREATE [OR REPLACE] of a stored program unit.
         private static readonly System.Text.RegularExpressions.Regex PlSqlUnitStart = new(
@@ -294,45 +313,45 @@ namespace ETL_SQL.Connectors.Oracle
         private static readonly System.Text.RegularExpressions.Regex PlSqlTerminator = new(
             @"^[ \t]*/[ \t]*\r?$", System.Text.RegularExpressions.RegexOptions.Multiline);
 
+        /// <summary>
+        /// Splits at semicolons outside strings, quoted names and comments. A part without code is left out. A
+        /// PL/SQL unit has semicolons of its own, so it runs whole to a line holding only '/', or to the end.
+        /// </summary>
         internal static IEnumerable<string> SplitOracleStatements(string sql)
         {
-            // Split by semicolons outside string literals, skip empty segments. A PL/SQL unit has
-            // semicolons of its own, so it runs whole to a line holding only '/', or to the end.
-            var sb = new System.Text.StringBuilder();
-            bool inString = false;
-            bool atStatementStart = true;
-            for (int i = 0; i < sql.Length; i++)
+            int start = 0;
+            bool hasCode = false;
+            for (int i = 0; i < sql.Length;)
             {
-                if (atStatementStart && !char.IsWhiteSpace(sql[i]) && PlSqlUnitStart.IsMatch(sql, i))
+                char c = sql[i];
+                int skipped = SkipNonCode(sql, i);
+                if (skipped > i)
                 {
-                    var terminator = PlSqlTerminator.Match(sql, i);
-                    int end = terminator.Success ? terminator.Index : sql.Length;
-                    var unit = sql[i..end].Trim();
-                    if (unit.Length > 0) yield return unit;
-                    sb.Clear();
-                    i = terminator.Success ? terminator.Index + terminator.Length - 1 : sql.Length;
+                    // A comment is no code: a PL/SQL unit can still start after it.
+                    hasCode |= c is not ('-' or '/');
+                    i = skipped;
                     continue;
                 }
 
-                char c = sql[i];
-                if (!char.IsWhiteSpace(c)) atStatementStart = c == ';' && !inString;
-                if (c == '\'' && !inString) { inString = true; sb.Append(c); }
-                else if (c == '\'' && inString)
+                if (!hasCode && !char.IsWhiteSpace(c) && PlSqlUnitStart.IsMatch(sql, i))
                 {
-                    sb.Append(c);
-                    if (i + 1 < sql.Length && sql[i + 1] == '\'') { sb.Append(sql[++i]); } // escaped ''
-                    else inString = false;
+                    var terminator = PlSqlTerminator.Match(sql, i);
+                    yield return sql[start..(terminator.Success ? terminator.Index : sql.Length)].Trim();
+                    i = start = terminator.Success ? terminator.Index + terminator.Length : sql.Length;
+                    continue;
                 }
-                else if (c == ';' && !inString)
+
+                i++;
+                if (c != ';')
                 {
-                    var stmt = sb.ToString().Trim();
-                    if (!string.IsNullOrEmpty(stmt)) yield return stmt;
-                    sb.Clear();
+                    hasCode |= !char.IsWhiteSpace(c);
+                    continue;
                 }
-                else sb.Append(c);
+                if (hasCode) yield return sql[start..(i - 1)].Trim();
+                hasCode = false;
+                start = i;
             }
-            var last = sb.ToString().Trim();
-            if (!string.IsNullOrEmpty(last)) yield return last;
+            if (hasCode) yield return sql[start..].Trim();
         }
 
         public Task<IEnumerable<string>> GetColumnsAsync()

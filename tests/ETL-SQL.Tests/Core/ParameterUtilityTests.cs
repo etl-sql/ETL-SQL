@@ -222,4 +222,18 @@ public class ParameterUtilityTests
     {
         Assert.Equal(expected, ParameterUtility.ProcessParameters(sql, ":", SqlParameterDialect.Oracle, 1));
     }
+
+    [Theory]
+    [InlineData("SELECT q'[it's]', :p0", "SELECT 'it''s', :p0")]
+    [InlineData("SELECT NQ'{a 'b' ]' }' || Q'!x!'", "SELECT N'a ''b'' ]'' ' || 'x'")]
+    [InlineData("SELECT q'[]', nq'(a)b)'", "SELECT '', N'a)b'")]
+    [InlineData("SELECT 'q''[a]', \"q'[a]\", seq'[a]' -- q'[it's]'\n/* q'[it's]' */", "SELECT 'q''[a]', \"q'[a]\", seq'[a]' -- q'[it's]'\n/* q'[it's]' */")]
+    [InlineData("SELECT q'[abc'", "SELECT q'[abc'")]
+    [InlineData("SELECT q'['", "SELECT q'['")]
+    [InlineData("SELECT q'''", "SELECT q'''")]
+    [InlineData("SELECT nq'", "SELECT nq'")]
+    public void AnOracleAlternativeQuote_CanBeWrittenAsAnOrdinaryString(string sql, string expected)
+    {
+        Assert.Equal(expected, ParameterUtility.OrdinaryOracleQuotes(sql));
+    }
 }
