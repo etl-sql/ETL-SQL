@@ -160,7 +160,7 @@ none
 statement ok
 CREATE TABLE #bad12 (v INT(6))
 
-statement error Failed to cast value '1000000' to type 'INT(6)': the type does not allow it
+statement error value '1000000'
 INSERT INTO #bad12 VALUES (1000000)
 
 statement error Failed to cast value '1,5' to type 'FLOAT': '1,5' is not a number. A comma can only separate

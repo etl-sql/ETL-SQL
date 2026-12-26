@@ -28,7 +28,7 @@ using Xunit;
 
 namespace ETL_SQL.SqlLogicTests
 {
-    public class SltRunner : IDisposable
+    public partial class SltRunner : IDisposable
     {
         private static readonly long TotalSystemMemoryBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         private const double MemoryGuardFraction = 0.75;
@@ -36,7 +36,7 @@ namespace ETL_SQL.SqlLogicTests
         private static int _instanceCounter;
 
         private readonly ILogger _logger;
-        private readonly Evaluator _evaluator;
+        private Evaluator _evaluator;
         private readonly int _instanceId = System.Threading.Interlocked.Increment(ref _instanceCounter);
         private int _queryCount;
 
@@ -93,6 +93,7 @@ namespace ETL_SQL.SqlLogicTests
         public static void ResetSpillCoverage()
         {
             System.Threading.Interlocked.Exchange(ref _columnStoredTables, 0);
+            System.Threading.Interlocked.Exchange(ref _sessionsReopened, 0);
             System.Threading.Interlocked.Exchange(ref _queriesRun, 0);
             System.Threading.Interlocked.Exchange(ref _queriesSpilled, 0);
         }
@@ -176,6 +177,7 @@ SET TELEMETRY = OFF;";
                 // Inside the try: a statement that does not parse is a failed statement too.
                 var tokens = new Lexer(record.Sql).Tokenize();
                 var script = new Parser(tokens, record.Sql).Parse();
+                if (UseSavedSession) await ReopenSessionBeforeAsync(script, record.Sql, isQueryLike);
                 var spilledBefore = _evaluator.Telemetry?.TotalSpilledBytes ?? 0;
                 await EvaluateAsync(script, cts.Token);
 
@@ -620,7 +622,8 @@ SET TELEMETRY = OFF;";
             services.AddSingleton<IFunctionRegistry>(registry);
             services.AddSingleton(tracker);
             services.AddSingleton(docker.Object);
-            services.AddSingleton<ISessionStateManager>(sessions.Object);
+            ISessionStateManager sessionManager = UseSavedSession ? Sessions(l, security, configuration) : sessions.Object;
+            services.AddSingleton(sessionManager);
             services.AddSingleton(pushdown.Object);
             services.AddSingleton(bufferManager.Object);
             services.AddSingleton<IConnectorRegistry>(connectors);
@@ -647,8 +650,9 @@ SET TELEMETRY = OFF;";
             UnavailableHandlers = unavailable;
 
             var serviceProvider = services.BuildServiceProvider();
-            var evaluator = new Evaluator(serviceProvider.GetServices<IStatementHandler>(), serviceProvider, registry, tracker, docker.Object, connectors, sessions.Object, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
+            var evaluator = new Evaluator(serviceProvider.GetServices<IStatementHandler>(), serviceProvider, registry, tracker, docker.Object, connectors, sessionManager, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
             evaluator.IsPersistentSession = false;
+            if (UseSavedSession) KeepInSession(evaluator);
             return evaluator;
         }
 
@@ -684,6 +688,7 @@ SET TELEMETRY = OFF;";
         public void Dispose()
         {
             _evaluator.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (System.IO.Directory.Exists(_sessionFolder)) System.IO.Directory.Delete(_sessionFolder, recursive: true);
         }
     }
 }

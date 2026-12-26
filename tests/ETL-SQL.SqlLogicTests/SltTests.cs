@@ -132,6 +132,11 @@ namespace ETL_SQL.SqlLogicTests
             Console.WriteLine($"SLT column storage: {SltRunner.ColumnStoredTables} tables.");
             if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1")
                 Assert.True(SltRunner.ColumnStoredTables > 0, "Column storage was requested, but no table was stored by column.");
+            if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_SAVED_SESSION") == "1")
+            {
+                Console.WriteLine($"SLT saved session: loaded {SltRunner.SessionsReopened} times.");
+                Assert.True(SltRunner.SessionsReopened > 0, "A saved session was requested, but none was loaded.");
+            }
             if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_REQUIRE_MULTI_PASS") == "1")
             {
                 Assert.True(observation.MaxPasses > 1, $"Only {observation.MaxPasses} sort passes observed.");
@@ -171,7 +176,7 @@ namespace ETL_SQL.SqlLogicTests
             {
                 Directory.CreateDirectory(evidenceDir);
                 File.WriteAllText(Path.Combine(evidenceDir, "slt-spill-coverage.json"),
-                    System.Text.Json.JsonSerializer.Serialize(new { queriesRun = run, queriesSpilled = spilled, percent = Math.Round(percent, 2), spills = observation.Snapshot() }));
+                    System.Text.Json.JsonSerializer.Serialize(new { queriesRun = run, queriesSpilled = spilled, percent = Math.Round(percent, 2), columnStoredTables = SltRunner.ColumnStoredTables, sessionsReopened = SltRunner.SessionsReopened, spills = observation.Snapshot() }));
             }
             return (run, spilled, percent);
         }

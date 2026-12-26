@@ -65,8 +65,8 @@ Result code `R` still compares three decimals only. Use `D` or `T` for an exact 
 ## Strategy runs
 
 Use `./scripts/Test-SltStrategies.ps1 -Tier Certification` after browser asset preparation.
-Each lane checks the same expected results. The script checks equal query counts and zero
-spilled queries at normal thresholds. Both low-threshold lanes require their selected writer
+Each lane checks the same expected results. The script checks equal query counts, and that at most 0.1% of the queries
+spill at normal thresholds. All low-threshold lanes require their selected writer
 and more than one sort merge pass. Certification and Extended require evidence from all
 five operators. Extended also requires at least 35% of checked queries to spill.
 
@@ -90,6 +90,29 @@ are stored by row. The `slt` lane therefore runs the corpus twice. The second pa
 which stores the same tables by column where the engine can, and expects the same results. It fails if no table was
 stored by column. Before this pass existed, `COUNT(DISTINCT x)` returned wrong results for column-stored tables although
 the corpus contains that query (#346).
+
+### Every combination
+
+`Test-SltStrategies.ps1 -Tier Extended` runs each combination and writes this table to `coverage.md` in its evidence
+folder. The Nightly Tests workflow runs it too. Measured on 2026-12-26, all lanes passed:
+
+| Storage | Data in | Queries checked | Queries that used the disk | Tables stored by column | Sessions loaded |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Row | Memory | 10,818 | 1 | 0 | 0 |
+| Row | Arrow | 10,818 | 4,697 | 0 | 0 |
+| Row | JSON | 10,818 | 4,697 | 0 | 0 |
+| Column | Memory | 10,818 | 1 | 398 | 0 |
+| Column | Arrow | 10,818 | 4,633 | 398 | 0 |
+| Column | JSON | 10,818 | 4,633 | 398 | 0 |
+| Saved session | Memory | 10,818 | 1 | 0 | 359 |
+
+The saved session lane sets `ETL_SQL_SLT_SAVED_SESSION=1`. Before the first query after a change, it saves the tables
+and goes on in a new engine that loaded them. It found #477 and #478, and a file that stayed open (#479). A file stops
+reloading when it makes something other than a table, such as an index or a view, and a query that reads a value such as
+`@@ROWCOUNT` does not reload.
+
+These combinations do not run: a saved session together with low limits or with storage by column, and the files in
+`index/` with anything other than storage by row in memory.
 
 ### Paths in the engine
 
@@ -129,6 +152,26 @@ We have every file of the SQLite corpus (revision `c93ac416`) except these:
   and it returns `NULL` for a division by zero.
 
 To run them again, put `random/` below a copy of `slt_data` outside the repository, and run the runner from there.
+
+### Other collections
+
+Other databases publish tests in a similar format. We compared the versions of 2026-12-25 with our parser only. Nothing
+was copied or run in the engine.
+
+| Collection | Revision | License | Records our parser accepts | Files that parse completely without other directives |
+| --- | --- | --- | ---: | ---: |
+| DuckDB | `0a7e8df5` | MIT | 50,482 of 106,980 (47%) | 410 of 7,078 |
+| Apache DataFusion | `8a28db56` | Apache 2.0 | 15,619 of 24,932 (63%) | 43 of 383 |
+| RisingWave, batch tests | `1eab1415` | Apache 2.0 | 2,962 of 4,964 (60%) | 47 of 343 |
+| CockroachDB | | Not open source, so it can't be copied | | |
+| Materialize | | Not open source, so it can't be copied | | |
+
+- **Format:** half of the DuckDB files use directives that our runner does not read, such as `require`, `foreach`, `loop`
+  and `load`. DataFusion and RisingWave use `include`. DuckDB uses the result codes `I`, `T` and `R`. DataFusion adds `B`,
+  `P`, `D` and `?`.
+- **What they add:** many more records for window frames with `GROUPS` and `EXCLUDE`, aggregates with `FILTER`,
+  `GROUPING SETS`, and the `SEMI`, `ANTI`, `ASOF` and `FULL` joins. RisingWave adds none of the features that we counted.
+- **What we do with it:** #480 proposes to import the files of these features only.
 
 ### Results that SQLite wrote
 

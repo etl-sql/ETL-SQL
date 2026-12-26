@@ -97,6 +97,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  slt-strategies:
+    name: SQL logic files with ${{ matrix.storage }} storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        storage: [ Row, Column, Session ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 15
+      - uses: ./.github/actions/prepare-test-project
+        with:
+          project: tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj
+          evidence: release-validation/nightly-tests/prepare-slt-strategies
+      - name: Run SQL logic files in memory and with data on disk
+        shell: pwsh
+        timeout-minutes: 58
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-SltStrategies.ps1 -ScriptArguments @('-Tier', 'Extended', '-Storage', '${{ matrix.storage }}', '-NoBuild') -EvidenceDirectory release-validation/nightly-tests/slt-strategies -TimeoutSeconds 3360
+      - name: Retain SQL logic diagnostics
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-slt-strategies-${{ matrix.storage }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            release-validation/nightly-tests/
+            TestResults/slt-strategies/
+          if-no-files-found: warn
+          retention-days: 14
+
   docker-images:
     name: Build all four Docker images
     runs-on: ubuntu-latest
