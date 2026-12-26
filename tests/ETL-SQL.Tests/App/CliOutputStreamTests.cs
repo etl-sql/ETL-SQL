@@ -61,6 +61,39 @@ public sealed class CliOutputStreamTests : IDisposable
     }
 
     [Theory]
+    [InlineData("SELECT CAST('bad' AS INT) AS n;", "bad", "12")]
+    [InlineData("CREATE CONNECTION incoming AS FLATFILE(PATH = 'orders.csv', HEAADR = ON); SELECT region FROM incoming;", "HEAADR", "HEADER")]
+    [InlineData("CREATE CONNECTION incoming AS FLATFILE(PATH = 'missing.csv', HEADER = ON); SELECT region FROM incoming;", "missing.csv", "orders.csv")]
+    [InlineData("CREATE CONNECTION demo AS SQLITE(DATABASE = ':memory:'); EXECUTE demo BEGIN SELECT TOP 1 1; END;", "TOP 1 1", "1 LIMIT 1")]
+    public async Task Run_UnpositionedFailureDoesNotInventCoordinates(string sql, string invalid, string replacement)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "orders.csv"), "region\nNorth\n");
+        var path = Script(sql);
+        var (exit, output, error) = await Cli(null, "run", path, "--no-record");
+        var message = string.Join("\n", output) + error;
+        Assert.Equal(1, exit);
+        Assert.Contains("Execution Error", message);
+        Assert.Contains("Error Number:", message);
+        Assert.DoesNotContain("Line: 0", message);
+        Assert.DoesNotContain("Column: 0", message);
+        Assert.Matches(@"location unavailable|Line: [1-9]\d*, Column: [1-9]\d*", message);
+
+        var retry = await Cli(null, "run", Script(sql.Replace(invalid, replacement)), "--no-record");
+        Assert.Equal(0, retry.Exit);
+    }
+
+    [Fact]
+    public async Task Run_JsonUnpositionedErrorKeepsDiagnosticsOffStdout()
+    {
+        var path = Script("SELECT CAST('bad' AS INT) AS n;");
+        var (exit, output, error) = await Cli(null, "run", path, "--json", "--no-record");
+        Assert.Equal(1, exit);
+        Assert.Contains("location unavailable", error);
+        Assert.Contains("Code: 50000", error);
+        Assert.Contains("done", Types(output));
+    }
+
+    [Theory]
     [InlineData("regoin")]
     [InlineData("incoming.regoin")]
     public async Task Run_CsvBindingErrorPointsToProjection(string projection)

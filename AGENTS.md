@@ -191,11 +191,8 @@ authoritative record of ordinary work (PO direction, 2026-12-15). Do not keep a 
 
 **Selecting work.** At session start, after each assignment, before choosing the next and at session end:
 reconcile the relevant issues and Project fields, read dispositions and dependencies, then take the
-highest-priority eligible work. While the PO's mandatory v0.24.0 security completion program is the
-primary assignment, it comes first. That program covers security hardening, durable dispatch,
-policy/credential/host alignment, and approved follow-on scope. Do not pick P2/P3 backlog items just
-because they are actionable. When an assignment blocks, take the next eligible mandatory one; if all are
-blocked, report the blockers and alternatives.
+highest-priority eligible work within the Product Owner's current assignment. When an item blocks,
+take the next eligible item. If all are blocked, report the blockers and alternatives.
 
 ### Persistent development storage
 
@@ -229,9 +226,8 @@ together when it makes engineering sense, and verify them together when the evid
 Prefer one issue per root cause over one per symptom, statement, connector or test. Never open an
 issue per commit, step, negative control or internal correction. A related correction that grows into
 an architectural change, a new security contract or a material scope increase is reassessed, and PO
-decision requirements still apply. During the security-focused period, hold discretionary related work
-to a stricter threshold. Record ordinary discoveries at a safe checkpoint rather than interrupting
-coding or testing; escalate urgent security or safety concerns at once. Search existing issues
+decision requirements still apply. Record ordinary discoveries at a safe checkpoint. Escalate urgent
+security or safety concerns at once. Search existing issues
 (titles **and** bodies) before creating one.
 
 ### Risk-based verification (Product Owner approval, 2026-12-21)
@@ -288,7 +284,7 @@ never receives competing updates.
 - **Monthly sprints are milestones.** One sprint per calendar month, one release per sprint:
   v0.24.0 is December 2026, v0.25.0 January 2027, v0.26.0 February 2027, and so on, each milestone
   due on the month's last day. Sprint planning is choosing which open issues get next month's
-  milestone: release blockers first, then the mandatory security program, then the rest.
+  milestone. Consider release blockers first, then the remaining issues in priority order.
   Engineering proposes the list; the owner decides. Unfinished work moves to the next milestone only
   with the owner's word. The *Release Readiness* view (milestone, not Done) is the sprint board. The
   Project's *Iteration* field is not used.

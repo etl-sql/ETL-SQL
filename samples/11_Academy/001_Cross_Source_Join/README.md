@@ -45,3 +45,5 @@ User 103 now has region `West`. The first two rows stay the same.
 
 Remove the added line, save the CSV, and press **F5** in `direct.etlsql` again.
 User 103's region returns to SQL `NULL`.
+
+Next, [catch and correct a bad region in Academy 002](../002_Quarantine_Rows/README.md).
