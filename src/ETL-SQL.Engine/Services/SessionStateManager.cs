@@ -25,7 +25,6 @@ public class SessionStateManager : ISessionStateManager
 {
     public string SessionRoot { get; }
     private readonly ILogger _logger;
-    private readonly ETL_SQL.Services.SecurityService _securityService;
     private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
     private readonly ISessionMetadataStoreFactory _metadataStoreFactory;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionLocks = new();
@@ -34,13 +33,11 @@ public class SessionStateManager : ISessionStateManager
 
     public SessionStateManager(
         ILogger logger,
-        ETL_SQL.Services.SecurityService securityService,
         Microsoft.Extensions.Configuration.IConfiguration configuration,
         ISessionMetadataStoreFactory metadataStoreFactory,
         string? customSessionDir = null)
     {
         _logger = logger;
-        _securityService = securityService;
         _configuration = configuration;
         _metadataStoreFactory = metadataStoreFactory;
         SessionRoot = InitializeSessionRoot(customSessionDir);
@@ -139,7 +136,8 @@ public class SessionStateManager : ISessionStateManager
                     Options = c.Value.Options ?? new(),
                     HoldsProtectedValue = Handlers.ConnectionDeclarations.OpenedIn(c.Value).Count > 0,
                     BuiltBy = Handlers.ConnectionDeclarations.BuiltBy(c.Value, evaluator.RootScript),
-                    PublicSettings = DigestPublicSettings(c.Value)
+                    PublicSettings = DigestPublicSettings(c.Value),
+                    LineageName = Handlers.ConnectionDeclarations.LineageNameOf(c.Value)
                 }).ToList();
             await store.SaveConnectionsAsync(connections);
 
@@ -264,15 +262,38 @@ public class SessionStateManager : ISessionStateManager
             return;
         }
 
-        _securityService.ExecuteInternal(() =>
+        var sessionDir = GetSessionDirectory(sessionId);
+        if (Directory.Exists(sessionDir))
         {
-            var sessionDir = GetSessionDirectory(sessionId);
-            if (Directory.Exists(sessionDir))
+            DeleteSessionDirectory(sessionId, sessionDir);
+            _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
+        }
+    }
+
+    /// <summary>
+    /// Virus scanners and indexers open new files for a moment, and Windows does not delete an open file.
+    /// </summary>
+    private static void DeleteSessionDirectory(string sessionId, string sessionDir)
+    {
+        for (var delayMs = 50; ; delayMs *= 2)
+        {
+            try
             {
                 Directory.Delete(sessionDir, true);
-                _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
+                return;
             }
-        });
+            catch (DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (delayMs > 800)
+                    throw new ExecutionException(
+                        $"Session '{sessionId}' was not cleared completely: {ex.Message} Close the program that uses the file, then clear the session again.", ex);
+                Thread.Sleep(delayMs);
+            }
+        }
     }
 
     /// <summary>Returns a list of all managed sessions on disk.</summary>

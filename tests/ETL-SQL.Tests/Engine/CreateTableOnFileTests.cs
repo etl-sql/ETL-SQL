@@ -33,4 +33,68 @@ public class CreateTableOnFileTests
         Assert.Contains($"This {type} connection cannot run SQL statements",
             await QueryResultText.ErrorAsync($"CREATE CONNECTION f AS {type}(PATH='{path}'); DROP TABLE f;"));
     }
+
+    // ── #499: the native read of a whole file ──
+
+    public static TheoryData<string, string, string> Files => new()
+    {
+        { "CSV", "csv", "SELECT * FROM FILE" },
+        { "JSON", "json", "SELECT * FROM FILE" },
+        { "PARQUET", "parquet", "SELECT * FROM FILE" },
+        { "AVRO", "avro", "SELECT * FROM FILE" },
+        { "XML", "xml", "SELECT * FROM ROOT" },
+    };
+
+    private static async Task<string> WriteFileAsync(string type, string extension)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"native_{Guid.NewGuid():N}.{extension}");
+        await QueryResultText.RunAsync($"CREATE CONNECTION f AS {type}(PATH='{path}'); INSERT INTO f SELECT * FROM (VALUES (1), (2), (3)) v (id);");
+        return path;
+    }
+
+    [Theory]
+    [MemberData(nameof(Files))]
+    public async Task The_native_read_returns_every_row(string type, string extension, string read)
+    {
+        var path = await WriteFileAsync(type, extension);
+        try
+        {
+            foreach (var text in new[] { read, $"  {read.ToLowerInvariant()} ; " })
+                Assert.Equal("n: 3", await QueryResultText.RunAsync(
+                    $"CREATE CONNECTION f AS {type}(PATH='{path}'); EXECUTE f INTO #t BEGIN {text} END; SELECT COUNT(*) AS n FROM #t;"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Files))]
+    [Trait("CompatBreak", "0.24")]
+    public async Task Text_after_the_native_read_is_an_error(string type, string extension, string read)
+    {
+        var path = await WriteFileAsync(type, extension);
+        try
+        {
+            foreach (var (with, text) in new[]
+            {
+                ("", $"{read} WHERE id = 1"),
+                ("", $"{read}S"),
+                ("", $"{read}; DROP TABLE x"),
+                ("WITH (2)", $"{read} WHERE id = ?1"),
+                ("WITH (2)", read),
+            })
+            {
+                var error = await QueryResultText.ErrorAsync(
+                    $"CREATE CONNECTION f AS {type}(PATH='{path}'); EXECUTE f INTO #t {with} BEGIN {text} END;");
+                Assert.Contains("connection cannot run SQL statements of its own", error);
+                Assert.Contains("SELECT * FROM f WHERE id = 1", error);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

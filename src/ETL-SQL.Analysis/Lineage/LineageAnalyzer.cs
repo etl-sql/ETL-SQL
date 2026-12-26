@@ -109,7 +109,7 @@ public class LineageAnalyzer
         if (string.IsNullOrEmpty(type)) return LineageSourceDescriptor.Unknown;
 
         // Option-bag form: FLATFILE(PATH="...") / MSSQL(SERVER='...', DATABASE='...')
-        string? path = null, server = null, database = null;
+        string? path = null, server = null, database = null, name = null;
         if (conn.Options != null)
         {
             foreach (var kv in conn.Options)
@@ -118,6 +118,8 @@ public class LineageAnalyzer
                 if (literal == null) continue;
                 switch (kv.Key.ToUpperInvariant())
                 {
+                    case LineageName.Option:
+                        name = LineageName.IsValid(literal.Trim()) ? literal.Trim() : null; break;
                     case "PATH":
                     case "FILE":
                         path = literal; break;
@@ -170,7 +172,7 @@ public class LineageAnalyzer
             }
         }
 
-        return new LineageSourceDescriptor(type, server, database, path);
+        return new LineageSourceDescriptor(type, server, database, path, name);
     }
 
     private static string? AsLiteralString(Expression? expr) => expr switch

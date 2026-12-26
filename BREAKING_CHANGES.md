@@ -24,6 +24,24 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A. This happens before script execution.
 - **Earliest removal**: N/A.
 
+### v0.24.0 — Connector: Native SQL on a file runs only the whole read (#499)
+- **What changed**: Text after `SELECT * FROM FILE` in a native block on a CSV, JSON, Avro or Parquet connection was ignored, so `SELECT * FROM FILE WHERE id = 1` returned every row. The same was true for `SELECT * FROM ROOT` on XML, and for `WITH` values. It is an error now.
+- **Who is affected**: Scripts with `EXECUTE … BEGIN … END` or `EXEC … AT` on a file connection that write more than the plain read.
+- **Migration**: Use an ordinary query on the connection, such as `SELECT * INTO #t FROM f WHERE id = 1`.
+- **Diagnostic**: `This FLATFILE connection cannot run SQL statements of its own`
+
+### v0.24.0 — Runtime: `WITH` values that cannot be used are an error (#497)
+- **What changed**: A `WITH` value for a MongoDB command or for a local `EXEC (@sql)` was ignored without a message. A Neo4j marker without a value, such as `?0`, or `?3` with two values, was `NULL`. All of these are errors now, before anything is sent.
+- **Who is affected**: Scripts that pass `WITH` to a MongoDB connection or to `EXEC (@sql)` without `AT`, and Cypher blocks with more markers than values.
+- **Migration**: Remove `WITH` from the MongoDB command. In a local `EXEC (@sql)`, use the script's variables in the text, as in `SELECT @id`. In Cypher, supply a value for each marker; markers start at `?1`.
+- **Diagnostic**: `MongoDB commands do not support WITH parameters`, `WITH parameters on EXEC require an AT <connection> target`, `Parameter marker ?3 has no value: WITH supplies 2 values`
+
+### v0.24.0 — Semantic: Lineage with hidden servers shows the alias (#266)
+- **What changed**: With `SET NO_SAVE_CONNECTION = ON`, lineage shows the alias of a connection instead of its database: `dw.dbo.Orders` instead of `Sales.dbo.Orders`. A BigQuery project in a table name is left out.
+- **Who is affected**: Scripts that use this setting and read `target_physical` or `source_physical` from `eng.lineage`, and tools that read their lineage reports.
+- **Migration**: Give the connection a `LINEAGE_NAME`, such as `LINEAGE_NAME='Sales'`. Lineage then shows `Sales.dbo.Orders` again.
+- **Diagnostic**: N/A.
+
 ### v0.24.0 — Tables: `ROLLBACK` undoes `ALTER TABLE` on a temp table (#477)
 - **What changed**: `ADD`, `DROP COLUMN` and `RENAME COLUMN` on a `#temp` table inside a transaction are undone by `ROLLBACK`. The rows went back, but the changed columns stayed.
 - **Who is affected**: Scripts that change the columns of a temp table in a transaction, roll it back, and then use the new columns.

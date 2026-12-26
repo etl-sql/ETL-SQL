@@ -65,7 +65,8 @@ FROM hospital.dbo.Patient;
                 .Render(Analyze("SET NO_SAVE_CONNECTION = ON;\n" + HospitalScript),
                         "hospital.dbo.Patient", "date_of_birth");
 
-            Assert.Contains("EDW.dbo.Patient", graph);
+            Assert.Contains("hospital.dbo.Patient", graph);
+            Assert.DoesNotContain("EDW", graph);
             Assert.DoesNotContain("localhost", graph);
         }
 

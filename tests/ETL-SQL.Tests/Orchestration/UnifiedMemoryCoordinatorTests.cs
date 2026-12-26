@@ -90,7 +90,7 @@ public class UnifiedMemoryCoordinatorTests
             new Mock<ILineageTracker>().Object,
             new Mock<IDockerManager>().Object,
             new Mock<IConnectorRegistry>().Object,
-            new SessionStateManager(ETL_SQL.Common.NullLogger.Instance, sec, cfg, new SqliteSessionMetadataStoreFactory()),
+            new SessionStateManager(ETL_SQL.Common.NullLogger.Instance, cfg, new SqliteSessionMetadataStoreFactory()),
             sec,
             ETL_SQL.Common.NullLogger.Instance,
             new ETL_SQL.Core.Metadata.LanguageHelpRegistry(),

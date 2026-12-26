@@ -13,7 +13,13 @@ const CLI = 'docs/reference/cli/README.md';
 function section(text, heading, file) {
     const body = text.split(/^(?=## )/m).find(part => part.startsWith(`## ${heading}\n`));
     if (!body) throw new Error(`${file} has no "${heading}" section, which the offline quick reference needs.`);
-    return body.replace(/<!--[\s\S]*?-->/g, '').replace(/\n---\s*$/, '').trim();
+    let kept = body, before;
+    // Again until nothing changes: removing one comment can join the ends of another.
+    do {
+        before = kept;
+        kept = kept.replace(/<!--[\s\S]*?-->/g, '');
+    } while (kept !== before);
+    return kept.replace(/\n---\s*$/, '').trim();
 }
 
 /** Points relative links at the same release online; code blocks stay as written. */

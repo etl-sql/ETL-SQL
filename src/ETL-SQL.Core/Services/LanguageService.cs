@@ -403,6 +403,7 @@ public class LanguageService : ILanguageService
             var connector = _metadata.GetConnector(connectorType);
             if (connector == null) return results;
             var options = connector.GetSupportedOptions();
+            var optionNames = options.Keys.Append(LineageName.Option).Select(o => new Suggestion(o, SuggestionType.OptionName, Priority: 0));
 
             var last = tokens.LastOrDefault();
             if (last == null) return results;
@@ -410,12 +411,12 @@ public class LanguageService : ILanguageService
             // Case 1: We are at ( or , or just after them (prefix is empty) -> Suggest option names
             if (last.Text == "(" || last.Text == "," || (string.IsNullOrEmpty(context.Prefix) && (last.Text == "(" || last.Text == ",")))
             {
-                results.AddRange(options.Keys.Select(o => new Suggestion(o, SuggestionType.OptionName, Priority: 0)));
+                results.AddRange(optionNames);
             }
             // Case 2: We are typing an option name -> last is the prefix, prev is ( or ,
             else if (tokens.Count > 1 && (tokens[tokens.Count - 2].Text == "(" || tokens[tokens.Count - 2].Text == ","))
             {
-                results.AddRange(options.Keys.Select(o => new Suggestion(o, SuggestionType.OptionName, Priority: 0)));
+                results.AddRange(optionNames);
             }
             // Case 3: We are at = -> Suggest option values
             else if (last.Text == "=")

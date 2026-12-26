@@ -179,4 +179,69 @@ public class ParameterUtilityTests
             ParameterUtility.ResolveNamedParameters(sql, names, SqlParameterDialect.Postgres));
         Assert.Contains(expectedMessage, ex.Message);
     }
+
+    [Fact]
+    public void ANestedSqlServerComment_IsSkippedWhole()
+    {
+        const string sql = "SELECT /* outer ? /* inner */ still ?2 @p5 db.t ?name */ ";
+        Assert.Equal(sql + "@p0", ParameterUtility.ProcessParameters(sql + "?", dialect: SqlParameterDialect.SqlServer, parameterCount: 1));
+        Assert.Equal(sql + "?1", ParameterUtility.ResolveNamedParameters(sql + "?id", ["id"], SqlParameterDialect.SqlServer));
+        Assert.Equal(sql + "t.x", ParameterUtility.StripQualifier(sql + "db.t.x", "db", SqlParameterDialect.SqlServer));
+        Assert.Equal(["id"], ParameterUtility.FindNamedParameterMarkers(sql + "?id", SqlParameterDialect.SqlServer));
+    }
+
+    [Theory]
+    [InlineData(SqlParameterDialect.Generic)]
+    [InlineData(SqlParameterDialect.MySql)]
+    [InlineData(SqlParameterDialect.Oracle)]
+    [InlineData(SqlParameterDialect.Sqlite)]
+    public void ADatabaseWithoutNestedComments_EndsACommentAtTheFirstClose(SqlParameterDialect dialect)
+    {
+        Assert.Equal("SELECT /* a /* b */ @p0", ParameterUtility.ProcessParameters("SELECT /* a /* b */ ?", dialect: dialect, parameterCount: 1));
+    }
+
+    [Theory]
+    [InlineData("nq'[it's ? @p7 db.t ?name]'")]
+    [InlineData("NQ'{it's ? @p7 db.t ?name}'")]
+    [InlineData("Nq'!it's ? @p7 db.t ?name!'")]
+    [InlineData("q'[it's ? @p7 db.t ?name]'")]
+    public void AnOracleAlternativeQuote_IsTextWithAndWithoutTheNationalPrefix(string text)
+    {
+        var sql = $"SELECT {text}, ";
+        Assert.Equal(sql + ":p0", ParameterUtility.ProcessParameters(sql + "?", ":", SqlParameterDialect.Oracle, 1));
+        Assert.Equal(sql + "?1", ParameterUtility.ResolveNamedParameters(sql + "?id", ["id"], SqlParameterDialect.Oracle));
+        Assert.Equal(sql + "t.x", ParameterUtility.StripQualifier(sql + "db.t.x", "db", SqlParameterDialect.Oracle));
+    }
+
+    [Theory]
+    [InlineData("SELECT seq'[a]', ?", "SELECT seq'[a]', :p0")]
+    [InlineData("SELECT unq'[a]', ?", "SELECT unq'[a]', :p0")]
+    [InlineData("SELECT nq, n, q, ?", "SELECT nq, n, q, :p0")]
+    [InlineData("SELECT N'q', ?", "SELECT N'q', :p0")]
+    public void ANameThatEndsInQ_DoesNotStartAnOracleAlternativeQuote(string sql, string expected)
+    {
+        Assert.Equal(expected, ParameterUtility.ProcessParameters(sql, ":", SqlParameterDialect.Oracle, 1));
+    }
+
+    [Theory]
+    [InlineData("SELECT q'[it's]', :p0", "SELECT 'it''s', :p0")]
+    [InlineData("SELECT NQ'{a 'b' ]' }' || Q'!x!'", "SELECT N'a ''b'' ]'' ' || 'x'")]
+    [InlineData("SELECT q'[]', nq'(a)b)'", "SELECT '', N'a)b'")]
+    [InlineData("SELECT 'q''[a]', \"q'[a]\", seq'[a]' -- q'[it's]'\n/* q'[it's]' */", "SELECT 'q''[a]', \"q'[a]\", seq'[a]' -- q'[it's]'\n/* q'[it's]' */")]
+    [InlineData("SELECT q'[abc'", "SELECT q'[abc'")]
+    [InlineData("SELECT q'['", "SELECT q'['")]
+    [InlineData("SELECT q'''", "SELECT q'''")]
+    [InlineData("SELECT nq'", "SELECT nq'")]
+    public void AnOracleAlternativeQuote_CanBeWrittenAsAnOrdinaryString(string sql, string expected)
+    {
+        Assert.Equal(expected, ParameterUtility.OrdinaryOracleQuotes(sql));
+    }
+
+    [Fact]
+    public void ACypherRelationshipWithoutADirection_IsNotAComment()
+    {
+        const string cypher = "MATCH (a)--(b {id: ?id}) WHERE a.name <> 'it\\'s ?id' RETURN `?id` // ?id";
+        Assert.Equal(cypher.Replace("{id: ?id}", "{id: ?1}"),
+            ParameterUtility.ResolveNamedParameters(cypher, ["id"], ParameterUtility.DialectOf("NEO4J")));
+    }
 }

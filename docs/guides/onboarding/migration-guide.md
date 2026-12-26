@@ -198,6 +198,9 @@ compare the results with the ones of the old version. A difference is usually a 
   Neo4j transaction, use `ROLLBACK`; `COMMIT` now fails. Neo4j writes are no longer repeated automatically after a
   temporary error such as a deadlock. An ODBC table that is not known to support rollback is refused; use
   `TRUNCATE TABLE` and then `INSERT INTO`.
+- **Snowflake and BigQuery tables, and MySQL tables without transactions, can't be replaced.** `SELECT … INTO` and
+  `MERGE` fail with `REPLACE_UNSAFE`, because a failure could lose the old rows. Use `TRUNCATE TABLE` and then
+  `INSERT INTO` if that is acceptable, or let the database do the work inside `EXECUTE … BEGIN … END`.
 - **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran,
   it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
   the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself.
@@ -213,12 +216,22 @@ compare the results with the ones of the old version. A difference is usually a 
 - **PGP output uses AES-256 and SHA-512.** Check that partners can read it. If not, set `PGP_CIPHER` and
   `PGP_HASH` on the statement.
 
+### Lineage
+
+- **With `SET NO_SAVE_CONNECTION = ON`, lineage shows the alias of a connection and not its database**, such as
+  `dw.dbo.Orders` instead of `Sales.dbo.Orders`. Give the connection a
+  [`LINEAGE_NAME`](../../reference/statements/ddl/lineage-name.md) to choose what is shown.
+
 ### Native SQL and generated scripts
 
 - **Native SQL joins an open ETL-SQL transaction**, so `ROLLBACK` undoes it. Move SQL that must persist outside
   the transaction, and remove native `COMMIT` and `ROLLBACK` from inside it. Oracle is unchanged.
 - **`INTO` from native SQL loads only the last rowset.** Run one query per `INTO`, or combine them with
   `UNION ALL`.
+- **`WITH` values that cannot be used are an error.** Remove `WITH` from MongoDB commands and from a local
+  `EXEC (@sql)`, and give each Neo4j marker a value.
+- **Native SQL on a file connection runs only `SELECT * FROM FILE`** (`ROOT` for XML). A `WHERE` after it was
+  ignored, and is an error now. Use an ordinary query, such as `SELECT * INTO #t FROM f WHERE id = 1`.
 - **`gen-script` enforces the published specification.** Use either the single-dataset or the multi-dataset
   shape, set `nullable` on every column, and leave out optional fields that have no value. Without a
   `naming_pattern`, `path` is now the output file, not a directory. Scripts you already generated keep working.

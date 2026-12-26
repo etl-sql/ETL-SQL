@@ -199,7 +199,7 @@ namespace ETL_SQL.Orchestrator.Execution
                 {
                     try
                     {
-                        var lineage = LastEvaluator.LineageTracker.GetFullLineage().ToList();
+                        var lineage = LastEvaluator.LineageTracker.GetLineageToStore();
                         if (lineage.Count > 0 && jobName != null)
                         {
                             if (!string.IsNullOrWhiteSpace(executionIdentity?.TenantId))

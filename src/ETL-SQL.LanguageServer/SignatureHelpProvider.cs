@@ -253,7 +253,8 @@ namespace ETL_SQL.LSP
                     {
                         Label = $"{regConnector.Name}(options)",
                         Documentation = regConnector.GetHelp(),
-                        Parameters = options.Select(o => new ParameterInformation { Label = o.Key, Documentation = string.Join("|", o.Value) }).ToList()
+                        Parameters = options.Select(o => new ParameterInformation { Label = o.Key, Documentation = string.Join("|", o.Value) })
+                            .Append(new ParameterInformation { Label = LineageName.Option, Documentation = "The name that lineage shows instead of the server and database" }).ToList()
                     };
                     return new SignatureHelp { Signatures = new List<SignatureInformation> { sig }, ActiveSignature = 0, ActiveParameter = activeParam };
                 }

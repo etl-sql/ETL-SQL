@@ -68,18 +68,54 @@ END
   PostgreSQL's `?|`, `?&`, `@?`, `?-` and `?#` operators are left alone.
 - Each connection's own quoting counts too: `$$ ... $$` bodies and `//` comments on Snowflake;
   `#` comments and backslash escapes on MySQL and BigQuery; triple-quoted strings
-  (`'''...'''`, `"""..."""`) on BigQuery.
+  (`'''...'''`, `"""..."""`) on BigQuery; `q'[...]'` and `nq'[...]'` strings on Oracle; comments
+  inside comments on SQL Server and PostgreSQL. An ODBC connection uses the rules of the database that
+  its driver names. For a database that ETL-SQL does not know, only standard quoting, `[...]` and
+  `` `...` `` count.
 - Without `WITH`, the body is sent as written and no marker is translated.
 - `?0`, and a marker past the last value (`?3` with two values), fail before the SQL is sent,
   with an error that names the marker. Unused positional values are allowed.
-- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE, SNOWFLAKE, BIGQUERY and ODBC.
-- BigQuery types a `NULL` value as `STRING`. Where the column has another type, cast it:
-  `CAST(? AS INT64)`.
+- Supported on MSSQL, POSTGRES, MYSQL, ORACLE, SQLITE, SNOWFLAKE, BIGQUERY, NEO4J and ODBC. On NEO4J,
+  a Cypher query can also use the values as `$p1`, `$p2`.
+- `WITH` is an error on MONGODB, whose commands are JSON, and on a local `EXEC (@sql)`, which can use
+  the script's variables directly.
 
 > [!WARNING]
 > With positional `WITH` values, a bare `?` is always a marker. PostgreSQL's `jsonb ? 'key'`
 > operator cannot be told apart from it: use named `WITH` parameters (`doc ? ?key`) or
 > `jsonb_exists(doc, 'key')` in a positional block.
+
+#### What `WITH` protects
+
+- **A `WITH` value is always data.** The database receives it apart from the SQL text, so nothing in it can
+  become SQL. Arguments of a stored procedure call work the same way.
+- **A value cannot be a name or a keyword.** `FROM ?1` or `ORDER BY ?1 ?2` does not choose a table, a column or a
+  direction. If a script must choose one, compare the input with a list of names that you allow, and use the name
+  from your list.
+- **The text itself is your responsibility.** ETL-SQL sends the block, or the string in `EXEC (@sql)`, as written.
+  It cannot tell which part of a string came from a user. Text built with `+` from outside input can be SQL
+  injection, with or without `WITH`.
+
+```sql
+-- Safe: the value is data
+EXECUTE m_db INTO #found WITH (@input)
+BEGIN
+    SELECT id, name FROM dbo.Customer WHERE name = ?1;
+END
+
+-- Not safe: the input becomes part of the SQL
+EXEC ('SELECT id, name FROM dbo.Customer WHERE name = ''' + @input + '''') AT m_db INTO #found;
+```
+
+#### Types of the values
+
+The connector chooses a database type from the type of the value. Cast the marker if the query needs another type,
+such as an exact precision, or a `VARCHAR` type so that SQL Server can use an index on a `VARCHAR` column:
+`WHERE code = CAST(?1 AS VARCHAR(20))`.
+
+- SQL Server receives a date with a time as `DATETIME2(7)`, and text as `NVARCHAR`.
+- BigQuery receives a `NULL` value as `STRING`. Where the column has another type, cast it:
+  `CAST(? AS INT64)`.
 
 ### Per-Block Timeout and Opt-In Retry (`OPTION`)
 
@@ -303,8 +339,8 @@ END
 
 - **`WHAT_IF` support** — When `SET WHAT_IF ON` is active, `EXEC`/`EXECUTE` against a remote connection
   logs the SQL that *would* be executed without actually transmitting it.
-- **SQL injection** — Always prefer parameterized execution (`WITH`) or block pushdown over string
-  concatenation when building SQL with user-provided input.
+- **SQL injection** — Pass user input as `WITH` values or procedure arguments, never as part of the SQL text. A
+  block without `WITH` is only as safe as the text in it. See [What `WITH` protects](#what-with-protects).
 - **Transaction scope** — Inside an ETL-SQL `BEGIN TRANSACTION`, a native block and an
   `EXEC ... AT` string join the transaction on their connection, as an ETL-SQL write through
   that connection does: `COMMIT` keeps their changes and `ROLLBACK` undoes them. Native SQL may

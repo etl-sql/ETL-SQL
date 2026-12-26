@@ -78,7 +78,8 @@ public class LineageGraphRenderer
         foreach (var entry in entries)
         {
             // Node identity stays logical (stable across scripts); only the label is physical.
-            string rawNodeId = entry.TargetColumn != null ? $"{entry.TargetTable}_{entry.TargetColumn}" : entry.TargetTable;
+            string target = tracker.NameInScript(entry, entry.TargetTable);
+            string rawNodeId = entry.TargetColumn != null ? $"{target}_{entry.TargetColumn}" : target;
             string nodeId = CleanId(rawNodeId);
             string label = Qualify(entry.TargetTableDisplay, entry.TargetColumn);
 
@@ -91,7 +92,8 @@ public class LineageGraphRenderer
             {
                 string srcTable = entry.SourceTables[i];
                 string? srcCol = entry.SourceColumns.Count > i ? entry.SourceColumns[i] : null;
-                string rawSrcNodeId = srcCol != null ? $"{srcTable}_{srcCol}" : srcTable;
+                string source = tracker.NameInScript(entry, srcTable);
+                string rawSrcNodeId = srcCol != null ? $"{source}_{srcCol}" : source;
                 string srcNodeId = CleanId(rawSrcNodeId);
                 string srcLabel = Qualify(entry.SourceTableDisplay(i), srcCol);
 

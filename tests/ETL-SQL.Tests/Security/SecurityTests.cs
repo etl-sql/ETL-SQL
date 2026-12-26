@@ -256,21 +256,6 @@ namespace ETL_SQL.Tests.Security
         }
 
         [Fact]
-        public void TestInternalBypass()
-        {
-            var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
-
-            // Enable internal bypass
-            security.IsInternalOperation = true;
-
-            // Should now allow restricted files (even in bin or restricted extensions)
-            security.ValidatePath("C:\\Safe\\test.etlsession");
-            security.ValidatePath("C:\\Safe\\recovery.recovery.json");
-            security.ValidatePath("C:\\Safe\\sess_temp\\data.json");
-            security.ValidatePath("C:\\Windows\\System32\\kernel32.dll"); // egregious case that bypasses all
-        }
-
-        [Fact]
         public void ApplicationFiles_StayProtected_WhenTheInstallFolderIsASafeZone()
         {
             // The installers approve the install folder as a safe zone, and the services run
@@ -284,7 +269,8 @@ namespace ETL_SQL.Tests.Security
                      {
                          "appsettings.json", "appsettings.secrets.json", "appsettings.Production.json",
                          "portal.db", "portal.db-wal", "etlsql.db", "first-run-password.txt",
-                         "ETL-SQL.Portal.dll", "ETL-SQL.Portal.runtimeconfig.json", "ETL-SQL.Portal.deps.json"
+                         "ETL-SQL.Portal.dll", "ETL-SQL.Portal.runtimeconfig.json", "ETL-SQL.Portal.deps.json",
+                         "ETL-SQL.runtimeconfig.dev.json", "ETL-SQL-Portal.RuntimeConfig.Dev.JSON"
                      })
             {
                 Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
@@ -304,12 +290,38 @@ namespace ETL_SQL.Tests.Security
             security.ValidatePath(System.IO.Path.Combine(installDir, "Reports", "sales.json"));
             security.ValidatePath(System.IO.Path.Combine(installDir, "export.csv"));
 
-            // Unrestricted mode does not reopen them; only engine-internal operations bypass the check.
+            // Unrestricted mode does not reopen them.
             security.ProtectionMode = ETL_SQL.Services.PathProtectionMode.Unrestricted;
             Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
                 security.ValidatePath(System.IO.Path.Combine(installDir, "appsettings.secrets.json")));
-            security.IsInternalOperation = true;
-            security.ValidatePath(System.IO.Path.Combine(installDir, "appsettings.secrets.json"));
+        }
+
+        [Theory]
+        [InlineData("ETL-SQL")]
+        [InlineData("ETL-SQL-TUI")]
+        [InlineData("ETL-SQL-LSP")]
+        [InlineData("ETL-SQL-Report")]
+        [InlineData("ETL-SQL-Player")]
+        [InlineData("ETL-SQL-Editor")]
+        [InlineData("ETL-SQL-Portal")]
+        [InlineData("ETL-SQL-Service")]
+        [InlineData("ETL-SQL.Gateway")]
+        [InlineData("etl-sql-tenant-validator")]
+        [InlineData("createdump")]
+        public void ProgramFilesWithoutAnExtension_StayProtected(string name)
+        {
+            // Linux and macOS programs have no .exe at the end.
+            var installDir = AppDomain.CurrentDomain.BaseDirectory;
+            var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance) { IsTestMode = false };
+            security.ApprovedSafeZones.Add(installDir);
+
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+                security.ValidatePath(System.IO.Path.Combine(installDir, name)));
+
+            // Only the program itself is protected, not other names or folders.
+            security.ValidatePath(System.IO.Path.Combine(installDir, "sales"));
+            security.ValidatePath(System.IO.Path.Combine(installDir, "ETL-SQL-exports", "sales.csv"));
+            security.ValidatePath(System.IO.Path.Combine(installDir, "data", name));
         }
 
         [Fact]
@@ -426,10 +438,6 @@ namespace ETL_SQL.Tests.Security
             // Should allow writing to data assets
             security.ValidateWriteAccess("C:\\Safe\\data.csv");
             security.ValidateWriteAccess("C:\\Safe\\results.json");
-
-            // Internal bypass should allow even scripts (for session logic)
-            security.IsInternalOperation = true;
-            security.ValidateWriteAccess("internal.etlsql");
         }
 
         [Fact]

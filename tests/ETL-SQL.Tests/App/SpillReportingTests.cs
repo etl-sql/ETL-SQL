@@ -72,6 +72,7 @@ public class SpillReportingTests
             {
                 WorkingDirectory = directory.FullName,
                 RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 UseShellExecute = false
             };
             start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ETL-SQL.dll"));
@@ -80,9 +81,10 @@ public class SpillReportingTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             try
             {
+                var error = process.StandardError.ReadToEndAsync(timeout.Token);
                 var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
                 await process.WaitForExitAsync(timeout.Token);
-                Assert.True(process.ExitCode == 0, output);
+                Assert.True(process.ExitCode == 0, output + await error);
                 return output;
             }
             finally

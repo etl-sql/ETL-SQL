@@ -42,6 +42,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `SCD2` | Transform | [Transform](reference/transform/scd2.md) | [scd2.md](reference/transform/scd2.md) |
 | `COMPARE DATASETS` | Data Prep / CDC | [Data Prep Helpers](reference/statements/data-prep.md) | [data-prep.md#compare-datasets](reference/statements/data-prep.md#compare-datasets) |
 | `CREATE CONNECTION` | DDL / Conn | [Statement Reference](reference/statements/README.md) | [CREATE.md](reference/statements/ddl/create.md) |
+| `LINEAGE_NAME` | DDL / Conn | [CREATE.md](reference/statements/ddl/create.md) | [LINEAGE_NAME.md](reference/statements/ddl/lineage-name.md) |
 | `ALTER CONNECTION` | DDL / Conn | [Statement Reference](reference/statements/README.md) | [ALTER.md](reference/statements/ddl/alter.md) |
 | `DROP CONNECTION` | DDL / Conn | [Statement Reference](reference/statements/README.md) | [DROP.md](reference/statements/ddl/drop.md) |
 | `CREATE TABLE` | DDL | [Statement Reference](reference/statements/README.md) | [CREATE.md](reference/statements/ddl/create.md) |

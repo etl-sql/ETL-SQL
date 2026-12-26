@@ -47,8 +47,8 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const registry = 'http://127.0.0.1:' + server.address().port + '/';
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'etl npm smoke '));
-async function run(command, args, input = '', expected = 0) {
-    const child = spawn(command, args, { cwd, timeout: 180000, windowsHide: true });
+const options = { cwd, timeout: 180000, windowsHide: true };
+async function finish(child, input = '', expected = 0) {
     let output = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
     child.stdin.end(input);
@@ -60,13 +60,14 @@ try {
     const npm = process.platform === 'win32'
         ? path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
         : fs.realpathSync(path.join(path.dirname(process.execPath), 'npm'));
-    await run(process.execPath, [npm, 'install', '--global', '--prefix', cwd, '--registry', registry,
-        '--cache', path.join(cwd, 'cache'), '--no-audit', '--no-fund', '--ignore-scripts', '--fetch-retries=0', 'etl-sql@' + version]);
+    await finish(spawn(process.execPath, [npm, 'install', '--global', '--prefix', cwd, '--registry', registry,
+        '--cache', path.join(cwd, 'cache'), '--no-audit', '--no-fund', '--ignore-scripts', '--fetch-retries=0', 'etl-sql@' + version], options));
     assert.deepEqual(fetched, new Set(['/' + packages.get(platform).name, '/' + packages.get('etl-sql').name]));
     const bin = process.platform === 'win32' ? cwd : path.join(cwd, 'bin');
-    const launch = (name, args, input, expected) => process.platform === 'win32'
-        ? run('cmd.exe', ['/d', '/c', '.\\' + name + '.cmd', ...args], input, expected)
-        : run(path.join(bin, name), args, input, expected);
+    // Only fixed names and arguments go through a shell; the paths of this machine never do.
+    const launch = (name, args, input, expected) => finish(process.platform === 'win32'
+        ? spawn('cmd.exe', ['/d', '/c', '.\\' + name + '.cmd', ...args], options)
+        : spawn(path.join(bin, name), args, options), input, expected);
     const cli = await launch('etl-sql', ['--version']);
     assert.ok(cli.includes(version), cli.slice(-500));
     // The tools share one folder of libraries, so load the native ones too.

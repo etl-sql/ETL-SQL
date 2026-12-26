@@ -15,6 +15,7 @@
 | [Adaptive Execution Controller (v0.15.0 Phase 2) — Design](adaptive-execution-controller.md) | **Status:** Slice A implemented — advice is computed and recorded, and **no execution pipeline |
 | [Replacing a destination: all or nothing](all-or-none-destination-replacement.md) | Contract and delivery steps for #260; implemented for files and most databases, refused for Snowflake and BigQuery. |
 | [How connectors write: one contract](connector-write-contract.md) | Approved: connectors declare how they write, change rows by key, and refuse what they can't store. |
+| [Lineage names for connections](lineage-names.md) | Approved and implemented for v0.24.0: `LINEAGE_NAME` replaces the server and database in lineage, and the alias is the fallback. |
 | [One type catalog](type-catalog.md) | Approved direction: the engine defines each type once, the spill loses nothing, and connectors answer how they store it. |
 | [Alerting and Service Objectives](alerting-service-objectives.md) | This guide defines baseline service indicators, starter objectives, alert routing, and runbook |
 | [Authorship Is Not Permission](authorship-is-not-permission.md) | **Status:** decided and implemented for reports (v0.17.0) and datasets (v0.18.0). |

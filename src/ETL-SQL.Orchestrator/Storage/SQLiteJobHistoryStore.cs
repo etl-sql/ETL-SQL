@@ -2797,7 +2797,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     tracker.GlobalMetadata["bundle_path"] = virtualPath;
                     new LineageAnalyzer(tracker).Analyze(script);
 
-                    foreach (var entry in tracker.GetFullLineage())
+                    foreach (var entry in tracker.GetLineageToStore())
                     {
                         entry.SourceFile = virtualPath;
                         entry.Metadata["bundle"] = version.BundleName;

@@ -71,6 +71,7 @@ INSERT INTO mongo_upsert SELECT sku, name, price FROM #products;
 - **Result shape**: Results come back as one table whose columns are every field seen in any document; a document without a field gets `NULL`. The whole result is held in memory, so bound large reads with `limit` or `$match`/`$project`/`$limit` stages.
 - **SQL statements**: `CREATE TABLE`, `DROP TABLE`, `ALTER TABLE`, and other SQL sent to a `MONGODB` connection fail with a message pointing to this JSON form.
 - **`SET WHAT_IF ON`**: Logs the command without running it against MongoDB.
+- **No `WITH` parameters**: `EXECUTE ... WITH (...)` is an error. If a script builds the JSON text, it must check values that come from users.
 - **Invalid JSON**: Fails with the line and column position without echoing the raw command body.
 
 ```sql

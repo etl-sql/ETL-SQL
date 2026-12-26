@@ -1000,16 +1000,9 @@ namespace ETL_SQL.Connectors.Parquet
             IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            if (sql.Trim().ToUpperInvariant().StartsWith("SELECT * FROM FILE"))
-            {
-                await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
-                    yield return batch;
-            }
-            else
-            {
-                // COMPAT_BREAK: 0.24.0 — the statement was left out without a message (#398).
-                throw new ExecutionException("This PARQUET connection cannot run SQL statements of its own. Write rows to it with SELECT ... INTO or INSERT INTO.");
-            }
+            FileNativeSql.EnsureWholeRead(sql, parameters, "PARQUET");
+            await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
+                yield return batch;
         }
 
         public string ConnectionString => _filePath;

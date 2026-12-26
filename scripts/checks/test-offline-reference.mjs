@@ -39,6 +39,14 @@ for (const link of links) {
 // A source page that lost the part used here stops the release instead of shipping a gap.
 assert.throws(() => buildOfflineReference(root, '9.8.7', file => file.endsWith('cli/README.md') ? '# CLI Reference\n' : readFileSync(path.join(root, file), 'utf8')), /Exit Codes|Commands/);
 
+// No comment is left, also when removing one joins the ends of another.
+assert.ok(!text.includes('<!--'));
+const joined = buildOfflineReference(root, '9.8.7', file => {
+    const source = readFileSync(path.join(root, file), 'utf8');
+    return file.endsWith('cli/README.md') ? source.replace(/^## Commands\r?\n/m, '## Commands\n<!<!-- a -->-- b -->') : source;
+});
+assert.equal(joined, text);
+
 const quickstartOnly = body => () => buildOfflineReference(root, '9.8.7', file => file.endsWith('QUICKSTART.md') ? body : readFileSync(path.join(root, file), 'utf8'));
 assert.throws(quickstartOnly('# Quickstart\n'), /QUICKSTART\.md has no example/);
 assert.throws(quickstartOnly('# Quickstart\n\n## First script\n\nText only.\n'), /QUICKSTART\.md has no example/);

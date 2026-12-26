@@ -372,11 +372,6 @@ public partial class SecurityService
         return session;
     }
 
-    /// <summary>
-    /// Flag to indicate the current operation is performed by an internal engine component 
-    /// (e.g. SessionManager) and should bypass metadata protection.
-    /// </summary>
-    public bool IsInternalOperation { get; set; }
     public bool IsTestMode { get; set; }
 
     /// <summary>
@@ -425,8 +420,6 @@ public partial class SecurityService
     public void ValidateHost(string host)
     {
         if (string.IsNullOrEmpty(host)) return;
-        if (IsInternalOperation) return;
-
         // Egress filtering for cloud metadata IP (169.254.169.254, fd00:ec2::254 IPv6)
         // and hosting infrastructure. Non-bypassable even when AllowedHosts contains "*".
         InfrastructureEgressFence.EnforceHost(host);
@@ -472,9 +465,6 @@ public partial class SecurityService
 
         // Security Hardening: Canonicalize symlinks (including in parent components) to prevent sandbox escapes.
         fullPath = ResolvePathSymlinks(fullPath, strict: true);
-
-        // 0. Internal Bypass
-        if (IsInternalOperation) return;
 
         EnforceApplicationFileProtection(fullPath);
         EnforceAdditionalBlockedPaths(fullPath);
@@ -661,6 +651,13 @@ public partial class SecurityService
             PathComparison);
     }
 
+    // Linux and macOS programs have no extension. .NET puts createdump beside them.
+    private static readonly HashSet<string> ProgramNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ETL-SQL", "ETL-SQL-TUI", "ETL-SQL-LSP", "ETL-SQL-Report", "ETL-SQL-Player", "ETL-SQL-Editor",
+        "ETL-SQL-Portal", "ETL-SQL-Service", "ETL-SQL.Gateway", "etl-sql-tenant-validator", "createdump"
+    };
+
     private static bool IsApplicationFileName(string fileName)
     {
         var name = fileName.ToLowerInvariant();
@@ -670,11 +667,13 @@ public partial class SecurityService
             || name.StartsWith("first-run-password", StringComparison.Ordinal)
             || name.EndsWith(".deps.json", StringComparison.Ordinal)
             || name.EndsWith(".runtimeconfig.json", StringComparison.Ordinal)
+            || name.EndsWith(".runtimeconfig.dev.json", StringComparison.Ordinal)
             || name.EndsWith(".dll", StringComparison.Ordinal)
             || name.EndsWith(".exe", StringComparison.Ordinal)
             || name.EndsWith(".so", StringComparison.Ordinal)
             || name.EndsWith(".dylib", StringComparison.Ordinal)
-            || name.EndsWith(".pdb", StringComparison.Ordinal);
+            || name.EndsWith(".pdb", StringComparison.Ordinal)
+            || ProgramNames.Contains(name);
     }
 
     private void EnforceAdditionalBlockedPaths(string fullPath)
@@ -808,7 +807,7 @@ public partial class SecurityService
     /// </summary>
     public void ValidateWriteAccess(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || IsInternalOperation) return;
+        if (string.IsNullOrWhiteSpace(path)) return;
 
         var ext = Path.GetExtension(path)?.ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) return;
@@ -864,8 +863,6 @@ public partial class SecurityService
     /// </param>
     public void CheckRunawayProtection(OperationType type, int count, int depth, bool allowLargeCount = false, bool allowDeepRecursion = false, string? path = null)
     {
-        if (IsInternalOperation) return;
-
         int maxOps = (type == OperationType.FileSystem) ? MaxFileOperations : MaxInternalOperations;
         int maxDepth = MaxRecursiveDepth;
 
@@ -931,7 +928,7 @@ public partial class SecurityService
     /// </summary>
     public void ValidateThresholdOverride(ThresholdType type, object newValue, IExecutionContext context)
     {
-        if (IsInternalOperation || IsTestMode) return;
+        if (IsTestMode) return;
 
         bool isExceeding = false;
         string limitName = type.ToString();
@@ -988,40 +985,6 @@ public partial class SecurityService
         }
 
         _logger.Warning("Security Override: {Limit} increased to {Value} authorized via safe zone '{Path}'.", limitName, newValue, context.CurrentScriptPath);
-    }
-
-    /// <summary>
-    /// Executes an internal operation with elevated privileges, ensuring the bypass flag is reset.
-    /// </summary>
-    public void ExecuteInternal(Action action)
-    {
-        var wasInternal = IsInternalOperation;
-        IsInternalOperation = true;
-        try
-        {
-            action();
-        }
-        finally
-        {
-            IsInternalOperation = wasInternal;
-        }
-    }
-
-    /// <summary>
-    /// Executes an internal operation with elevated privileges, ensuring the bypass flag is reset.
-    /// </summary>
-    public async Task ExecuteInternalAsync(Func<Task> action)
-    {
-        var wasInternal = IsInternalOperation;
-        IsInternalOperation = true;
-        try
-        {
-            await action();
-        }
-        finally
-        {
-            IsInternalOperation = wasInternal;
-        }
     }
 
     /// <summary>
@@ -1443,8 +1406,11 @@ public partial class SecurityService
         {
             var parenContent = m.Groups[2].Value;
             var newContent = ReplaceFirstQuotedString(parenContent, (q, _) => $"{q}<connection>{q}");
+            // A lineage name is made to be seen, and without it the saved script would start another history.
             newContent = StringOptionRegex().Replace(newContent, opt =>
-                $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
+                LineageName.IsOption(opt.Groups["key"].Value)
+                    ? opt.Value
+                    : $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
         }, maskComments: true);
     }
@@ -1494,7 +1460,7 @@ public partial class SecurityService
             newContent = StringOptionRegex().Replace(newContent, opt =>
             {
                 var value = opt.Groups[3].Value;
-                if (IsSealedOrIndirectCredential(value)) return opt.Value;
+                if (LineageName.IsOption(opt.Groups["key"].Value) || IsSealedOrIndirectCredential(value)) return opt.Value;
                 return $"{opt.Groups[1].Value}{opt.Groups[2].Value}{CryptoUtils.Encrypt(value, password)}{opt.Groups[2].Value}";
             });
             return m.Groups[1].Value + newContent + m.Groups[3].Value;

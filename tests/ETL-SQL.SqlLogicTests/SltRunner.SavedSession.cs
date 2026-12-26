@@ -39,7 +39,7 @@ namespace ETL_SQL.SqlLogicTests
         private bool _hasMoreThanTables;
 
         private SessionStateManager Sessions(ILogger logger, SecurityService security, IConfiguration configuration) =>
-            _sessions ??= new SessionStateManager(logger, security, configuration, new SqliteSessionMetadataStoreFactory(), _sessionFolder);
+            _sessions ??= new SessionStateManager(logger, configuration, new SqliteSessionMetadataStoreFactory(), _sessionFolder);
 
         private void KeepInSession(Evaluator evaluator)
         {

@@ -148,7 +148,7 @@ FROM eng.lineage_history
 WHERE JSON_VALUE(tags, '$.owner') IS NOT NULL;
 ```
 
-Catalog query results return these columns: `id`, `run_at`, `job_name`, `target_table`, `target_column`, `source_tables`, `operation`, `tags`, `source_file`, `line`. The catalog doesn't keep `target_physical` or `source_physical`.
+Catalog query results return these columns: `id`, `run_at`, `job_name`, `target_table`, `target_column`, `source_tables`, `operation`, `tags`, `source_file`, `line`. The catalog doesn't keep `target_physical` or `source_physical`. It stores a table on a connection with a [`LINEAGE_NAME`](../reference/statements/ddl/lineage-name.md) with that name instead of the alias, so scripts with different aliases share one history. See [Lineage names for connections](decisions/lineage-names.md).
 
 ### 4.2 Remote catalog queries
 

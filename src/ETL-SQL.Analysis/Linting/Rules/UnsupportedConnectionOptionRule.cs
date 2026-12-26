@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ETL_SQL.Core;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Analysis.Linting.Rules;
@@ -15,7 +16,7 @@ public class UnsupportedConnectionOptionRule : ILintRule
 
     private static readonly HashSet<string> SharedOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "TEMPLATE"
+        "TEMPLATE", LineageName.Option
     };
 
     public Task<IEnumerable<LintResult>> AnalyzeAsync(Script script, ILintContext context)

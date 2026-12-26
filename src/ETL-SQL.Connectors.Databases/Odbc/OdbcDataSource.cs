@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 
@@ -297,7 +298,10 @@ namespace ETL_SQL.Connectors.Odbc
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
-                var (commandText, ordered) = BindPositionally(sql, parameters?.ToList());
+                var values = parameters?.ToList() ?? [];
+                var (commandText, ordered) = values.Count == 0
+                    ? (sql, values)
+                    : BindPositionally(sql, values, ScannerDialect(ProductName(conn)));
                 using var cmd = CreateCommand(commandText, conn);
                 if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
 
@@ -567,8 +571,7 @@ namespace ETL_SQL.Connectors.Odbc
         /// </summary>
         private async Task EnsureReplacementCanBeUndoneAsync(OdbcConnection conn, CancellationToken cancellationToken)
         {
-            using var information = conn.GetSchema("DataSourceInformation");
-            var product = information.Rows.Count > 0 ? $"{information.Rows[0]["DataSourceProductName"]}" : "";
+            var product = ProductName(conn);
             var reason = GetTransactionSupport(product) switch
             {
                 TransactionSupport.EveryTable => null,
@@ -588,8 +591,7 @@ namespace ETL_SQL.Connectors.Odbc
         private async Task<long> CheckCurrentRowsAsync(
             CurrentRowsCheck check, OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
         {
-            string product;
-            using (var information = conn.GetSchema("DataSourceInformation")) product = $"{information.Rows[0]["DataSourceProductName"]}".Trim();
+            var product = ProductName(conn);
             var table = OdbcSyntax.QuoteIdentifier(_tableName!);
             // MySQL has no table lock that leaves the transaction open; there the read locks the rows and sees the latest ones.
             var (sees, takeLock, suffix) = product.ToUpperInvariant() switch
@@ -716,65 +718,40 @@ namespace ETL_SQL.Connectors.Odbc
         }
 
         /// <summary>
-        /// ODBC binds parameters by position to <c>?</c> markers. The query compiler emits named
-        /// <c>@p0..@pN</c> markers, which an ODBC driver passes through as text. Each <c>@pN</c>
-        /// outside a quoted literal becomes <c>?</c>, and the values are reordered to match the
-        /// order the markers appear in. SQL written with <c>?</c> keeps its values as given.
+        /// ODBC binds parameters by position to <c>?</c> markers. Each ETL-SQL marker (<c>?</c>, <c>?1</c> and
+        /// the query compiler's <c>@p0</c>) becomes <c>?</c>, and the values are given in the order the markers
+        /// appear in. A marker in a string, a quoted name or a comment is text, and a value that no marker uses
+        /// is left out (#494).
         /// </summary>
-        internal static (string Sql, List<object?> Parameters) BindPositionally(string sql, List<object?>? parameters)
+        internal static (string Sql, List<object?> Parameters) BindPositionally(
+            string sql, List<object?>? parameters, SqlParameterDialect dialect = UnknownDatabase)
         {
-            parameters ??= [];
-            if (parameters.Count == 0) return (sql, parameters);
+            if (parameters is null or { Count: 0 }) return (sql, []);
 
-            // The ETL-SQL markers ? and ?1, ?2 become @p names first, so indexed and repeated
-            // markers bind like the query compiler's: a bare ? stays in order as before.
-            if (sql.Contains('?'))
-                sql = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
-                    sql, "@", ETL_SQL.Core.Common.SqlParameterDialect.Generic, parameters.Count);
-            if (!sql.Contains("@p", StringComparison.Ordinal)) return (sql, parameters);
-
-            var sb = new System.Text.StringBuilder(sql.Length);
             var ordered = new List<object?>();
-            for (int i = 0; i < sql.Length; i++)
+            var text = ParameterUtility.ProcessParameters(sql, index =>
             {
-                char c = sql[i];
-                if (c is '\'' or '"' or '[')
-                {
-                    char close = c == '[' ? ']' : c;
-                    int end = i + 1;
-                    while (end < sql.Length)
-                    {
-                        if (sql[end] == close)
-                        {
-                            if (close != ']' && end + 1 < sql.Length && sql[end + 1] == close) { end += 2; continue; }
-                            break;
-                        }
-                        end++;
-                    }
-                    int stop = Math.Min(end, sql.Length - 1);
-                    sb.Append(sql, i, stop - i + 1);
-                    i = stop;
-                    continue;
-                }
-                if (c == '@' && i + 2 < sql.Length && sql[i + 1] == 'p' && char.IsAsciiDigit(sql[i + 2])
-                    && (i == 0 || !(char.IsLetterOrDigit(sql[i - 1]) || sql[i - 1] == '_')))
-                {
-                    int j = i + 2;
-                    while (j < sql.Length && char.IsAsciiDigit(sql[j])) j++;
-                    if (j == sql.Length || !(char.IsLetterOrDigit(sql[j]) || sql[j] == '_'))
-                    {
-                        int index = int.Parse(sql.AsSpan(i + 2, j - i - 2), System.Globalization.CultureInfo.InvariantCulture);
-                        if (index >= parameters.Count)
-                            throw new ExecutionException($"ODBC query references parameter @p{index}, but only {parameters.Count} were supplied.");
-                        ordered.Add(parameters[index]);
-                        sb.Append('?');
-                        i = j - 1;
-                        continue;
-                    }
-                }
-                sb.Append(c);
-            }
-            return ordered.Count == 0 ? (sql, parameters) : (sb.ToString(), ordered);
+                ordered.Add(parameters[index]);
+                return "?";
+            }, dialect, parameters.Count);
+            return (text, ordered);
+        }
+
+        // For a database that is not known: standard quoting, and names in [brackets] or backticks.
+        private const SqlParameterDialect UnknownDatabase = SqlParameterDialect.Sqlite;
+
+        /// <summary>The quoting and comment rules of the database that the driver names.</summary>
+        internal static SqlParameterDialect ScannerDialect(string product) => product.Trim().ToUpperInvariant() switch
+        {
+            "MICROSOFT SQL SERVER" => SqlParameterDialect.SqlServer,
+            "GOOGLE BIGQUERY" => SqlParameterDialect.BigQuery,
+            var name => ParameterUtility.DialectOf(name) is var known and not SqlParameterDialect.Generic ? known : UnknownDatabase
+        };
+
+        private static string ProductName(OdbcConnection conn)
+        {
+            using var information = conn.GetSchema("DataSourceInformation");
+            return information.Rows.Count > 0 ? $"{information.Rows[0]["DataSourceProductName"]}".Trim() : "";
         }
 
         /// <summary>Keeps base tables from a GetSchema("Tables") result; drivers also list views and system tables there.</summary>

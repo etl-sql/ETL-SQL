@@ -169,10 +169,9 @@ namespace ETL_SQL.Orchestrator
             {
                 var cfg = sp.GetRequiredService<IConfiguration>();
                 var log = sp.GetRequiredService<ETL_SQL.Common.ILogger>();
-                var sec = sp.GetRequiredService<ETL_SQL.Services.SecurityService>();
                 var metadataStoreFactory = sp.GetRequiredService<ISessionMetadataStoreFactory>();
                 var customDir = cfg["Session:Root"];
-                return new SessionStateManager(log, sec, cfg, metadataStoreFactory, customDir);
+                return new SessionStateManager(log, cfg, metadataStoreFactory, customDir);
             });
             services.AddSingleton<SessionStateManager>(sp => (SessionStateManager)sp.GetRequiredService<ETL_SQL.Core.Execution.ISessionStateManager>());
 

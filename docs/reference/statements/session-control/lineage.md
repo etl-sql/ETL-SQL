@@ -59,7 +59,8 @@ The `eng.lineage` virtual table exposes recorded provenance events:
 `target_physical` and `source_physical` replace a connection's name with a location that still means something outside the
 script. They never contain credentials. They are filled in for SQL Server, PostgreSQL, MySQL and file connections, and are
 usually null for other connections, such as SQLite. They are always null for `#temp` tables, datasets and visuals.
-`SET NO_SAVE_CONNECTION = ON` leaves out the server name.
+A connection with a [`LINEAGE_NAME`](../ddl/lineage-name.md) shows that name instead, for every connection type.
+`SET NO_SAVE_CONNECTION = ON` shows the alias instead of the server and database.
 
 ## Transformation Kinds
 

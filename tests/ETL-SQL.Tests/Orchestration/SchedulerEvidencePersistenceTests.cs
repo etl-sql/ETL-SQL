@@ -44,6 +44,15 @@ public sealed class SchedulerEvidencePersistenceTests
         store.Setup(s => s.ReleaseJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>())).Returns(Task.CompletedTask);
         store.Setup(s => s.TryUpdateJobLastRunFencedAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>(), It.IsAny<long>())).ReturnsAsync(true);
         var sessionManager = new Mock<ISessionStateManager>();
+        var saved = new List<string>();
+        store.Setup(s => s.SaveJobColumnMetricsAsync(It.IsAny<long>(), It.IsAny<IEnumerable<DataQualityColumnMetric>>()))
+            .Callback(() => saved.Add("columns")).Returns(Task.CompletedTask);
+        store.Setup(s => s.SaveJobTargetWriteMetricsAsync(It.IsAny<long>(), It.IsAny<IEnumerable<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>>()))
+            .Callback(() => saved.Add("writes")).Returns(Task.CompletedTask);
+        store.Setup(s => s.SaveJobDataQualityFailuresAsync(It.IsAny<long>(), It.IsAny<IEnumerable<DataQualityRuleFailureMetric>>()))
+            .Callback(() => saved.Add("quality")).Returns(Task.CompletedTask);
+        store.Setup(s => s.SaveJobStatementMetricsAsync(It.IsAny<long>(), It.IsAny<IEnumerable<StatementMetricsPayload>>()))
+            .Callback(() => saved.Add("statements")).Returns(Task.CompletedTask);
         long? recordedValidated = null;
         store.Setup(s => s.LogJobEndAsync(It.IsAny<long>(), It.IsAny<string>(), It.IsAny<string?>(),
                 It.IsAny<long>(), It.IsAny<long>(), It.IsAny<double>(), It.IsAny<string?>(),
@@ -52,6 +61,7 @@ public sealed class SchedulerEvidencePersistenceTests
                 string? hash, bool? matched, long quarantined, long warned, string? failures, long? validated) =>
             {
                 recordedValidated = validated;
+                saved.Add("completion");
                 return stage == "history"
                     ? Task.FromException(new IOException("Synthetic temporary history outage"))
                     : Task.CompletedTask;
@@ -97,6 +107,10 @@ public sealed class SchedulerEvidencePersistenceTests
             await (Task)method.Invoke(service, [job, null, null, false])!;
             Assert.Single(committedWrites);
             Assert.Equal(4, recordedValidated);
+            // #493: a run that shows as finished has its details, also when one of them could not be saved.
+            Assert.Equal("completion", Assert.Single(saved, item => item == "completion"));
+            Assert.Equal("completion", saved[^1]);
+            Assert.Equal(new[] { "columns", "writes", "quality", "statements" }.Where(item => item != stage), saved.SkipLast(1));
         }
         finally
         {

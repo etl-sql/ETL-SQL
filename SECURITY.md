@@ -528,7 +528,7 @@ hardening. Validate the deployed host process with explicit production configura
 
 Even in test mode, dangerous file extensions and script immutability checks still apply, but path access is more permissive for test directories and temp directories.
 
-`IsInternalOperation` exists for engine-owned operations such as session metadata and snapshot management. It must not be exposed to script context or user-controlled API inputs.
+No flag turns these checks off for the engine's own work. Code that manages engine files, such as saved sessions, works on them directly and checks that the path stays inside its own folder.
 
 ---
 

@@ -196,6 +196,7 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
         var opts = options is null
             ? null
             : new Dictionary<string, string>(options, StringComparer.OrdinalIgnoreCase);
+        opts?.Remove(LineageName.Option);
         var effectiveTarget = target ?? string.Empty;
         var connector = _connectorRegistry.GetConnector(connectorType);
         var host = connector?.GetHost(effectiveTarget, opts);

@@ -13,13 +13,13 @@ public enum SqlParameterDialect
 {
     /// <summary>Standard quoting and comments only.</summary>
     Generic,
-    /// <summary>SQL Server: <c>[identifiers]</c>.</summary>
+    /// <summary>SQL Server: <c>[identifiers]</c> and nested comments.</summary>
     SqlServer,
     /// <summary>PostgreSQL: dollar quoting, <c>E''</c> escapes, nested comments and <c>?</c> operators.</summary>
     Postgres,
     /// <summary>MySQL and MariaDB: backslash escapes, backtick identifiers and <c>#</c> comments.</summary>
     MySql,
-    /// <summary>Oracle: <c>q'[...]'</c> quoting.</summary>
+    /// <summary>Oracle: <c>q'[...]'</c> and <c>nq'[...]'</c> quoting.</summary>
     Oracle,
     /// <summary>SQLite: <c>[identifiers]</c> and backtick identifiers.</summary>
     Sqlite,
@@ -27,6 +27,8 @@ public enum SqlParameterDialect
     Snowflake,
     /// <summary>BigQuery: backtick identifiers, <c>#</c> comments, triple-quoted and escaped strings.</summary>
     BigQuery,
+    /// <summary>Neo4j: <c>//</c> comments, backslash escapes and backtick names. <c>--</c> is a relationship.</summary>
+    Cypher,
 }
 
 /// <summary>
@@ -324,6 +326,7 @@ public static class ParameterUtility
         "SQLITE" => SqlParameterDialect.Sqlite,
         "SNOWFLAKE" => SqlParameterDialect.Snowflake,
         "BIGQUERY" => SqlParameterDialect.BigQuery,
+        "NEO4J" => SqlParameterDialect.Cypher,
         _ => SqlParameterDialect.Generic,
     };
 
@@ -378,15 +381,16 @@ public static class ParameterUtility
     /// dollar-quoted body, returns the index just past it; otherwise returns <paramref name="start"/>.
     /// An unterminated construct runs to the end of the text, which the database then rejects.
     /// </summary>
-    private static int SkipNonCode(string s, int start, SqlParameterDialect dialect)
+    public static int SkipNonCode(string s, int start, SqlParameterDialect dialect)
     {
         char c = s[start];
         char next = start + 1 < s.Length ? s[start + 1] : '\0';
 
-        if (c == '-' && next == '-') return SkipLine(s, start + 2);
+        if (c == '-' && next == '-' && dialect != SqlParameterDialect.Cypher) return SkipLine(s, start + 2);
         if (c == '#' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery) return SkipLine(s, start + 1);
-        if (c == '/' && next == '/' && dialect == SqlParameterDialect.Snowflake) return SkipLine(s, start + 2);
-        if (c == '/' && next == '*') return SkipBlockComment(s, start + 2, nested: dialect == SqlParameterDialect.Postgres);
+        if (c == '/' && next == '/' && dialect is SqlParameterDialect.Snowflake or SqlParameterDialect.Cypher) return SkipLine(s, start + 2);
+        if (c == '/' && next == '*')
+            return SkipBlockComment(s, start + 2, nested: dialect is SqlParameterDialect.Postgres or SqlParameterDialect.SqlServer);
 
         // BigQuery strings may be triple-quoted. Its r'' and b'' prefixes change nothing here: a
         // backslash keeps the next quote inside the string in a raw string too.
@@ -396,14 +400,14 @@ public static class ParameterUtility
 
         if (c == '\'')
         {
-            bool backslash = dialect is SqlParameterDialect.MySql or SqlParameterDialect.Snowflake or SqlParameterDialect.BigQuery
+            bool backslash = dialect is SqlParameterDialect.MySql or SqlParameterDialect.Snowflake or SqlParameterDialect.BigQuery or SqlParameterDialect.Cypher
                 || (dialect == SqlParameterDialect.Postgres && start > 0 && (s[start - 1] == 'E' || s[start - 1] == 'e')
                     && (start == 1 || !IsIdentifierChar(s[start - 2])));
             return SkipQuoted(s, start + 1, '\'', backslash);
         }
         if (c == '"')
-            return SkipQuoted(s, start + 1, '"', backslash: dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery);
-        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite or SqlParameterDialect.BigQuery)
+            return SkipQuoted(s, start + 1, '"', backslash: dialect is SqlParameterDialect.MySql or SqlParameterDialect.BigQuery or SqlParameterDialect.Cypher);
+        if (c == '`' && dialect is SqlParameterDialect.MySql or SqlParameterDialect.Sqlite or SqlParameterDialect.BigQuery or SqlParameterDialect.Cypher)
             return SkipQuoted(s, start + 1, '`', backslash: dialect == SqlParameterDialect.BigQuery);
         if (c == '[' && dialect is SqlParameterDialect.SqlServer or SqlParameterDialect.Sqlite)
         {
@@ -414,9 +418,12 @@ public static class ParameterUtility
             return close < 0 ? s.Length : close + 1;
         }
 
-        if (dialect == SqlParameterDialect.Oracle && (c == 'q' || c == 'Q') && next == '\''
-            && (start == 0 || !IsIdentifierChar(s[start - 1])) && start + 2 < s.Length)
-            return SkipOracleQuote(s, start + 2);
+        if (dialect == SqlParameterDialect.Oracle && (start == 0 || !IsIdentifierChar(s[start - 1])))
+        {
+            // q'[...]', or nq'[...]' for national characters.
+            int q = c is 'n' or 'N' ? start + 1 : start;
+            if (q + 2 < s.Length && s[q] is 'q' or 'Q' && s[q + 1] == '\'') return SkipOracleQuote(s, q + 2);
+        }
 
         if (dialect == SqlParameterDialect.Postgres && c == '$')
             return SkipDollarQuote(s, start);
@@ -491,10 +498,45 @@ public static class ParameterUtility
 
     private static int SkipOracleQuote(string s, int delimiterIndex)
     {
+        int end = OracleQuoteEnd(s, delimiterIndex);
+        return end < 0 ? s.Length : end + 2;
+    }
+
+    /// <summary>The index of the closing delimiter, or -1 when the string does not end.</summary>
+    private static int OracleQuoteEnd(string s, int delimiterIndex)
+    {
         char open = s[delimiterIndex];
         char close = open switch { '[' => ']', '(' => ')', '{' => '}', '<' => '>', _ => open };
-        int end = s.IndexOf(close + "'", delimiterIndex + 1, StringComparison.Ordinal);
-        return end < 0 ? s.Length : end + 2;
+        return s.IndexOf(close + "'", delimiterIndex + 1, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Writes Oracle's <c>q'[it's]'</c> as <c>'it''s'</c> and <c>nq'[it's]'</c> as <c>N'it''s'</c>, which mean the
+    /// same. A string that does not end stays as it is, so the database rejects it.
+    /// </summary>
+    public static string OrdinaryOracleQuotes(string sql)
+    {
+        var output = new StringBuilder(sql.Length);
+        for (int i = 0; i < sql.Length;)
+        {
+            int next = Math.Max(i + 1, SkipNonCode(sql, i, SqlParameterDialect.Oracle));
+            // Only an alternative quote starts with a letter.
+            if (next > i + 1 && char.IsAsciiLetter(sql[i]))
+            {
+                bool national = sql[i] is 'n' or 'N';
+                int delimiter = i + (national ? 3 : 2);
+                int end = OracleQuoteEnd(sql, delimiter);
+                if (end >= 0)
+                {
+                    output.Append(national ? "N'" : "'").Append(sql[(delimiter + 1)..end].Replace("'", "''")).Append('\'');
+                    i = next;
+                    continue;
+                }
+            }
+            output.Append(sql, i, next - i);
+            i = next;
+        }
+        return output.ToString();
     }
 
     private static int SkipDollarQuote(string s, int start)

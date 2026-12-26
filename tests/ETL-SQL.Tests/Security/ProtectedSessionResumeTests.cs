@@ -56,8 +56,7 @@ public sealed class ProtectedSessionResumeTests : IDisposable
         eval.IsPersistentSession = true;
         eval.SessionId = session;
         eval.SessionRoot = Path.Combine(_dir, "sessions");
-        var sessions = new SessionStateManager(ETL_SQL.Common.NullLogger.Instance, eval.SecurityService,
-            new ConfigurationBuilder().Build(), new SqliteSessionMetadataStoreFactory(keys ? Keys : null), eval.SessionRoot);
+        var sessions = new SessionStateManager(ETL_SQL.Common.NullLogger.Instance, new ConfigurationBuilder().Build(), new SqliteSessionMetadataStoreFactory(keys ? Keys : null), eval.SessionRoot);
         foreach (var (name, value) in inputs)
             eval.DeclareVariable(name, value, new VariableMetadata { IsInput = true, IsDeclared = false });
         return (eval, sessions);

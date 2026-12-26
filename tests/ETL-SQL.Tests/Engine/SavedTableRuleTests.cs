@@ -113,8 +113,7 @@ public sealed class SavedTableRuleTests : IDisposable
     private async Task<string> RunAsync(string sql, bool withoutCount = false)
     {
         const string session = "rules";
-        var security = new SecurityService(ETL_SQL.Common.NullLogger.Instance) { IsTestMode = true };
-        var sessions = new SessionStateManager(ETL_SQL.Common.NullLogger.Instance, security, new ConfigurationBuilder().Build(),
+        var sessions = new SessionStateManager(ETL_SQL.Common.NullLogger.Instance, new ConfigurationBuilder().Build(),
             new SqliteSessionMetadataStoreFactory(), _root);
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         (evaluator.IsPersistentSession, evaluator.SessionId, evaluator.SessionRoot) = (true, session, _root);

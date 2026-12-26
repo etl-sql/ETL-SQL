@@ -681,7 +681,7 @@ A script-local connection alias is not an authoritative enterprise lineage ident
 Direction for the design:
 
 - Structured physical identity descriptors should come from the common connector architecture (`IDataSource.GetLineageLocation()` and its successors, coordinated with #207/#208). Lineage identity resolution and security enforcement should be centralized and should not be repeated in each export surface.
-- Optional `CONNECTION` properties such as `LINEAGE_NAME` and `LINEAGE_DESCRIPTION` and a lineage disclosure policy are candidates. **They are preliminary and are not approved grammar.**
+- Optional `CONNECTION` properties such as `LINEAGE_NAME` and `LINEAGE_DESCRIPTION` and a lineage disclosure policy are candidates. **They are preliminary and are not approved grammar.** Update of 26 December 2026: `LINEAGE_NAME` is approved and implemented for v0.24.0, see [Lineage names for connections](../decisions/lineage-names.md). The others stay behind the gate.
 - Automatic lineage generation stays the default. Ordinary usage must not require enterprise identity configuration.
 - Existing security and protection requirements (credential masking, redaction, Zero-Trust controls) take precedence over any lineage configuration.
 

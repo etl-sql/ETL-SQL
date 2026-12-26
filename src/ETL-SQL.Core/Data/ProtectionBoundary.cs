@@ -58,10 +58,12 @@ public static partial class ProtectionBoundary
     /// Evaluates a connection option. A protected value is opened only for an option that holds a credential;
     /// a path, host or database name would show it in errors and catalog views. A sealed literal, which is how
     /// script encryption stores connection details, is opened in any option and noted in <paramref name="opened"/>.
+    /// A lineage name is the exception: it is shown, and script encryption leaves it as it is.
     /// </summary>
     public static ValueTask<object?> EvaluateConnectionOption(
         this IEvaluationContext context, string key, Expression? expression, Row row, ISet<string>? opened = null)
     {
+        if (LineageName.IsOption(key)) return EvaluateLineageName(context, expression, row);
         var isSealed = IsSealedLiteral(expression);
         if (isSealed) opened?.Add(key);
         return isSealed || IsCredentialOption(key)
@@ -69,12 +71,27 @@ public static partial class ProtectionBoundary
             : context.EvaluateOperand(expression, row);
     }
 
+    private static async ValueTask<object?> EvaluateLineageName(IEvaluationContext context, Expression? expression, Row row)
+    {
+        var value = IsSealedLiteral(expression) ? null : await context.EvaluateValue(expression, row);
+        return value is ProtectedValue || IsSealedLiteral(expression)
+            ? throw new ProtectedValueException(ProtectedValueException.ToDestination,
+                $"{LineageName.Option} is shown in lineage as plain text, so it can't be an encrypted or protected value. Use a general name that tells your users where the data comes from, such as 'Sales Warehouse', without a server name or connection string.")
+            : value;
+    }
+
     /// <summary>The name that stands for a connection's target in a set of opened settings.</summary>
     public const string TargetSetting = "";
 
     /// <summary>
+    /// The name that stands for a target from a protected variable. Its public parts still count as settings of the
+    /// connection, so that a resumed run sees another server, but they must not be shown or confirmed.
+    /// </summary>
+    public const string ProtectedTarget = "PROTECTED TARGET";
+
+    /// <summary>
     /// Evaluates a connection target. A protected one is opened only when it is a connection string or URL
-    /// that has a credential in it. A sealed literal is noted in <paramref name="opened"/>.
+    /// that has a credential in it. A sealed literal and a protected value are both noted in <paramref name="opened"/>.
     /// </summary>
     public static async ValueTask<object?> EvaluateConnectionTarget(
         this IEvaluationContext context, Expression? expression, Row row, ISet<string> opened)
@@ -86,9 +103,10 @@ public static partial class ProtectionBoundary
         }
         var value = await context.EvaluateValue(expression, row);
         if (value is not ProtectedValue) return value;
-        return await context.EvaluateValue(expression, row, decryptSensitive: true) is string text && HasCredentialField(text)
-            ? text
-            : ForDestination(value);
+        if (await context.EvaluateValue(expression, row, decryptSensitive: true) is not string text || !HasCredentialField(text))
+            return ForDestination(value);
+        opened.Add(ProtectedTarget);
+        return text;
     }
 
     /// <summary>True when a connection's target or options show a credential.</summary>
@@ -105,7 +123,7 @@ public static partial class ProtectionBoundary
     {
         var settings = new List<string> { type.ToUpperInvariant() };
         // A target built from options repeats them, so one opened setting keeps the whole target out.
-        if (opened.All(IsCredentialOption)) settings.Add(WithoutCredentials(target ?? ""));
+        if (opened.All(o => o == ProtectedTarget || IsCredentialOption(o))) settings.Add(WithoutCredentials(target ?? ""));
         foreach (var (name, value) in (options ?? new Dictionary<string, string>()).OrderBy(o => o.Key, StringComparer.OrdinalIgnoreCase))
             if (!IsCredentialOption(name) && !opened.Contains(name))
                 settings.Add(name.ToUpperInvariant() + "=" + WithoutCredentials(value));
@@ -132,7 +150,7 @@ public static partial class ProtectionBoundary
     private static bool IsSealedLiteral(Expression? expression) =>
         expression is LiteralExpression { Value: string text } && CryptoUtils.IsEncrypted(text);
 
-    private static bool IsCredentialOption(string key) =>
+    public static bool IsCredentialOption(string key) =>
         (SecretRedactor.IsSensitiveKey(key) && !key.EndsWith("PATH", StringComparison.OrdinalIgnoreCase)
             && !key.EndsWith("FILE", StringComparison.OrdinalIgnoreCase))
         || key.Trim().ToUpperInvariant() is "KEY" or "ENCRYPTION_KEY" or "SAS" or "SIGNATURE";
