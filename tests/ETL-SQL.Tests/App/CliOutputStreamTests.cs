@@ -61,6 +61,24 @@ public sealed class CliOutputStreamTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_UnknownColumnPointsToTheMisspelledToken()
+    {
+        var path = Script("""
+            CREATE CONNECTION demo AS MOCKDB();
+            SELECT Regoin, Total
+            INTO #staged_orders
+            FROM demo.Orders;
+            """);
+        var (exit, output, error) = await Cli(null, "run", path, "--no-record");
+        var message = string.Join("\n", output) + error;
+
+        Assert.Equal(1, exit);
+        Assert.Contains("Unknown column 'Regoin'", message);
+        Assert.Contains("Region", message);
+        Assert.Contains("Line: 2, Column: 8", message);
+    }
+
+    [Fact]
     public async Task RunJson_WritesOnlyJsonToStandardOutput()
     {
         var (exit, output, error) = await Cli(null, "run", Script("SELECT 5 AS N;"), "--json");

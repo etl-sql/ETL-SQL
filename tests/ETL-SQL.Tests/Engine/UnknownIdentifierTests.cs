@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Engine;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +31,19 @@ public sealed class UnknownIdentifierTests
     {
         var failure = await Assert.ThrowsAnyAsync<Exception>(() => Run(sql));
         Assert.Matches($"Unknown (column|identifier) '{System.Text.RegularExpressions.Regex.Escape(name)}'", failure.ToString());
+    }
+
+    [Theory]
+    [InlineData("SELECT Regoin, Total FROM demo.Orders;", 8)]
+    [InlineData("SELECT Total FROM demo.Orders WHERE Regoin = 'East';", 37)]
+    public async Task UnknownColumnPointsToItsToken(string query, int column)
+    {
+        var failure = await Assert.ThrowsAsync<ExecutionException>(() =>
+            Run("CREATE CONNECTION demo AS MOCKDB();\n" + query));
+        Assert.Equal(2, failure.Line);
+        Assert.Equal(column, failure.Column);
+        Assert.Contains("Unknown column 'Regoin'", failure.Message);
+        Assert.Contains("Region", failure.Message);
     }
 
     [Fact]
