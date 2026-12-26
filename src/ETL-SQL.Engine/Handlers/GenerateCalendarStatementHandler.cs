@@ -29,12 +29,12 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
 
         if (!EvaluationUtils.TryToDateTime(startVal, out var startDate))
         {
-            throw new ExecutionException($"Invalid start date for GENERATE CALENDAR: {startVal}");
+            throw new ExecutionException($"Invalid start date for GENERATE CALENDAR: {TypeConverter.MessageText(startVal)}");
         }
 
         if (!EvaluationUtils.TryToDateTime(endVal, out var endDate))
         {
-            throw new ExecutionException($"Invalid end date for GENERATE CALENDAR: {endVal}");
+            throw new ExecutionException($"Invalid end date for GENERATE CALENDAR: {TypeConverter.MessageText(endVal)}");
         }
 
         if (endDate < startDate)

@@ -163,7 +163,7 @@ namespace ETL_SQL.Engine.Functions
         private static object? RandomDecimal(List<object?> args, IExecutionContext ctx)
         {
             var (min, max) = (NumberText.ToDecimal(args[0]), NumberText.ToDecimal(args[1]));
-            if (min > max) throw new ExecutionException($"RANDOM_DECIMAL: the lower bound {min} is greater than the upper bound {max}.");
+            if (min > max) throw new ExecutionException($"RANDOM_DECIMAL: the lower bound {TypeConverter.MessageText(min)} is greater than the upper bound {TypeConverter.MessageText(max)}.");
             return min + (decimal)Random.Shared.NextDouble() * (max - min);
         }
 

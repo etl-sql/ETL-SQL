@@ -247,7 +247,7 @@ public class AssertTableStatementHandler(ILogger logger) : IStatementHandler
     {
         if (value == null) return "NULL";
         if (value is string s) return $"'{s}'";
-        return value.ToString() ?? "NULL";
+        return TypeConverter.MessageText(value);
     }
 
     private static async Task<string> FormatErrorMessage(AssertTableStatement stmt, string detailedDiff, IExecutionContext context)
@@ -255,7 +255,7 @@ public class AssertTableStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.Message != null)
         {
             var userMsgVal = await context.EvaluateValue(stmt.Message, Row.Empty);
-            var userMsg = userMsgVal?.ToString();
+            var userMsg = TypeConverter.MessageText(userMsgVal);
             if (!string.IsNullOrWhiteSpace(userMsg))
                 return $"{userMsg}\n{detailedDiff}";
         }

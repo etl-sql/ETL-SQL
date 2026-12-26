@@ -978,7 +978,7 @@ public class AggregateEngine
         try { return NumericResult.Operand(v); }
         catch (Exception ex)
         {
-            throw new ExecutionException($"Invalid numeric value for aggregation: '{v}'. Details: {ex.Message}");
+            throw new ExecutionException($"Invalid numeric value for aggregation: '{TypeConverter.MessageText(v)}'. Details: {ex.Message}");
         }
     }
 

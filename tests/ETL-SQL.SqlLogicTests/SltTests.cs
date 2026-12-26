@@ -14,6 +14,10 @@ namespace ETL_SQL.SqlLogicTests
         [SltFact]
         public async Task RunAllSltTests()
         {
+            // CI runs the lane on a German host. This does the same on a computer with other settings.
+            if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_CULTURE") is { Length: > 0 } culture)
+                System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+
             var testFiles = GetTestFiles()
                 .Select(f => (string)f[0])
                 .ToList();

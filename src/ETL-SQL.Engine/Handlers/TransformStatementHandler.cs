@@ -308,7 +308,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 if (!TryGetDateTime(row[dateColumn], out var dt))
                 {
-                    throw new ExecutionException($"FILL_DATES could not convert {dateColumn} value '{row[dateColumn]}' to a date.");
+                    throw new ExecutionException($"FILL_DATES could not convert {dateColumn} value '{TypeConverter.MessageText(row[dateColumn])}' to a date.");
                 }
                 template ??= row;
                 var bucket = NormalizeIntervalBucket(dt, interval);
@@ -945,7 +945,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 {
                     if (!TryGetDate(row[dateCol], out var dt))
                     {
-                        throw new ExecutionException($"PERIOD_COMPARISON could not convert {dateCol} value '{row[dateCol]}' to a date.");
+                        throw new ExecutionException($"PERIOD_COMPARISON could not convert {dateCol} value '{TypeConverter.MessageText(row[dateCol])}' to a date.");
                     }
                     return (Row: row, Date: dt);
                 })
@@ -1380,7 +1380,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var raw = GetValue(await context.EvaluationContext.EvaluateOperand(expr, Row.Empty));
         if (!TryGetDateTime(raw, out var dt))
         {
-            throw new ExecutionException($"FILL_DATES {key} value '{raw}' could not be converted to a date.");
+            throw new ExecutionException($"FILL_DATES {key} value '{TypeConverter.MessageText(raw)}' could not be converted to a date.");
         }
         return NormalizeIntervalBucket(dt, interval);
     }
@@ -1421,7 +1421,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
         {
-            throw new ExecutionException($"{algorithm} {key} value '{raw}' must be an integer.", ex);
+            throw new ExecutionException($"{algorithm} {key} value '{TypeConverter.MessageText(raw)}' must be an integer.", ex);
         }
     }
 
@@ -1572,7 +1572,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 return parsedDate.Ticks;
             }
         }
-        throw new ExecutionException($"Cannot convert {algorithm} ORDER_COL '{orderCol}' value '{val}' to a numeric or date value.");
+        throw new ExecutionException($"Cannot convert {algorithm} ORDER_COL '{orderCol}' value '{TypeConverter.MessageText(val)}' to a numeric or date value.");
     }
 
     private static decimal LinearInterpolate(decimal y0, decimal y1, decimal x0, decimal x1, decimal x)
@@ -2067,7 +2067,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
         {
-            throw new ExecutionException($"{algorithm} {key} value '{raw}' must be a number.", ex);
+            throw new ExecutionException($"{algorithm} {key} value '{TypeConverter.MessageText(raw)}' must be a number.", ex);
         }
     }
 

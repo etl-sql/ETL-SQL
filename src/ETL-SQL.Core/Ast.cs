@@ -1737,8 +1737,8 @@ public sealed record JobMetricPredicate(
             _ => "WARN_PERCENT"
         };
         if (IsHistorical) return UsesSigma
-            ? $"{metric} WITHIN {Tolerance} SIGMA OF HISTORICAL"
-            : $"{metric} WITHIN {Tolerance} OF HISTORICAL";
+            ? FormattableString.Invariant($"{metric} WITHIN {Tolerance} SIGMA OF HISTORICAL")
+            : FormattableString.Invariant($"{metric} WITHIN {Tolerance} OF HISTORICAL");
         var op = Op switch
         {
             CompareOp.GreaterOrEqual => ">=",
@@ -1749,7 +1749,7 @@ public sealed record JobMetricPredicate(
         };
         return IntervalBound != null
             ? $"{metric} {op} '{IntervalBound}'"
-            : $"{metric} {op} {Bound}";
+            : FormattableString.Invariant($"{metric} {op} {Bound}");
     }
 
     private string FormatQualifiedColumn() =>

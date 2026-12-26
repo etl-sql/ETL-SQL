@@ -115,6 +115,7 @@ before #347, because the engine had no indexes on regular tables when they were 
 | `ETL_SQL_SLT_PATH=random/10/` | Runs only the files whose path below `slt_data` contains this text. |
 | `ETL_SQL_SLT_PART=2/4` | Runs the second of four parts. |
 | `ETL_SQL_SLT_ALL_FAILURES=1` | Continues after a failure, and counts every failed record. |
+| `ETL_SQL_SLT_CULTURE=de-DE` | Runs with the number and date format of that country. CI runs the lane on a German host. |
 | `ETL_SQL_SLT_EVIDENCE_DIR=<folder>` | Writes the files that ran, the failures and the text columns read as integers. |
 
 ### Files that we do not have

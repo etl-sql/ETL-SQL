@@ -157,7 +157,7 @@ public static class AstSerializer
         DropPortalToolStatement s => $"DROP TOOL {(s.IfExists ? "IF EXISTS " : "")}{s.ToolName};",
         CreatePortalAlertStatement s =>
             $"{CreationVerb(s.Mode)} ALERT {s.Name} FOR REPORT {Quote(s.ReportName)} "
-            + $"WHEN VISUAL {s.VisualName} {s.Operator} {s.Threshold}"
+            + $"WHEN VISUAL {s.VisualName} {s.Operator} {Number(s.Threshold)}"
             + FormatCatalogMetadata(s.Metadata) + ";",
         AlterPortalAlertNotificationStatement s =>
             $"ALTER ALERT {s.AlertName} {s.Action.ToString().ToUpperInvariant()} NOTIFICATION {s.Notification};",
@@ -582,7 +582,7 @@ public static class AstSerializer
         var limit = FormatRowLimit(s.LimitCount, s.Offset, s.WithTies);
         var forCl = s.ForClause != null ? $" {s.ForClause.ToSql()}" : "";
         var sample = s.Sample != null
-            ? $" USING SAMPLE {s.Sample.Count}{(s.Sample.IsPercent ? " PERCENT" : " ROWS")}" + (s.Sample.Seed.HasValue ? $" REPEATABLE ({s.Sample.Seed})" : "")
+            ? $" USING SAMPLE {Number(s.Sample.Count)}{(s.Sample.IsPercent ? " PERCENT" : " ROWS")}" + (s.Sample.Seed.HasValue ? $" REPEATABLE ({s.Sample.Seed})" : "")
             : "";
         var onFailure = FormatOnFailureClauses(s.OnFailureActions);
         return $"{with}SELECT {distinct}{top}{cols}{into}{from}{joins}{where}{group}{having}{window}{qualify}{order}{limit}{sample}{forCl}{onFailure};";
@@ -1597,7 +1597,7 @@ public static class AstSerializer
         var parts = new List<string>();
         if (layout.PageSize != null) parts.Add($"PAGE_SIZE = '{layout.PageSize}'");
         if (layout.Orientation != null) parts.Add($"ORIENTATION = '{layout.Orientation}'");
-        if (layout.MarginTop.HasValue) parts.Add($"MARGINS = ({layout.MarginTop}, {layout.MarginRight}, {layout.MarginBottom}, {layout.MarginLeft})");
+        if (layout.MarginTop.HasValue) parts.Add($"MARGINS = ({string.Join(", ", new[] { layout.MarginTop, layout.MarginRight, layout.MarginBottom, layout.MarginLeft }.Select(margin => Number(margin ?? 0)))})");
         if (layout.Units != null) parts.Add($"UNITS = '{layout.Units}'");
         if (layout.Overflow != null) parts.Add($"OVERFLOW = '{layout.Overflow}'");
         return "PAGE_LAYOUT (" + string.Join(", ", parts) + ")";
@@ -2582,7 +2582,7 @@ public static class AstSerializer
         sb.Append($"ASSERT TABLE {s.ActualTable} MATCHES {s.ExpectedTable}");
         var opts = new List<string>();
         if (s.IgnoreOrder) opts.Add("IGNORE_ORDER = TRUE");
-        if (s.Tolerance.HasValue) opts.Add($"TOLERANCE = {s.Tolerance.Value}");
+        if (s.Tolerance.HasValue) opts.Add($"TOLERANCE = {Number(s.Tolerance.Value)}");
         if (s.IgnoreColumns is { Count: > 0 }) opts.Add($"IGNORE_COLUMNS = '{string.Join(",", s.IgnoreColumns)}'");
         if (s.Message != null) opts.Add($"MESSAGE = {s.Message.ToSql()}");
         if (opts.Count > 0) sb.Append($" WITH ({string.Join(", ", opts)})");

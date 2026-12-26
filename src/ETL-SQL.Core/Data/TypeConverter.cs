@@ -180,7 +180,7 @@ public static class TypeConverter
             }
             catch (Exception ex)
             {
-                throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Failed to cast value '{value}' to type '{typeName}': {ex.Message}", ex);
+                throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Failed to cast value '{MessageText(value)}' to type '{typeName}': {ex.Message}", ex);
             }
         }
         return value;
@@ -308,6 +308,10 @@ public static class TypeConverter
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
         _ => (ListValue.Of(value) ?? value).ToString()
     };
+
+    /// <summary>A value as an error message shows it: as the script writes it, never in the format of the server's locale.</summary>
+    public static string MessageText(object? value) =>
+        (value is IFormattable ? ToInvariantText(value) : value?.ToString()) ?? "";
 
     private static byte[] ConvertToBinary(object v)
     {
