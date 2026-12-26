@@ -686,7 +686,7 @@ public class ExecutionController(
         {
             try
             {
-                var lineage = svc.CurrentLineageTracker?.GetFullLineage().ToList();
+                var lineage = svc.CurrentLineageTracker?.GetLineageToStore();
                 if (lineage is { Count: > 0 })
                 {
                     var catalog = HttpContext.RequestServices.GetService<PortalTenantLineageCatalog>();

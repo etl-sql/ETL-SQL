@@ -1443,8 +1443,11 @@ public partial class SecurityService
         {
             var parenContent = m.Groups[2].Value;
             var newContent = ReplaceFirstQuotedString(parenContent, (q, _) => $"{q}<connection>{q}");
+            // A lineage name is made to be seen, and without it the saved script would start another history.
             newContent = StringOptionRegex().Replace(newContent, opt =>
-                $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
+                opt.Groups["key"].Value.Equals(LineageName.Option, StringComparison.OrdinalIgnoreCase)
+                    ? opt.Value
+                    : $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
         }, maskComments: true);
     }

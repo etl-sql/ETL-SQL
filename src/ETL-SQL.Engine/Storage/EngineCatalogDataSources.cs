@@ -1940,7 +1940,7 @@ public sealed class StewardshipScoreDataSource : IDataSource, IEngineLocalDataSo
         // Current-session lineage is first so it wins deterministic de-duplication; durable
         // history is already ordered newest-first by the catalog store.
         var assets = StewardshipScoring.FromCurrent(
-            _evaluator.LineageTracker.GetFullLineage(), _evaluator.JobName, _evaluator.CurrentScriptPath).ToList();
+            _evaluator.LineageTracker.GetLineageToStore(), _evaluator.JobName, _evaluator.CurrentScriptPath).ToList();
         if (_catalog != null)
         {
             var limit = int.TryParse(_config?["Engine:DefaultHistoryLimit"], out var value) ? value : 1000;

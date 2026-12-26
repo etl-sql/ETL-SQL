@@ -86,7 +86,10 @@ internal sealed class SharedConnectionExpander(IConnectionCatalogProvider? catal
         {
             if (scriptOptions?.Count > 0)
                 throw new ExecutionException("A Gateway-bound SHARED connection does not accept script-supplied connection options.");
-            return new ExpandedConnection(string.Empty, new(StringComparer.OrdinalIgnoreCase), null, definition.Gateway, alias);
+            var gatewayOptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in definition.Options)
+                if (key.Equals(LineageName.Option, StringComparison.OrdinalIgnoreCase)) gatewayOptions[LineageName.Option] = value;
+            return new ExpandedConnection(string.Empty, gatewayOptions, null, definition.Gateway, alias);
         }
 
         if (declaredConnectorType != null

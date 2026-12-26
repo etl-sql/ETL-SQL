@@ -379,7 +379,7 @@ public static class DefaultGrammar
             var conn = metadata.GetConnector(connectorType);
             if (conn != null)
             {
-                return conn.GetSupportedOptions().Keys;
+                return conn.GetSupportedOptions().Keys.Append(LineageName.Option);
             }
         }
         return new[] { "PATH", "HEADER", "DELIMITER", "COMPRESS", "ENCRYPT", "PASSWORD", "ALGORITHM" };

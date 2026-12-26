@@ -582,6 +582,7 @@ public class DirectoryOperationStatementHandler(
         if (connector != null)
         {
             var newDs = connector.CreateDataSource(context, newPath, options);
+            ConnectionDeclarations.KeepLineageName(newDs, ConnectionDeclarations.LineageNameOf(existingDs));
             await existingDs.DisposeAsync();
             context.Connections[connectionName] = newDs;
             _logger.Debug("Updated directory connection '{ConnectionName}' path to '{NewPath}'", connectionName, newPath);

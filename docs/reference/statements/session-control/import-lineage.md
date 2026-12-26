@@ -21,7 +21,7 @@ DELETE LINEAGE FOR TABLE hospital.dbo.Patient;
 ## Semantics
 
 - **Seed Provenance**: Imported rows carry the operation `IMPORTED`. They act as a baseline seed so downstream queries continue the historical lineage chain across script executions.
-- **Alias Decoupling**: Lineage is matched on canonical connection URI (`mssql://host/db`) rather than local connection aliases, allowing different scripts to use different connection names.
+- **Alias Decoupling**: Lineage is matched on the [`LINEAGE_NAME`](../ddl/lineage-name.md) of a connection, or else on its server and database (`mssql://host:1433/db`). Different scripts can use different aliases. An export with hidden servers and without a lineage name has only the alias of the other script. It isn't matched, because the alias can mean another database here.
 - **Deletion Boundary**: `DELETE LINEAGE FOR TABLE` removes only imported seed rows; runtime lineage captured by executed statements is immutable.
 
 ## Examples

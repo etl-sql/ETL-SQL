@@ -668,7 +668,19 @@ public interface ILineageTracker
     /// </summary>
     Func<string, LineageSourceDescriptor>? ConnectionResolver { get; set; }
 
-    /// <summary>When set, physical descriptors omit the server so lineage discloses no host.</summary>
+    /// <summary>The lineage names of the live connections that <paramref name="tables"/> are on, by alias; null if none has one.</summary>
+    IReadOnlyDictionary<string, string>? LineageNamesOf(IEnumerable<string> tables);
+
+    /// <summary>
+    /// The lineage as other people may see it, for the history: a connection with a lineage name shows that instead of
+    /// its alias. The entries are copies.
+    /// </summary>
+    IReadOnlyList<LineageEntry> GetLineageToStore();
+
+    /// <summary>What the script calls a table, without a BigQuery project while servers are hidden.</summary>
+    string NameInScript(LineageEntry entry, string table);
+
+    /// <summary>When set, physical descriptors show the alias instead of the server and database.</summary>
     bool NoSaveConnection { get; set; }
     System.Collections.Concurrent.ConcurrentDictionary<string, string> GlobalMetadata { get; }
     void Record(string target, IEnumerable<string> sources, string operation, string? targetColumn = null, IEnumerable<string>? sourceColumns = null, Dictionary<string, string>? metadata = null, string? derivedFromDescriptions = null, int line = 0, int column = 0, int endLine = 0, int endColumn = 0, string? sourceFile = null, TransformationKind transformationKind = TransformationKind.Unknown, string? transformationExpression = null, IReadOnlyList<string>? functionsApplied = null);

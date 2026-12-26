@@ -96,17 +96,20 @@ public class LineageStatementHandler : IStatementHandler
             return;
         }
 
-        static string Display(string logical, string physical) =>
-            (logical == physical ? logical : $"{logical} ({physical})").ReplaceLineEndings(" ");
+        string Display(LineageEntry entry, string table, string physical)
+        {
+            var logical = context.LineageTracker.NameInScript(entry, table);
+            return (logical == physical ? logical : $"{logical} ({physical})").ReplaceLineEndings(" ");
+        }
 
-        static string Sources(LineageEntry entry) => entry.SourceTables.Count == 0
+        string Sources(LineageEntry entry) => entry.SourceTables.Count == 0
             ? "(Direct Values)"
-            : string.Join(", ", entry.SourceTables.Select((name, i) => Display(name, entry.SourceTableDisplay(i))));
+            : string.Join(", ", entry.SourceTables.Select((name, i) => Display(entry, name, entry.SourceTableDisplay(i))));
 
         static string Cell(string text) => text.Replace("|", "&#124;");
 
         var targets = entries.Where(e => string.Equals(e.TargetTable, targetName, StringComparison.OrdinalIgnoreCase))
-            .Select(e => Display(e.TargetTable, e.TargetTableDisplay)).Distinct().ToList();
+            .Select(e => Display(e, e.TargetTable, e.TargetTableDisplay)).Distinct().ToList();
         var heading = targets.Count == 0 ? targetName ?? "All tables" : string.Join(", ", targets);
         var renderer = new LineageGraphRenderer();
 
@@ -144,7 +147,7 @@ public class LineageStatementHandler : IStatementHandler
                 if (!string.IsNullOrEmpty(entry.DerivedFromDescriptions)) metaParts.Add($"*Derived From*: {entry.DerivedFromDescriptions}");
                 string metadataStr = string.Join("<br/>", metaParts);
 
-                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation} | {Cell(Display(entry.TargetTable, entry.TargetTableDisplay))} | {Cell(sources)} | {metadataStr} |");
+                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation} | {Cell(Display(entry, entry.TargetTable, entry.TargetTableDisplay))} | {Cell(sources)} | {metadataStr} |");
             }
 
             var dir = Path.GetDirectoryName(fullPath);
@@ -166,7 +169,7 @@ public class LineageStatementHandler : IStatementHandler
         foreach (var entry in entries)
         {
             string sources = Sources(entry);
-            _logger.WriteLine($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation,-15} | {Display(entry.TargetTable, entry.TargetTableDisplay)} | {sources}");
+            _logger.WriteLine($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation,-15} | {Display(entry, entry.TargetTable, entry.TargetTableDisplay)} | {sources}");
 
             if (entry.TargetColumn != null)
             {

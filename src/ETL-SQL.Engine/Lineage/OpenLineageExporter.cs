@@ -3,15 +3,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Handlers;
 
 namespace ETL_SQL.Engine.Lineage
 {
@@ -19,7 +20,7 @@ namespace ETL_SQL.Engine.Lineage
     /// Serializes ETL-SQL lineage data to the OpenLineage RunEvent format (Linux Foundation standard).
     /// Supports file (.jsonl append) and HTTP endpoint export modes.
     /// </summary>
-    public static partial class OpenLineageExporter
+    public static class OpenLineageExporter
     {
         private static readonly HttpClient _http = PolicyBoundHttp.CreateClient();
 
@@ -161,14 +162,33 @@ namespace ETL_SQL.Engine.Lineage
 
             (string ns, string name) Resolve(LineageEntry entry, string table, string? physical)
             {
+                var alias = LineageName.AliasOf(table);
+                if (entry.LineageNameOf(table) is { } lineageName)
+                {
+                    // The label is the name and the table, or only the name for a file.
+                    var label = physical?.StartsWith(lineageName + ".", StringComparison.OrdinalIgnoreCase) == true ? physical : table;
+                    label = label[(label.IndexOf('.') + 1)..];
+                    if (tracker.NoSaveConnection && LineageTracker.WrittenWithProject(entry, table)) label = LineageTracker.WithoutProject(label);
+                    return (LineageName.ToNamespace(lineageName), label);
+                }
+
                 if (LineageTracker.TryGetPhysicalFilePath(physical, out var path)) return ("file://", path);
+
+                // The alias tells two databases of a script apart, which the type and the database do not.
+                if (tracker.NoSaveConnection && alias != null && !(LineageTracker.WrittenWithProject(entry, table) && table.Split('.').Length == 3))
+                {
+                    string? bound = null;
+                    bool known = (entry.BoundNamespaces ?? connectionNamespaces)?.TryGetValue(alias, out bound) == true || physical != null;
+                    if (LineageName.TryFromNamespace(bound, out _)) return (bound!, table[(alias.Length + 1)..]);
+                    if (known && bound?.StartsWith("file://", StringComparison.OrdinalIgnoreCase) != true)
+                        return (LineageName.AliasNamespace(alias), tracker.NameInScript(entry, table)[(alias.Length + 1)..]);
+                }
 
                 // Older persisted entries retain their physical label but no connector scheme.
                 // Never attach a different live connection to an earlier observation.
                 if (physical != null && entry.BoundNamespaces is { Count: 0 })
                 {
-                    var name = tracker.NoSaveConnection ? physical[(physical.LastIndexOf(':') + 1)..] : physical;
-                    return ("etl-sql://external", name);
+                    return ("etl-sql://external", physical);
                 }
 
                 if (tracker.NoSaveConnection && entry.ProjectTables?.Contains(table, StringComparer.OrdinalIgnoreCase) == true)
@@ -184,7 +204,7 @@ namespace ETL_SQL.Engine.Lineage
             // The formula of a column can name a table with its server or project. Quotes and spaces allow
             // many spellings, so a formula that may name a table is left out as a whole.
             string Formula(LineageEntry entry) =>
-                entry.TransformationExpression is { } text && !(tracker.NoSaveConnection && MayNameATable().IsMatch(text)) ? text : "";
+                entry.TransformationExpression is { } text && !(tracker.NoSaveConnection && LineageName.MayNameATable(text)) ? text : "";
 
             // Tells the importer that a name starts with a BigQuery project, which the "external" namespace does not say.
             string ProjectMark(LineageEntry entry, string table) =>
@@ -368,10 +388,6 @@ namespace ETL_SQL.Engine.Lineage
             return ("etl-sql://external", tableName);
         }
 
-        /// <summary>A subquery, a name with three parts or more, or a quoted name with a dot in it.</summary>
-        [GeneratedRegex("""\bSELECT\b|\.\s*(?:[\w-]+|\[[^\]]*\]|"[^"]*"|`[^`]*`)\s*\.|[\["`][^\]"`]*\.""", RegexOptions.IgnoreCase)]
-        private static partial Regex MayNameATable();
-
         /// <summary>A dataset without the server, the Snowflake account or the BigQuery project.</summary>
         private static (string ns, string name) WithoutPlace(string ns, string name)
         {
@@ -412,7 +428,17 @@ namespace ETL_SQL.Engine.Lineage
             return host[(host.LastIndexOf('@') + 1)..];
         }
 
-        public static string ResolveConnectionNamespace(string alias, IDataSource source, bool noSaveConnection = false)
+        private static readonly ConditionalWeakTable<IDataSource, string> Places = new();
+
+        /// <summary>What tells two databases apart: the type, server and database. It can hold a server, so it is never shown.</summary>
+        internal static string PlaceOf(IDataSource source) => Places.GetValue(source, s => LocationNamespace(s, noSaveConnection: false));
+
+        /// <summary>The namespace of a connection: its lineage name, or else its type, server and database.</summary>
+        public static string ResolveConnectionNamespace(string alias, IDataSource source, bool noSaveConnection = false) =>
+            ConnectionDeclarations.LineageNameOf(source) is { } name ? LineageName.ToNamespace(name) : LocationNamespace(source, noSaveConnection);
+
+        /// <summary>The type, server and database, also for a connection with a lineage name.</summary>
+        internal static string LocationNamespace(IDataSource source, bool noSaveConnection)
         {
             var connectorType = source.ConnectorType?.ToUpperInvariant() ?? "";
             var options = source.Options;

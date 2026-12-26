@@ -56,11 +56,12 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         if (suppressServer) Assert.DoesNotContain(".invalid", json);
         using var document = System.Text.Json.JsonDocument.Parse(json);
         var data = document.RootElement;
-        Assert.Equal(2, data.GetProperty("inputs").GetArrayLength());
-        Assert.Equal(2, data.GetProperty("outputs").GetArrayLength());
+        // Without servers, an alias is all that is left, so its two databases look like one.
+        Assert.Equal(suppressServer ? 1 : 2, data.GetProperty("inputs").GetArrayLength());
+        Assert.Equal(suppressServer ? 1 : 2, data.GetProperty("outputs").GetArrayLength());
         foreach (var i in new[] { 1, 2 })
         {
-            var expected = suppressServer ? $"postgresql:///clinic{i}" : $"postgresql://host{i}.invalid:5433/clinic{i}";
+            var expected = suppressServer ? "etl-sql://alias/db" : $"postgresql://host{i}.invalid:5433/clinic{i}";
             var output = Assert.Single(data.GetProperty("outputs").EnumerateArray(), o => o.GetProperty("namespace").GetString() == expected);
             var fields = output.GetProperty("facets").GetProperty("columnLineage").GetProperty("fields");
             Assert.Equal(expected, fields.GetProperty("id").GetProperty("inputFields")[0].GetProperty("namespace").GetString());
@@ -122,7 +123,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         tracker.Record("db.orders", ["#stage"], "INSERT", "id", ["id"], line: 1);
         Assert.Contains("db1.invalid", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
         tracker.NoSaveConnection = true;
-        Assert.Contains("mongodb:///shop", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
+        Assert.Contains("etl-sql://alias/db", OpenLineageExporter.BuildRunEvent(tracker, "run", "job"));
     }
 
     /// <summary>The HOST of a connection can be a web address, which can hold a password.</summary>
@@ -148,7 +149,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
 
         tracker.NoSaveConnection = true;
         var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
-        Assert.Contains("\"portal:///default\"", json);
+        Assert.Contains("\"etl-sql://alias/p\"", json);
         Assert.DoesNotContain("invalid", json);
     }
 
@@ -179,7 +180,8 @@ public sealed class RuntimeLineageBindingTests : IDisposable
 
         var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
         Assert.DoesNotContain("hidden-place", json);
-        Assert.Contains($"\"{scheme}:///sales\"", json);
+        Assert.Contains("\"etl-sql://alias/cloud\"", json);
+        Assert.DoesNotContain("sales", json);
     }
 
     /// <summary>A BigQuery table can be written with its project, as in bq.project.dataset.table.</summary>
@@ -208,7 +210,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         var json = OpenLineageExporter.BuildRunEvent(tracker, "run", "job");
         Assert.DoesNotContain("hidden-place", json);
         foreach (var table in new[] { "shop.orders", "shop.items", "shop.prices" })
-            Assert.Contains(restored ? $"\"bq.{table}\"" : $"\"{table}\"", json);
+            Assert.Contains(restored && table == "shop.prices" ? $"\"bq.{table}\"" : $"\"{table}\"", json);
     }
 
     /// <summary>The formula of a column can name a table with its project, in many spellings. The setting then leaves it out.</summary>
@@ -307,6 +309,9 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         producer.LineageTracker.Record("source.public.orders", ["#stage"], "INSERT", "id", ["id"], line: 1);
         var json = OpenLineageExporter.BuildRunEvent(producer.LineageTracker, "run", "job");
         Assert.DoesNotContain(".invalid", json);
+        // Earlier versions wrote the database.
+        Assert.Contains("etl-sql://alias/source", json);
+        json = json.Replace("etl-sql://alias/source", "postgresql:///clinic");
         var file = FileName("lineage.json");
         await File.WriteAllTextAsync(file, json, CancellationToken.None);
 
@@ -330,12 +335,12 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         logger.SuppressConsole = true;
         var messages = new List<string>();
         logger.OnMessage += (msg, _, _) => messages.Add(msg);
-        ev.LineageTracker.ConnectionResolver = _ => new LineageSourceDescriptor("MSSQL", "hidden.invalid", "warehouse");
+        ev.LineageTracker.ConnectionResolver = _ => new LineageSourceDescriptor("MSSQL", "hidden.invalid", "warehouse", LineageName: "Sales");
         ev.LineageTracker.Record("db.dbo.orders", ["#local", "db.dbo.source"], "SELECT INTO");
         var path = FileName("audit.md");
         await ev.Evaluate(Parse($"EXPORT LINEAGE FOR db.dbo.orders AS MARKDOWN TO '{path.Replace("'", "''")}';"));
         var markdown = await File.ReadAllTextAsync(path, CancellationToken.None);
-        const string target = "db.dbo.orders (warehouse.dbo.orders)";
+        const string target = "db.dbo.orders (Sales.dbo.orders)";
         Assert.StartsWith($"# Data Lineage Report: {target}", markdown);
         var console = string.Join("\n", messages);
         Assert.Contains($"Detailed Audit Log for {target}", console);
@@ -344,7 +349,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
             var rows = output.Split("Detailed Audit Log").Last().Split('\n').Where(line => line.Contains("SELECT INTO"));
             var row = Assert.Single(rows);
             Assert.Contains(target, row);
-            Assert.Contains("#local, db.dbo.source (warehouse.dbo.source)", row);
+            Assert.Contains("#local, db.dbo.source (Sales.dbo.source)", row);
             Assert.DoesNotContain("hidden.invalid", output);
         }
     }
@@ -390,10 +395,10 @@ public sealed class RuntimeLineageBindingTests : IDisposable
     }
 
     [Theory]
-    [InlineData("first.invalid:warehouse.dbo.orders", "warehouse.dbo.orders")]
-    [InlineData("tcp:first.invalid,1433:warehouse.dbo.orders", "warehouse.dbo.orders")]
-    [InlineData("[::1]:5432:warehouse.public.orders", "warehouse.public.orders")]
-    [InlineData("warehouse.dbo.orders", "warehouse.dbo.orders")]
+    [InlineData("first.invalid:warehouse.dbo.orders", "db.dbo.orders")]
+    [InlineData("tcp:first.invalid,1433:warehouse.dbo.orders", "db.dbo.orders")]
+    [InlineData("[::1]:5432:warehouse.public.orders", "db.dbo.orders")]
+    [InlineData("warehouse.dbo.orders", "db.dbo.orders")]
     [InlineData(@"FLATFILE C:\data\orders.csv", @"FLATFILE C:\data\orders.csv")]
     public void SuppressingTheServerCoversRestoredLineage(string saved, string expected)
     {
@@ -416,7 +421,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         {
             var entry = Assert.Single(tracker.GetFullLineage());
             Assert.Equal(expected, entry.TargetTablePhysical);
-            Assert.Equal(expected, Assert.Single(entry.SourceTablesPhysical));
+            Assert.Equal(expected.Replace("db.dbo.orders", "db.dbo.source"), Assert.Single(entry.SourceTablesPhysical));
         }
     }
 
@@ -436,8 +441,8 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         await File.WriteAllTextAsync(path, content, CancellationToken.None);
         await ev.Evaluate(Parse($"IMPORT LINEAGE FOR pg.public.orders AS OPENLINEAGE FROM '{path.Replace("'", "''")}';"));
         var entry = Assert.Single(ev.LineageTracker.GetLineage("pg.public.orders"), e => e.Operation == "IMPORTED");
-        Assert.Equal("clinic.public.orders", entry.TargetTablePhysical);
-        Assert.Equal("clinic.public.items", Assert.Single(entry.SourceTablesPhysical));
+        Assert.Equal("pg.public.orders", entry.TargetTablePhysical);
+        Assert.Equal("pg.public.items", Assert.Single(entry.SourceTablesPhysical));
     }
 
     [Fact]
@@ -470,7 +475,7 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         {
             var writes = entries.Where(e => e.Operation == operation && e.TargetTable == "pg.public.orders").ToList();
             Assert.NotEmpty(writes);
-            Assert.All(writes, e => Assert.Equal("postgres.public.orders", e.TargetTablePhysical));
+            Assert.All(writes, e => Assert.Equal("pg.public.orders", e.TargetTablePhysical));
         }
     }
 

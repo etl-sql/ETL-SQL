@@ -17,11 +17,15 @@ namespace ETL_SQL.Core;
 /// <param name="Server">Host or instance, when known. Omitted from output under NO_SAVE_CONNECTION.</param>
 /// <param name="Database">Catalog/database name, when known.</param>
 /// <param name="FilePath">Resolved path, for file-backed connectors.</param>
+/// <param name="LineageName">The name to show instead of the server, the database and the path.</param>
+/// <param name="Place">What tells two databases apart. It can hold the server, so it is never shown.</param>
 public readonly record struct LineageSourceDescriptor(
     string? ConnectorType = null,
     string? Server = null,
     string? Database = null,
-    string? FilePath = null)
+    string? FilePath = null,
+    string? LineageName = null,
+    string? Place = null)
 {
     /// <summary>An alias that could not be resolved to anything physical.</summary>
     public static readonly LineageSourceDescriptor Unknown = new();
@@ -61,12 +65,20 @@ public class LineageEntry
 
     // Session-only export context. Never persist connection namespaces in history or worker payloads.
     [System.Text.Json.Serialization.JsonIgnore]
-    public IReadOnlyDictionary<string, string>? BoundNamespaces { get; internal set; }
+    public IReadOnlyDictionary<string, string>? BoundNamespaces { get; set; }
 
     /// <summary>Physical identifiers for <see cref="SourceTables"/>, positionally aligned. An entry is null when that source has no resolvable connection.</summary>
     public List<string?> SourceTablesPhysical { get; set; } = new();
 
-    /// <summary>Imported tables of this entry whose name starts with a BigQuery project, so that an export can leave it out.</summary>
+    /// <summary>The lineage name of each connection of this entry that has one, by alias.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? LineageNames { get; set; }
+
+    /// <summary>The lineage name of the connection that <paramref name="table"/> is on, or null.</summary>
+    public string? LineageNameOf(string table) =>
+        LineageNames != null && LineageName.AliasOf(table) is { } alias && LineageNames.TryGetValue(alias, out var name) ? name : null;
+
+    /// <summary>Tables of this entry that are written with a BigQuery project, so that it can be left out: project.dataset.table or alias.project.dataset.table.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? ProjectTables { get; set; }
 
@@ -117,10 +129,11 @@ public class LineageTracker : ILineageTracker
                 // Names captured before suppression was turned on would still show their server.
                 foreach (var entry in _entries)
                 {
-                    entry.TargetTablePhysical = Shareable(entry.TargetTablePhysical);
+                    entry.TargetTablePhysical = Shareable(entry, entry.TargetTable, entry.TargetTablePhysical);
                     for (int i = 0; i < entry.SourceTablesPhysical.Count; i++)
-                        entry.SourceTablesPhysical[i] = Shareable(entry.SourceTablesPhysical[i]);
+                        entry.SourceTablesPhysical[i] = Shareable(entry, entry.SourceTables[i], entry.SourceTablesPhysical[i]);
                 }
+                foreach (var alias in _aliasesForManyPlaces) WarnAboutAlias(alias);
             }
         }
     }
@@ -136,17 +149,85 @@ public class LineageTracker : ILineageTracker
         && !value.StartsWith("azure-blob://", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// A captured name as it may be shown now: never an address, and without its <c>server:</c> part
-    /// while <see cref="NoSaveConnection"/> is on. The server can contain colons (a port, IPv6), so the
-    /// last one ends it.
+    /// A captured name as it may be shown now: never an address, and with the alias in place of the server
+    /// and the database while <see cref="NoSaveConnection"/> is on. A lineage name is meant to be seen.
     /// </summary>
-    private string? Shareable(string? captured)
+    private string? Shareable(LineageEntry entry, string table, string? captured)
     {
-        if (captured == null) return null;
-        if (IsAddress(captured)) return null;
-        if (!_noSaveConnection || captured.Contains("://", StringComparison.Ordinal) || TryGetPhysicalFilePath(captured, out _))
-            return captured;
-        return captured[(captured.LastIndexOf(':') + 1)..];
+        if (entry.LineageNameOf(table) is { } name)
+        {
+            return _noSaveConnection && captured != null && WrittenWithProject(entry, table) ? $"{name}.{WithoutProject(table)}" : captured;
+        }
+        if (IsAddress(captured)) captured = null;
+        return !_noSaveConnection || TryGetPhysicalFilePath(captured, out _) ? captured : HiddenName(entry, table, captured != null);
+    }
+
+    /// <summary>
+    /// The name of a table while servers are hidden: what the script wrote, without a BigQuery project. Null if
+    /// nothing has to be hidden and no connection is known for it.
+    /// </summary>
+    private static string? HiddenName(LineageEntry entry, string table, bool resolved)
+    {
+        int parts = table.Split('.').Length;
+        bool withProject = WrittenWithProject(entry, table);
+        if (withProject && parts <= 3) return WithoutProject(table);
+        if (LineageName.AliasOf(table) is not { } alias) return null;
+        // A resolved connection has said if it is BigQuery. One that nothing is known of counts as such.
+        bool known = resolved || entry.BoundNamespaces?.ContainsKey(alias) == true;
+        if (withProject || (parts > 3 && !known)) return $"{alias}.{WithoutProject(table)}";
+        return resolved || parts > 3 ? table : null;
+    }
+
+    /// <summary>What the script calls a table, without a BigQuery project while servers are hidden.</summary>
+    public string NameInScript(LineageEntry entry, string table)
+    {
+        if (!_noSaveConnection) return table;
+        bool named = entry.LineageNameOf(table) != null;
+        // Without a lineage name, the hidden form was made when the connection was known.
+        var hidden = named ? null
+            : table.Equals(entry.TargetTable, StringComparison.OrdinalIgnoreCase) ? entry.TargetTablePhysical
+            : entry.SourceTablesPhysical.ElementAtOrDefault(entry.SourceTables.FindIndex(s => s.Equals(table, StringComparison.OrdinalIgnoreCase)));
+        return hidden != null && !TryGetPhysicalFilePath(hidden, out _) ? hidden : HiddenName(entry, table, named) ?? table;
+    }
+
+    /// <summary>True for project.dataset.table and alias.project.dataset.table on BigQuery.</summary>
+    public static bool WrittenWithProject(LineageEntry entry, string table)
+    {
+        if (entry.ProjectTables?.Contains(table, StringComparer.OrdinalIgnoreCase) == true) return true;
+        string? ns = null;
+        return table.Split('.').Length > 3 && LineageName.AliasOf(table) is { } alias
+            && entry.BoundNamespaces?.TryGetValue(alias, out ns) == true
+            && ns!.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The dataset and the table of a BigQuery name.</summary>
+    public static string WithoutProject(string table) => string.Join('.', table.Split('.')[^2..]);
+
+    // The place each alias and each lineage name stood for last, and what stood for more than one.
+    private readonly Dictionary<string, string> _placeOfAlias = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _placeOfName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _aliasesForManyPlaces = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _warned = new(StringComparer.OrdinalIgnoreCase);
+
+    private void NotePlace(string alias, LineageSourceDescriptor info)
+    {
+        if (info.Place is not { } place) return;
+        if (info.LineageName is { } name)
+        {
+            if (!_placeOfName.TryAdd(name, place) && !_placeOfName[name].Equals(place, StringComparison.OrdinalIgnoreCase) && _warned.Add("name " + name))
+                _logger.Warning("The lineage name '{Name}' is used for more than one database in this run, so lineage shows them as one.", name);
+        }
+        else if (!_placeOfAlias.TryAdd(alias, place) && !_placeOfAlias[alias].Equals(place, StringComparison.OrdinalIgnoreCase))
+        {
+            _aliasesForManyPlaces.Add(alias);
+            if (_noSaveConnection) WarnAboutAlias(alias);
+        }
+    }
+
+    private void WarnAboutAlias(string alias)
+    {
+        if (_warned.Add("alias " + alias))
+            _logger.Warning("The connection '{Alias}' stood for more than one database in this run. Servers are hidden, so lineage shows them as one. Give each a LINEAGE_NAME to tell them apart.", alias);
     }
 
     private readonly List<LineageEntry> _entries = new();
@@ -207,8 +288,9 @@ public class LineageTracker : ILineageTracker
     /// Resolves a script-local table reference (<c>pats.FILE</c>, <c>hospital.dbo.Patient</c>) to a
     /// physical identifier that still means something once the script is out of view:
     /// <c>FLATFILE C:\tmp\patients.csv</c> for file connectors, <c>server:db.schema.table</c> for
-    /// databases. When <paramref name="noSaveConnection"/> is set the server is omitted
-    /// (<c>EDW.dbo.Patient</c>) so lineage can be shared without disclosing where it was read.
+    /// databases. A lineage name replaces all of it (<c>Sales Warehouse.dbo.Orders</c>). When
+    /// <paramref name="noSaveConnection"/> is set, a database shows the alias of the script instead
+    /// (<c>dw.dbo.Patient</c>) so lineage can be shared without disclosing where it was read.
     /// Only credential-free fields are used — never the raw connection string.
     /// Returns null when the reference is script-local or the connection is unknown, in which case
     /// callers fall back to the logical name.
@@ -235,6 +317,9 @@ public class LineageTracker : ILineageTracker
         var info = resolver(alias);
         if (info.IsUnknown) return null;
 
+        if (info.LineageName is { } name)
+            return WithName(name, info, noSaveConnection && HasProject(info, rawTable) ? WithoutProject(rest) : rest);
+
         string connector = info.ConnectorType!.ToUpperInvariant();
         if (SyntheticConnectors.Contains(connector)) return null;
 
@@ -247,13 +332,28 @@ public class LineageTracker : ILineageTracker
                 : $"{connector} {info.FilePath}.{rest}";
         }
 
+        if (noSaveConnection)
+        {
+            return HasProject(info, rawTable) ? $"{alias}.{WithoutProject(rest)}" : rawTable;
+        }
+
         // Without a database name there is nothing more identifying than the alias already was.
         if (string.IsNullOrEmpty(info.Database)) return null;
 
         string qualified = string.IsNullOrEmpty(rest) ? info.Database : $"{info.Database}.{rest}";
-        return (!noSaveConnection && !string.IsNullOrEmpty(info.Server))
-            ? $"{info.Server}:{qualified}"
-            : qualified;
+        return !string.IsNullOrEmpty(info.Server) ? $"{info.Server}:{qualified}" : qualified;
+    }
+
+    private static bool HasProject(LineageSourceDescriptor info, string table) =>
+        "BIGQUERY".Equals(info.ConnectorType, StringComparison.OrdinalIgnoreCase) && table.Split('.').Length > 3;
+
+    /// <summary>The lineage name and the table. The database is part of the name, so it is left out unless the script reads another one.</summary>
+    private static string WithName(string name, LineageSourceDescriptor info, string table)
+    {
+        if (table.Length == 0 || (IsFileConnector(info.ConnectorType) && table.Equals("FILE", StringComparison.OrdinalIgnoreCase))) return name;
+        var parts = table.Split('.');
+        if (parts.Length > 2 && parts[0].Equals(info.Database, StringComparison.OrdinalIgnoreCase)) table = string.Join('.', parts[1..]);
+        return $"{name}.{table}";
     }
 
     // A script can create or replace an alias between two statements. Resolve each statement's
@@ -299,9 +399,9 @@ public class LineageTracker : ILineageTracker
     public Func<string, string?>? NamespaceResolver { get; set; }
 
     /// <summary>Where the tables of an entry physically are. One statement can have several, for example in a loop over files.</summary>
-    private sealed record Binding(string? Target, List<string?> Sources, IReadOnlyDictionary<string, string>? Namespaces)
+    private sealed record Binding(string? Target, List<string?> Sources, IReadOnlyDictionary<string, string>? Namespaces, IReadOnlyDictionary<string, string>? Names, IReadOnlyList<string>? ProjectTables)
     {
-        public static Binding Of(LineageEntry entry) => new(entry.TargetTablePhysical, entry.SourceTablesPhysical, entry.BoundNamespaces);
+        public static Binding Of(LineageEntry entry) => new(entry.TargetTablePhysical, entry.SourceTablesPhysical, entry.BoundNamespaces, entry.LineageNames, entry.ProjectTables);
 
         /// <summary>The entry with this binding. A restored entry has no namespaces.</summary>
         public LineageEntry? FindIn(Dictionary<string, LineageEntry> others) =>
@@ -325,6 +425,8 @@ public class LineageTracker : ILineageTracker
             entry.TargetTablePhysical = Target;
             entry.SourceTablesPhysical = Sources;
             entry.BoundNamespaces = Namespaces;
+            entry.LineageNames = Names;
+            entry.ProjectTables = ProjectTables;
         }
     }
 
@@ -336,7 +438,7 @@ public class LineageTracker : ILineageTracker
     private bool _reportedMaxBindings;
 
     private Binding CurrentBinding(string target, List<string> sources) =>
-        new(Physical(target), sources.Select(Physical).ToList(), Namespaces(target, sources));
+        new(Physical(target), sources.Select(Physical).ToList(), Namespaces(target, sources), Names(target, sources), ProjectTablesOf(target, sources));
 
     private bool CanAddBinding(Dictionary<string, LineageEntry> others)
     {
@@ -356,20 +458,40 @@ public class LineageTracker : ILineageTracker
         return others;
     }
 
-    private Dictionary<string, string>? Namespaces(string target, IEnumerable<string> sources)
-    {
-        if (NamespaceResolver == null || _analyzing) return null;
-        Dictionary<string, string>? bindings = null;
-        foreach (var table in sources.Prepend(target))
+    private Dictionary<string, string>? Namespaces(string target, IEnumerable<string> sources) =>
+        NamespaceResolver == null || _analyzing ? null : ForAliases(target, sources, NamespaceResolver);
+
+    private Dictionary<string, string>? Names(string target, IEnumerable<string> sources) =>
+        ConnectionResolver == null || _analyzing ? null : ForAliases(target, sources, alias =>
         {
-            int dot = table.IndexOf('.');
-            if (dot <= 0 || table[0] is '#' or '@' or '&') continue;
-            var alias = table[..dot];
-            if (bindings?.ContainsKey(alias) == true || NamespaceResolver(alias) is not { } ns) continue;
-            bindings ??= new(StringComparer.OrdinalIgnoreCase);
-            bindings[alias] = ns;
+            var info = ConnectionResolver(alias);
+            NotePlace(alias, info);
+            return info.LineageName;
+        });
+
+    private List<string>? ProjectTablesOf(string target, IEnumerable<string> sources)
+    {
+        if (ConnectionResolver == null || _analyzing) return null;
+        var tables = sources.Prepend(target)
+            .Where(t => t.Split('.').Length > 3 && LineageName.AliasOf(t) is { } alias && HasProject(ConnectionResolver(alias), t)).ToList();
+        return tables.Count > 0 ? tables : null;
+    }
+
+    public IReadOnlyDictionary<string, string>? LineageNamesOf(IEnumerable<string> tables)
+    {
+        lock (_lock) return Names("", tables);
+    }
+
+    private static Dictionary<string, string>? ForAliases(string target, IEnumerable<string> sources, Func<string, string?> read)
+    {
+        Dictionary<string, string>? found = null;
+        foreach (var alias in sources.Prepend(target).Select(LineageName.AliasOf).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (read(alias) is not { } value) continue;
+            found ??= new(StringComparer.OrdinalIgnoreCase);
+            found[alias] = value;
         }
-        return bindings;
+        return found;
     }
 
     public void BindForExecution(Statement statement)
@@ -413,19 +535,18 @@ public class LineageTracker : ILineageTracker
         {
             // A restored entry describes an earlier run. Never fill a missing historical binding
             // from a live alias, which may now point to a different database.
-            string? Target() => captured == null ? Physical(target) : Shareable(captured.TargetTablePhysical);
+            string? Target() => captured == null ? Physical(target) : Shareable(captured, target, captured.TargetTablePhysical);
             string? Source(string name)
             {
                 if (captured == null) return Physical(name);
-                if (captured.SourceTablesPhysical is not { Count: > 0 }) return null;
                 int index = captured.SourceTables.FindIndex(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase));
-                return index >= 0 && index < captured.SourceTablesPhysical.Count ? Shareable(captured.SourceTablesPhysical[index]) : null;
+                return Shareable(captured, name, index < 0 ? null : captured.SourceTablesPhysical.ElementAtOrDefault(index));
             }
 
             var key = (target.ToLowerInvariant(), operation.ToLowerInvariant(), targetColumn?.ToLowerInvariant(), line, column, sourceFile);
             Binding Current(List<string> names) => captured == null
                 ? CurrentBinding(target, names)
-                : new(Target(), names.Select(Source).ToList(), captured.BoundNamespaces);
+                : new(Target(), names.Select(Source).ToList(), captured.BoundNamespaces, captured.LineageNames, captured.ProjectTables);
 
             Dictionary<string, LineageEntry>? others = null;
             if (_lookup.TryGetValue(key, out var existing) && Current(existing.SourceTables) is var current && current.DiffersFrom(existing))
@@ -456,7 +577,8 @@ public class LineageTracker : ILineageTracker
                     existing.SourceTablesPhysical[i] ??= Source(existing.SourceTables[i]);
                 }
                 if (captured == null) existing.BoundNamespaces ??= Namespaces(target, existing.SourceTables);
-                if (captured?.ProjectTables is { } projectTables)
+                existing.LineageNames ??= captured == null ? Names(target, existing.SourceTables) : captured.LineageNames;
+                if ((captured == null ? ProjectTablesOf(target, existing.SourceTables) : captured.ProjectTables) is { } projectTables)
                     existing.ProjectTables = [.. projectTables.Union(existing.ProjectTables ?? [], StringComparer.OrdinalIgnoreCase)];
 
                 // Tags merged into an existing entry still have to reach the metadata indexes, or
@@ -485,7 +607,8 @@ public class LineageTracker : ILineageTracker
                 TransformationKind = transformationKind,
                 TransformationExpression = transformationExpression,
                 FunctionsApplied = functionsApplied,
-                ProjectTables = captured?.ProjectTables
+                ProjectTables = captured == null ? ProjectTablesOf(target, sourceList) : captured.ProjectTables,
+                LineageNames = captured == null ? Names(target, sourceList) : captured.LineageNames
             };
 
             // Merge global metadata
@@ -850,6 +973,28 @@ public class LineageTracker : ILineageTracker
         }
 
         return result;
+    }
+
+    public IReadOnlyList<LineageEntry> GetLineageToStore()
+    {
+        lock (_lock)
+        {
+            return _entries.ConvertAll(entry =>
+            {
+                var copy = entry.CopyForNewBinding();
+                copy.Timestamp = entry.Timestamp;
+                // The table names say it now, or have to hide it.
+                (copy.LineageNames, copy.BoundNamespaces, copy.ProjectTables) = (null, null, null);
+                copy.TargetTable = Stored(entry, entry.TargetTable, entry.TargetTablePhysical);
+                copy.SourceTables = entry.SourceTables.Select((table, i) => Stored(entry, table, entry.SourceTablesPhysical.ElementAtOrDefault(i))).ToList();
+                if (_noSaveConnection && LineageName.MayNameATable(entry.TransformationExpression)) copy.TransformationExpression = null;
+                return copy;
+            });
+        }
+
+        string Stored(LineageEntry entry, string table, string? physical) =>
+            entry.LineageNameOf(table) != null ? physical ?? table
+            : NameInScript(entry, table);
     }
 
     public IEnumerable<LineageEntry> GetFullLineage()

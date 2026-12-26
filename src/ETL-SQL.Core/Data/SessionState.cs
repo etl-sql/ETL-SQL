@@ -65,6 +65,9 @@ public class ConnectionInfo
 
     /// <summary>A keyed digest of the public settings. It shows whether a connection made again has the same ones.</summary>
     public string? PublicSettings { get; set; }
+
+    /// <summary>The name that lineage shows for the connection. No connector has it in its options.</summary>
+    public string? LineageName { get; set; }
 }
 
 public class TempTableInfo

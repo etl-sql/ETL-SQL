@@ -34,7 +34,11 @@ namespace ETL_SQL.Engine.Lineage
         /// Re-qualifying on the way in is what lets lineage continue across scripts that name the
         /// same database differently.
         /// </param>
-        public static List<LineageEntry> Import(string content, IReadOnlyDictionary<string, string>? namespaceAliases)
+        /// <param name="localAliases">
+        /// The connections of the importing script. A lineage name or an alias of another script can be an alias
+        /// here that means another database, so such a table keeps only its own name.
+        /// </param>
+        public static List<LineageEntry> Import(string content, IReadOnlyDictionary<string, string>? namespaceAliases, IReadOnlyCollection<string>? localAliases = null)
         {
             var entries = new List<LineageEntry>();
             if (string.IsNullOrWhiteSpace(content)) return entries;
@@ -56,7 +60,7 @@ namespace ETL_SQL.Engine.Lineage
 
                 using (doc)
                 {
-                    ImportRunEvent(doc.RootElement, entries, namespaceAliases);
+                    ImportRunEvent(doc.RootElement, entries, namespaceAliases, localAliases);
                 }
             }
 
@@ -77,13 +81,48 @@ namespace ETL_SQL.Engine.Lineage
                 : name;
         }
 
-        /// <summary>A BigQuery table that no connection of the script fits keeps its project: project.dataset.table.</summary>
-        private static bool StartsWithProject(JsonElement dataset, string? ns, string name, string table) =>
-            table == name && name.Split('.').Length > 2
+        /// <summary>
+        /// A table on a connection that this script does not have, but whose lineage name or alias the file has:
+        /// it keeps that, so the next export says the same.
+        /// </summary>
+        private static string KeepPlace(string? ns, string name, string table, IReadOnlyCollection<string>? localAliases, Places places)
+        {
+            if (table != name) return table;
+            bool IsLocal(string place) => localAliases?.Contains(place, StringComparer.OrdinalIgnoreCase) == true;
+            if (LineageName.TryFromNamespace(ns, out var lineageName) && !IsLocal(lineageName))
+            {
+                (places.Names ??= new(StringComparer.OrdinalIgnoreCase))[lineageName] = lineageName;
+                return $"{lineageName}.{name}";
+            }
+            if (!LineageName.TryAliasFromNamespace(ns, out var alias) || IsLocal(alias)) return table;
+            (places.Namespaces ??= new(StringComparer.OrdinalIgnoreCase))[alias] = ns!;
+            return $"{alias}.{name}";
+        }
+
+        /// <summary>A whole file is shown by its lineage name alone, as the tracker does.</summary>
+        private static string Shown(string table) =>
+            table.EndsWith(".FILE", StringComparison.OrdinalIgnoreCase) && table.IndexOf('.') == table.Length - 5 ? table[..^5] : table;
+
+        private static IReadOnlyDictionary<string, string>? Join(Dictionary<string, string>? target, IReadOnlyDictionary<string, string>? sources)
+        {
+            if (target == null || sources == null) return target ?? sources;
+            foreach (var (key, value) in sources) target.TryAdd(key, value);
+            return target;
+        }
+
+        private sealed class Places
+        {
+            public Dictionary<string, string>? Names { get; set; }
+            public Dictionary<string, string>? Namespaces { get; set; }
+        }
+
+        /// <summary>A BigQuery table that is written with its project: project.dataset.table.</summary>
+        private static bool StartsWithProject(JsonElement dataset, string? ns, string name) =>
+            name.Split('.').Length > 2
             && (ns?.StartsWith("bigquery://", StringComparison.OrdinalIgnoreCase) == true
                 || (dataset.TryGetProperty("etlSqlProject", out var mark) && mark.ValueKind == JsonValueKind.True));
 
-        private static void ImportRunEvent(JsonElement root, List<LineageEntry> entries, IReadOnlyDictionary<string, string>? namespaceAliases)
+        private static void ImportRunEvent(JsonElement root, List<LineageEntry> entries, IReadOnlyDictionary<string, string>? namespaceAliases, IReadOnlyCollection<string>? localAliases)
         {
             if (root.ValueKind != JsonValueKind.Object) return;
             if (!root.TryGetProperty("outputs", out var outputs) || outputs.ValueKind != JsonValueKind.Array) return;
@@ -95,30 +134,38 @@ namespace ETL_SQL.Engine.Lineage
                 if (string.IsNullOrEmpty(rawName)) continue;
 
                 var ns = output.TryGetProperty("namespace", out var nsEl) ? nsEl.GetString() : null;
-                var table = Qualify(ns, rawName, namespaceAliases);
+                var places = new Places();
+                var table = KeepPlace(ns, rawName, Qualify(ns, rawName, namespaceAliases), localAliases, places);
 
                 if (!output.TryGetProperty("facets", out var facets) || facets.ValueKind != JsonValueKind.Object)
                     continue;
 
                 int start = entries.Count;
-                ImportColumnLineage(table, facets, entries, namespaceAliases);
+                ImportColumnLineage(table, facets, entries, namespaceAliases, localAliases);
                 ImportTableTags(table, facets, entries);
-                if (!StartsWithProject(output, ns, rawName, table)) continue;
+                bool withProject = StartsWithProject(output, ns, rawName);
                 foreach (var entry in entries.Skip(start))
-                    entry.ProjectTables = [table, .. entry.ProjectTables ?? []];
+                {
+                    if (withProject) entry.ProjectTables = [table, .. entry.ProjectTables ?? []];
+                    if (places.Names != null) entry.TargetTablePhysical = Shown(table);
+                    entry.LineageNames = Join(places.Names, entry.LineageNames);
+                    entry.BoundNamespaces = Join(places.Namespaces, entry.BoundNamespaces);
+                }
             }
         }
 
-        private static void ImportColumnLineage(string table, JsonElement facets, List<LineageEntry> entries, IReadOnlyDictionary<string, string>? namespaceAliases)
+        private static void ImportColumnLineage(string table, JsonElement facets, List<LineageEntry> entries, IReadOnlyDictionary<string, string>? namespaceAliases, IReadOnlyCollection<string>? localAliases)
         {
             if (!facets.TryGetProperty("columnLineage", out var colLin) || colLin.ValueKind != JsonValueKind.Object) return;
             if (!colLin.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Object) return;
 
             foreach (var field in fields.EnumerateObject())
             {
+                var places = new Places();
                 var srcTables = new List<string>();
                 var srcColumns = new List<string>();
                 var projectTables = new List<string>();
+                var physical = new List<string?>();
                 var kind = TransformationKind.Unknown;
                 string? transformExpr = null;
 
@@ -131,9 +178,10 @@ namespace ETL_SQL.Engine.Lineage
 
                         var srcNs = inp.TryGetProperty("namespace", out var snsEl) ? snsEl.GetString() : null;
                         var sc = inp.TryGetProperty("field", out var f) ? f.GetString() : null;
-                        var source = Qualify(srcNs, st, namespaceAliases);
+                        var source = KeepPlace(srcNs, st, Qualify(srcNs, st, namespaceAliases), localAliases, places);
                         srcTables.Add(source);
-                        if (StartsWithProject(inp, srcNs, st, source)) projectTables.Add(source);
+                        physical.Add(places.Names?.ContainsKey(LineageName.AliasOf(source) ?? "") == true ? Shown(source) : null);
+                        if (StartsWithProject(inp, srcNs, st)) projectTables.Add(source);
                         srcColumns.Add(sc ?? string.Empty);
 
                         if (kind == TransformationKind.Unknown
@@ -170,6 +218,9 @@ namespace ETL_SQL.Engine.Lineage
                 {
                     TargetColumn = field.Name,
                     SourceTables = srcTables,
+                    SourceTablesPhysical = physical,
+                    LineageNames = places.Names,
+                    BoundNamespaces = places.Namespaces,
                     SourceColumns = srcColumns,
                     TransformationKind = kind,
                     TransformationExpression = transformExpr,

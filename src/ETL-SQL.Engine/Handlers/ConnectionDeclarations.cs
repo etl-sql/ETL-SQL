@@ -18,20 +18,39 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 internal static class ConnectionDeclarations
 {
-    private sealed record Declaration(string Target, IReadOnlySet<string> Opened, IReadOnlyList<Statement>? BuiltBy);
+    private sealed record Declaration(string Target, IReadOnlySet<string> Opened, IReadOnlyList<Statement>? BuiltBy, string? LineageName);
 
     private static readonly ConditionalWeakTable<IDataSource, Declaration> Declarations = new();
 
     /// <summary>
     /// Records the target <paramref name="dataSource"/> was declared with (empty when built from options), the
     /// settings that were <paramref name="opened"/> from protected values, and the statement that built it from
-    /// <paramref name="previous"/>.
+    /// <paramref name="previous"/>. Without a <paramref name="lineageName"/>, the name of the previous one stays.
     /// </summary>
     public static void Record(
-        IDataSource dataSource, string declaredTarget, IReadOnlySet<string> opened, Statement statement, IDataSource? previous)
+        IDataSource dataSource, string declaredTarget, IReadOnlySet<string> opened, Statement statement, IDataSource? previous, string? lineageName)
     {
         IReadOnlyList<Statement>? earlier = previous is null ? [] : Find(previous)?.BuiltBy;
-        Declarations.AddOrUpdate(dataSource, new(declaredTarget, opened, earlier is null ? null : [.. earlier, statement]));
+        Declarations.AddOrUpdate(dataSource, new(declaredTarget, opened, earlier is null ? null : [.. earlier, statement],
+            lineageName ?? (previous is null ? null : LineageNameOf(previous))));
+    }
+
+    /// <summary>The name that lineage shows for the connection, or null.</summary>
+    public static string? LineageNameOf(IDataSource dataSource) => Find(dataSource)?.LineageName;
+
+    /// <summary>Gives a data source that no statement declared the lineage name of the connection it stands for.</summary>
+    public static void KeepLineageName(IDataSource dataSource, string? lineageName)
+    {
+        if (lineageName != null)
+            Declarations.AddOrUpdate(dataSource, new(TargetOf(dataSource), new HashSet<string>(), null, lineageName));
+    }
+
+    /// <summary>Takes the lineage name out of the options, because it is for the engine and no connector knows it.</summary>
+    public static string? TakeLineageName(IDictionary<string, string>? options)
+    {
+        if (options is null || !options.TryGetValue(LineageName.Option, out var value)) return null;
+        options.Remove(LineageName.Option);
+        return LineageName.Validate(value);
     }
 
     private static Declaration? Find(IDataSource dataSource) =>

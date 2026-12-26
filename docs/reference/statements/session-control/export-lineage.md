@@ -25,7 +25,16 @@ EXPORT LINEAGE FOR hospital.dbo.Patient COLUMN date_of_birth AS MARKDOWN TO 'exp
 ## Lineage Settings
 
 - `SET LINEAGE_NAMESPACE = 'namespace'`: Sets the OpenLineage job namespace written into exported events (default: `etl-sql`).
-- `SET NO_SAVE_CONNECTION = ON`: Omits physical server hosts from identifiers in exported lineage.
+- [`LINEAGE_NAME`](../ddl/lineage-name.md) on a connection: the name to export instead of the server and database.
+- `SET NO_SAVE_CONNECTION = ON`: exports the alias instead of the server and database of a connection without a `LINEAGE_NAME`.
+
+An OpenLineage dataset has one of these namespaces:
+
+| Connection | Namespace |
+| :--- | :--- |
+| With a `LINEAGE_NAME` | `etl-sql://connection/Sales%20Warehouse` |
+| Without a name, servers hidden | `etl-sql://alias/dw` |
+| Without a name | The type, server and database, such as `mssql://prod-sql01:1433/Sales` |
 
 ## Examples
 

@@ -142,6 +142,8 @@ public class CreateConnectionStatementHandler(
                     dependencies.Add(expanded.CatalogAlias);
             }
         }
+        // After the shared catalog, which locks a name that the administrator set.
+        var lineageName = ConnectionDeclarations.TakeLineageName(options);
         if (gatewayBinding is not null)
         {
             if (gatewayRouter is null || context.ExecutionIdentity is null
@@ -155,6 +157,7 @@ public class CreateConnectionStatementHandler(
                 return;
             }
             if (alreadyExists && existingDataSource != null) await existingDataSource.DisposeAsync();
+            ConnectionDeclarations.KeepLineageName(gatewayDataSource, lineageName);
             context.Connections[stmt.ConnectionName] = gatewayDataSource;
             context.LastResult = new DataTable();
             return;
@@ -249,7 +252,7 @@ public class CreateConnectionStatementHandler(
         {
             if (previews != null && !isCatalogExpanded && !context.Connections.ContainsKey(stmt.ConnectionName))
             {
-                ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource);
+                ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource, lineageName);
                 previews[stmt.ConnectionName] = ds;
                 if (existingDataSource != null) await existingDataSource.DisposeAsync();
             }
@@ -267,7 +270,7 @@ public class CreateConnectionStatementHandler(
             await existingDataSource.DisposeAsync();
         }
 
-        ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource);
+        ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource, lineageName);
         context.Connections[stmt.ConnectionName] = ds;
         _logger.WriteLine($"Connection {stmt.ConnectionName} {(alreadyExists ? "altered" : "created")}.", ConsoleColor.Green);
 

@@ -67,6 +67,8 @@ public class AlterConnectionStatementHandler(
             }
         }
 
+        var lineageName = ConnectionDeclarations.TakeLineageName(options);
+
         // Replace target if a new one was provided
         if (stmt.TargetExpression != null)
             target = (await context.EvaluateConnectionTarget(stmt.TargetExpression, new Row(), opened))?.ToString() ?? "";
@@ -130,7 +132,7 @@ public class AlterConnectionStatementHandler(
         }
 
         await existingDs.DisposeAsync();
-        ConnectionDeclarations.Record(newDs, declaredTarget, opened, stmt, existingDs);
+        ConnectionDeclarations.Record(newDs, declaredTarget, opened, stmt, existingDs, lineageName);
         context.Connections[stmt.ConnectionName] = newDs;
         _logger.WriteLine($"Connection '{stmt.ConnectionName}' altered.", ConsoleColor.Green);
 

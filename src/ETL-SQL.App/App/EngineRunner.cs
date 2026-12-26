@@ -928,7 +928,7 @@ namespace ETL_SQL.App
                     {
                         try
                         {
-                            var lineage = evaluator.LineageTracker.GetFullLineage().ToList();
+                            var lineage = evaluator.LineageTracker.GetLineageToStore();
                             if (lineage.Count > 0)
                             {
                                 var lineageCatalog = Program.ServiceProvider.GetService<ILineageCatalogStore>();

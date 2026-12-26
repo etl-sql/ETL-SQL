@@ -261,7 +261,7 @@ SELECT * FROM MyTable WHERE Id = @param2; -- Should error
             var linter = new Linter();
             linter.AddRule(new UnsupportedConnectionOptionRule());
 
-            var sql = "CREATE CONNECTION o AS ODBC(DSN='MyDsn', UID='etl', PWD='secret');";
+            var sql = "CREATE CONNECTION o AS ODBC(DSN='MyDsn', UID='etl', PWD='secret', LINEAGE_NAME='Sales');";
 
             var script = Parse(sql);
             var results = (await linter.AnalyzeAsync(script, new DefaultLintContext())).ToList();

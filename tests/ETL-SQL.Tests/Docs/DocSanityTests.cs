@@ -580,6 +580,7 @@ namespace ETL_SQL.Tests.Docs
 
                 var supported = connector.GetSupportedOptions().Keys
                     .Append("TEMPLATE")
+                    .Append(LineageName.Option)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var option in create.Options.Keys.Where(option => !supported.Contains(option)))

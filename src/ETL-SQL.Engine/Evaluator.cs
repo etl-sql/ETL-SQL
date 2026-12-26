@@ -786,11 +786,18 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 bool isFile = Core.LineageTracker.IsFileConnector(ds.ConnectorType);
                 if (!isFile) database ??= usablePath;
 
+                var lineageName = ConnectionDeclarations.LineageNameOf(ds);
+                // A table with three parts starts with the project on BigQuery, and with the database elsewhere.
+                if (lineageName != null && !isFile && database == null)
+                    database = ds.Options?.GetValueOrDefault(ds.ConnectorType?.ToUpperInvariant() == "BIGQUERY" ? "PROJECT_ID" : "DATABASE");
+
                 return new LineageSourceDescriptor(
                     ds.ConnectorType,
                     server,
                     database,
-                    FilePath: isFile ? usablePath : null);
+                    FilePath: isFile ? usablePath : null,
+                    lineageName,
+                    Place: isFile ? null : Engine.Lineage.OpenLineageExporter.PlaceOf(ds));
             };
             _lineageTracker.NoSaveConnection = NoSaveConnection;
         }
@@ -1825,7 +1832,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 continue;
             }
 
-            _connections[conn.Name] = connector.CreateDataSource(this, conn.ConnectionString, conn.Options);
+            var restored = connector.CreateDataSource(this, conn.ConnectionString, conn.Options);
+            ConnectionDeclarations.KeepLineageName(restored, conn.LineageName);
+            _connections[conn.Name] = restored;
         }
 
 
