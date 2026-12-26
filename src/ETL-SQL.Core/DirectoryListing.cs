@@ -9,21 +9,22 @@ namespace ETL_SQL.Core;
 
 public static class DirectoryListing
 {
+    // COMPAT_BREAK: 0.24 - Local listings now share nine snake_case columns (#473).
     public static IReadOnlyList<string> Columns { get; } = Array.AsReadOnly<string>(
         ["file_name", "path", "extension", "size", "last_modified", "is_read_only", "creation_time",
          "relative_path", "is_hidden"]);
 
-    public static DataTable CreateTable()
+    public static DataTable CreateTable() => new() { Schema = CreateSchema() };
+
+    public static TableSchema CreateSchema()
     {
-        var table = new DataTable();
-        table.SetColumns(Columns);
-        var schema = table.Schema;
+        var schema = new TableSchema(Columns);
         schema.AddAlias("Name", schema.GetIndex("file_name"));
         schema.AddAlias("FileName", schema.GetIndex("file_name"));
         schema.AddAlias("LastModified", schema.GetIndex("last_modified"));
         schema.AddAlias("IsReadOnly", schema.GetIndex("is_read_only"));
         schema.AddAlias("CreationTime", schema.GetIndex("creation_time"));
-        return table;
+        return schema;
     }
 
     public static Row CreateRow(DataTable table, FileInfo file, string root)

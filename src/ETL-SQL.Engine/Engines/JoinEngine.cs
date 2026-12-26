@@ -336,9 +336,7 @@ public class JoinEngine
     {
         var joinBatches = _context.ResolveAndApplyOperators(join.Table);
         string joinName = join.Table.Alias ?? join.Table.TableName;
-        TableSchema? sourceSchema = null;
-        TableSchema? joinSchema = null;
-        int[] keptIndices = Array.Empty<int>();
+        var layout = new QualifiedRowLayout(joinName, requiredColumns);
 
         await foreach (var jb in joinBatches)
         {
@@ -348,45 +346,10 @@ public class JoinEngine
 
             foreach (var jr in jb.Rows)
             {
-                if (jr.Schema != null && !jr.HasDynamicColumns)
+                if (layout.TryQualify(jr) is { } qualified)
                 {
-                    // Build schema once per join: bare names are canonical, qualified names are
-                    // aliases pointing to the same slot. Prune columns not referenced by the query
-                    // so ExternalJoinEngine never spills or packs unused right-side columns.
-                    if (!ReferenceEquals(jr.Schema, sourceSchema) || joinSchema == null)
-                    {
-                        var kept = new List<int>(jr.Schema.ColumnCount);
-                        var names = new List<string>(jr.Schema.ColumnCount);
-                        for (int i = 0; i < jr.Schema.ColumnCount; i++)
-                        {
-                            var name = jr.Schema.GetName(i);
-                            if (requiredColumns != null && !QualifiedRowLayout.IsColumnOrAliasRequired(jr.Schema, i, name, requiredColumns))
-                                continue;
-                            kept.Add(i);
-                            names.Add(name);
-                        }
-                        if (kept.Count == 0 && jr.Schema.ColumnCount > 0)
-                        {
-                            kept.Add(0);
-                            names.Add(jr.Schema.GetName(0));
-                        }
-
-                        var built = new TableSchema(names);
-                        jr.Schema.CopyAliasesTo(built);
-                        for (int outIdx = 0; outIdx < names.Count; outIdx++)
-                        {
-                            if (!names[outIdx].Contains('.'))
-                                built.AddAlias($"{joinName}.{names[outIdx]}", outIdx);
-                        }
-                        sourceSchema = jr.Schema;
-                        joinSchema = built;
-                        keptIndices = kept.ToArray();
-                    }
-
-                    var vals = new object?[keptIndices.Length];
-                    for (int i = 0; i < keptIndices.Length; i++)
-                        vals[i] = jr[keptIndices[i]];
-                    yield return new Row(joinSchema, vals);
+                    qualified.MayLackColumns = jr.MayLackColumns;
+                    yield return qualified;
                 }
                 else
                 {
@@ -655,6 +618,7 @@ public class JoinEngine
     {
         var cols = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<(string Alias, int Index)>? rightAliases = null;
         leftSample.ForEachColumn((k, _) => { if (seen.Add(k)) cols.Add(k); });
         rightSample.ForEachColumn((k, _) =>
         {
@@ -664,10 +628,24 @@ public class JoinEngine
             }
             else if (rightSample.Schema != null)
             {
-                // Bare name conflicts with the left. Add the right's qualified aliases as
-                // separate canonical slots so both sides' values remain independently addressable.
+                // All qualified spellings of a conflicting right column share one value.
+                // A bare synonym (such as Name) must never overwrite a left column.
+                int slot = -1;
                 foreach (var alias in rightSample.Schema.EnumerateAliasesOf(k))
-                    if (seen.Add(alias)) cols.Add(alias);
+                {
+                    if (!alias.Contains('.') || !seen.Add(alias)) continue;
+                    if (slot < 0)
+                    {
+                        slot = cols.Count;
+                        cols.Add(alias);
+                    }
+                    else (rightAliases ??= []).Add((alias, slot));
+                }
+                if (slot >= 0)
+                {
+                    foreach (var alias in rightSample.Schema.EnumerateAliasesOf(k))
+                        if (!alias.Contains('.')) (rightAliases ??= []).Add((alias, slot));
+                }
             }
         });
         if (cols.Count == 0) return null;
@@ -676,8 +654,8 @@ public class JoinEngine
         // Propagate qualified-name aliases from both sides so lookups like t6.d6
         // resolve correctly in the combined row even when the canonical name is the bare d6.
         leftSample.Schema?.CopyAliasesTo(schema);
-        // Right's CopyAliasesTo: for any alias whose canonical was already in the left and
-        // whose qualified name is now a separate canonical slot, TryAdd is a no-op (correct).
+        if (rightAliases != null)
+            foreach (var (alias, index) in rightAliases) schema.AddAlias(alias, index);
         rightSample.Schema?.CopyAliasesTo(schema);
         return schema;
     }
@@ -737,7 +715,7 @@ public class JoinEngine
                 {
                     int leftSlot = schema.GetIndex(k);
                     string? rightSlot = right.Schema.EnumerateAliasesOf(k)
-                        .FirstOrDefault(a => schema.GetIndex(a) != leftSlot && schema.GetIndex(a) >= 0);
+                        .FirstOrDefault(a => a.Contains('.') && schema.GetIndex(a) != leftSlot && schema.GetIndex(a) >= 0);
                     if (rightSlot != null)
                     { combined[rightSlot] = v; return; }
                 }

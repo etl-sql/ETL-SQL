@@ -328,7 +328,7 @@ public class ExpressionEvaluator
 
         if (expr is IdentifierExpression id)
         {
-            if (_context.Connections.ContainsKey(id.Name))
+            if (_context.Connections.TryGetValue(id.Name, out var source))
             {
                 var sql = new SelectStatement(
                     new List<SelectColumn> { new SelectColumn(new IdentifierExpression("*")) },
@@ -340,6 +340,9 @@ public class ExpressionEvaluator
 
                 await foreach (var batch in _context.ExecuteQuery(sql))
                 {
+                    // The implicit SELECT * for FOREACH rebuilds the row schema.
+                    if (source is InMemoryDataSource { SourceAliases: { } aliases })
+                        aliases.CopyAliasesTo(batch.Schema);
                     foreach (var row in batch.Rows) yield return row;
                 }
                 yield break;

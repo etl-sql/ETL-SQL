@@ -258,7 +258,7 @@ public class DataSourceManager(
             if (result is DataTable dt)
             {
                 if (scope.IsProtected) ProtectCells(dt, table.FunctionCall.FunctionName);
-                var mem = new InMemoryDataSource { FunctionResultSchema = dt.Schema };
+                var mem = new InMemoryDataSource { SourceAliases = dt.Schema };
                 mem.Validator = _evaluator;
                 mem.ExecutionContext = _evaluator;
                 mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;

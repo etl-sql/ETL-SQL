@@ -474,8 +474,8 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
     public List<TableConstraint> TableConstraints { get; private set; } = new();
     public IDataValidator? Validator { get; set; }
 
-    // Function results can expose secondary names without adding physical columns.
-    public TableSchema? FunctionResultSchema { get; init; }
+    // Preserve source aliases on work tables without adding physical columns.
+    public TableSchema? SourceAliases { get; set; }
 
     public int MaxInMemoryBatches { get; set; } = LanguageMetadata.DefaultMaxInMemoryBatches;
     public bool ReplaceOnConflict { get; set; } = false;
@@ -1242,7 +1242,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 await using var reader = await ExecutionContext.SpillStore.CreateReaderAsync(spillName);
                 var batch = new DataTable();
                 batch.SetColumns(_columnOrder);
-                FunctionResultSchema?.CopyAliasesTo(batch.Schema);
+                SourceAliases?.CopyAliasesTo(batch.Schema);
                 long batchBytes = 0;
 
                 await foreach (var row in reader.AsEnumerableAsync().WithCancellation(cancellationToken))
@@ -1254,7 +1254,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         yield return batch;
                         batch = new DataTable();
                         batch.SetColumns(_columnOrder);
-                        FunctionResultSchema?.CopyAliasesTo(batch.Schema);
+                        SourceAliases?.CopyAliasesTo(batch.Schema);
                         batchBytes = 0;
                     }
                 }
@@ -1482,7 +1482,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
                     var processedBatch = new DataTable();
                     processedBatch.SetColumns(_columnOrder);
-                    FunctionResultSchema?.CopyAliasesTo(processedBatch.Schema);
+                    SourceAliases?.CopyAliasesTo(processedBatch.Schema);
                     unfinishedBatch = processedBatch;
 
                     // Loop-invariant and lazy: hoisted so the wrapper array + Concat iterator are not
