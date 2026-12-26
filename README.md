@@ -50,7 +50,16 @@ See [GOALS.md](GOALS.md) for the product philosophy and [Core Capabilities](#cor
 
 **First run in VS Code.** Install [ETL-SQL Tools](https://marketplace.visualstudio.com/items?itemName=Octocolee.etl-sql-vscode) from Octocolee and follow the [5-Minute Quickstart](docs/guides/onboarding/QUICKSTART.md). Press **F5** on its first script to see order counts and totals by region. The built-in `MOCKDB()` source needs no database server or credentials.
 
-**From the terminal.** Get the CLI from [GitHub Releases](https://github.com/etl-sql/ETL-SQL/releases) and use the same [starter script](docs/guides/onboarding/QUICKSTART.md#step-1-run-your-first-pipeline-1-minute). Source-build instructions are below.
+**From the terminal.** Install the CLI from [GitHub Releases](https://github.com/etl-sql/ETL-SQL/releases). In a writable location, choose a new folder name and run the following commands.
+
+```sh
+etl-sql doctor
+etl-sql init first-project
+cd first-project
+etl-sql run hello.etlsql
+```
+
+Expect five sample users. The [5-Minute Quickstart](docs/guides/onboarding/QUICKSTART.md) shows how to validate orders and preview a dashboard. Source-build instructions are below.
 
 **Next, use real connectors.** The [end-to-end lineage recipe](docs/cookbooks/etl/end-to-end-lineage.md) uses a sample CSV and local SQLite. Its two scripts show how a load records provenance and how a separate report traces its data back to the file.
 
