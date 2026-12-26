@@ -262,7 +262,10 @@ SET TELEMETRY = OFF;";
                         {
                             System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slt_failure_debug.log"), $"Debug logging failed: {debugEx.Message}\n");
                         }
-                        catch { }
+                        catch (System.IO.IOException logEx)
+                        {
+                            Console.Error.WriteLine($"The SLT failure log can't be written: {logEx.Message}");
+                        }
                     }
                     throw new Exception($"Line {record.LineNumber}: Statement failed: {ex.Message}", ex);
                 }
@@ -355,7 +358,10 @@ SET TELEMETRY = OFF;";
                 // separate means every worker's last statement is still on disk to compare.
                 System.IO.File.WriteAllText(ProgressFilePath, prefix + Environment.NewLine);
             }
-            catch { }
+            catch (System.IO.IOException ex)
+            {
+                Console.Error.WriteLine($"The SLT progress file can't be written: {ex.Message}");
+            }
 
             // Every 50 queries also emit memory stats so you can spot the spike.
             if (_queryCount % 50 == 0)
