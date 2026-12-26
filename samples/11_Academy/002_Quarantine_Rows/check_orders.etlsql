@@ -1,0 +1,16 @@
+-- Use a fresh session for each import so the rejection list belongs to this run.
+CREATE CONNECTION incoming AS FLATFILE(PATH = 'orders.csv', HEADER = ON);
+
+SELECT order_id,
+       region EXPECT IN ('North', 'South', 'West') ON FAILURE QUARANTINE
+INTO #accepted
+FROM incoming
+ON FAILURE QUARANTINE TO #rejected WITH (HANDLING = SCRIPT);
+
+SELECT order_id, region, __dq_rule AS failed_rule
+FROM #rejected
+ORDER BY order_id;
+
+SELECT order_id, region
+FROM #accepted
+ORDER BY order_id;
