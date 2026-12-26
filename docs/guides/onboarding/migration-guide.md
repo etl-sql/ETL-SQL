@@ -134,11 +134,41 @@ the backup have to be entered or run again.
 [What is refused](../../reference/connectors/databases/sqlite.md#what-is-refused) has the full list, with
 alternatives.
 
+### Queries
+
+Version 0.24.0 corrects many queries that gave a wrong result without an error. Run your scripts on test data, and
+compare the results with the ones of the old version. A difference is usually a correction.
+
+**Now an error** (the message says what to change):
+
+- **A column name that two joined tables have.** Name the table, as in `d.v`.
+- **A subquery used as one value that returns more than one row or column.** Use an aggregate, or `TOP 1` with `ORDER BY`.
+- **A column that the target table does not have** in `INSERT`, `BULK INSERT` or `MERGE`. Its values were lost.
+- **`INSERT INTO #x` when nothing created `#x`.** Use `CREATE TABLE`, or `SELECT ... INTO #x`.
+- **A procedure or function call that does not match the parameters**, and an unknown date part, as in `DATEPART`.
+- **`T` and `S` in a `MERGE` without aliases.** Write `MERGE INTO #a AS T USING #b AS S`.
+- **`SET @t = @t + 1` in several branches of `PARALLEL`.** Insert the values into a `#temp` table and add them up later.
+- **`|`, `&`, `^` and `~` as operators.** They were removed from the script. Use `BITOR`, `BITAND`, `BITXOR` and `BITNOT`.
+
+**Another result:**
+
+- **Spaces at the end do not count in a comparison**, so `'ab ' = 'ab'` is true. `CHAR(n)` always has `n` characters.
+- **Regular expressions match case.** Add the flag `'i'` to ignore case.
+- **`SELECT @a = x FROM t` sets the variable.** It compared the two values.
+- **`SET @x = value` converts the value** to the declared type of `@x`, or fails.
+- **`COMPARE DATASETS` reports a change of case only**, and refuses a key that is there twice.
+- **`ROLLBACK` undoes `ALTER TABLE` on a temp table.**
+
 ### Numbers and times
 
 - **Integer casts check the range.** `CAST(300 AS TINYINT)` fails, and `TRY_CAST` returns `NULL`. New Parquet
   files store `INT` as `INT32`. Cast to `BIGINT` if a reader needs `INT64`.
 - **`AVG` over integers keeps the fraction.** Cast the result where a whole number is wanted.
+- **A whole result of `AVG`, `ROUND`, `FLOOR` or a division of decimals prints as `3.0`**, and a division after it keeps
+  the fraction. Use `CAST(... AS INT)` where the text must be `3`.
+- **`MONEY` rounds to 4 decimals.** Use `DECIMAL(p, s)` for more.
+- **`1,5` is not a number.** It was read as 15. Use `REPLACE(v, ',', '.')` for a decimal comma.
+- **`24:00:00` is not a `TIME`.** It was read as 24 days. Write `1.00:00:00` for one day.
 - **`TIME` values below zero or of 24 hours and more sort by duration**, not as text.
 
 ### Connections, files and keys
@@ -151,7 +181,10 @@ alternatives.
 - **Reading a missing file is an error.** Guard an optional source with `IF FILE_EXISTS('<path>') BEGIN … END`.
   Create a file with `INSERT` or `SELECT … INTO` before you update it. An empty file keeps its columns, and
   naming a column it doesn't have can fail.
-- **File connectors reject options they don't support.** Remove or correct them, in `SHARED:` entries too.
+- **File connectors reject options they don't support**, and values they don't know. Remove or correct them, in `SHARED:`
+  entries too. `BULK INSERT` does the same.
+- **A line break inside a quoted CSV field stays in the field.** It ended the row. Remove code that repaired such rows.
+- **A directory listing has nine columns**, with names such as `file_name`. Correct code that uses `SELECT *` from it.
 - **An unknown `SSL_MODE` fails** for PostgreSQL and MySQL. The error lists the valid modes.
 - **SMTP and FTP logins need TLS.** Add `USE_SSL = TRUE` for SMTP or `USE_SSL = 'EXPLICIT'` for FTP. For a
   server without TLS, `ALLOW_PLAINTEXT_AUTH = ON` allows the login and logs a warning.
