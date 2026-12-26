@@ -720,7 +720,9 @@ namespace ETL_SQL.Orchestrator.Execution
                     _logger.LogInformation("Job process PID={Pid} stderr (exit 0): {Stderr}", process.Id, stderr.ToString().Trim());
             }
 
-            var result = ParseResult(exitCode, stdout.ToString(), stderr.ToString(), peakMemory, cpuSeconds, out var envelopeRead);
+            var result = ParseResult(exitCode, stdout.ToString(), stderr.ToString(), peakMemory, cpuSeconds, out var envelopeRead, process.Id);
+            if (!envelopeRead && exitCode != 0)
+                _logger.LogWarning("{Message}", result.ErrorMessage);
             if (observation is not null) observation.EnvelopeRead = envelopeRead;
             return result;
         }
@@ -901,7 +903,7 @@ namespace ETL_SQL.Orchestrator.Execution
         /// <param name="envelopeRead">Whether the result came from the child's own JSON envelope rather than from its
         /// exit code alone.</param>
         internal static ScriptExecutionResult ParseResult(
-            int exitCode, string stdout, string stderr, long peakMemory, double cpuSeconds, out bool envelopeRead)
+            int exitCode, string stdout, string stderr, long peakMemory, double cpuSeconds, out bool envelopeRead, int? processId = null)
         {
             envelopeRead = false;
             // ETL-SQL.exe with --json writes a JSON envelope as the LAST non-empty line
@@ -1008,13 +1010,37 @@ namespace ETL_SQL.Orchestrator.Execution
 
             var stdoutText = LogSanitizer.Clean(SecretRedactor.Redact(stdout.Trim()));
             var stderrText = LogSanitizer.Clean(SecretRedactor.Redact(stderr.Trim()));
-            var message = new StringBuilder($"Process exited with code {exitCode}.");
+            var message = FormatUnexpectedExitMessage(exitCode, processId, stdoutText, stderrText);
+
+            return new ScriptExecutionResult(false, 0, message, peakMemory, cpuSeconds, CountersAvailable: hostSampled);
+        }
+
+        private static string FormatUnexpectedExitMessage(int exitCode, int? processId, string? stdoutText, string? stderrText)
+        {
+            var prefix = processId.HasValue
+                ? $"Job process (PID {processId.Value}) exited with code {exitCode}"
+                : $"Process exited with code {exitCode}";
+
+            var reason = exitCode switch
+            {
+                -1 => $"{prefix} without returning a result; the process was likely terminated externally (for example by another process or the OS).",
+                unchecked((int)0xC000013A) => $"{prefix} (STATUS_CONTROL_C_EXIT) without returning a result; the process was terminated externally.",
+                137 => $"{prefix} (SIGKILL) without returning a result; the process was terminated externally or by the OS out-of-memory killer.",
+                143 => $"{prefix} (SIGTERM) without returning a result; the process was terminated externally.",
+                134 => $"{prefix} (SIGABRT) without returning a result; the process aborted.",
+                139 => $"{prefix} (SIGSEGV) without returning a result; the process crashed with a segmentation fault.",
+                > 128 and <= 192 => $"{prefix} (signal {exitCode - 128}) without returning a result; the process was terminated externally or crashed.",
+                _ when string.IsNullOrWhiteSpace(stdoutText) && string.IsNullOrWhiteSpace(stderrText) =>
+                    $"{prefix} without returning a result or output; it may have been terminated externally or crashed before reporting status.",
+                _ => $"{prefix} without returning a result."
+            };
+
+            var message = new StringBuilder(reason);
             if (!string.IsNullOrWhiteSpace(stdoutText))
                 message.Append(" Stdout: ").Append(stdoutText);
             if (!string.IsNullOrWhiteSpace(stderrText))
                 message.Append(" Stderr: ").Append(stderrText);
-
-            return new ScriptExecutionResult(false, 0, message.ToString(), peakMemory, cpuSeconds, CountersAvailable: hostSampled);
+            return message.ToString();
         }
 
         private static IReadOnlyList<DataQualityColumnMetric> ParseColumnMetrics(JsonElement root)
