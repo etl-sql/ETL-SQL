@@ -1645,17 +1645,18 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 }
             }
 
+            // The completion comes last: a caller that sees a finished run reads its details at once (#493).
+            await Persist("column metrics", () => _store.SaveJobColumnMetricsAsync(historyId, result.DataQualityColumnMetrics ?? []));
+            await Persist("target write metrics", () => _store.SaveJobTargetWriteMetricsAsync(historyId, result.TargetWriteMetrics ?? []));
+            await Persist("quality failures", () => _store.SaveJobDataQualityFailuresAsync(historyId, result.DataQualityRuleFailures ?? []));
+            await Persist("statement metrics", () => _store.SaveJobStatementMetricsAsync(historyId, result.StatementMetrics ?? []));
+            await Persist("resume metadata", () => PersistResumeMetadataAsync(historyId, sessionId));
             await Persist("completion history", () => _store.LogJobEndAsync(historyId, status,
                 SecretRedactor.Redact(result.ErrorMessage), rowsProcessed: result.RowsProcessed,
                 peakMemoryBytes: result.PeakMemoryBytes, cpuTimeSeconds: result.CpuTimeSeconds,
                 scriptHashAtRunTime: currentHash, hashMatched: hashMatched,
                 rowsQuarantined: result.RowsQuarantined, rowsWarned: result.RowsWarned,
                 dataQualityFailures: result.DataQualityFailures, rowsValidated: result.RowsValidated));
-            await Persist("column metrics", () => _store.SaveJobColumnMetricsAsync(historyId, result.DataQualityColumnMetrics ?? []));
-            await Persist("target write metrics", () => _store.SaveJobTargetWriteMetricsAsync(historyId, result.TargetWriteMetrics ?? []));
-            await Persist("quality failures", () => _store.SaveJobDataQualityFailuresAsync(historyId, result.DataQualityRuleFailures ?? []));
-            await Persist("statement metrics", () => _store.SaveJobStatementMetricsAsync(historyId, result.StatementMetrics ?? []));
-            await Persist("resume metadata", () => PersistResumeMetadataAsync(historyId, sessionId));
         }
 
         private async Task PersistResumeMetadataAsync(long historyId, string? sessionId)
