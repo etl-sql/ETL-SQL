@@ -919,10 +919,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var batches = context.ResolveAndApplyOperators(stmt.FromTable);
 
         // 3. Metadata Discovery & Column Expansion
-        var enumerator = batches.GetAsyncEnumerator();
-        DataTable? firstBatch = null;
-        try { if (await enumerator.MoveNextAsync()) firstBatch = enumerator.Current; }
-        catch { await enumerator.DisposeAsync(); throw; }
+        // Closed here too: the checks below can fail before anything reads the batches.
+        await using var enumerator = batches.GetAsyncEnumerator();
+        var firstBatch = await enumerator.MoveNextAsync() ? enumerator.Current : null;
 
         var effectiveBatches = streamingEngine.ReplayBatches(firstBatch, enumerator);
         var batchColumns = firstBatch is { ColumnNames.Count: > 0 }
