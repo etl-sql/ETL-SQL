@@ -46,6 +46,10 @@ release, `ETL-SQL-CLI-v<version>-<rid>.zip`. Match the platform to your machine 
 Windows or `ETL-SQL` on Linux and macOS. The executable includes .NET. It can run on its own.
 Use the full package if you also need the Portal, services or language server.
 
+For a Windows x64 size estimate, the standalone CLI trial ZIP was 142 MB. The eight programs
+together took 202 MB compressed and 507 MB extracted in the shared runtime trial. Those two
+figures cover only the program folder. Check the release assets for final download sizes.
+
 The Windows installer manages these files for you. Use the installer to upgrade a managed deployment.
 The ZIP and native package launch paths stay the same. In shared ZIP builds, generated IIS settings
 are named by project (for example, `ETL-SQL.Portal.web.config`). The shared folder does not select
