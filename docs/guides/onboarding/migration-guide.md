@@ -198,6 +198,9 @@ compare the results with the ones of the old version. A difference is usually a 
   Neo4j transaction, use `ROLLBACK`; `COMMIT` now fails. Neo4j writes are no longer repeated automatically after a
   temporary error such as a deadlock. An ODBC table that is not known to support rollback is refused; use
   `TRUNCATE TABLE` and then `INSERT INTO`.
+- **Snowflake and BigQuery tables, and MySQL tables without transactions, can't be replaced.** `SELECT … INTO` and
+  `MERGE` fail with `REPLACE_UNSAFE`, because a failure could lose the old rows. Use `TRUNCATE TABLE` and then
+  `INSERT INTO` if that is acceptable, or let the database do the work inside `EXECUTE … BEGIN … END`.
 - **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran,
   it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
   the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself.
