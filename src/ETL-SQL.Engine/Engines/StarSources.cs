@@ -25,6 +25,15 @@ internal sealed record StarSource(IReadOnlyList<string> Names, string? Qualifier
             && source.ConnectorType.Equals("DIRECTORY", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The old column names of a directory listing, for a query that returns all of its columns (#473). The result has only the
+    /// new names, but <c>FOREACH</c> reads a name that is not there as NULL.
+    /// </summary>
+    internal static TableSchema? DirectoryAliases(Statement? query, IExecutionContext context) =>
+        query is SelectStatement { Joins: not { Count: > 0 }, Columns: [{ } only], FromTable: { } from }
+        && StarSources.IsStar(only.Expression, out _) && IsDirectory(from, context)
+            ? DirectoryListing.CreateSchema() : null;
+
     public static StarSource Of(TableReference table, IReadOnlyList<string> columns, bool joined)
     {
         var name = table.Alias ?? table.TableName;

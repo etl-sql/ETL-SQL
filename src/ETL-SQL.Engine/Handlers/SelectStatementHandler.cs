@@ -253,14 +253,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
                 if (writeTarget is InMemoryDataSource rowStore)
                 {
-                    // A direct wildcard copy keeps the directory aliases for FOREACH row access.
-                    if (tempReplace && statement is SelectStatement
-                        {
-                            Joins: not { Count: > 0 },
-                            Columns: [{ Expression: IdentifierExpression { Name: "*" } }], FromTable: { } from
-                        }
-                        && StarSource.IsDirectory(from, context))
-                        rowStore.SourceAliases = DirectoryListing.CreateSchema();
+                    if (tempReplace) rowStore.SourceAliases = StarSource.DirectoryAliases(statement, context);
 
                     // COMPAT_BREAK: 0.24 — a row-store temp table used to take a protected value and keep it masked (#321).
                     await MutationGuard.WriteOwnedBatches(rowStore, CountBatches(boundBatches), append: true, context.CancellationToken);

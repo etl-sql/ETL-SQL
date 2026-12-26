@@ -11,7 +11,7 @@ Treats a local or UNC filesystem folder as a data source for file-management ope
 | `CREATE` | `ON`/`OFF` — create the directory if it doesn't exist (default: `ON`) | No |
 | `SUBFOLDERS` | `ON` includes files at every nested level. `OFF` (default) lists only the named directory. | No |
 
-Recursive listings skip symbolic links and junctions and respect the session's depth and file-operation limits.
+Recursive listings skip symbolic links and junctions and respect the session's depth and file-operation limits. Without `SUBFOLDERS`, a named connection also lists links to files. `DIRECTORY()` and `FILE_LIST()` always skip links.
 
 ## Result-set schema
 
@@ -29,7 +29,7 @@ The connector, [DIRECTORY()](../../functions/file-path/directory.md) and [FILE_L
 
 Existing queries can still reference `Name` or `FileName` for `file_name`, `LastModified` for `last_modified`, `IsReadOnly` for `is_read_only` and `CreationTime` for `creation_time`. These aliases do not add wildcard columns.
 
-Starting in v0.24.0, wildcard results have nine columns. Use explicit column lists for positional inserts and fixed exports. After a wildcard passes through a CTE, subquery or temporary table, use the published names such as `file_name`. In a `FOREACH` loop over the result, read `@f.file_name`. Use `file_name AS Name` in the original query if a downstream consumer requires the old header.
+Starting in v0.24.0, wildcard results have nine columns. Use explicit column lists for positional inserts and fixed exports. After a wildcard passes through a CTE, subquery or temporary table, use the published names such as `file_name`. In a `FOREACH` loop, use the published names too. The old names work there only if the loop reads all columns of the listing itself or of a temporary table made with `SELECT * INTO`. Use `file_name AS Name` in the original query if a downstream consumer requires the old header.
 
 ## Authentication
 

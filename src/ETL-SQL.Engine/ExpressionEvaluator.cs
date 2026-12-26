@@ -14,6 +14,7 @@ using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Engines;
 using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine;
@@ -287,8 +288,10 @@ public class ExpressionEvaluator
             _context.OuterRowStack.Push(context);
             try
             {
+                var aliases = StarSource.DirectoryAliases(subq.Query, _context);
                 await foreach (var batch in _context.ExecuteQuery(subq.Query))
                 {
+                    aliases?.CopyAliasesTo(batch.Schema);
                     foreach (var row in batch.Rows) yield return row;
                 }
             }
@@ -341,8 +344,8 @@ public class ExpressionEvaluator
                 await foreach (var batch in _context.ExecuteQuery(sql))
                 {
                     // The implicit SELECT * for FOREACH rebuilds the row schema.
-                    if (source is InMemoryDataSource { SourceAliases: { } aliases })
-                        aliases.CopyAliasesTo(batch.Schema);
+                    var aliases = (source as InMemoryDataSource)?.SourceAliases ?? StarSource.DirectoryAliases(sql, _context);
+                    aliases?.CopyAliasesTo(batch.Schema);
                     foreach (var row in batch.Rows) yield return row;
                 }
                 yield break;

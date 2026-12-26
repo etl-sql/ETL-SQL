@@ -115,5 +115,14 @@ public sealed class DirectoryCompatibilityTests : IDisposable
             SELECT @seen AS seen;
             """);
         Assert.Equal("one.csv", Assert.Single(eval.LastResult!.Rows)["seen"]);
+        foreach (var loop in new[] { source, $"(SELECT * FROM {source})", $"(SELECT d.* FROM {source} d)" })
+        {
+            await Run(eval, $"""
+                DECLARE @direct VARCHAR(50);
+                FOREACH @f IN {loop} BEGIN SET @direct = @f.{legacy}; END
+                SELECT @direct AS seen;
+                """);
+            Assert.Equal("one.csv", Assert.Single(eval.LastResult!.Rows)["seen"]);
+        }
     }
 }
