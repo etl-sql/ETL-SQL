@@ -55,7 +55,7 @@ public sealed class SharedTenantRestoreTests : IDisposable
         var result = await SharedTenantRestoreService.RestoreAsync(backup.DataArchive, backup.KeysArchive, TenantA, target);
 
         // Every captured surface is accounted for: restored, or kept as the target assigned it.
-        Assert.Equal(61, result.Surfaces.Count);
+        Assert.Equal(62, result.Surfaces.Count);
         Assert.Equal(["portal-sharedidentityauthorities", "portal-sharedtenantresources"],
             result.Surfaces.Where(s => s.Outcome == SharedTenantSurfaceOutcome.KeptTarget).Select(s => s.SurfaceId).Order());
 
@@ -117,7 +117,7 @@ public sealed class SharedTenantRestoreTests : IDisposable
         var result = await SharedTenantRestoreService.RestoreAsync(backup.DataArchive, backup.KeysArchive, TenantA, target, dryRun: true);
 
         Assert.True(result.DryRun);
-        Assert.Equal(61, result.Surfaces.Count);
+        Assert.Equal(62, result.Surfaces.Count);
         Assert.Equal(before, Snapshot(target));
     }
 

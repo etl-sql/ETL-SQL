@@ -49,7 +49,7 @@ public class SharedBackupSurfaceInventoryTests
         var tables = new[] {
             "throttle_slots", "sandbox_admissions", "sandbox_admission_pools", "sandbox_admission_tenant_capacity",
             "tenant_metering_ledger", "jobs", "schedules", "notifications", "job_schedules", "job_notifications",
-            "orchestrator_object_acls", "job_history", "job_column_metrics", "job_data_quality_failures", "job_statement_metrics",
+            "orchestrator_object_acls", "job_history", "job_column_metrics", "job_data_quality_failures", "job_statement_metrics", "job_target_write_metrics",
             "tenant_usage_records", "shared_tenant_control_planes", "shared_tenant_lifecycle_operations",
             "shared_tenant_lifecycle_fenced_jobs", "tenant_portability_cutovers", "tenant_portability_fenced_jobs",
             "bundle_versions", "bundle_files", "bundle_dependencies",

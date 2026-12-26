@@ -27,7 +27,7 @@ namespace ETL_SQL.Orchestrator.Storage.Dispatch
         // In this order: the guards let a row go only while its attempt still exists and is released.
         private static readonly string[] PruneStatements =
         [
-            .. new[] { "job_column_metrics", "job_data_quality_failures", "job_statement_metrics" }.Select(table =>
+            .. RunDetailTables.All.Select(table =>
                 $"DELETE FROM {table} WHERE job_history_id IN (SELECT history_id FROM dispatch_attempts WHERE occurrence_id = @o);"),
             "DELETE FROM job_history WHERE id IN (SELECT history_id FROM dispatch_attempts WHERE occurrence_id = @o);",
             .. new[] { "producers", "dispatch_reservations", "dispatch_cancels", "dispatch_receipts", "dispatch_evidence",
@@ -71,7 +71,7 @@ namespace ETL_SQL.Orchestrator.Storage.Dispatch
 
         private static readonly string[] PruneOrdinaryHistoryStatements =
         [
-            .. new[] { "job_column_metrics", "job_data_quality_failures", "job_statement_metrics" }.Select(table =>
+            .. RunDetailTables.All.Select(table =>
                 $"DELETE FROM {table} WHERE job_history_id IN (SELECT history_id FROM dispatch_attempts WHERE occurrence_id = @o);"),
             "DELETE FROM job_history WHERE id IN (SELECT history_id FROM dispatch_attempts WHERE occurrence_id = @o);",
         ];

@@ -1358,26 +1358,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 command1.AddParam("@id", jobId);
                 await command1.ExecuteNonQueryAsync();
 
-                var sqlMetrics = "DELETE FROM job_column_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-                using var commandMetrics = connection.CreateCommand();
-                commandMetrics.CommandText = sqlMetrics;
-                commandMetrics.Transaction = transaction;
-                commandMetrics.AddParam("@id", jobId);
-                await commandMetrics.ExecuteNonQueryAsync();
-
-                var sqlFailures = "DELETE FROM job_data_quality_failures WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-                using var commandFailures = connection.CreateCommand();
-                commandFailures.CommandText = sqlFailures;
-                commandFailures.Transaction = transaction;
-                commandFailures.AddParam("@id", jobId);
-                await commandFailures.ExecuteNonQueryAsync();
-
-                var sqlStatements = "DELETE FROM job_statement_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-                using var commandStatements = connection.CreateCommand();
-                commandStatements.CommandText = sqlStatements;
-                commandStatements.Transaction = transaction;
-                commandStatements.AddParam("@id", jobId);
-                await commandStatements.ExecuteNonQueryAsync();
+                await DeleteRunDetailsAsync(connection, transaction, jobId);
 
                 var sql2 = "DELETE FROM job_history WHERE job_id = @id;";
                 using var command2 = connection.CreateCommand();
@@ -1396,6 +1377,18 @@ namespace ETL_SQL.Orchestrator.Storage
             {
                 await transaction.RollbackAsync();
                 throw;
+            }
+        }
+
+        private static async Task DeleteRunDetailsAsync(DbConnection connection, DbTransaction transaction, string jobId)
+        {
+            foreach (var table in RunDetailTables.All)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = $"DELETE FROM {table} WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
+                command.Transaction = transaction;
+                command.AddParam("@id", jobId);
+                await command.ExecuteNonQueryAsync();
             }
         }
 
@@ -1418,23 +1411,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 return false;
             }
 
-            using var deleteMetrics = connection.CreateCommand();
-            deleteMetrics.Transaction = transaction;
-            deleteMetrics.CommandText = "DELETE FROM job_column_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-            deleteMetrics.AddParam("@id", jobId);
-            await deleteMetrics.ExecuteNonQueryAsync();
-
-            using var deleteFailures = connection.CreateCommand();
-            deleteFailures.Transaction = transaction;
-            deleteFailures.CommandText = "DELETE FROM job_data_quality_failures WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-            deleteFailures.AddParam("@id", jobId);
-            await deleteFailures.ExecuteNonQueryAsync();
-
-            using var deleteStatements = connection.CreateCommand();
-            deleteStatements.Transaction = transaction;
-            deleteStatements.CommandText = "DELETE FROM job_statement_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-            deleteStatements.AddParam("@id", jobId);
-            await deleteStatements.ExecuteNonQueryAsync();
+            await DeleteRunDetailsAsync(connection, transaction, jobId);
 
             using var deleteHistory = connection.CreateCommand();
             deleteHistory.Transaction = transaction;
@@ -2240,40 +2217,18 @@ namespace ETL_SQL.Orchestrator.Storage
             // StartTime is stored as a round-trip ("O") timestamp; a same-format cutoff compares
             // correctly. RUNNING rows (in-flight jobs) are preserved regardless of age.
             var cutoff = DateTime.Now.Subtract(maxAge).ToString("O");
-            using (var deleteMetrics = connection.CreateCommand())
+            // The details are the bulk of what a run stores, so they go with its history row. Left behind, they would grow
+            // without bound.
+            foreach (var table in RunDetailTables.All)
             {
-                deleteMetrics.CommandText = $@"
-                    DELETE FROM job_column_metrics
+                using var deleteDetails = connection.CreateCommand();
+                deleteDetails.CommandText = $@"
+                    DELETE FROM {table}
                     WHERE job_history_id IN (
                         SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff{unprotectedClause}
                     );";
-                deleteMetrics.AddParam("@cutoff", cutoff);
-                await deleteMetrics.ExecuteNonQueryAsync();
-            }
-
-            using (var deleteFailures = connection.CreateCommand())
-            {
-                deleteFailures.CommandText = $@"
-                    DELETE FROM job_data_quality_failures
-                    WHERE job_history_id IN (
-                        SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff{unprotectedClause}
-                    );";
-                deleteFailures.AddParam("@cutoff", cutoff);
-                await deleteFailures.ExecuteNonQueryAsync();
-            }
-
-            using (var deleteStatements = connection.CreateCommand())
-            {
-                // Statement detail is the bulk of a run's rows, so it must go with the history row
-                // it belongs to. Orphaning it here is how the flight recorder would grow without
-                // bound on a 200-jobs-a-day estate.
-                deleteStatements.CommandText = $@"
-                    DELETE FROM job_statement_metrics
-                    WHERE job_history_id IN (
-                        SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff{unprotectedClause}
-                    );";
-                deleteStatements.AddParam("@cutoff", cutoff);
-                await deleteStatements.ExecuteNonQueryAsync();
+                deleteDetails.AddParam("@cutoff", cutoff);
+                await deleteDetails.ExecuteNonQueryAsync();
             }
 
             using var command = connection.CreateCommand();

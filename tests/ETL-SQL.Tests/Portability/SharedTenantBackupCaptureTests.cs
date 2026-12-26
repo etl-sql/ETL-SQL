@@ -44,10 +44,10 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         Assert.Equal(TenantA, contents.TenantId);
         var expected = SharedBackupSurfaceInventory.Surfaces
             .Where(s => s.BackupDisposition != SurfaceBackupDisposition.Excluded).Select(s => s.SurfaceId).Order().ToList();
-        Assert.Equal(61, expected.Count);
+        Assert.Equal(62, expected.Count);
         Assert.Equal(expected, contents.Surfaces.Keys.Order().ToList());
         Assert.Equal(53, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.Required));
-        Assert.Equal(8, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.OptionalContent));
+        Assert.Equal(9, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.OptionalContent));
 
         // Every captured row that carries a tenant is A's; join-partitioned rows hang off A's parents.
         foreach (var (surfaceId, rows) in Rows(contents))

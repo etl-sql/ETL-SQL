@@ -442,11 +442,9 @@ public partial class RelationalJobHistoryStore
         // across tenants, so the name-resolved form these statements used to take would delete another
         // tenant's history, state, and links the moment two tenants shared a job name — a silent,
         // unrecoverable loss in the one operation that must not overreach.
-        foreach (var sql in new[]
-        {
-            "DELETE FROM job_column_metrics WHERE tenant_id = @tenant;",
-            "DELETE FROM job_data_quality_failures WHERE tenant_id = @tenant;",
-            "DELETE FROM job_statement_metrics WHERE tenant_id = @tenant;",
+        foreach (var sql in (string[])
+        [
+            .. RunDetailTables.All.Select(table => $"DELETE FROM {table} WHERE tenant_id = @tenant;"),
             // History and its rollup carry the tenant directly: they outlive the job, so a join
             // through Jobs would strand the rows of an already-dropped job in the tenant's partition.
             "DELETE FROM job_history_daily WHERE tenant_id = @tenant;",
@@ -471,7 +469,7 @@ public partial class RelationalJobHistoryStore
             "DELETE FROM schedules WHERE tenant_id = @tenant;",
             "DELETE FROM notifications WHERE tenant_id = @tenant;",
             "DELETE FROM jobs WHERE tenant_id = @tenant;"
-        })
+        ])
         {
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;

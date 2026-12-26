@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Profiling;
 using ETL_SQL.Orchestrator.Storage.Dispatch;
 using Xunit;
@@ -15,7 +16,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
         private static readonly TimeSpan Month = TimeSpan.FromDays(30);
         private static readonly string[] RunTables =
             ["dispatch_attempts", "occurrences", "producers", "dispatch_receipts", "dispatch_evidence", "dispatch_reservations", "dispatch_cancels",
-             "notification_deliveries", "dispatch_service_operations", "idem_keys", "job_history", "job_statement_metrics"];
+             "notification_deliveries", "dispatch_service_operations", "idem_keys", "job_history", "job_statement_metrics", "job_target_write_metrics"];
 
         /// <summary>One successful run that nothing needs any more, finished long ago.</summary>
         private static async Task<(string Job, long Fence, string Attempt)> OldRunAsync(DispatchTestEnvironment env, string name)
@@ -48,6 +49,9 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
             await env.Legacy.SaveJobStatementMetricsAsync(await env.CountAsync("SELECT history_id FROM dispatch_attempts;"),
                 [new StatementMetricsPayload { Statement = "s", DurationMs = 1, RowsProcessed = 1 }]);
             Assert.Equal(1, await env.CountAsync("SELECT COUNT(*) FROM job_statement_metrics;"));
+            await env.Legacy.SaveJobTargetWriteMetricsAsync(await env.CountAsync("SELECT history_id FROM dispatch_attempts;"),
+                [new TargetWriteRunMetric("k", "t", "Table", 1, 0)]);
+            Assert.Equal(1, await env.CountAsync("SELECT COUNT(*) FROM job_target_write_metrics;"));
             await env.ExecAsync("INSERT INTO notification_deliveries VALUES (@a, 'n', 'r', 'Sent', 1, 1);", ("@a", attempt));
             await env.ExecAsync("INSERT INTO dispatch_service_operations VALUES (@a, 'op', 'x', 'h', 'Done', NULL, 1, 1);", ("@a", attempt));
             await env.ExecAsync("INSERT INTO dispatch_cancels VALUES (@a, 'user:x', 'op', 1);", ("@a", attempt));
