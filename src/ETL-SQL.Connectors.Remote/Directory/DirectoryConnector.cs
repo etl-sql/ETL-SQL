@@ -24,6 +24,7 @@ namespace ETL_SQL.Connectors.Directory
         public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
         {
             { "PATH", Array.Empty<string>() },
+            { "SUBFOLDERS", new[] { "ON", "OFF" } },
             { "CREATE", new[] { "ON", "OFF", "TRUE", "FALSE" } }
         };
 

@@ -18,6 +18,8 @@ FILE_LIST(path, recursive)
 
 Returns a table with five columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, and `LASTMODIFIED`.
 
+You can also select `FileName` as an alias for `Name`. `SELECT *` keeps the five columns above.
+
 > [!NOTE]
 > Use [`FILE_CREATED`](file_created.md) or [`FILE_READONLY`](file_readonly.md) when you need creation time or read-only status for a specific file, or use a named [`DIRECTORY` connection](../../connectors/services/directory.md) for the seven-column connector schema (`FileName`, `Path`, `Extension`, `Size`, `LastModified`, `IsReadOnly`, `CreationTime`).
 

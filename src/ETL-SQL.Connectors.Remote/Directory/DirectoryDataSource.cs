@@ -7,13 +7,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Data;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Connectors.Directory
 {
     public class DirectoryDataSource : IDataSource
     {
         private readonly string _directoryPath;
-        private readonly IExecutionContext? _context;
+        private readonly IExecutionContext _context;
+        private readonly bool _subfolders;
         public string Path => _directoryPath;
         public IDataSource WithTable(string tableName) => this;
         public Dictionary<string, string>? Options { get; }
@@ -29,6 +32,15 @@ namespace ETL_SQL.Connectors.Directory
             context.SecurityService.ValidatePath(_directoryPath);
 
             Options = options;
+            if (options != null && options.TryGetValue("SUBFOLDERS", out var value))
+            {
+                _subfolders = value.ToUpperInvariant() switch
+                {
+                    "ON" => true,
+                    "OFF" => false,
+                    _ => throw new ExecutionException("DIRECTORY SUBFOLDERS requires ON or OFF.")
+                };
+            }
 
             bool create = true;
             if (options != null && options.TryGetValue("CREATE", out var createStr))
@@ -56,13 +68,23 @@ namespace ETL_SQL.Connectors.Directory
             if (!System.IO.Directory.Exists(Path)) yield break;
 
             int count = 0;
-            var currentBatch = new DataTable();
-            currentBatch.SetColumns(await GetColumnsAsync());
+            var columns = await GetColumnsAsync();
+            DataTable NewBatch()
+            {
+                var batch = new DataTable();
+                batch.SetColumns(columns);
+                batch.Schema.AddAlias("Name", batch.Schema.GetIndex("FileName"));
+                return batch;
+            }
 
-            foreach (var file in System.IO.Directory.EnumerateFiles(Path))
+            var currentBatch = NewBatch();
+            var files = _subfolders
+                ? DirectoryListing.Enumerate(Path, true, 0, _context, effectiveCancellationToken)
+                : new DirectoryInfo(Path).EnumerateFiles();
+
+            foreach (var info in files)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                var info = new FileInfo(file);
                 var row = currentBatch.NewRow();
                 row["FileName"] = info.Name;
                 row["Path"] = info.FullName;
@@ -78,8 +100,7 @@ namespace ETL_SQL.Connectors.Directory
                 if (count >= batchSize)
                 {
                     yield return currentBatch;
-                    currentBatch = new DataTable();
-                    currentBatch.SetColumns(await GetColumnsAsync());
+                    currentBatch = NewBatch();
                     count = 0;
                 }
             }

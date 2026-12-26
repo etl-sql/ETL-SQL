@@ -17,6 +17,8 @@ DIRECTORY(path [, recursive])
 
 Returns a table of directory entries with five columns: `NAME`, `PATH`, `EXTENSION`, `SIZE`, and `LASTMODIFIED` (same schema as [`FILE_LIST`](file_list.md)).
 
+You can also select `FileName` as an alias for `Name`. `SELECT *` keeps the five columns above.
+
 For a named directory connection with a seven-column schema (`FileName`, `Path`, `Extension`, `Size`, `LastModified`, `IsReadOnly`, `CreationTime`), see the [`DIRECTORY` connector](../../connectors/services/directory.md).
 
 ## Null Behavior

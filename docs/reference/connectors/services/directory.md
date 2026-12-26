@@ -9,6 +9,9 @@ Treats a local or UNC filesystem folder as a data source for file-management ope
 | :--- | :--- | :---: |
 | `PATH` | Directory path (absolute or relative; see [Path resolution](#path-resolution)) | Yes (structured) |
 | `CREATE` | `ON`/`OFF` — create the directory if it doesn't exist (default: `ON`) | No |
+| `SUBFOLDERS` | `ON` includes files at every nested level. `OFF` (default) lists only the named directory. | No |
+
+Recursive listings skip symbolic links and junctions and respect the session's depth and file-operation limits.
 
 ## Result-set schema
 
@@ -22,6 +25,8 @@ Querying a `DIRECTORY` connection via `SELECT` returns:
 - `IsReadOnly` (BIT) — `TRUE` if the file is read-only.
 - `CreationTime` (DATETIME) — time the file was created.
 
+You can also select `Name` as an alias for `FileName`. `SELECT *` keeps the seven columns above.
+
 ## Authentication
 
 Directory connector uses host process file system permissions.
@@ -29,10 +34,10 @@ Directory connector uses host process file system permissions.
 ## Examples
 
 ```sql
-CREATE CONNECTION data_dir AS DIRECTORY('C:\Data\Incoming', CREATE=ON);
+CREATE CONNECTION data_dir AS DIRECTORY(PATH = 'Incoming', CREATE = OFF, SUBFOLDERS = ON);
 
--- List all files in the directory as a result set
-SELECT FileName, Size, LastModified FROM data_dir;
+-- Include the full path to distinguish files with the same name.
+SELECT Name, Path, Size, LastModified FROM data_dir;
 ```
 
 ## Path resolution

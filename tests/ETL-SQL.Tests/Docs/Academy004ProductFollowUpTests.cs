@@ -107,6 +107,98 @@ public sealed class Academy004ProductFollowUpTests
     // ── 2. FILE_LIST / DIRECTORY(...) 5-column contract vs 7-column connector ─
 
     [Fact]
+    public async Task DirectorySubfoldersCountsFilesAcrossBatches()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var nested = root.CreateSubdirectory("nested");
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "first.csv"), "");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "second.csv"), "");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "third.csv"), "");
+            await using var eval = CreateEvaluator(root.FullName);
+            eval.SecurityService.MaxFileOperations = 2;
+            await using var source = new DirectoryDataSource(eval, root.FullName, new() { ["SUBFOLDERS"] = "ON" });
+            await using var reader = source.ReadBatches(1).GetAsyncEnumerator();
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.True(await reader.MoveNextAsync());
+                var row = Assert.Single(reader.Current.Rows);
+                Assert.NotNull(row["Name"]);
+                Assert.Equal(row["FileName"], row["Name"]);
+            }
+            await Assert.ThrowsAsync<ETL_SQL.Services.SecurityException>(async () => { await reader.MoveNextAsync(); });
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task DirectorySubfoldersEnforcesDepthAndRejectsInvalidOption()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            root.CreateSubdirectory("a/b/c/d/e/f");
+            await using var eval = CreateEvaluator(root.FullName);
+            Assert.Throws<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() =>
+                new DirectoryDataSource(eval, root.FullName, new() { ["SUBFOLDERS"] = "maybe" }));
+            await using var source = new DirectoryDataSource(eval, root.FullName, new() { ["SUBFOLDERS"] = "ON" });
+            await Assert.ThrowsAsync<ETL_SQL.Services.SecurityException>(async () =>
+            {
+                await foreach (var batch in source.ReadBatches()) Assert.Empty(batch.Rows);
+            });
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData(", SUBFOLDERS = OFF", 1)]
+    [InlineData(", SUBFOLDERS = ON", 2)]
+    public async Task DirectoryListingAliasesAndDepth(string option, int count)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var nested = root.CreateSubdirectory("one/two");
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "top.csv"), "");
+            await File.WriteAllTextAsync(Path.Combine(nested.FullName, "leaf.csv"), "");
+            await using var eval = CreateEvaluator(root.FullName);
+            await eval.Evaluate(Parse($"""
+                CREATE CONNECTION listing AS DIRECTORY(PATH = '{Esc(root.FullName)}', CREATE = OFF{option});
+                SELECT Name, FileName FROM listing;
+                """));
+            Assert.Equal(count, eval.LastResult!.Rows.Count);
+            Assert.All(eval.LastResult.Rows, row =>
+            {
+                Assert.NotNull(row["FileName"]);
+                Assert.Equal(row["FileName"], row["Name"]);
+            });
+            await eval.Evaluate(Parse("SELECT d.Name AS item, d.Size FROM listing AS d WHERE d.Name = 'top.csv';"));
+            Assert.Equal("top.csv", Assert.Single(eval.LastResult!.Rows)["item"]);
+            await eval.Evaluate(Parse("SELECT * FROM listing;"));
+            Assert.Equal(7, eval.LastResult!.ColumnNames.Count());
+            foreach (var function in new[] { "DIRECTORY", "FILE_LIST" })
+            {
+                await eval.Evaluate(Parse($"SELECT FileName FROM {function}('{Esc(root.FullName)}') WHERE FileName = 'top.csv';"));
+                Assert.Equal("top.csv", Assert.Single(eval.LastResult!.Rows)["FileName"]);
+                await eval.Evaluate(Parse($"SELECT d.FileName AS item, d.Size FROM {function}('{Esc(root.FullName)}') AS d;"));
+                Assert.Equal("top.csv", Assert.Single(eval.LastResult!.Rows)["item"]);
+            }
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task FileListAndDirectoryFunction_ReturnExactFiveColumnSchema()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"a04-schema-{Guid.NewGuid():N}");

@@ -49,11 +49,10 @@ internal sealed class QualifiedRowLayout(string fromName, HashSet<string>? requi
 
             var qualified = new TableSchema(names);
             schema.CopyAliasesTo(qualified);
-            for (int outIdx = 0; outIdx < names.Count; outIdx++)
+            foreach (var name in qualified.GetNamesWithAliases())
             {
-                var name = names[outIdx];
                 if (!name.Contains('.'))
-                    qualified.AddAlias($"{fromName}.{name}", outIdx);
+                    qualified.AddAlias($"{fromName}.{name}", qualified.GetIndex(name));
             }
 
             _qualified = qualified;
