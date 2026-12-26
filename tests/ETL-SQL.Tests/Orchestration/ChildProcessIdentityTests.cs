@@ -320,6 +320,9 @@ public class ChildProcessIdentityTests : IDisposable
     {
         var spillRootParent = Path.Combine(_directory, "spill-parent");
         Directory.CreateDirectory(spillRootParent);
+        // On Unix only a folder that others can't write to is swept by its markers. The default depends on the account.
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(spillRootParent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var deadMarkerDir1 = Path.Combine(spillRootParent, "dead-worker-1");
         Directory.CreateDirectory(deadMarkerDir1);
