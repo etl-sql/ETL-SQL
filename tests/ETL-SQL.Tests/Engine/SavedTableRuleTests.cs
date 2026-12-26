@@ -52,7 +52,47 @@ public sealed class SavedTableRuleTests : IDisposable
         Assert.Equal("2", await RunAsync("SELECT COUNT(*) FROM #t WHERE a = '2024-01-02' AND b = 'it''s' AND c = -1.5;"));
     }
 
-    private async Task<string> RunAsync(string sql)
+    /// <summary>COUNT(*) of a whole table compares the stored count with the rows, and the count did not come back.</summary>
+    [Theory]
+    [InlineData("id INT, v INT", false)]
+    [InlineData("id INT, v INT", true)] // a session that an older version saved
+    [InlineData("id INT PRIMARY KEY, v INT", false)]
+    public async Task A_restored_table_counts_its_rows(string columns, bool withoutCount)
+    {
+        await RunAsync($"CREATE TABLE #t ({columns}); INSERT INTO #t VALUES (1, 1), (2, 2), (3, 3); CREATE TABLE #none (id INT);");
+        Assert.Equal("3", await RunAsync("SELECT COUNT(*) FROM #t;", withoutCount));
+        Assert.Equal("0", await RunAsync("SELECT COUNT(*) FROM #none;", withoutCount));
+        Assert.Equal("3", await RunAsync("DELETE FROM #t WHERE id = 1; INSERT INTO #t VALUES (4, 4); SELECT COUNT(*) FROM #t;", withoutCount));
+        Assert.Equal("3", await RunAsync("SELECT COUNT(*) FROM #t;", withoutCount));
+    }
+
+    [Fact]
+    public async Task A_quarantine_table_keeps_its_rows()
+    {
+        await RunAsync("CREATE TABLE #p (id INT, name VARCHAR(9)); INSERT INTO #p VALUES (1, 'ann'), (2, NULL), (3, NULL); "
+            + "SELECT id, name EXPECT NOT NULL ON FAILURE QUARANTINE INTO #g FROM #p ON FAILURE QUARANTINE TO #q WITH (HANDLING = SCRIPT);");
+        Assert.Equal("2,3", await RunAsync("SELECT id FROM #q;"));
+        Assert.Equal("2,3", await RunAsync("SELECT id FROM #q;"));
+    }
+
+    [Fact]
+    public async Task Truncate_starts_the_identity_numbers_again()
+    {
+        await RunAsync("CREATE TABLE #t (id INT IDENTITY(5, 2), v INT); INSERT INTO #t (v) VALUES (1), (2);");
+        Assert.Equal("5,7,9", await RunAsync("INSERT INTO #t (v) VALUES (3); SELECT id FROM #t;"));
+        Assert.Equal("5", await RunAsync("TRUNCATE TABLE #t; INSERT INTO #t (v) VALUES (4); SELECT id FROM #t;"));
+    }
+
+    [Fact]
+    public async Task A_unique_index_still_applies()
+    {
+        await RunAsync("CREATE TABLE #t (id INT, v INT); INSERT INTO #t VALUES (1, 1), (2, 2); CREATE UNIQUE INDEX ix ON #t (id);");
+        for (var i = 0; i < 2; i++)
+            await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("INSERT INTO #t VALUES (1, 5);"));
+        Assert.Equal("1,1,2", await RunAsync("DROP INDEX ix; INSERT INTO #t VALUES (1, 5); SELECT id FROM #t;"));
+    }
+
+    private async Task<string> RunAsync(string sql, bool withoutCount = false)
     {
         const string session = "rules";
         var security = new SecurityService(ETL_SQL.Common.NullLogger.Instance) { IsTestMode = true };
@@ -60,7 +100,11 @@ public sealed class SavedTableRuleTests : IDisposable
             new SqliteSessionMetadataStoreFactory(), _root);
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         (evaluator.IsPersistentSession, evaluator.SessionId, evaluator.SessionRoot) = (true, session, _root);
-        if (await sessions.LoadSession(session) is { } state) await evaluator.LoadSessionState(state);
+        if (await sessions.LoadSession(session) is { } state)
+        {
+            if (withoutCount) state.TempTables.ForEach(table => table.RowCount = null);
+            await evaluator.LoadSessionState(state);
+        }
         await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
         await sessions.SaveSession(session, evaluator, sql);
         return evaluator.LastResult is { } table

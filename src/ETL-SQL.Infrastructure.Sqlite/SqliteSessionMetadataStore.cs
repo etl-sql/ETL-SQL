@@ -311,8 +311,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             cmd.Transaction = transaction;
             cmd.CommandText = "INSERT OR REPLACE INTO temp_tables (name, schema_json) VALUES (@name, @schema)";
             cmd.Parameters.AddWithValue("@name", table.TableName);
-            cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(table.Rules == null
-                ? JsonSerializer.Serialize(table.Schema) : JsonSerializer.Serialize(new SchemaWithRules(table.Schema, table.Rules))));
+            cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(
+                JsonSerializer.Serialize(new SavedDefinition(table.Schema, table.Rules, table.RowCount, table.LastIdentity, table.Indexes))));
             await cmd.ExecuteNonQueryAsync();
 
             foreach (var chunk in table.ChunkNames)
@@ -344,12 +344,12 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             var name = reader.GetString(0);
             if (!tables.TryGetValue(name, out var table))
             {
-                // A list of columns when the table has no rules. Older versions wrote only that.
+                // Older versions wrote only the list of columns.
                 var json = await UnprotectCheckpointAsync(reader.GetString(1));
                 var saved = json.StartsWith('[')
-                    ? new SchemaWithRules(JsonSerializer.Deserialize<List<ColumnDefinition>>(json) ?? [], null)
-                    : JsonSerializer.Deserialize<SchemaWithRules>(json)!;
-                table = new TempTableLoadRow(saved.Columns, saved.Rules);
+                    ? new SavedDefinition(JsonSerializer.Deserialize<List<ColumnDefinition>>(json) ?? [], null, null, null, null)
+                    : JsonSerializer.Deserialize<SavedDefinition>(json)!;
+                table = new TempTableLoadRow(saved);
                 tables[name] = table;
             }
 
@@ -358,7 +358,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
 
         return tables
-            .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Schema, kvp.Value.ChunkNames, kvp.Value.Rules))
+            .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Definition.Columns, kvp.Value.ChunkNames,
+                kvp.Value.Definition.Rules, kvp.Value.Definition.RowCount, kvp.Value.Definition.LastIdentity, kvp.Value.Definition.Indexes))
             .ToList();
     }
 
@@ -533,9 +534,9 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
     }
 
-    private sealed record SchemaWithRules(List<ColumnDefinition> Columns, string? Rules);
+    private sealed record SavedDefinition(List<ColumnDefinition> Columns, string? Rules, long? RowCount, long? LastIdentity, List<SavedIndex>? Indexes);
 
-    private sealed record TempTableLoadRow(List<ColumnDefinition> Schema, string? Rules)
+    private sealed record TempTableLoadRow(SavedDefinition Definition)
     {
         public List<string> ChunkNames { get; } = [];
     }

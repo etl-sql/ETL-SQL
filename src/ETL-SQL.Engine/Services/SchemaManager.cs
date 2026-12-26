@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Execution;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
@@ -30,6 +31,16 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
     {
         foreach (var index in _memoryIndexes.Where(e => e.Value.Table.Equals(table, StringComparison.OrdinalIgnoreCase)).Select(e => e.Key).ToList())
             _memoryIndexes.Remove(index);
+    }
+
+    /// <summary>The indexes to save with a temp table.</summary>
+    internal List<SavedIndex> IndexesOf(string table, InMemoryDataSource source) =>
+        _memoryIndexes.Where(e => e.Value.Table.Equals(table, StringComparison.OrdinalIgnoreCase) && e.Value.Columns.All(source.Schema.ContainsKey))
+            .Select(e => new SavedIndex(e.Key, e.Value.Columns, e.Value.IsUnique)).ToList();
+
+    internal async Task RestoreIndexesAsync(string table, InMemoryDataSource source, IEnumerable<SavedIndex> indexes)
+    {
+        foreach (var index in indexes) await CreateMemoryIndexAsync(source, index.Name, new MemoryIndex(table, index.Columns, index.IsUnique));
     }
 
     /// <summary>
@@ -312,11 +323,11 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
     }
 
     // COMPAT_BREAK: 0.24 — a unique index of two columns made each of them unique (#430).
-    private async Task CreateMemoryIndexAsync(InMemoryDataSource table, CreateIndexStatement stmt, string tableName)
+    private async Task CreateMemoryIndexAsync(InMemoryDataSource table, string name, MemoryIndex index)
     {
-        if (stmt.IsUnique) await table.CreateIndexAsync(stmt.Columns, true, _evaluator.CancellationToken);
-        else foreach (var column in stmt.Columns) await table.CreateIndexAsync([column], false, _evaluator.CancellationToken);
-        _memoryIndexes[stmt.IndexName] = new MemoryIndex(tableName, stmt.Columns, stmt.IsUnique);
+        if (index.IsUnique) await table.CreateIndexAsync(index.Columns, true, _evaluator.CancellationToken);
+        else foreach (var column in index.Columns) await table.CreateIndexAsync([column], false, _evaluator.CancellationToken);
+        _memoryIndexes[name] = index;
     }
 
     /// <summary>Removes the index from the table too, so that a unique index stops refusing rows (#430).</summary>
@@ -348,14 +359,14 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
 
         if (connection is InMemoryDataSource mem)
         {
-            await CreateMemoryIndexAsync(mem, stmt, connName);
+            await CreateMemoryIndexAsync(mem, stmt.IndexName, new MemoryIndex(connName, stmt.Columns, stmt.IsUnique));
             _logger.WriteLine($"Index {stmt.IndexName} created on {connName} ({string.Join(", ", stmt.Columns)})", ConsoleColor.Green);
         }
         else if (connection is AppendOnlyColumnDataSource)
         {
             var mutable = (InMemoryDataSource)await TempTableStorageRouter.EnsureMutableAsync(
                 _evaluator, connName, connection, "CREATE INDEX");
-            await CreateMemoryIndexAsync(mutable, stmt, connName);
+            await CreateMemoryIndexAsync(mutable, stmt.IndexName, new MemoryIndex(connName, stmt.Columns, stmt.IsUnique));
             _logger.WriteLine($"Index {stmt.IndexName} created on {connName} ({string.Join(", ", stmt.Columns)})", ConsoleColor.Green);
         }
         else

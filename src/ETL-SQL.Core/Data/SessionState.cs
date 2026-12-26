@@ -74,4 +74,8 @@ public class TempTableInfo
     public List<ColumnDefinition> Columns { get; set; } = new();
     /// <summary>See <see cref="ETL_SQL.Core.Execution.SavedTempTable"/>.</summary>
     public string? Rules { get; set; }
+    /// <summary>Null in a session that an older version saved.</summary>
+    public long? RowCount { get; set; }
+    public long? LastIdentity { get; set; }
+    public List<ETL_SQL.Core.Execution.SavedIndex> Indexes { get; set; } = new();
 }

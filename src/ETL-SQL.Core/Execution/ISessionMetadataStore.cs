@@ -63,4 +63,7 @@ public sealed record PreflightPins(string SessionId, string Root, SortedDictiona
 /// CREATE TABLE as text, when the table has a DEFAULT, CHECK, foreign key or table-level rule. An expression can't be read
 /// back from JSON, so <paramref name="Schema"/> leaves these out.
 /// </param>
-public record SavedTempTable(string TableName, List<ColumnDefinition> Schema, List<string> ChunkNames, string? Rules = null);
+public record SavedTempTable(string TableName, List<ColumnDefinition> Schema, List<string> ChunkNames, string? Rules = null, long? RowCount = null, long? LastIdentity = null, List<SavedIndex>? Indexes = null);
+
+/// <summary>An index that <c>CREATE INDEX</c> made on a temp table.</summary>
+public record SavedIndex(string Name, List<string> Columns, bool IsUnique);

@@ -91,6 +91,7 @@ Cleanup:
 ## Common Pitfalls
 
 - **Missing `CLEAR SESSION`**: Always invoke `CLEAR SESSION` in your final cleanup step when using `--session`. This purges temporary checkpoint files from disk once the job completes successfully.
+- **What a checkpoint keeps of a `#temp` table**: its rows, column types, keys and other rules, indexes, and the next `IDENTITY` number.
 - **Session without `--resume`**: Running `etl-sql run script.etlsql --session my_session` without the `--resume` flag always initializes a fresh session from the beginning.
 - **Resuming a different script**: `--resume` skips to the saved checkpoint label, so that label must exist in the script you resume. A session does not carry connections or variables from one script into another.
 - **Resuming after an edit**: `--resume` continues only with the scripts the interrupted run started with. If the script, or a child script it names with a literal path, has changed, the run stops with `PREFLIGHT_PIN_MISMATCH` before it produces any output. Start a new run after editing. Resume suits failures outside the script, such as a lost connection. Sessions saved before v0.24.0 can't be resumed.

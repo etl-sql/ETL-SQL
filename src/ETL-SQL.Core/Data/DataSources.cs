@@ -2147,14 +2147,17 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         _spillChunkNames.Clear();
     }
 
-    /// <summary>Takes over the saved rows. The unique keys are read again, so that a later duplicate is found.</summary>
-    public async Task RehydrateAsync(IEnumerable<string> chunks, int batchSize, CancellationToken cancellationToken)
+    /// <summary>
+    /// Takes over the saved rows. They are read only if their number was not saved, or for the unique keys, so that a later
+    /// duplicate is found.
+    /// </summary>
+    public async Task RehydrateAsync(IEnumerable<string> chunks, long? rowCount, int batchSize, CancellationToken cancellationToken)
     {
         _spillChunkNames.Clear();
         foreach (var chunk in chunks)
             _spillChunkNames.Enqueue(chunk);
-        _totalRowCount = 0; // Will be recalculatable from chunks if needed, but for now we assume recovered
-        if (_index.UniqueIndexCount == 0) return;
+        _totalRowCount = rowCount ?? 0;
+        if (rowCount != null && _index.UniqueIndexCount == 0) return;
 
         long rows = 0;
         await foreach (var batch in ReadBatches(batchSize).WithCancellation(cancellationToken))
@@ -2174,7 +2177,9 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         await _lock.WaitAsync();
         try
         {
-            if (_batches.Count == 0 || ExecutionContext?.SpillStore == null) return;
+            if (_batches.Count == 0) return;
+            if (ExecutionContext?.SpillStore == null)
+                throw new ExecutionException("The rows of a table can't be saved: there is no place on disk for them.");
 
             SpillTotalBytes += await SpillResidentBatchesToExtentsAsync("tmp");
             _batches.Clear();

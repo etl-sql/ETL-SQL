@@ -53,19 +53,21 @@ public class DataSourceManager(
         {
             if (kvp.Value is InMemoryDataSource mem && kvp.Key.StartsWith("#"))
             {
+                // A table that a handler made itself, such as a quarantine table, has no context yet.
+                mem.ExecutionContext ??= _evaluator;
                 await mem.FlushToSpillAsync();
                 var chunks = mem.GetSpillChunks().ToList();
-                result.Add(new ETL_SQL.Core.Execution.SavedTempTable(kvp.Key, SavedColumns(mem), chunks, SavedRules(kvp.Key, mem)));
+                result.Add(new ETL_SQL.Core.Execution.SavedTempTable(kvp.Key, SavedColumns(mem), chunks, SavedRules(kvp.Key, mem), mem.EstimatedRowCount, mem.LastIdentity,
+                    _evaluator.SchemaManager.IndexesOf(kvp.Key, mem)));
             }
         }
         return result;
     }
 
-    /// <summary>A restored table goes on with the next IDENTITY number. <see cref="SavedRules"/> holds the expressions.</summary>
+    /// <summary><see cref="SavedRules"/> holds the expressions.</summary>
     private static List<ColumnDefinition> SavedColumns(InMemoryDataSource table) =>
         table.Schema.Values.Select(column => column with
         {
-            IdentitySeed = column.IsIdentity && table.LastIdentity is { } last ? last + column.IdentityStep : column.IdentitySeed,
             DefaultExpression = null,
             CheckConstraint = null,
             ForeignKey = null
@@ -645,7 +647,7 @@ public class DataSourceManager(
     }
 
     /// <summary>Restores a temporary table, with its rules, from its persisted spill chunks.</summary>
-    public async Task<IDataSource> RestoreTempTableAsync(TempTableInfo info)
+    public async Task<InMemoryDataSource> RestoreTempTableAsync(TempTableInfo info)
     {
         _evaluator.CancellationToken.ThrowIfCancellationRequested();
 
@@ -665,10 +667,11 @@ public class DataSourceManager(
             constraints = create.TableConstraints;
         }
         ds.SetSchema(info.Columns, constraints);
+        ds.LastIdentity = info.LastIdentity;
 
         if (info.SpillChunkNames.Count > 0)
         {
-            await ds.RehydrateAsync(info.SpillChunkNames, ((IExecutionContext)_evaluator).EffectiveBatchSize, _evaluator.CancellationToken);
+            await ds.RehydrateAsync(info.SpillChunkNames, info.RowCount, ((IExecutionContext)_evaluator).EffectiveBatchSize, _evaluator.CancellationToken);
             _logger.Debug("[SESSION] Rehydrated temp table {TableName} from {ChunkCount} spill chunks.", info.Name, info.SpillChunkNames.Count);
         }
         return ds;

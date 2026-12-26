@@ -1828,7 +1828,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         foreach (var temp in state.TempTables)
         {
-            _connections[temp.Name] = await _dataSourceManager.RestoreTempTableAsync(temp);
+            var table = await _dataSourceManager.RestoreTempTableAsync(temp);
+            _connections[temp.Name] = table;
+            await SchemaManager.RestoreIndexesAsync(temp.Name, table, temp.Indexes);
         }
     }
 
