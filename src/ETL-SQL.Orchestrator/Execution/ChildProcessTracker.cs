@@ -44,6 +44,8 @@ namespace ETL_SQL.Orchestrator.Execution
         public TimeSpan SweepCoalesceInterval { get; set; } = TimeSpan.FromSeconds(5);
 
         internal string? SpillParentOverride { get; set; }
+        internal TimeSpan StoreReadRetryTimeout { get; set; } = TimeSpan.FromSeconds(1);
+        internal Func<string, string>? ReadFileOverride { get; set; }
         internal int SweepExecutionCount => Volatile.Read(ref _sweepExecutionCount);
 
         public ChildProcessTracker(ILogger<ChildProcessTracker> logger, string? persistPath = null,
@@ -112,8 +114,8 @@ namespace ETL_SQL.Orchestrator.Execution
                 {
                     if (!File.Exists(_persistPath)) return;
 
-                    var entries = ReadPersistedEntriesLocked(out var unreadable);
-                    if (unreadable || entries.Count == 0) return;
+                    var entries = ReadPersistedEntriesLocked(out var readStatus);
+                    if (readStatus != ReadStoreStatus.Ok || entries.Count == 0) return;
 
                     _logger.LogInformation("Checking {Count} potentially orphaned child processes from previous run.", entries.Count);
 
@@ -289,7 +291,12 @@ namespace ETL_SQL.Orchestrator.Execution
             {
                 ExecuteWithStoreLock(() =>
                 {
-                    var existing = ReadPersistedEntriesLocked(out _);
+                    var existing = ReadPersistedEntriesLocked(out var readStatus);
+                    if (readStatus == ReadStoreStatus.Unreadable)
+                    {
+                        _logger.LogWarning("Skipping child PID store update at {Path} because existing entries could not be read.", _persistPath);
+                        return;
+                    }
                     WritePersistedEntriesLocked(MergeEntries(existing, _active.Values));
                 });
             }
@@ -335,7 +342,8 @@ namespace ETL_SQL.Orchestrator.Execution
                     {
                         lockStream = new FileStream(_lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     }
-                    catch (IOException) when (deadline.Elapsed < TimeSpan.FromSeconds(5))
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                        && deadline.Elapsed < TimeSpan.FromSeconds(5))
                     {
                         Thread.Sleep(15);
                     }
@@ -348,23 +356,51 @@ namespace ETL_SQL.Orchestrator.Execution
             }
         }
 
-        private List<PersistedPid> ReadPersistedEntriesLocked(out bool unreadable)
+        private List<PersistedPid> ReadPersistedEntriesLocked(out ReadStoreStatus status)
         {
-            unreadable = false;
+            status = ReadStoreStatus.Ok;
             if (!File.Exists(_persistPath))
                 return new List<PersistedPid>();
 
+            string json;
+            var deadline = Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    json = ReadFileOverride?.Invoke(_persistPath) ?? File.ReadAllText(_persistPath);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                    && deadline.Elapsed < StoreReadRetryTimeout)
+                {
+                    Thread.Sleep(15);
+                }
+                catch (Exception ex)
+                {
+                    status = ReadStoreStatus.Unreadable;
+                    _logger.LogWarning(ex, "Could not read child PID store at {Path}; leaving existing file unchanged.", _persistPath);
+                    return new List<PersistedPid>();
+                }
+            }
+
             try
             {
-                var json = File.ReadAllText(_persistPath);
                 return JsonSerializer.Deserialize<List<PersistedPid>>(json) ?? new List<PersistedPid>();
             }
-            catch (Exception ex)
+            catch (JsonException ex)
             {
-                unreadable = true;
-                _logger.LogWarning(ex, "Could not read child PID store at {Path}.", _persistPath);
+                status = ReadStoreStatus.InvalidJson;
+                _logger.LogWarning(ex, "Child PID store at {Path} contains invalid JSON.", _persistPath);
                 return new List<PersistedPid>();
             }
+        }
+
+        private enum ReadStoreStatus
+        {
+            Ok,
+            InvalidJson,
+            Unreadable
         }
 
         private void WritePersistedEntriesLocked(IReadOnlyCollection<PersistedPid> entries)

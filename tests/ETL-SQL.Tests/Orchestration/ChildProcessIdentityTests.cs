@@ -197,6 +197,127 @@ public class ChildProcessIdentityTests : IDisposable
     }
 
     [Fact]
+    public void Persist_RetriesTransientReadLock_AndPreservesSiblingEntries()
+    {
+        var orchA = new ChildProcessTracker.OrchestratorProcessIdentity(4001, 100L);
+        var orchB = new ChildProcessTracker.OrchestratorProcessIdentity(4002, 200L);
+        var factory = new MultiFactory();
+        factory.Add(1001);
+        factory.Add(2002);
+
+        using var trackerA = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchA, isOrchestratorAlive: (_, _) => true);
+        using var trackerB = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchB, isOrchestratorAlive: (_, _) => true);
+
+        trackerA.Register(1001, "orch-a.etlsql");
+
+        var attempts = 0;
+        if (OperatingSystem.IsWindows())
+        {
+            FileStream? handle = new(Store, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            trackerB.ReadFileOverride = path =>
+            {
+                attempts++;
+                try
+                {
+                    return File.ReadAllText(path);
+                }
+                catch (IOException)
+                {
+                    handle?.Dispose();
+                    handle = null;
+                    throw;
+                }
+            };
+            try
+            {
+                trackerB.Register(2002, "orch-b.etlsql");
+            }
+            finally
+            {
+                handle?.Dispose();
+            }
+        }
+        else
+        {
+            trackerB.ReadFileOverride = path =>
+            {
+                attempts++;
+                if (attempts == 1) throw new IOException("simulated transient lock");
+                return File.ReadAllText(path);
+            };
+            trackerB.Register(2002, "orch-b.etlsql");
+        }
+
+        Assert.True(attempts >= 2);
+        var entries = JsonNode.Parse(File.ReadAllText(Store))!.AsArray();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains(entries, e => e!["Pid"]!.GetValue<int>() == 1001);
+        Assert.Contains(entries, e => e!["Pid"]!.GetValue<int>() == 2002);
+    }
+
+    [Fact]
+    public void Persist_AbortsWriteWhenStoreRemainsUnreadable_PreservingSiblingEntries()
+    {
+        var orchA = new ChildProcessTracker.OrchestratorProcessIdentity(4101, 100L);
+        var orchB = new ChildProcessTracker.OrchestratorProcessIdentity(4102, 200L);
+        var factory = new MultiFactory();
+        factory.Add(1001);
+        factory.Add(2002);
+
+        using var trackerA = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchA, isOrchestratorAlive: (_, _) => true);
+        using var trackerB = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchB, isOrchestratorAlive: (_, _) => true)
+        {
+            StoreReadRetryTimeout = TimeSpan.FromMilliseconds(150)
+        };
+
+        trackerA.Register(1001, "orch-a.etlsql");
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var handle = new FileStream(Store, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            trackerB.Register(2002, "orch-b.etlsql");
+        }
+        else
+        {
+            trackerB.ReadFileOverride = _ => throw new IOException("simulated lock");
+            trackerB.Register(2002, "orch-b.etlsql");
+        }
+
+        var entries = JsonNode.Parse(File.ReadAllText(Store))!.AsArray();
+        Assert.Single(entries);
+        Assert.Equal(1001, entries[0]!["Pid"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Persist_ReplacesCorruptJsonStore_WithActiveEntries()
+    {
+        var orchB = new ChildProcessTracker.OrchestratorProcessIdentity(4202, 200L);
+        var factory = new MultiFactory();
+        factory.Add(2002);
+
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(Store, "{invalid-json");
+
+        using var trackerB = new ChildProcessTracker(
+            NullLogger<ChildProcessTracker>.Instance, Store, factory, sweepCoalesceInterval: TimeSpan.FromMinutes(1),
+            orchB, isOrchestratorAlive: (_, _) => true);
+
+        trackerB.Register(2002, "orch-b.etlsql");
+
+        var entries = JsonNode.Parse(File.ReadAllText(Store))!.AsArray();
+        Assert.Single(entries);
+        Assert.Equal(2002, entries[0]!["Pid"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void Unregister_CoalescesSpillSweepsAcrossBurstWorkerExits()
     {
         var spillRootParent = Path.Combine(_directory, "spill-parent");
