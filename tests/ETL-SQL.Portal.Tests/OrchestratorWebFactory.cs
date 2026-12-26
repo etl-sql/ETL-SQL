@@ -178,18 +178,34 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
         SqliteConnection.ClearPool(connection);
         // A supplied directory belongs to the paired Portal factory, which is still running.
         if (!ownsTempDir || !Directory.Exists(TempDir)) return;
-        try
+        // The worker of an ad hoc job (POST /jobs) can end now, and the service then writes its list of
+        // child processes once more. Wait for that, but not for a handle that stays open.
+        var giveUp = DateTime.UtcNow.AddSeconds(5);
+        while (true)
         {
-            Directory.Delete(TempDir, recursive: true);
+            try
+            {
+                if (Directory.Exists(TempDir)) Directory.Delete(TempDir, recursive: true);
+                return;
+            }
+            catch (IOException) when (DateTime.UtcNow < giveUp)
+            {
+                await Task.Delay(50);
+            }
+            catch (IOException ex)
+            {
+                throw StillInUse(ex);
+            }
         }
-        catch (IOException ex)
+
+        IOException StillInUse(IOException ex)
         {
             // A remaining handle is a fixture failure; say which run or file kept it.
             var active = scheduler?.GetMetrics().ActiveJobs ?? 0;
             var remaining = Directory.Exists(TempDir)
                 ? string.Join(", ", Directory.EnumerateFileSystemEntries(TempDir, "*", SearchOption.AllDirectories))
                 : string.Empty;
-            throw new IOException(
+            return new IOException(
                 $"Failed to clean up test directory '{TempDir}'. Runs still active: {active}. Remaining entries: [{remaining}].", ex);
         }
     }

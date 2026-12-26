@@ -494,6 +494,7 @@ kept kind above:
 - `ColdJobDispatcherTests.AdHoc.cs` line 92 polls for the attempt. Line 118 spans a lease renewal. The three detections at line 123 cover one cancellation wait with a five-second deadline.
 - `DispatchAuthorityConformanceTests.PolicyCoordination.cs` lines 159 and 239 wait for the retry queue to drain with a deadline.
 - `ColdJobDispatcherTests.cs` line 444 polls for a worker state change with a deadline.
+- `OrchestratorWebFactory.cs` line 193 retries the removal of the test folder for up to five seconds, while the service writes its list of child processes for the last time.
 
 ## SW003 — reviewed cleanup and fallback paths (2026-12-20)
 

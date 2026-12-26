@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-25T05:24:54.4262182+00:00",
+  "updatedAt": "2026-12-26T08:35:23.8007356+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -518,24 +518,6 @@
       "baselinedAt": "2026-11-28T17:24:15.478181+00:00"
     },
     {
-      "hash": "5c11f0a2d7ed537a",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Engine/Handlers/DatasetTransport.cs",
-      "lineNumber": 44,
-      "codeSnippet": "catch (IOException)\r\n        {\r\n            // Best effort, like DatasetFileTransaction.Cleanup.\r\n        }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4781824+00:00"
-    },
-    {
-      "hash": "3dcf85a6fcb0b675",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Engine/Handlers/DatasetTransport.cs",
-      "lineNumber": 48,
-      "codeSnippet": "catch (UnauthorizedAccessException)\r\n        {\r\n        }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4781835+00:00"
-    },
-    {
       "hash": "14f2f5ab9bfb998e",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Engine/Handlers/ExecuteStatementHandler.cs",
@@ -741,15 +723,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4782322+00:00"
-    },
-    {
-      "hash": "b9aac99559f989a8",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Orchestrator/Execution/ChildProcessTracker.cs",
-      "lineNumber": 114,
-      "codeSnippet": "catch (ArgumentException)\r\n                {\r\n                    // Process no longer exists — that's fine\r\n                }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4782344+00:00"
     },
     {
       "hash": "3dd61d504da4fb31",
@@ -2748,24 +2721,6 @@
       "codeSnippet": "catch { /* progress reporting must never affect the run */ }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4786141+00:00"
-    },
-    {
-      "hash": "284f54ef8eb3281e",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.SqlLogicTests/SltRunner.cs",
-      "lineNumber": 223,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4786159+00:00"
-    },
-    {
-      "hash": "cede31d388946196",
-      "ruleId": "SW003",
-      "filePath": "tests/ETL-SQL.SqlLogicTests/SltRunner.cs",
-      "lineNumber": 288,
-      "codeSnippet": "catch { }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4786168+00:00"
     },
     {
       "hash": "7567c011672281ec",
@@ -6528,6 +6483,15 @@
       "codeSnippet": "Task.Delay(2500)",
       "message": "Test uses Task.Delay(2500) which may indicate a timing-dependent test",
       "baselinedAt": "2026-12-25T05:24:54.4249933+00:00"
+    },
+    {
+      "hash": "03d9c8558660b42f",
+      "ruleId": "SW004",
+      "filePath": "tests/ETL-SQL.Portal.Tests/OrchestratorWebFactory.cs",
+      "lineNumber": 193,
+      "codeSnippet": "Task.Delay(50)",
+      "message": "Test uses Task.Delay(50) which may indicate a timing-dependent test",
+      "baselinedAt": "2026-12-26T08:35:23.7998573+00:00"
     }
   ]
 }
