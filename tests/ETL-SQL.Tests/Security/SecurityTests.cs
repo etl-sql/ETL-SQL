@@ -269,7 +269,8 @@ namespace ETL_SQL.Tests.Security
                      {
                          "appsettings.json", "appsettings.secrets.json", "appsettings.Production.json",
                          "portal.db", "portal.db-wal", "etlsql.db", "first-run-password.txt",
-                         "ETL-SQL.Portal.dll", "ETL-SQL.Portal.runtimeconfig.json", "ETL-SQL.Portal.deps.json"
+                         "ETL-SQL.Portal.dll", "ETL-SQL.Portal.runtimeconfig.json", "ETL-SQL.Portal.deps.json",
+                         "ETL-SQL.runtimeconfig.dev.json", "ETL-SQL-Portal.RuntimeConfig.Dev.JSON"
                      })
             {
                 Assert.Throws<ETL_SQL.Services.SecurityException>(() =>

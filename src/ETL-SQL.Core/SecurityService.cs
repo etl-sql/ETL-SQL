@@ -660,6 +660,7 @@ public partial class SecurityService
             || name.StartsWith("first-run-password", StringComparison.Ordinal)
             || name.EndsWith(".deps.json", StringComparison.Ordinal)
             || name.EndsWith(".runtimeconfig.json", StringComparison.Ordinal)
+            || name.EndsWith(".runtimeconfig.dev.json", StringComparison.Ordinal)
             || name.EndsWith(".dll", StringComparison.Ordinal)
             || name.EndsWith(".exe", StringComparison.Ordinal)
             || name.EndsWith(".so", StringComparison.Ordinal)
