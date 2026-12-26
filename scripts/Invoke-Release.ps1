@@ -303,6 +303,9 @@ if (-not $DryRun) {
         "ETL-SQL-$Tag-linux-x64.zip",
         "etl-sql_${Version}_amd64.deb",
         "ETL-SQL-$Tag-osx-arm64.zip",
+        "ETL-SQL-CLI-$Tag-win-x64.zip",
+        "ETL-SQL-CLI-$Tag-linux-x64.zip",
+        "ETL-SQL-CLI-$Tag-osx-arm64.zip",
         'msi-certification-inputs.json',
         'msi-certification.json',
         'sha256sums.txt',
@@ -317,7 +320,7 @@ if (-not $DryRun) {
     }
     else { Write-Ok "all required assets present ($($assetNames.Count) total)" }
 
-    foreach ($opt in @("ETL-SQL-$Tag-osx-x64.zip", "ETL-SQL_${Tag}.dmg")) {
+    foreach ($opt in @("ETL-SQL-$Tag-osx-x64.zip", "ETL-SQL-CLI-$Tag-osx-x64.zip", "ETL-SQL_${Tag}.dmg")) {
         if ($assetNames -notcontains $opt) { Write-Info "best-effort asset absent (ok): $opt" }
     }
 }

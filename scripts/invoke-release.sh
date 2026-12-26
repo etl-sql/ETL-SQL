@@ -240,6 +240,9 @@ ETL-SQL-$TAG-x64-Setup.msi
 ETL-SQL-$TAG-linux-x64.zip
 etl-sql_${VERSION}_amd64.deb
 ETL-SQL-$TAG-osx-arm64.zip
+ETL-SQL-CLI-$TAG-win-x64.zip
+ETL-SQL-CLI-$TAG-linux-x64.zip
+ETL-SQL-CLI-$TAG-osx-arm64.zip
 msi-certification-inputs.json
 msi-certification.json
 sha256sums.txt
@@ -254,7 +257,7 @@ EOF
   printf '%s\n' "$ASSETS" | grep -q '\.vsix$' || MISSING="$MISSING *.vsix"
   if [ -n "$MISSING" ]; then warn "missing required assets:$MISSING"; RELEASE_OK=0
   else ok "all required assets present"; fi
-  for opt in "ETL-SQL-$TAG-osx-x64.zip" "ETL-SQL_${TAG}.dmg"; do
+  for opt in "ETL-SQL-$TAG-osx-x64.zip" "ETL-SQL-CLI-$TAG-osx-x64.zip" "ETL-SQL_${TAG}.dmg"; do
     printf '%s\n' "$ASSETS" | grep -Fxq "$opt" || info "best-effort asset absent (ok): $opt"
   done
 fi

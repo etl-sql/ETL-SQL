@@ -39,6 +39,12 @@ permissions. [BREAKING_CHANGES.md](../../../BREAKING_CHANGES.md) has the exact e
 `ETLSNAP2` snapshots or `dp2:` and `ps2:` secrets, which v0.24.0 writes. Secrets and reports changed after
 the backup have to be entered or run again.
 
+### Program files
+
+- **Copy the whole `bin` folder of the portable download.** The programs share .NET and the engine in that folder, so
+  an executable copied on its own doesn't start.
+- **For a job that copies one file, use the separate CLI download** `ETL-SQL-CLI-v0.24.0-<platform>.zip`.
+
 ### Protected values
 
 - **Protection follows the value.** Anything computed from a `SECRET`, `ENCRYPTED`, `SENSITIVE` or

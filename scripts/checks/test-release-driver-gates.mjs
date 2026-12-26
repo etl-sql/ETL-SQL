@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
+const executeAsync = promisify(execFile);
 const scripts = fileURLToPath(new URL('../', import.meta.url));
 const root = mkdtempSync(path.join(os.tmpdir(), 'release-driver-gates-'));
 function execute(command, args, options = {}) {
@@ -130,6 +132,36 @@ throw 'Status failure was accepted.'
     assert.notEqual(failed.status, 0);
     assert.match(failed.stderr, expected);
   }
+  // The final check of a published release must notice each missing package, also the standalone CLI (#326).
+  writeFileSync(path.join(root, 'published.ps1'), `
+$DryRun = $false; $Tag = 'v1.2.3'; $Version = '1.2.3'; $releaseOk = $true
+function Write-Step($m) {}
+function Write-Ok($m) {}
+function Write-Info($m) {}
+function Write-WarnLine($m) { Write-Output $m }
+function Fail($m) { throw $m }
+function gh { $global:LASTEXITCODE = 0; @{ isDraft = $false; assets = @($env:ASSETS -split ' ' | ForEach-Object { @{ name = $_ } }) } | ConvertTo-Json -Depth 4 }
+${section(psSource, 'Write-Step "Verify published release"', '# Verification assets are generated')}
+"OK=$([int]$releaseOk)"
+`);
+  writeFileSync(path.join(root, 'published.sh'), `set -euo pipefail
+TAG=v1.2.3; VERSION=1.2.3; RELEASE_OK=1
+step() { :; }; ok() { :; }; info() { :; }; warn() { echo "$*"; }
+gh() { case "$*" in *isDraft*) echo false ;; *) printf '%s\\n' $ASSETS ;; esac; }
+if true; then
+${section(bashSource, '  step "Verify published release"', '# Verification assets are generated')}
+echo "OK=$RELEASE_OK"
+`);
+  const published = ['win-x64', 'linux-x64', 'osx-arm64'].flatMap(rid => [`ETL-SQL-v1.2.3-${rid}.zip`, `ETL-SQL-CLI-v1.2.3-${rid}.zip`])
+    .concat('ETL-SQL-v1.2.3-x64-Setup.msi', 'etl-sql_1.2.3_amd64.deb', 'msi-certification-inputs.json', 'msi-certification.json', 'sha256sums.txt', 'sbom.json', 'a.vsix');
+  // Wait for all of them, so that the cleanup doesn't meet a running one.
+  const checks = await Promise.allSettled([undefined, ...published].flatMap(missing => [['pwsh', ['-NoProfile', '-File', 'published.ps1']], [bash, ['published.sh']]].map(async ([command, args]) => {
+    const { stdout } = await executeAsync(command, args, { cwd: root, env: { ...process.env, ASSETS: published.filter(name => name !== missing).join(' ') } });
+    const label = `${command} without ${missing}: ${stdout}`;
+    assert.ok(stdout.includes(missing ? 'OK=0' : 'OK=1'), label);
+    if (missing) assert.ok(stdout.includes(missing === 'a.vsix' ? '*.vsix' : missing), label);
+  })));
+  for (const check of checks) if (check.status === 'rejected') throw check.reason;
   const validationSource = readFileSync(path.join(scripts, 'Test-PreRelease.ps1'), 'utf8');
   writeFileSync(path.join(root, 'resume.ps1'), `
 $ErrorActionPreference = 'Stop'
@@ -154,7 +186,7 @@ Write-Output 'RESUME_ACCEPTED'
     assert.equal(result.status === 0, accepted, `${label}: ${result.stdout} ${result.stderr}`);
     assert.equal(result.stdout.includes('RESUME_ACCEPTED'), accepted);
   }
-  console.log('Release drivers: no local gate option, operator evidence before the tag, failed git status/fetch stop, nightly wait; Test-PreRelease resumes only matching evidence.');
+  console.log('Release drivers: no local gate option, operator evidence before the tag, failed git status/fetch stop, nightly wait, every published package checked; Test-PreRelease resumes only matching evidence.');
 } finally {
   // Only remove this test's private temporary repository.
   rmSync(root, { recursive: true, force: true });
