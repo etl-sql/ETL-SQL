@@ -242,7 +242,7 @@ public class CreateConnectionStatementHandler(
                 context, connector.Name, connector.GetHost(target, options), target);
 
             ds = connector.CreateDataSource(context, target, options, templateSchema);
-            if (ConnectionDeclarations.LineageNameWarning(stmt.ConnectionName, lineageName, existingDataSource, opened, isCatalogExpanded, connectionType, target, options) is { } warning)
+            if (ConnectionDeclarations.LineageNameWarning(stmt.ConnectionName, lineageName, existingDataSource, opened, isCatalogExpanded, connectionType, declaredTarget.Length == 0 ? null : target, options) is { } warning)
                 _logger.Warning("{Warning}", warning);
         }
         else

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ETL_SQL.Common;
 using ETL_SQL.Core;
 
 namespace ETL_SQL.Analysis.Linting.Rules;
@@ -41,5 +42,5 @@ public class LineageNameRule : ILintRule
         return Task.FromResult<IEnumerable<LintResult>>(results);
     }
 
-    private static string? Text(Expression? expression) => (expression as LiteralExpression)?.Value as string;
+    private static string? Text(Expression? expression) => expression is LiteralExpression { Value: string text } && !CryptoUtils.IsEncrypted(text) ? text : null;
 }

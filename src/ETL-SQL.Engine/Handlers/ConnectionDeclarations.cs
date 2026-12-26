@@ -55,13 +55,15 @@ internal static class ConnectionDeclarations
 
     /// <summary>
     /// What to warn about the lineage name of a connection, or null. The server is compared only if the script
-    /// itself says it openly: for a protected or shared one, the warning would confirm a guess.
+    /// itself says it openly: for a protected or shared one, the warning would confirm a guess. A
+    /// <paramref name="target"/> that was built from the options is left out, because a protected option can be in it.
     /// </summary>
     public static string? LineageNameWarning(
         string alias, string? lineageName, IDataSource? previous, IReadOnlySet<string> opened, bool isShared, string? type, string? target, IReadOnlyDictionary<string, string>? options)
     {
-        bool isOpen = !isShared && ProtectionBoundary.OnlyCredentials(opened) && (previous is null || Find(previous)?.BuiltBy is not null);
-        return LineageName.WarningFor(alias, lineageName ?? (previous is null ? null : LineageNameOf(previous)), isOpen ? LineageName.ServersIn(type, target, options) : []);
+        bool isOpen = !isShared && opened.All(ProtectionBoundary.IsCredentialOption) && (previous is null || Find(previous)?.BuiltBy is not null);
+        var openOptions = options?.Where(o => !ProtectionBoundary.IsCredentialOption(o.Key));
+        return LineageName.WarningFor(alias, lineageName ?? (previous is null ? null : LineageNameOf(previous)), isOpen ? LineageName.ServersIn(type, target, openOptions) : []);
     }
 
     private static Declaration? Find(IDataSource dataSource) =>

@@ -494,10 +494,35 @@ public sealed class LineageNameTests : IAsyncDisposable
     // A warning would confirm a server that the script keeps secret.
     [InlineData("CREATE CONNECTION dw AS MSSQL(SERVER='{0}', DATABASE='d', LINEAGE_NAME='secret-place');", 0)]
     [InlineData("CREATE CONNECTION dw AS MSSQL(SERVER='{0}', DATABASE='d'); ALTER CONNECTION dw WITH (LINEAGE_NAME='secret-place');", 0)]
+    [InlineData("DECLARE @c VARCHAR(200) = 'Server=secret-place;User Id=u;Password=p'; CREATE CONNECTION dw AS MSSQL(@c, LINEAGE_NAME='secret-place');", 1)]
+    [InlineData("DECLARE @c SENSITIVE = 'Server=secret-place;User Id=u;Password=p'; CREATE CONNECTION dw AS MSSQL(@c, LINEAGE_NAME='secret-place');", 0)]
+    [InlineData("DECLARE @c SENSITIVE = 'Server=secret-place;User Id=u;Password=p'; CREATE CONNECTION dw AS MSSQL(@c); ALTER CONNECTION dw WITH (LINEAGE_NAME='secret-place');", 0)]
     public async Task TheWarningKnowsWhatTheRunKnows(string sql, int warnings)
     {
         var text = string.Format(System.Globalization.CultureInfo.InvariantCulture, sql, ETL_SQL.Common.CryptoUtils.Encrypt("secret-place", "save-pass"));
         Assert.Equal(warnings, (await NameWarningsAsync("USE PASSWORD = 'save-pass';\n" + text)).Count);
+    }
+
+    /// <summary>An organization can treat any option as a credential. A protected value is then opened for it.</summary>
+    [Fact]
+    public async Task AWarningDoesNotConfirmAnOptionThatTheOrganizationProtects()
+    {
+        const string sql = "DECLARE @s SENSITIVE = 'secret-place'; CREATE CONNECTION dw AS MSSQL(SERVER=@s, DATABASE='d', LINEAGE_NAME='secret-place');";
+        var ev = await RunAsync("");
+        SecretResolvableFields.ConfigureOrganizationFields(["SERVER"]);
+        try { Assert.Empty(await NameWarningsAsync(sql, ev)); }
+        finally { SecretResolvableFields.ConfigureOrganizationFields(null); }
+    }
+
+    /// <summary>A resumed run compares the server, also if it comes from a protected connection string.</summary>
+    [Fact]
+    public async Task AResumedRunStillSeesAnotherServerInAProtectedTarget()
+    {
+        async Task<string> DigestAsync(string server, string password) => SessionStateManager.DigestPublicSettings((await RunAsync(
+            $"DECLARE @c SENSITIVE = 'Server={server};User Id=u;Password={password}'; CREATE CONNECTION dw AS MSSQL(@c);")).Connections["dw"]!);
+        var first = await DigestAsync("one", "p");
+        Assert.Equal(first, await DigestAsync("one", "changed"));
+        Assert.NotEqual(first, await DigestAsync("two", "p"));
     }
 
     [Fact]
