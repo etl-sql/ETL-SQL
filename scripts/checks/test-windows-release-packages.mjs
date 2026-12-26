@@ -12,7 +12,7 @@ const directory = mkdtempSync(path.join(os.tmpdir(), 'windows-release-'));
 const script = fileURLToPath(new URL('../windows-release-packages.mjs', import.meta.url));
 const sourceSha = 'a'.repeat(40);
 const version = '0.22.0';
-const names = [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`];
+const names = [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`, `ETL-SQL-CLI-v${version}-win-x64.zip`];
 const manifestPath = path.join(directory, 'windows-package-inputs.json');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const execute = (mode, sha = sourceSha, packageVersion = version, manifestHash) => {

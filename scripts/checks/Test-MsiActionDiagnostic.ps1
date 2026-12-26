@@ -1,5 +1,14 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../MsiUpgrade.Helpers.ps1')
+$baseline = @{ 'INSTALLFOLDER\shared.dll' = '10.0.9.0'; 'old.dll' = '2.0'; 'unversioned.dll' = '' }
+Assert-MsiLibraryVersions $baseline @{ 'INSTALLFOLDER\shared.dll' = '10.0.10.0'; 'unversioned.dll' = '' }
+Assert-MsiLibraryVersions $baseline $baseline
+foreach ($invalid in '10.0.8.99', '', 'companionId') {
+    $rejected = $false
+    try { Assert-MsiLibraryVersions $baseline @{ 'installfolder\SHARED.dll' = $invalid } }
+    catch { $rejected = $_.Exception.Message -like '*MSI library version*shared.dll*' }
+    if (!$rejected) { throw "Shared DLL downgrade or unknown version accepted ($invalid)." }
+}
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $root = Join-Path $tempRoot ('msi-action-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null

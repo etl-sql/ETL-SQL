@@ -5,6 +5,7 @@ param(
     [ValidateSet('win-x64', 'linux-x64', 'osx-x64', 'osx-arm64')]
     [string[]]$Platforms = @("win-x64", "linux-x64", "osx-x64", "osx-arm64"),
     [switch]$SkipVsix,
+    [switch]$IncludeStandaloneCli,
     [string]$CertificationEvidenceRoot,
     [psobject]$OutputTransaction,
     [string]$WindowsPayloadDirectory,
@@ -88,10 +89,21 @@ function Assert-ReleaseBinaries {
         "ETL-SQL-LSP$suffix",
         "ETL-SQL-Report$suffix",
         "ETL-SQL-Player$suffix",
+        "ETL-SQL-Editor$suffix",
         "ETL-SQL-Portal$suffix",
         "ETL-SQL-Service$suffix"
     )
 
+    $required += @($required | ForEach-Object {
+        $stem = [IO.Path]::GetFileNameWithoutExtension($_)
+        "$stem.dll", "$stem.deps.json", "$stem.runtimeconfig.json"
+    })
+    $required += 'ETL-SQL.Engine.dll'
+    $required += switch ($Platform) {
+        'win-x64' { 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll' }
+        'linux-x64' { 'libcoreclr.so', 'libhostfxr.so', 'libhostpolicy.so' }
+        default { 'libcoreclr.dylib', 'libhostfxr.dylib', 'libhostpolicy.dylib' }
+    }
     $missing = @()
     foreach ($file in $required) {
         $binary = Get-Item -LiteralPath (Join-Path $BinFolder $file) -Force -ErrorAction SilentlyContinue
@@ -169,7 +181,6 @@ $Projects = @(
 . (Join-Path $PSScriptRoot 'ReleaseOutput.Helpers.ps1')
 . (Join-Path $PSScriptRoot 'ReleasePublish.Helpers.ps1')
 $readyToRun = Get-ReleasePublishReadyToRun
-$readyToRunProperty = $readyToRun.ToString().ToLowerInvariant()
 $ownsTransaction = $null -eq $OutputTransaction
 if ($ownsTransaction) { $transaction = New-ReleaseOutputTransaction -RepoRoot $RepoRoot }
 else {
@@ -201,15 +212,7 @@ try {
             Assert-NativeCommandSucceeded 'Copy verified Windows payload'
         } else {
             $projectPaths = @($Projects | ForEach-Object { Join-Path $PSScriptRoot (Join-PathSegments $_) })
-            Restore-ReleasePublishInputs -Projects $projectPaths -RuntimeIdentifier $Platform -ReadyToRun $readyToRun
-            foreach ($Proj in $Projects) {
-                $ProjPath = Join-Path $PSScriptRoot (Join-PathSegments $Proj)
-                $ProjName = [System.IO.Path]::GetFileNameWithoutExtension($ProjPath)
-
-                Write-Host "  Publishing $ProjName..." -ForegroundColor Gray
-                dotnet publish $ProjPath -c Release -r $Platform --self-contained true -p:PublishSingleFile=true "-p:PublishReadyToRun=$readyToRunProperty" -p:IncludeNativeLibrariesForSelfExtract=true -o $BinFolder --no-restore --nologo | Out-Null
-                Assert-NativeCommandSucceeded "dotnet publish $ProjName for $Platform"
-            }
+            Publish-ReleaseHosts -Projects $projectPaths -RuntimeIdentifier $Platform -ReadyToRun $readyToRun -BinFolder $BinFolder
         }
 
         Assert-ReleaseBinaries -Platform $Platform -BinFolder $BinFolder
@@ -315,6 +318,10 @@ try {
         $ZipFileName = "ETL-SQL-v$Version-$Platform.zip"
         $ZipDest = Join-Path $ReleaseRoot $ZipFileName
         New-VerifiedArchive -SourceDirectory $PlatformFolder -DestinationPath $ZipDest
+
+        if ($IncludeStandaloneCli) {
+            Publish-StandaloneCli -RepoRoot $RepoRoot -RuntimeIdentifier $Platform -Version $Version -ReleaseRoot $ReleaseRoot -ReadyToRun $readyToRun
+        }
 
         Write-Host "  Platform $Platform complete. Archive: $ZipFileName" -ForegroundColor Green
         if ($WindowsPayloadDirectory) {

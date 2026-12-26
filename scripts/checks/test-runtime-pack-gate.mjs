@@ -582,11 +582,8 @@ console.log(`Runtime pack gate: ${policyMutants.length} policy, ${psMutants.leng
 // ---------------------------------------------------------------- 5. self-contained route guard
 const supported = 'supported: restores through Restore-ReleasePublishInputs and publishes with --no-restore';
 const routes = new Map([
-  ['scripts/publish-release.ps1', supported],
-  ['scripts/Publish-WindowsPayload.ps1', supported],
-  ['scripts/build-msi.ps1', supported + ' (fallback path when no verified payload is supplied)'],
+  ['scripts/ReleasePublish.Helpers.ps1', supported],
   ['scripts/Publish-TenantValidator.ps1', supported],
-  ['scripts/ReleasePublish.Helpers.ps1', 'helper: defines the restore and the gate'],
   ['scripts/publish-verified-tools.mjs', 'supported-js-engine: restores through the VS Code route and verifies before publish --no-restore'],
   // Development-only routes need an explicit decision, so the reason is the record.
   ['scripts/Measure-LeanWorkerProfile.ps1', 'development-only: non-shipping lean-worker measurement; self-contained only with -TrimExperiment; output is never packaged'],
@@ -600,6 +597,11 @@ function walk(dir, out = []) {
   }
   return out;
 }
+for (const script of ['publish-release.ps1', 'Publish-WindowsPayload.ps1', 'build-msi.ps1']) {
+  const caller = readFileSync(path.join(root, 'scripts', script), 'utf8');
+  assert.match(caller, /^\s*Publish-ReleaseHosts -Projects /m, script);
+  assert.doesNotMatch(caller, /\bdotnet publish\b/i, script);
+}
 const selfContained = /(--self-contained'?,?\s*'?(true|\$selfContained)|-p:SelfContained=true)/i;
 const found = new Map();
 for (const file of walk(path.join(root, 'scripts'))) {
@@ -611,7 +613,7 @@ for (const file of routes.keys()) assert.ok(found.has(file), `${file} is classif
 for (const [file, kind] of routes) {
   if (!kind.startsWith('supported:')) continue;
   const text = found.get(file).replace(/\r/g, '').replace(/`\n\s*/g, ' ');
-  const restoreAt = text.indexOf('Restore-ReleasePublishInputs');
+  const restoreAt = text.indexOf('Restore-ReleasePublishInputs -');
   assert.ok(restoreAt >= 0, `${file}: no Restore-ReleasePublishInputs call`);
   const publishes = [...text.matchAll(/^\s*(?:&\s*)?dotnet publish\b[^\n]*$/gim)];
   assert.ok(publishes.length > 0, `${file}: expected a dotnet publish`);

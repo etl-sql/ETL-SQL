@@ -63,7 +63,7 @@ export async function verifyCertifiedNative(directory, sha, version, platform, {
       !/^[a-f0-9]{64}$/.test(summary.windowsPayload?.manifestSha256 ?? ''))) throw new Error('Shared Windows payload acceptance is missing or mismatched.');
   const manifestFile = file(directory, `release/${descriptor.manifest}`), manifestSha256 = hash(readFileSync(manifestFile));
   const manifest = json(manifestFile);
-  for (const name of [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${descriptor.target}.vsix`]) file(directory, `release/${name}`);
+  for (const name of [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${descriptor.target}.vsix`, `ETL-SQL-CLI-v${version}-${platform}.zip`]) file(directory, `release/${name}`);
   await verifyPackages(path.join(directory, 'release'), sha, version, platform, manifestSha256, hashPackage ? { hashFile: hashPackage } : undefined);
   const webviewFile = file(directory, `${evidence}/packaged-webview.json`), webviews = json(webviewFile);
   // The CLI prints its start-up and security-policy lines before the version, as the native

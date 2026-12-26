@@ -24,6 +24,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Runtime: Portable programs need their whole folder (#326)
+- **What changed**: The portable CLI and companion programs now share .NET and the engine in the program folder. Copying only the executable no longer works.
+- **Who is affected**: Users who copy an executable out of the archive or stage it alone for deployment or rollback.
+- **Migration**: Copy the complete `bin` folder, including its subdirectories. Keep shortcuts and scheduled jobs pointed at the executable in that folder. For jobs that copy one executable, use the separate `ETL-SQL-CLI-v<version>-<rid>.zip` from the same release. Neither option requires a separate .NET installation.
+- **Diagnostic**: N/A. This happens before script execution.
+- **Earliest removal**: N/A.
+
 ### v0.24.0 — Connector: Native SQL on a file runs only the whole read (#499)
 - **What changed**: Text after `SELECT * FROM FILE` in a native block on a CSV, JSON, Avro or Parquet connection was ignored, so `SELECT * FROM FILE WHERE id = 1` returned every row. The same was true for `SELECT * FROM ROOT` on XML, and for `WITH` values. It is an error now.
 - **Who is affected**: Scripts with `EXECUTE … BEGIN … END` or `EXEC … AT` on a file connection that write more than the plain read.

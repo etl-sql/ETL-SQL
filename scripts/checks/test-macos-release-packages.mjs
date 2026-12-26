@@ -18,7 +18,7 @@ for (const platform of ['osx-x64', 'osx-arm64']) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'macos-release-'));
   const manifestPath = path.join(directory, `${platform}-package-inputs.json`);
   const target = platform === 'osx-x64' ? 'darwin-x64' : 'darwin-arm64';
-  const names = [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`];
+  const names = [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`, `ETL-SQL-CLI-v${version}-${platform}.zip`];
   const dmg = path.join(directory, `ETL-SQL_v${version}.dmg`);
   const execute = (mode, option, sha = sourceSha, packageVersion = version, rid = platform) => {
     const result = spawnSync(process.execPath, [script, mode, directory, sha, packageVersion, rid,
@@ -117,7 +117,7 @@ try {
   for (const [suffix, platform, target] of [['intel', 'osx-x64', 'darwin-x64'], ['arm64', 'osx-arm64', 'darwin-arm64']]) {
     const directory = path.join(rehearsal, 'candidate', suffix, 'release');
     mkdirSync(directory, { recursive: true });
-    const files = [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`,
+    const files = [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`, `ETL-SQL-CLI-v${version}-${platform}.zip`,
       ...(platform === 'osx-x64' ? [`ETL-SQL_v${version}.dmg`] : [])];
     for (const name of files) writeFileSync(path.join(directory, name), `${platform} retained bytes`);
     await macosPackages('create', directory, sourceSha, version, platform, platform === 'osx-x64' ? '--include-dmg' : undefined);
@@ -131,7 +131,7 @@ try {
   const run = () => runUpload(commands, rehearsal, env);
   writeFileSync(path.join(rehearsal, 'fail-next-upload'), 'fail once');
   assert.equal(run().status, 23);
-  const first = [...retained.entries()][0];
+  const first = [...retained.entries()].find(([file]) => file.endsWith(`ETL-SQL-CLI-v${version}-osx-x64.zip`));
   assert.deepEqual(readFileSync(path.join(rehearsal, 'uploaded', path.basename(first[0]))), first[1]);
   passed(run());
   for (const [file, bytes] of retained) {

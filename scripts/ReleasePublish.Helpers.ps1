@@ -88,15 +88,143 @@ function Restore-ReleasePublishInputs {
     param(
         [Parameter(Mandatory)] [string[]]$Projects,
         [Parameter(Mandatory)] [ValidateSet('win-x64', 'linux-x64', 'osx-x64', 'osx-arm64')] [string]$RuntimeIdentifier,
-        [bool]$ReadyToRun = $true
+        [bool]$ReadyToRun = $true,
+        [switch]$SharedRuntime
     )
     $readyToRunProperty = $ReadyToRun.ToString().ToLowerInvariant()
+    # The tenant validator is still a standalone executable.
+    $layout = if ($SharedRuntime) {
+        @('-p:SharedVsix=true', '-p:PublishSingleFile=false', '-p:IncludeNativeLibrariesForSelfExtract=false')
+    } else {
+        @('-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true')
+    }
     foreach ($project in $Projects) {
         $name = [IO.Path]::GetFileNameWithoutExtension($project)
         Write-Host "Restoring publish inputs for $name ($RuntimeIdentifier)..."
         & dotnet restore $project -r $RuntimeIdentifier -p:Configuration=Release -p:SelfContained=true `
-            -p:PublishSingleFile=true "-p:PublishReadyToRun=$readyToRunProperty" -p:IncludeNativeLibrariesForSelfExtract=true --nologo | Out-Host
+            @layout "-p:PublishReadyToRun=$readyToRunProperty" --nologo | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Publish input restore failed for $name ($RuntimeIdentifier), exit $LASTEXITCODE. No host publishing started for this platform." }
         Assert-ReleaseRuntimePacks -Project $project -RuntimeIdentifier $RuntimeIdentifier
+    }
+}
+
+# Publish hosts separately. Publishing over an earlier host can silently replace its dependencies.
+function Publish-ReleaseHosts {
+    param(
+        [Parameter(Mandatory)] [string[]]$Projects,
+        [Parameter(Mandatory)] [string]$RuntimeIdentifier,
+        [Parameter(Mandatory)] [string]$BinFolder,
+        [bool]$ReadyToRun = $true
+    )
+    Restore-ReleasePublishInputs -SharedRuntime -Projects $Projects -RuntimeIdentifier $RuntimeIdentifier -ReadyToRun $ReadyToRun
+    $optimization = $ReadyToRun.ToString().ToLowerInvariant()
+    $bin = [IO.Path]::GetFullPath($BinFolder)
+    [IO.Directory]::CreateDirectory($bin) | Out-Null
+    if ([IO.Directory]::GetFileSystemEntries($bin).Length) { throw 'Shared publish requires an empty bin directory.' }
+    $seen = @{}
+    foreach ($project in $Projects) {
+        $name = [IO.Path]::GetFileNameWithoutExtension($project)
+        Write-Host "Publishing $name for $RuntimeIdentifier..."
+        $stage = Join-Path (Split-Path -Parent $bin) ("host-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+        try {
+            & dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true `
+                -p:SharedVsix=true -p:PublishSingleFile=false "-p:PublishReadyToRun=$optimization" -p:IncludeNativeLibrariesForSelfExtract=false `
+                -o $stage --no-restore --nologo | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $name on $RuntimeIdentifier, exit $LASTEXITCODE." }
+            Merge-ReleaseHost -Stage $stage -Bin $bin -Seen $seen -ProjectName $name
+        } finally {
+            if ((Split-Path -Parent $stage) -eq (Split-Path -Parent $bin) -and (Split-Path -Leaf $stage) -match '^host-[0-9a-f]{32}$') {
+                Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop
+            }
+        }
+    }
+}
+
+function Merge-ReleaseHost {
+    param([string]$Stage, [string]$Bin, [hashtable]$Seen, [string]$ProjectName)
+    foreach ($entry in Get-ChildItem -LiteralPath $Stage -Recurse -Force -ErrorAction Stop) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not valid publish inputs.' }
+        $relative = [IO.Path]::GetRelativePath($Stage, $entry.FullName)
+        # Each Web SDK host emits a different IIS launcher. No host owns the shared folder.
+        if ($relative -eq 'web.config') { $relative = "$ProjectName.web.config" }
+        $destination = Join-Path $Bin $relative
+        if ($Seen.ContainsKey($relative)) {
+            if ($Seen[$relative] -cne $relative -or $entry.PSIsContainer -ne [IO.Directory]::Exists($destination)) {
+                throw "Shared publish path conflict: $relative"
+            }
+            if (!$entry.PSIsContainer -and ($entry.Length -ne ([IO.FileInfo]$destination).Length -or
+                (Get-FileHash -LiteralPath $entry.FullName -ErrorAction Stop).Hash -cne (Get-FileHash -LiteralPath $destination -ErrorAction Stop).Hash)) {
+                throw "Shared publish content conflict: $relative"
+            }
+            continue
+        }
+        $Seen[$relative] = $relative
+        if ($entry.PSIsContainer) {
+            [IO.Directory]::CreateDirectory($destination) | Out-Null
+        } else {
+            [IO.File]::Copy($entry.FullName, $destination, $false)
+        }
+    }
+}
+
+# A separate, self-contained CLI for deployments that copy only the executable.
+function Publish-StandaloneCli {
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$RuntimeIdentifier,
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$ReleaseRoot,
+        [bool]$ReadyToRun = $true
+    )
+    if ([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier -ne $RuntimeIdentifier) {
+        throw 'The standalone CLI must be verified on its native runner.'
+    }
+    $project = Join-Path $RepoRoot 'src/ETL-SQL.App/ETL-SQL.App.csproj'
+    $optimization = $ReadyToRun.ToString().ToLowerInvariant()
+    $name = if ($RuntimeIdentifier -eq 'win-x64') { 'ETL-SQL.exe' } else { 'ETL-SQL' }
+    $sha = (& git -C $RepoRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -or $sha -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot identify standalone CLI source.' }
+    $scratch = [IO.Directory]::CreateTempSubdirectory('etl-sql-cli-')
+    try {
+        $publish = Join-Path $scratch.FullName 'publish'
+        $package = Join-Path $scratch.FullName 'package'
+        $probe = Join-Path $scratch.FullName 'probe'
+        Restore-ReleasePublishInputs -Projects @($project) -RuntimeIdentifier $RuntimeIdentifier -ReadyToRun $ReadyToRun
+        & dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true `
+            -p:PublishSingleFile=true "-p:PublishReadyToRun=$optimization" -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o $publish --no-restore --nologo | Out-Host
+        if ($LASTEXITCODE) { throw 'Standalone CLI publish failed.' }
+        [IO.Directory]::CreateDirectory($package) | Out-Null
+        [IO.File]::Copy((Join-Path $publish $name), (Join-Path $package $name))
+        foreach ($notice in 'LICENSE.md', 'NOTICE.md', 'THIRD-PARTY-NOTICES.md') {
+            [IO.File]::Copy((Join-Path $RepoRoot $notice), (Join-Path $package $notice))
+        }
+        $zip = Join-Path $ReleaseRoot "ETL-SQL-CLI-v$Version-$RuntimeIdentifier.zip"
+        New-VerifiedArchive -SourceDirectory $package -DestinationPath $zip
+        # Production publishes run on the target OS. Check the extracted executable in isolation.
+        [IO.Directory]::CreateDirectory($probe) | Out-Null
+        $exe = Join-Path $probe $name
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            $entry = $archive.GetEntry($name)
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe)
+            if (!$IsWindows) {
+                # Use the ZIP permissions so a lost executable bit fails the probe.
+                [IO.File]::SetUnixFileMode($exe, [IO.UnixFileMode](($entry.ExternalAttributes -shr 16) -band 0x1ff))
+            }
+        } finally { $archive.Dispose() }
+        Push-Location $probe
+        try {
+            $reported = & $exe --version
+            if ($LASTEXITCODE -or @($reported | ForEach-Object { $_.Trim() }) -cnotcontains "$Version+$sha") {
+                throw 'Standalone CLI did not report the expected version and commit.'
+            }
+        } finally { Pop-Location }
+        Write-Host "Standalone CLI verified for $RuntimeIdentifier at $sha"
+    } finally {
+        if ($scratch.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath())) -or
+            $scratch.Name -notlike 'etl-sql-cli-*') { throw 'Invalid CLI staging directory.' }
+        Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
     }
 }

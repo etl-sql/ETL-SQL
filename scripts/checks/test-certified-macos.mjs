@@ -31,7 +31,7 @@ try {
     const manifestName = `${platform}-package-inputs.json`, selectionName = `certified-${platform}-selection.json`;
     const evidence = `artifacts/native-packages/${platform}`;
     const summaryPath = `${evidence}/certification.json`, webviewPath = `${evidence}/packaged-webview.json`;
-    const names = [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`, ...(platform === 'osx-x64' ? [`ETL-SQL_v${version}.dmg`] : [])];
+    const names = [`ETL-SQL-v${version}-${platform}.zip`, `etl-sql-vscode-${version}-${target}.vsix`, ...(platform === 'osx-x64' ? [`ETL-SQL_v${version}.dmg`] : []), `ETL-SQL-CLI-v${version}-${platform}.zip`];
     async function payload(directory, candidate = sha) {
       mkdirSync(path.join(directory, evidence), { recursive: true }); mkdirSync(path.join(directory, 'release'), { recursive: true });
       for (const name of names) writeFileSync(path.join(directory, 'release', name), `Synthetic accepted ${name}`);
@@ -143,7 +143,7 @@ try {
     assert.ifError(result.error); return result;
   };
   assert.equal(runFinal().status, 0);
-  for (const relative of ['ETL-SQL-v1.2.3-osx-x64.zip', 'etl-sql-vscode-1.2.3-darwin-arm64.vsix', 'ETL-SQL_v1.2.3.dmg',
+  for (const relative of ['ETL-SQL-v1.2.3-osx-x64.zip', 'ETL-SQL-CLI-v1.2.3-osx-x64.zip', 'etl-sql-vscode-1.2.3-darwin-arm64.vsix', 'ETL-SQL_v1.2.3.dmg',
     'osx-x64-package-inputs.json', 'certified-osx-arm64-selection.json']) {
     const file = path.join(finalDraft, relative), original = readFileSync(file);
     writeFileSync(file, 'Replaced after attestation');

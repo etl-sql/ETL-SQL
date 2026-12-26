@@ -25,7 +25,7 @@ let next = 0;
 async function payload(directory, candidate = sha) {
   const evidence = path.join(directory, 'artifacts/native-packages/win-x64');
   mkdirSync(evidence, { recursive: true }); mkdirSync(path.join(directory, 'release'), { recursive: true });
-  for (const name of [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`]) writeFileSync(path.join(directory, 'release', name), `Synthetic accepted ${name}`);
+  for (const name of [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`, `ETL-SQL-CLI-v${version}-win-x64.zip`]) writeFileSync(path.join(directory, 'release', name), `Synthetic accepted ${name}`);
   await windowsPackages('create', path.join(directory, 'release'), candidate, version);
   const manifest = JSON.parse(readFileSync(path.join(directory, 'release/windows-package-inputs.json')));
   const summary = { schemaVersion: 1, commit: candidate, version, dirty: false, rid: 'win-x64', architecture: 'x64', status: 'Passed',
@@ -98,7 +98,7 @@ try {
   for (const text of [`Security: Loaded 1 allowed hosts.\n${version}+${'b'.repeat(40)}\n`, `${version}+${sha} (dirty)\n`]) {
     await assert.rejects(collect({ change: directory => { writeFileSync(path.join(directory, 'artifacts/native-packages/win-x64/cli-version.log'), text); } }), undefined, text);
   }
-  for (const relative of ['release/ETL-SQL-v1.2.3-win-x64.zip', 'release/etl-sql-vscode-1.2.3-win32-x64.vsix', 'release/windows-package-inputs.json',
+  for (const relative of ['release/ETL-SQL-v1.2.3-win-x64.zip', 'release/ETL-SQL-CLI-v1.2.3-win-x64.zip', 'release/etl-sql-vscode-1.2.3-win32-x64.vsix', 'release/windows-package-inputs.json',
     'artifacts/native-packages/win-x64/cli-version.log', 'artifacts/native-packages/win-x64/publish.log']) {
     await assert.rejects(collect({ change: directory => { unlinkSync(path.join(directory, relative)); } }));
     await assert.rejects(collect({ change: directory => { writeFileSync(path.join(directory, relative), 'Changed'); }, expectedSelection: selected }));

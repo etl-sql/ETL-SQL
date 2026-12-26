@@ -13,7 +13,7 @@ export const windowsHosts = Object.freeze([
     ['ETL-SQL.Portal', 'ETL-SQL-Portal'], ['ETL-SQL.Orchestrator.Service', 'ETL-SQL-Service'],
 ].map(([project, executable]) => ({ project: `src/${project}/${project}.csproj`, executable: `${executable}.exe` })));
 export const windowsPublishOptions = Object.freeze({ configuration: 'Release', rid: 'win-x64',
-    selfContained: true, singleFile: true, readyToRun: true, includeNativeLibrariesForSelfExtract: true });
+    selfContained: true, singleFile: false, readyToRun: true, includeNativeLibrariesForSelfExtract: false });
 function publishOptions(readyToRun) {
     if (typeof readyToRun !== 'boolean') throw new Error('Windows publish optimization must be a boolean.');
     return { ...windowsPublishOptions, readyToRun };
@@ -54,7 +54,12 @@ async function inventory(root) {
         }
     }
     await walk();
-    for (const name of [...windowsHosts.map(host => host.executable), 'appsettings.json']) {
+    const required = ['coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'ETL-SQL.Engine.dll', 'appsettings.json'];
+    for (const { executable } of windowsHosts) {
+        const stem = path.parse(executable).name;
+        required.push(executable, stem + '.dll', stem + '.deps.json', stem + '.runtimeconfig.json');
+    }
+    for (const name of required) {
         if (!files.some(file => file.path === name && file.bytes > 0)) throw new Error(`Missing Windows payload input: ${name}`);
     }
     return files;
