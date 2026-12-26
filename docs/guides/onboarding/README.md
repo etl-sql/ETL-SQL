@@ -15,7 +15,7 @@ see where engine and database work execute.
 | [Studio Guides](../studio/README.md) | First report, pipeline execution, and draft/recovery guidance for v0.21.0. |
 | [5-Minute Quickstart](QUICKSTART.md) | Run a pipeline with built-in `MOCKDB()` after installing the CLI or VS Code extension. |
 | [Thinking in Pipelines (User Manual)](getting-started.md) | Transition from single-database SQL to multi-context data orchestration. |
-| [Migration Guide](migration-guide.md) | Release baseline notes and migration checklist for upgrading scripts to v0.18.0. |
+| [Migration Guide](migration-guide.md) | Review current upgrade notes and check existing scripts for breaking changes. |
 
 ---
 
