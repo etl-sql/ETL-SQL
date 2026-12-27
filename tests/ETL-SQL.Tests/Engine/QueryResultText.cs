@@ -43,7 +43,11 @@ internal static class QueryResultText
         {
             if (log != null) logger.OnMessage -= Collect;
         }
-        var table = evaluator.LastResult!;
+        return Describe(evaluator.LastResult!, sorted);
+    }
+
+    public static string Describe(DataTable table, bool sorted = true)
+    {
         // Read by name, as the hosts do.
         var rows = table.Rows.Select(row => string.Join(",", table.ColumnNames.Select(name =>
             Convert.ToString(row[name] ?? "null", CultureInfo.InvariantCulture))));
