@@ -1,8 +1,9 @@
 # FLATFILE
 
 General-purpose connector for delimited (CSV/TSV) and fixed-width text files — the most flexible
-file-based connector. When querying a `FLATFILE` connection via `SELECT`, the table name is `FILE` and
-columns are named from the header row, or `Column1`, `Column2`, … when there is no header.
+file-based connector. Query the `FILE` table to read rows. By default, the first row supplies the
+column names. With `HEADER=OFF` and no explicit schema, delimited files use `Col1`, `Col2`, … in
+file order and keep the first row as data.
 
 Aliases: `CSV`, `TSV`
 
@@ -125,6 +126,10 @@ Flat file operations use local file system permissions or storage connector cred
 ```sql
 -- Pipe-delimited with explicit encoding
 CREATE CONNECTION csv_in AS FLATFILE(PATH='C:\Data\employees.csv', HEADER=ON, DELIMITER='PIPE', ENCODING='UTF8');
+
+-- For a first row of APPT-6001|North|0, this returns APPT-6001 and 0.
+CREATE CONNECTION received AS FLATFILE(PATH='waits.psv', HEADER=OFF, DELIMITER='PIPE');
+SELECT Col1, Col3 FROM received.FILE;
 
 -- Easy button: compress (ZIP) then encrypt on write, decrypt then unzip on read
 CREATE CONNECTION secure_file AS FLATFILE(PATH='C:\Data\payroll.csv', COMPRESS=ON, ENCRYPT=ON, PASSWORD='SECRET:payroll/file_key');

@@ -164,6 +164,41 @@ public sealed class FileOptionValueTests : IDisposable
         Assert.Contains("COUNT_AT_END", error.Message);
     }
 
+    [Theory]
+    [InlineData("*")]
+    [InlineData("Col1, Col3")]
+    public async Task HeaderlessFlatFile_PreservesFirstRowAndGeneratedNames(string projection)
+    {
+        var path = PathOf("waits.psv");
+        await File.WriteAllTextAsync(path, "APPT-6001|North|0\nAPPT-6002|North|12\n", CancellationToken.None);
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"""
+            CREATE CONNECTION received AS FLATFILE(PATH='{path}', HEADER=OFF, DELIMITER='PIPE');
+            SELECT {projection} FROM received.FILE;
+            """);
+
+        Assert.Equal(new[] { "Col1", "Col2", "Col3" }, await evaluator.Connections["received"].GetColumnsAsync());
+        var rows = evaluator.LastResult!.Rows;
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("APPT-6001", rows[0]["Col1"]?.ToString());
+        Assert.Equal("0", rows[0]["Col3"]?.ToString());
+        Assert.Equal("APPT-6002", rows[1]["Col1"]?.ToString());
+        Assert.Equal("12", rows[1]["Col3"]?.ToString());
+    }
+
+    [Fact]
+    public async Task HeaderlessFlatFile_RejectsColumn1AsAnUnknownName()
+    {
+        var path = PathOf("waits.psv");
+        await File.WriteAllTextAsync(path, "APPT-6001|North|0\n", CancellationToken.None);
+        await using var evaluator = New();
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(evaluator, $"""
+            CREATE CONNECTION received AS FLATFILE(PATH='{path}', HEADER=OFF, DELIMITER='PIPE');
+            SELECT Column1, Column3 FROM received.FILE;
+            """));
+        Assert.Contains("Unknown column 'Column1'", error.Message);
+    }
+
     private string PathOf(string file) => Path.Combine(_root, file).Replace('\\', '/');
 
     private Evaluator New()
