@@ -142,6 +142,45 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.Equal("true", e.Tags["pii"]);
         }
 
+        /// <summary>Earlier versions stored what the script said, so old rows are masked when they are read.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ASecretInStoredLineageIsNotShown(bool storedByAnEarlierVersion)
+        {
+            await _store.InitializeAsync();
+            var catalog = (ILineageCatalogStore)_store;
+            const string formula = "CONCAT(c, 'password=hunter22')";
+            const string text = "Uses password=hunter22";
+            var entry = MakeEntry("Fact", tags: new Dictionary<string, string> { ["d"] = text, ["pii"] = "true" });
+            entry.TransformationExpression = formula;
+            entry.DerivedFromDescriptions = text;
+            await catalog.SaveLineageAsync([entry], "Job1", null, DateTime.UtcNow);
+
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_dbPath};Pooling=False");
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            if (storedByAnEarlierVersion)
+            {
+                command.CommandText = "UPDATE lineage_history SET transformation_expression = @f, derived_from_descriptions = @t, tags = @tags";
+                command.Parameters.AddWithValue("@f", formula);
+                command.Parameters.AddWithValue("@t", text);
+                command.Parameters.AddWithValue("@tags", System.Text.Json.JsonSerializer.Serialize(entry.Metadata));
+                Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            }
+            else
+            {
+                command.CommandText = "SELECT transformation_expression FROM lineage_history";
+                Assert.DoesNotContain("hunter22", (string)(await command.ExecuteScalarAsync())!);
+            }
+
+            var shown = Assert.Single(await catalog.GetRecentLineageAsync());
+            Assert.StartsWith("CONCAT(c, ", shown.TransformationExpression);
+            Assert.StartsWith("Uses ", shown.DerivedFromDescriptions);
+            Assert.Equal("true", shown.Tags["pii"]);
+            Assert.DoesNotContain("hunter22", System.Text.Json.JsonSerializer.Serialize(shown));
+        }
+
         [Fact]
         public async Task GetHistoryForTable_CaseInsensitive()
         {

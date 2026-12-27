@@ -245,7 +245,7 @@ Kept:
   disposed or cancelled.
 - `Services/PortalDesignerSchemaService.cs:138` — falls back to datasource columns.
 - `Services/PortalStorageUsageSampler.cs:119` — files disappear while a shared root is sampled.
-- `Services/ReportStructureService.cs:233`, `:235`, `:299` — cross-script lineage enrichment is
+- `Services/ReportStructureService.cs:234`, `:236`, `:300` — cross-script lineage enrichment is
   optional for the structure render, which falls back to persisted lineage.
 
 ## SW003 — `src/ETL-SQL.App` (reviewed 2026-11-30)

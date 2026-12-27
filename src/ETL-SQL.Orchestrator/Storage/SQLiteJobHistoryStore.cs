@@ -2910,9 +2910,9 @@ namespace ETL_SQL.Orchestrator.Storage
                     cmd.AddParam("@file", (object?)entry.SourceFile ?? DBNull.Value);
                     cmd.AddParam("@line", entry.Line);
                     cmd.AddParam("@tkind", entry.TransformationKind == ETL_SQL.Core.TransformationKind.Unknown ? (object)DBNull.Value : entry.TransformationKind.ToString());
-                    cmd.AddParam("@texpr", (object?)entry.TransformationExpression ?? DBNull.Value);
+                    cmd.AddParam("@texpr", (object?)SecretRedactor.Redact(entry.TransformationExpression) ?? DBNull.Value);
                     cmd.AddParam("@fns", JsonSerializer.Serialize(entry.FunctionsApplied ?? (IReadOnlyList<string>)System.Array.Empty<string>()));
-                    cmd.AddParam("@derived", (object?)entry.DerivedFromDescriptions ?? DBNull.Value);
+                    cmd.AddParam("@derived", (object?)SecretRedactor.Redact(entry.DerivedFromDescriptions) ?? DBNull.Value);
                     await cmd.ExecuteNonQueryAsync();
                 }
                 await transaction.CommitAsync();
@@ -3234,6 +3234,10 @@ namespace ETL_SQL.Orchestrator.Storage
             return await ReadLineageHistoryAsync(cmd);
         }
 
+        /// <summary>
+        /// Every query of the stored lineage reads its rows here. Versions before 0.24 stored formulas and descriptions as the
+        /// script had them, so they are masked again.
+        /// </summary>
         private static async Task<IEnumerable<LineageHistoryEntry>> ReadLineageHistoryAsync(DbCommand cmd)
         {
             var results = new List<LineageHistoryEntry>();
@@ -3253,14 +3257,14 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.IsDBNull(5) ? null : reader.GetString(5),
                     sourceTables,
                     reader.GetString(7),
-                    tags,
+                    SecretRedactor.RedactValues(tags),
                     reader.IsDBNull(9) ? null : reader.GetString(9),
                     reader.IsDBNull(10) ? 0 : reader.GetInt32(10),
                     sourceColumns,
                     reader.IsDBNull(12) ? null : reader.GetString(12),
-                    reader.IsDBNull(13) ? null : reader.GetString(13),
+                    reader.IsDBNull(13) ? null : SecretRedactor.Redact(reader.GetString(13)),
                     functions,
-                    reader.IsDBNull(15) ? null : reader.GetString(15),
+                    reader.IsDBNull(15) ? null : SecretRedactor.Redact(reader.GetString(15)),
                     reader.GetString(16)
                 ));
             }

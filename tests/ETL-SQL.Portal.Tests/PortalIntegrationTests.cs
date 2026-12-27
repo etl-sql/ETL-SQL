@@ -2204,6 +2204,52 @@ CREATE VISUAL Total AS CARD (
             s["column"]!.GetValue<string>() == "total");
     }
 
+    /// <summary>Who can view a report sees its lineage, but not the script. A secret in a formula must not reach them.</summary>
+    [Theory]
+    [InlineData("structure")]
+    [InlineData("dependencies")]
+    public async Task ReportLineageMasksSecretsInFormulasAndDescriptions(string page)
+    {
+        var token = await GetAdminTokenAsync();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var dataset = $"&masked_{suffix}";
+        var folderRes = await AuthPost(token, "/api/folders", new { name = $"Masked {suffix}", parentId = (int?)null });
+        var folderId = (await folderRes.Content.ReadFromJsonAsync<JsonObject>(_json))!["id"]!.GetValue<int>();
+        var scriptPath = Path.Combine(_factory.TempDir, "scripts", $"masked_{suffix}.rptsql");
+        await File.WriteAllTextAsync(scriptPath,
+            $"USE DATASET {dataset};\n" +
+            "SELECT CONCAT(c, 'password=hunter22') AS total /* @d: Uses password=hunter22; @owner: token=hunter22 */ INTO #sales FROM edw.Sales;\n" +
+            $"SELECT * INTO #more FROM {dataset};\n" +
+            "CREATE VISUAL salesBar AS BAR (SOURCE = #sales, MAPPINGS (X = total, Y = total));\n" +
+            "CREATE VISUAL moreBar AS BAR (SOURCE = #more, MAPPINGS (X = kept, Y = kept));\n" +
+            "CREATE PAGE Main AS DASHBOARD( STRUCTURE = 'A B', MAP ( 'A' = salesBar, 'B' = moreBar ) );\n");
+        var publishRes = await AuthPost(token, "/api/reports", new { folderId, name = $"Masked {suffix}", description = "masked", scriptPath });
+        Assert.Equal(HttpStatusCode.Created, publishRes.StatusCode);
+        var reportId = (await publishRes.Content.ReadFromJsonAsync<JsonObject>(_json))!["id"]!.GetValue<int>();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+            db.Datasets.Add(new Dataset
+            {
+                Name = dataset,
+                FolderPath = $"/Masked {suffix}",
+                ParquetFilePath = Path.Combine(_factory.TempDir, "datasets", $"{suffix}.parquet"),
+                OwningReportId = reportId,
+                SourceQuery = "SELECT CONCAT(kept_from, 'password=hunter22') AS kept FROM edw.Sales",
+                AccessLevel = DatasetAccessLevel.Private,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var res = await AuthGet(token, $"/api/reports/{reportId}/{page}");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var body = await res.Content.ReadAsStringAsync();
+        Assert.Contains("CONCAT(c, ", body);
+        if (page == "structure") Assert.Contains("CONCAT(kept_from, ", body);
+        Assert.Contains("Uses ", body);
+        Assert.DoesNotContain("hunter22", body);
+    }
+
     [Fact]
     [Trait("Category", "Smoke.Portal")]
     public async Task Structure_ExpandsRawSelectStarFromPersistedCatalogLineage()

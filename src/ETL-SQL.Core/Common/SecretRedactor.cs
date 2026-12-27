@@ -81,6 +81,10 @@ public static partial class SecretRedactor
             || value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>The same names with masked values, for tags and descriptions that a script wrote.</summary>
+    public static Dictionary<string, string> RedactValues(IReadOnlyDictionary<string, string> values) =>
+        values.ToDictionary(v => v.Key, v => Redact(v.Value)!, (values as Dictionary<string, string>)?.Comparer);
+
     public static string? Redact(string? text)
     {
         if (string.IsNullOrEmpty(text)) return text;

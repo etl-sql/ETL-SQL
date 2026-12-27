@@ -1,7 +1,7 @@
 {
   "version": 2,
   "createdAt": "2026-11-28T17:24:15.4772465+00:00",
-  "updatedAt": "2026-12-26T08:35:23.8007356+00:00",
+  "updatedAt": "2026-12-27T04:59:55.6268515+00:00",
   "description": "Initial baseline created by 'slopwatch init' on 2026-11-28 17:24:15 UTC",
   "entries": [
     {
@@ -1056,24 +1056,6 @@
       "codeSnippet": "catch { }",
       "message": "Empty catch block swallows exceptions without handling",
       "baselinedAt": "2026-11-28T17:24:15.4783235+00:00"
-    },
-    {
-      "hash": "f747a69407bfc13b",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Portal/Services/ReportStructureService.cs",
-      "lineNumber": 233,
-      "codeSnippet": "catch { /* never let enrichment fail the structure render */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783248+00:00"
-    },
-    {
-      "hash": "feeeda0e38c2b6f4",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Portal/Services/ReportStructureService.cs",
-      "lineNumber": 235,
-      "codeSnippet": "catch { /* never let enrichment fail the structure render */ }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4783264+00:00"
     },
     {
       "hash": "14125564e79ad286",
@@ -6492,6 +6474,24 @@
       "codeSnippet": "Task.Delay(50)",
       "message": "Test uses Task.Delay(50) which may indicate a timing-dependent test",
       "baselinedAt": "2026-12-26T08:35:23.7998573+00:00"
+    },
+    {
+      "hash": "3a2f3a81bfe04c5a",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.Portal/Services/ReportStructureService.cs",
+      "lineNumber": 234,
+      "codeSnippet": "catch { /* never let enrichment fail the structure render */ }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-27T04:59:55.6259304+00:00"
+    },
+    {
+      "hash": "6a6a1ee8013ce820",
+      "ruleId": "SW003",
+      "filePath": "src/ETL-SQL.Portal/Services/ReportStructureService.cs",
+      "lineNumber": 236,
+      "codeSnippet": "catch { /* never let enrichment fail the structure render */ }",
+      "message": "Empty catch block swallows exceptions without handling",
+      "baselinedAt": "2026-12-27T04:59:55.6259483+00:00"
     }
   ]
 }
