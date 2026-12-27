@@ -127,6 +127,21 @@ try {
     await assert.rejects(exercise(copy => { copy[`${root}/runs/100/artifacts?per_page=100`][0].total_count = 2; }), /Incomplete/);
     await assert.rejects(exercise(copy => { copy[`${root}/runs/100/attempts/1/jobs?per_page=100`] = page('jobs', []); }), /original/);
     let clock = now;
+    // GitHub answers with a total that does not match the rows while it adds jobs (#529).
+    const changing = async (wrongAnswers) => {
+        let calls = 0, time = Date.parse('2026-07-10T00:00:00Z');
+        const query = async () => { calls++; return calls <= wrongAnswers ? [{ total_count: 2, workflow_runs: [] }] : page('workflow_runs', []); };
+        const error = await waitForWindowsPayload(context, { query, registrationMs: 200000, intervalMs: 20000, report: () => {},
+            clock: () => time, sleep: async ms => { time += ms; } }).then(() => null, failure => failure);
+        return { calls, message: error?.message };
+    };
+    assert.match((await changing(3)).message, /No matching Windows producer/, 'A changing list must be read again.');
+    const stuck = await changing(Infinity);
+    assert.match(stuck.message, /Incomplete or duplicate Windows producer inventory/);
+    assert.equal(stuck.calls, 5, 'A list that stays wrong must fail.');
+    let wrongOnce = 0;
+    await assert.rejects(waitForWindowsPayload(context, { query: async () => { wrongOnce++; return [{}]; }, sleep: async () => {} }), /Incomplete/);
+    assert.equal(wrongOnce, 1, 'An answer without rows must fail at once.');
     await assert.rejects(waitForWindowsPayload(context, { query: async () => page('workflow_runs', []), registrationMs: 2,
         clock: () => clock, sleep: async () => { clock++; }, intervalMs: 1, report: () => {} }), /No matching/);
 
