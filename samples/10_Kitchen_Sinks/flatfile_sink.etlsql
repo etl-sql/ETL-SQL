@@ -5,7 +5,7 @@ SET ALLOW_FILE_TYPE_ACCESS = '.dat';
 IF NOT DIRECTORY_EXISTS('samples/output') CREATE DIRECTORY 'samples/output';
 IF FILE_EXISTS('samples/output/std.csv') DELETE FILE 'samples/output/std.csv';
 IF FILE_EXISTS('samples/output/pipe.txt') DELETE FILE 'samples/output/pipe.txt';
-IF FILE_EXISTS('samples/output/data.tsv.gz') DELETE FILE 'samples/output/data.tsv.gz';
+IF FILE_EXISTS('samples/output/tab_data.zip') DELETE FILE 'samples/output/tab_data.zip';
 IF FILE_EXISTS('samples/output/secret.csv.pgp') DELETE FILE 'samples/output/secret.csv.pgp';
 IF FILE_EXISTS('samples/output/fixed.dat') DELETE FILE 'samples/output/fixed.dat';
 IF FILE_EXISTS('samples/output/custom.csv') DELETE FILE 'samples/output/custom.csv';
@@ -30,11 +30,11 @@ INSERT INTO pipe_no_head.FILE SELECT * FROM #sample;
 PRINT 'Inserted ' + @@ROWCOUNT + ' rows into pipe.txt';
 SELECT * FROM pipe_no_head.FILE;
 
--- 3. Tab-delimited, GZip Compressed
+-- 3. Tab-delimited, compressed (writes tab_data.zip with tab_data.tsv inside)
 PRINT 'Testing Tab-delimited, Compressed...';
-CREATE CONNECTION tab_gz AS FLATFILE('samples/output/data.tsv.gz', DELIMITER='	', COMPRESS=ON);
+CREATE CONNECTION tab_gz AS FLATFILE('samples/output/tab_data.tsv', DELIMITER='	', COMPRESS=ON);
 INSERT INTO tab_gz.FILE SELECT * FROM #sample;
-PRINT 'Inserted ' + @@ROWCOUNT + ' rows into data.tsv.gz';
+PRINT 'Inserted ' + @@ROWCOUNT + ' rows into tab_data.zip';
 SELECT * FROM tab_gz.FILE;
 
 -- 4. Encrypted CSV

@@ -91,8 +91,9 @@ The `cryptography` section sets floors for the cryptography scripts produce. Bot
 
 - `forbidLegacyAlgorithms` (`Security:ForbidLegacyCrypto`) refuses legacy output a script opted into
   with `PGP_ALLOW_LEGACY = ON`, such as TripleDES or SHA-1 PGP. Reading old files is not affected.
-- `requirePgpIntegrity` (`Security:RequirePgpIntegrity`) refuses to decrypt PGP files that carry no
-  integrity packet. Old partner software may still send those; check before turning it on.
+- `requirePgpIntegrity` (`Security:RequirePgpIntegrity`) refuses PGP files that carry no
+  integrity packet, even when a script sets `PGP_REQUIRE_INTEGRITY = OFF`. Without the policy, that option
+  reads them. Old partner software may still send such files; check before turning it on.
 
 The same keys in local `appsettings.json` apply on unenrolled machines and can only make the rule
 stricter. See [ENCRYPT / DECRYPT FILE](../../reference/file-operations/encrypt-file.md#pgp-algorithms).

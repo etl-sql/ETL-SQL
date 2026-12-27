@@ -154,7 +154,7 @@ The data-file allowlist includes:
 ```text
 .csv .json .parquet .avro .db .enc .pgp .asc .gpg .sig .key .pub .pem
 .gz .tar .tgz .7z .txt .sql .log .xlsx .xml .yaml .yml .ini .md .zip .dat
-.tsv .psv .fixed .etlds .etlsnap
+.tsv .psv .fixed .etlds .etlenc .etlsnap
 ```
 
 Unknown extensions are blocked by default. A session can permit an unknown extension with:
@@ -344,17 +344,23 @@ Security implication: machine-bound data is intended to stay local to the deploy
 
 ETL-SQL supports:
 
-- Password-based file encryption using AES-256-CBC, PBKDF2-derived encryption/HMAC keys, and HMAC-SHA256 authentication for current-format files.
-- SSH/RSA-wrapped AES file encryption for key-pair workflows (`KEYFILE`): a random AES-256 key wrapped
-  with RSA-OAEP-SHA256. New output refuses RSA keys under 2048 bits and warns under 3072. Old files
-  still decrypt, with a warning for a small key.
-- PGP encryption and decryption for partner/file-exchange workflows. Output uses AES-256 and SHA-512
+- Standard OpenPGP for every file a user encrypts, with a password (`PASSWORD`) or a public key (`PGP_KEY`), in
+  `ENCRYPT FILE`, `ENCRYPT DIRECTORY` and file connections. A password is stretched with salted, iterated
+  SHA-256 or SHA-512 at the highest count the format allows. Output uses AES-256 with an integrity check, and SHA-512
   signatures. `PGP_CIPHER`, `PGP_HASH`, `PGP_COMPRESSION` and `PGP_ARMOR` match a partner's spec.
   TripleDES and SHA-1 need `PGP_ALLOW_LEGACY = ON`, are logged with a security event, and are
-  refused under the policy `Security:ForbidLegacyCrypto`. A PGP file with no integrity packet
-  decrypts with a warning, or is refused with `PGP_REQUIRE_INTEGRITY = ON` or the policy
-  `Security:RequirePgpIntegrity`. Keys from `CREATE PGP_KEY_PAIR` ask partners for AES-256 and
+  refused under the policy `Security:ForbidLegacyCrypto`. A PGP file with no integrity check
+  is refused, because a change to it can't be detected. `PGP_REQUIRE_INTEGRITY = OFF` reads it, unless the
+  policy `Security:RequirePgpIntegrity` forbids that. Keys from `CREATE PGP_KEY_PAIR` ask partners for AES-256 and
   SHA-512. Before 0.24, PGP output used TripleDES and SHA-1.
+- An ETL-SQL format (AES-256-CBC with HMAC-SHA256) for files that stay inside ETL-SQL: `ENCRYPT = MACHINE` and
+  `PORTAL` (`.etlenc`), and dataset files.
+- Reading files from before 0.24, which `PASSWORD` and `KEYFILE` (an RSA-wrapped AES-256 key) wrote in the
+  ETL-SQL format. `KEYFILE` encrypts no new files.
+
+While an encrypted file is read or written, its plain content is in a temporary folder that only the account can
+open. The folder is deleted afterwards. If the run crashes, the next start of ETL-SQL, the Portal or the
+Orchestrator deletes it.
 
 Generated private keys are created owner-only on Linux and macOS, are never replaced without
 `OVERWRITE = ON`, and log a warning when they have no passphrase.

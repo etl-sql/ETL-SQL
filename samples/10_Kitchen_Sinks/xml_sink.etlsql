@@ -16,9 +16,9 @@ INSERT INTO xml_root.FILE SELECT * FROM #sample;
 PRINT 'Inserted into root.xml';
 SELECT * FROM xml_root.FILE;
 
--- 3. Compressed XML
+-- 3. Compressed XML (COMPRESS=ON writes xml_data.zip with xml_data.xml inside)
 PRINT 'Testing Compressed XML...';
-CREATE CONNECTION xml_gz AS XML('samples/output/data.xml.gz', COMPRESS=ON);
+CREATE CONNECTION xml_gz AS XML('samples/output/xml_data.xml', COMPRESS=ON);
 INSERT INTO xml_gz.FILE SELECT * FROM #sample;
-PRINT 'Inserted into data.xml.gz';
+PRINT 'Inserted into xml_data.zip';
 SELECT * FROM xml_gz.FILE;

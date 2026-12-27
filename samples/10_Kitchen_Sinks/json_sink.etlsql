@@ -3,7 +3,7 @@ SET WHAT_IF OFF;
 
 -- INSERT appends: start each run from fresh files.
 DELETE FILE 'samples/output/std.json';
-DELETE FILE 'samples/output/data.json.zip';
+DELETE FILE 'samples/output/json_data.zip';
 
 SELECT 1 AS ID, 'Alice' AS Name, 'HR' AS Dept INTO #sample;
 INSERT INTO #sample VALUES (2, 'Bob', 'IT');
@@ -20,8 +20,8 @@ PRINT 'Testing JSON with Root Path...';
 CREATE CONNECTION json_root AS JSON('json_nested_orders.json', ROOT_PATH='$.data.orders');
 SELECT * FROM json_root.FILE;
 
--- 3. Compressed JSON (COMPRESS=ON writes a ZIP archive; a path not ending in .zip gets .zip added)
+-- 3. Compressed JSON (COMPRESS=ON writes json_data.zip with json_data.json inside)
 PRINT 'Testing Compressed JSON...';
-CREATE CONNECTION json_gz AS JSON('samples/output/data.json.zip', COMPRESS=ON);
+CREATE CONNECTION json_gz AS JSON('samples/output/json_data.json', COMPRESS=ON);
 INSERT INTO json_gz.FILE SELECT * FROM #sample;
 SELECT * FROM json_gz.FILE;

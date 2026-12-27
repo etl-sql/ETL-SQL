@@ -106,7 +106,7 @@ for something else. They work with `PGP_KEY` and with `PASSWORD`.
   list gets AES-256.
 - Legacy output logs a warning and records a security event every run. Organization policy
   `Security:ForbidLegacyCrypto` refuses it outright.
-- Reading never needs these options. `DECRYPT FILE` and `VERIFY FILE SIGNATURE` open whatever the
+- Reading doesn't need the other options. `DECRYPT FILE` and `VERIFY FILE SIGNATURE` open whatever the
   file uses, old 3DES, CAST5 and SHA-1 files included.
 - A change to a file with no integrity packet (old PGP software) can't be detected, so such a
   file is refused. `PGP_REQUIRE_INTEGRITY = OFF` on `DECRYPT FILE` reads it with a warning.
