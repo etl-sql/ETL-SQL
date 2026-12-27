@@ -227,7 +227,7 @@ public sealed class DatasetAdminPageTests(DatasetAdminFixture fixture)
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var config = scope.ServiceProvider.GetRequiredService<PortalConfig>();
         Assert.False(string.IsNullOrWhiteSpace(config.Dataset.AtRestKey));
-        await new EncryptionOptions(new Dictionary<string, string> { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = config.Dataset.AtRestKey! })
+        await EncryptionOptions.ForDatasetFile(new() { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = config.Dataset.AtRestKey! })
             .EncryptFileAsync(plain, path, CancellationToken.None);
         var dataset = new Dataset
         {
