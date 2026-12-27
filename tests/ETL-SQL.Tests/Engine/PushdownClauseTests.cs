@@ -76,6 +76,35 @@ public class PushdownClauseTests
         Assert.Single(database.Queries);
     }
 
+    // The parts of a function call after its arguments, and DISTINCT, were left out (#533).
+    [Theory]
+    [InlineData("MSSQL", "SELECT COUNT(DISTINCT id) AS n FROM db.t", "COUNT(DISTINCT id)")]
+    [InlineData("ORACLE", "SELECT SUM(DISTINCT id + id) AS n FROM db.t", "SUM(DISTINCT (id + id))")]
+    [InlineData("MYSQL", "SELECT id FROM db.t GROUP BY id HAVING AVG(DISTINCT id) > 1", "AVG(DISTINCT id)")]
+    [InlineData("POSTGRES", "SELECT JSON_AGG(DISTINCT id) AS n FROM db.t", "JSON_AGG(DISTINCT id)")]
+    [InlineData("POSTGRES", "SELECT COUNT(*) FILTER (WHERE id > 1) AS n FROM db.t", "COUNT(*) FILTER (WHERE (id > @p0))")]
+    [InlineData("POSTGRES", "SELECT JSON_AGG(id) FILTER (WHERE id > 1) AS n FROM db.t", "JSON_AGG(id) FILTER (WHERE (id > @p0))")]
+    public async Task Every_part_of_an_aggregate_is_sent(string dialect, string script, string expected)
+    {
+        var database = new RecordingDatabase(dialect);
+        await RunAsync(script, database);
+        Assert.Contains(expected, Assert.Single(database.Queries));
+    }
+
+    [Theory]
+    [InlineData("MSSQL", "SELECT COUNT(id) FILTER (WHERE id > 1) AS n FROM db.t", "n: 2")]
+    [InlineData("MYSQL", "SELECT id FROM db.t GROUP BY id HAVING COUNT(*) FILTER (WHERE id > 1) = 1", "id: 2 | 3")]
+    [InlineData("POSTGRES", "CREATE TABLE #x (n INT); INSERT INTO #x VALUES (3); SELECT COUNT(*) FILTER (WHERE id IN (SELECT n FROM #x)) AS n FROM db.t", "n: 1")]
+    [InlineData("MSSQL", "SELECT STRING_AGG(id, '-') WITHIN GROUP (ORDER BY id DESC) AS s FROM db.t", "s: 3-2-1")]
+    [InlineData("POSTGRES", "SELECT PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY id) AS p FROM db.t", "p: 2")]
+    [InlineData("MSSQL", "SELECT id FROM db.t ORDER BY ROW_NUMBER() OVER (ORDER BY id DESC)", "id: 3 | 2 | 1")]
+    public async Task The_engine_runs_an_aggregate_that_the_database_is_not_sent(string dialect, string script, string expected)
+    {
+        var database = new RecordingDatabase(dialect);
+        Assert.Equal(expected, await RunAsync(script, database));
+        Assert.Empty(database.Queries);
+    }
+
     [Fact]
     public async Task Paged_foreach_keeps_the_limit_of_the_query()
     {

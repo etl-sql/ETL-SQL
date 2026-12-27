@@ -9,6 +9,8 @@ public class PostgresDialect : DefaultSqlDialect
 
     public override bool SupportsNullsOrdering => true;
 
+    public override bool SupportsFilter => true;
+
     public override string RewriteIdentifier(string name)
     {
         var upper = name.ToUpperInvariant();

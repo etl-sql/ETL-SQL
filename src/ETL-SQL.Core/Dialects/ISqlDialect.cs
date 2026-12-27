@@ -17,6 +17,9 @@ public interface ISqlDialect
 
     /// <summary>True when the source reads <c>NULLS FIRST</c> and <c>NULLS LAST</c> in <c>ORDER BY</c>.</summary>
     bool SupportsNullsOrdering { get; }
+
+    /// <summary>True when an aggregate can have <c>FILTER (WHERE ...)</c>.</summary>
+    bool SupportsFilter => false;
     string FormatTop(string compiledTop, bool percent, bool withTies);
     string FormatOffsetLimit(string? compiledOffset, string? compiledLimit);
 

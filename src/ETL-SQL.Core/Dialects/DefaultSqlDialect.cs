@@ -33,6 +33,8 @@ public class DefaultSqlDialect : ISqlDialect
 
     public virtual bool SupportsNullsOrdering => false;
 
+    public virtual bool SupportsFilter => false;
+
     public virtual string FormatStringConcat(string left, string right) => $"{left} || {right}";
 
     public virtual string FormatTop(string compiledTop, bool percent, bool withTies) => "";

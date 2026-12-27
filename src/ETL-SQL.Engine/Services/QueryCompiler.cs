@@ -5,6 +5,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Dialects;
+using ETL_SQL.Engine.Engines;
 
 namespace ETL_SQL.Engine.Services;
 /// <summary>
@@ -84,10 +85,7 @@ public class QueryCompiler(Evaluator evaluator)
             };
             return $"({CompileExpressionInternal(bin.Left, dialect)} {op} {CompileExpressionInternal(bin.Right, dialect)})";
         }
-        if (e is FunctionCallExpression f)
-        {
-            return dialect.RewriteFunctionCall(f.FunctionName, f.Arguments, arg => CompileExpressionInternal(arg, dialect));
-        }
+        if (e is FunctionCallExpression f) return CompileFunction(f, dialect);
         if (e is VariableExpression v)
         {
             var val = DeclaredVariable(v.Name);
@@ -109,6 +107,22 @@ public class QueryCompiler(Evaluator evaluator)
             return "(" + string.Join(", ", list.Items.Select(item => CompileExpressionInternal(item, dialect))) + ")";
         }
         return e?.ToSql() ?? "";
+    }
+
+    // COMPAT_BREAK: 0.24 — DISTINCT, FILTER, WITHIN GROUP and OVER were left out, so the database returned other values (#533).
+    private string CompileFunction(FunctionCallExpression f, ISqlDialect dialect)
+    {
+        if (f.Window != null) throw CannotSend("OVER");
+        if (f.WithinGroupOrderBy is { Count: > 0 }) throw CannotSend("WITHIN GROUP");
+        if (f.Filter != null && !dialect.SupportsFilter) throw CannotSend("FILTER");
+
+        // Every database has DISTINCT for these. The engine runs its other aggregates. An unknown one is the database's own.
+        if (f.IsDistinct && AggregateEngine.IsAggregateFunction(f) && f.FunctionName.ToUpperInvariant() is not ("COUNT" or "SUM" or "AVG" or "MIN" or "MAX"))
+            throw CannotSend($"{f.FunctionName.ToUpperInvariant()} with DISTINCT");
+
+        var sql = dialect.RewriteFunctionCall(f.FunctionName, f.Arguments, argument =>
+            (f.IsDistinct && ReferenceEquals(argument, f.Arguments[0]) ? "DISTINCT " : "") + CompileExpressionInternal(argument, dialect));
+        return f.Filter == null ? sql : $"{sql} FILTER (WHERE {CompileExpressionInternal(f.Filter, dialect)})";
     }
 
     /// <summary>

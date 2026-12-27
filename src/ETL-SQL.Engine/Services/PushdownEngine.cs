@@ -205,7 +205,7 @@ public class PushdownEngine(ILogger logger)
 
         // Check nested expressions
         if (expr is BinaryExpression bin) return HasSubqueries(bin.Left, analyzer) || HasSubqueries(bin.Right, analyzer);
-        if (expr is FunctionCallExpression f) return f.Arguments.Any(a => HasSubqueries(a, analyzer));
+        if (expr is FunctionCallExpression f) return f.Arguments.Any(a => HasSubqueries(a, analyzer)) || HasSubqueries(f.Filter, analyzer);
         if (expr is CaseExpression c) return c.WhenClauses.Any(w => HasSubqueries(w.Condition, analyzer) || HasSubqueries(w.Result, analyzer)) || HasSubqueries(c.ElseResult, analyzer);
 
         return false;
