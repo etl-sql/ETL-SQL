@@ -101,7 +101,9 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
                 else if (followLinks)
                 {
                     var target = Authorize(context, entry.FullName, directory.Access, validateFileType: false).CanonicalPath;
-                    if (linkTargets.Add(target)) pending.Push(target);
+                    if (!linkTargets.Add(target)) continue;
+                    if (entry is FileInfo) RequireAllowedContent(context, snapshot, directory, target, isDirectory: false, isLink: false);
+                    pending.Push(target);
                 }
             }
         }
@@ -117,7 +119,9 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
             if (isLink) securityService.ValidateNeverAllowed(path);
             else securityService.ValidatePath(path);
             if (IsMutation(directory.Access)) securityService.ValidateWriteAccess(path);
-            if (!isDirectory) EnforceWriteExtensions(snapshot, path, directory.Access);
+            if (isDirectory) return;
+            securityService.ValidateAdministratorFileType(path);
+            EnforceWriteExtensions(snapshot, path, directory.Access);
         }
         catch (SecurityException ex)
         {

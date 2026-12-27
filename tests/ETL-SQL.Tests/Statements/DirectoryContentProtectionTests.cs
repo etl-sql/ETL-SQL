@@ -147,6 +147,38 @@ public sealed class DirectoryContentProtectionTests : IDisposable
         Assert.True(File.Exists(P($"moved/{folder}/b.txt")) && File.Exists(P("out.zip")));
     }
 
+    /// <summary>
+    /// Only the administrator's own list applies to a folder's content. The built-in list does not, so a clean-up can
+    /// still delete a folder with an unknown or dangerous type in it.
+    /// </summary>
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task AFileTypeThatAnAdministratorBlocked_IsRefusedInAFolderToo()
+    {
+        static void Block(Evaluator evaluator) => ((IExecutionContext)evaluator).SecurityService.AdditionalBlockedExtensions.Add(".payroll");
+        Write("data/deep/a.PAYROLL", "SYNTHETIC");
+        Write("other/b.csv", "1");
+
+        foreach (var sql in new[]
+        {
+            $"COMPRESS DIRECTORY '{P("data")}' TO '{P("out.zip")}';",
+            $"COMPRESS DIRECTORY '{P("data")}' TO '{P("out.tar")}';",
+            $"COMPRESS FILE '{P("data")}' TO '{P("out2.zip")}';",
+            $"MOVE DIRECTORY '{P("data")}' TO '{P("moved")}';",
+            $"RENAME DIRECTORY '{P("data")}' TO '{P("renamed")}';",
+            $"MOVE DIRECTORY '{P("other")}' TO '{P("data")}' WITH (OVERWRITE = ON);",
+            $"DELETE DIRECTORY '{P("data")}' WITH (RECURSIVE = ON);",
+        })
+            await Refused(sql, "blocked by an administrator", Block);
+        Assert.Equal("SYNTHETIC", File.ReadAllText(P("data/deep/a.PAYROLL")));
+        Assert.True(File.Exists(P("other/b.csv")));
+        Assert.DoesNotContain(Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName), n => n!.StartsWith("out") || n is "moved" or "renamed");
+
+        Write("old/c.exe", "SYNTHETIC");
+        await RunAsync($"DELETE DIRECTORY '{P("old")}' WITH (RECURSIVE = ON);", Block);
+        Assert.False(Directory.Exists(P("old")));
+    }
+
     [Fact]
     public async Task AMoveCannotPutAFileInThePlaceOfAKey()
     {

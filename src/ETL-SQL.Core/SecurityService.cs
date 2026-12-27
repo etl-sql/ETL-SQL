@@ -815,6 +815,17 @@ public partial class SecurityService
     }
 
     /// <summary>
+    /// Refuses only the file types that an administrator blocked. For the content of a folder, where the general
+    /// lists of <see cref="ValidateFileType"/> do not apply.
+    /// </summary>
+    internal void ValidateAdministratorFileType(string path)
+    {
+        var ext = Path.GetExtension(path);
+        if (!string.IsNullOrEmpty(ext) && AdditionalBlockedExtensions.Contains(ext))
+            throw new SecurityException($"Access denied to file type {ext.ToLowerInvariant()}. It was blocked by an administrator.");
+    }
+
+    /// <summary>
     /// Prevents scripts from modifying or creating files that contain application logic (Script Immutability).
     /// </summary>
     public void ValidateWriteAccess(string path)

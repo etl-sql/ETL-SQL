@@ -15,7 +15,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | `Security:PathProtectionMode` | string | `Restricted` | Use `Restricted` for directory guardrails, `Defined` to require an approved zone, or `Unrestricted` only for standalone or eligible trusted local execution. Numeric values and unknown names are refused. |
 | `Security:ApprovedSafeZones` | array | `[]` | Use absolute, dedicated data directories. Enterprise approved roots limit access and do not grant a local exception. Tenant grants replace host zones. |
 | `Security:AdditionalBlockedPaths` | array | `[]` | Administrator-defined paths or path segment names to deny. Rooted entries match by canonical path prefix; relative entries match path segments. |
-| `Security:AdditionalBlockedExtensions` | array | `[]` | Extra file extensions to deny. These only add restrictions and cannot weaken built-in blocked extensions. |
+| `Security:AdditionalBlockedExtensions` | array | `[]` | Extra file extensions to deny, also inside a folder that a script copies, archives, moves or deletes. These only add restrictions and cannot weaken built-in blocked extensions. |
 
 > [!IMPORTANT]
 > Never add system directories (`C:\Windows`, `/etc`, `/root`, `.git`, `.ssh`) to `ApprovedSafeZones`. The engine blocks script reads/writes to `.sql`, `.etlsql`, and `.rptsql` files regardless of safe zones — this is the **Script Immutability Guardrail**.
