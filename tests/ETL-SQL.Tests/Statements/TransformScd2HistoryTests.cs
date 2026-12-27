@@ -123,10 +123,10 @@ public sealed class TransformScd2HistoryTests
     }
 
     [Theory]
-    [InlineData("(1,'C',1,'2025-01-01')", "2025-05-31", "id = '1'")]
-    [InlineData("(3,'new',1,'2025-01-01')", "2024-12-31", "id = '3'")]
+    [InlineData("(1,'C',1,'2025-01-01')", "2025-05-31")]
+    [InlineData("(3,'new',1,'2025-01-01')", "2024-12-31")]
     [Trait("CompatBreak", "0.24")]
-    public async Task ALateDate_IsRefused_NamesTheKey_AndChangesNothing(string row, string date, string key)
+    public async Task ALateDate_IsRefused_AndChangesNothing(string row, string date)
     {
         await using var ev = NewEvaluator(byRow: false);
         // Key 3 has closed versions only.
@@ -134,8 +134,8 @@ public sealed class TransformScd2HistoryTests
             + $"CREATE TABLE #snap (id INT, tier VARCHAR(10), amt INT, seen DATE); INSERT INTO #snap VALUES {row};");
         var before = await RowsAsync(ev);
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(ev, Load(date)));
-        Assert.Contains(key, error.Message);
         Assert.Contains("EFFECTIVE_DATE", error.Message);
+        Assert.Contains("a changed key (id)", error.Message);
         Assert.Equal(before, await RowsAsync(ev));
     }
 
@@ -188,7 +188,7 @@ public sealed class TransformScd2HistoryTests
             """);
         var before = await RowsAsync(ev);
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(ev, Load("2026-02-01")));
-        Assert.Contains("more than one current row for key id = '1'", error.Message);
+        Assert.Contains("more than one current row for a key (id)", error.Message);
         Assert.Equal(before, await RowsAsync(ev));
     }
 

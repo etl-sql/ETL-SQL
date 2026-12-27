@@ -355,7 +355,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 if (!TryGetDateTime(row[dateColumn], out var dt))
                 {
-                    throw new ExecutionException($"FILL_DATES could not convert {dateColumn} value '{TypeConverter.MessageText(row[dateColumn])}' to a date.");
+                    throw new ExecutionException($"FILL_DATES could not convert a value in column '{dateColumn}' to a date.");
                 }
                 template ??= row;
                 var bucket = NormalizeIntervalBucket(dt, interval);
@@ -998,7 +998,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 {
                     if (!TryGetDate(row[dateCol], out var dt))
                     {
-                        throw new ExecutionException($"PERIOD_COMPARISON could not convert {dateCol} value '{TypeConverter.MessageText(row[dateCol])}' to a date.");
+                        throw new ExecutionException($"PERIOD_COMPARISON could not convert a value in column '{dateCol}' to a date.");
                     }
                     return (Row: row, Date: dt);
                 })
@@ -1628,7 +1628,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 return parsedDate.Ticks;
             }
         }
-        throw new ExecutionException($"Cannot convert {algorithm} ORDER_COL '{orderCol}' value '{TypeConverter.MessageText(val)}' to a numeric or date value.");
+        throw new ExecutionException($"Cannot convert a value in {algorithm} ORDER_COL '{orderCol}' to a numeric or date value.");
     }
 
     private static decimal LinearInterpolate(decimal y0, decimal y1, decimal x0, decimal x1, decimal x)
@@ -1652,7 +1652,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
         {
-            throw new ExecutionException($"{algorithm} column '{column}' value '{DescribeValue(value)}' is not numeric.", ex);
+            // Without the inner error, which quotes the value.
+            throw new ExecutionException($"{algorithm} column '{column}' has a value that is not numeric.");
         }
     }
 
@@ -1664,7 +1665,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
         {
-            throw new ExecutionException($"{algorithm} column '{column}' value '{DescribeValue(value)}' is not numeric.", ex);
+            // Without the inner error, which quotes the value.
+            throw new ExecutionException($"{algorithm} column '{column}' has a value that is not numeric.");
         }
     }
 
@@ -2144,14 +2146,6 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         return u is "INT" or "INTEGER" or "BIGINT" or "SMALLINT" or "TINYINT";
     }
 
-    // Error text quotes at most a short prefix of a bad value: enough to find the row, without copying
-    // a long free-text or PII field into logs and run history.
-    private static string DescribeValue(object? value)
-    {
-        var text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
-        return text.Length <= 24 ? text : $"{text[..24]}... ({text.Length} chars)";
-    }
-
     private static void ValidateNumericColumn(List<Row> rows, string column, string algorithm)
     {
         foreach (var row in rows)
@@ -2165,7 +2159,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         result = 0m;
         if (val == null) return false;
         if (val is double dbl && !double.IsFinite(dbl) || val is float flt && !float.IsFinite(flt))
-            throw new ExecutionException($"{algorithm} column '{column}' value '{DescribeValue(val)}' is not a finite number.");
+            throw new ExecutionException($"{algorithm} column '{column}' has a value that is not a finite number.");
         result = ToDecimal(val, algorithm, column);
         return true;
     }
@@ -3017,7 +3011,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             var key = BuildGroupKey(srcRow, keyCols, context.CaseSensitiveComparison);
             if (!incomingByKey.TryAdd(key, srcRow))
                 throw new ExecutionException(
-                    $"{algoName} incoming source '{stagedSource.SourceName}' contains duplicate KEY_COLS row for {DescribeScd2Key(srcRow, keyCols)}.",
+                    $"{algoName} incoming source '{stagedSource.SourceName}' contains more than one row for a key ({string.Join(", ", keyCols)}).",
                     null, stmt.Line, stmt.Column);
             incomingOrder.Add(key);
         }
@@ -3033,7 +3027,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             // COMPAT_BREAK: 0.24.0 — one source row added a version for every open row (#569).
             if (isCurrent && !currentKeys.Add(key))
                 throw new ExecutionException(
-                    $"{algoName} target '{stmt.TargetTable.TableName}' has more than one current row for {DescribeScd2Key(existing, keyCols)}. " +
+                    $"{algoName} target '{stmt.TargetTable.TableName}' has more than one current row for a key ({string.Join(", ", keyCols)}). " +
                     $"Nothing was changed. Keep one row per key with {curCol} = 1, then run the load again.", null, stmt.Line, stmt.Column);
             if (!incomingByKey.ContainsKey(key)) continue;
             // The end of a current row is open, or a far date that stands for open.
@@ -3056,8 +3050,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             // COMPAT_BREAK: 0.24.0 — a late date wrote versions that end before they start, or overlap (#568).
             if (historyEnds.TryGetValue(key, out var latest) && effectiveDate < latest)
                 throw new ExecutionException(
-                    $"{algoName} EFFECTIVE_DATE {DescribeScd2Date(effectiveDate)} is before {DescribeScd2Date(latest)}, " +
-                    $"the latest date in the history of {DescribeScd2Key(incoming, keyCols)}. Nothing was changed. " +
+                    $"{algoName} EFFECTIVE_DATE {DescribeScd2Date(effectiveDate)} is before " +
+                    $"the latest date in the history of a changed key ({string.Join(", ", keyCols)}). Nothing was changed. " +
                     "Load snapshots in the order of their dates.", null, stmt.Line, stmt.Column);
             return BuildNewScd2Row(incoming, businessCols, fromCol, toCol, curCol, effectiveDate);
         }
@@ -3159,18 +3153,16 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             }
             catch (Exception ex) when (ex is ExecutionException or FormatException or OverflowException or InvalidCastException or ArgumentException)
             {
+                // Without the inner error, which quotes the value.
                 throw new ExecutionException(
-                    $"SCD2 cannot store the value '{DescribeValue(value)}' in column '{column.ColumnName}' of '{stmt.TargetTable.TableName}', which has the type {column.DataType}. " +
-                    "Nothing was changed.", ex);
+                    $"SCD2 cannot store a value of the snapshot in column '{column.ColumnName}' of '{stmt.TargetTable.TableName}', which has the type {column.DataType}. " +
+                    "Nothing was changed.");
             }
         }
     }
 
     private static string DescribeScd2Date(DateTime date) =>
         TypeConverter.ToInvariantText(date.TimeOfDay == TimeSpan.Zero ? DateOnly.FromDateTime(date) : date)!;
-
-    private static string DescribeScd2Key(Row row, IEnumerable<string> keyCols) =>
-        "key " + string.Join(", ", keyCols.Select(c => $"{c} = {(GetValue(row[c]) is { } value ? $"'{DescribeValue(TypeConverter.ToInvariantText(value))}'" : "NULL")}"));
 
     private static bool IsScd2CurrentRow(Row row, string curCol)
     {

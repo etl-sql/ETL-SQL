@@ -1119,7 +1119,7 @@ CREATE TABLE #t_hist_snap (id INT, amt INT);
 statement ok
 INSERT INTO #t_hist_snap VALUES (1, 46);
 
-statement error is before 2025-06-01, the latest date in the history of key id = '1'
+statement error is before the latest date in the history of a changed key
 TRANSFORM #t_hist FROM #t_hist_snap
 USING SCD2 (KEY_COLS = 'id', TRACK_COLS = 'amt', EFFECTIVE_DATE = '2025-05-01');
 
@@ -1152,6 +1152,6 @@ SELECT CAST(amt AS STRING) FROM #t_hist WHERE amt = 47;
 ----
 47.0
 
-statement error more than one current row for key id = '1'
+statement error more than one current row for a key
 TRANSFORM #t_hist FROM #t_hist_snap
 USING SCD2 (KEY_COLS = 'id', TRACK_COLS = 'amt', EFFECTIVE_DATE = '2026-03-01');

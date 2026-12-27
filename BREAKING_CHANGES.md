@@ -73,6 +73,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A. The errors are the ones for a single file, such as `Script Immutability Guardrail`.
 - **Earliest removal**: N/A
 
+### v0.24.0 — Runtime: `TRANSFORM` errors no longer contain data
+- **What changed**: Errors about a bad row name the table and the column, but not the value or the key. Error text is kept in logs and the job history.
+- **Who is affected**: Scripts that read a value from `ERROR_MESSAGE()` after a failed `TRANSFORM`.
+- **Migration**: Query the source for the row. The [`SCD2` page](docs/reference/transform/scd2.md#find-the-rows-behind-an-error) has examples.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: Encrypted files are standard OpenPGP (#539)
 - **What changed**: `PASSWORD` and `KEYFILE` wrote a format that only ETL-SQL could open, also in files named `.pgp`. `ENCRYPT FILE`, `ENCRYPT DIRECTORY` and file connections with `ENCRYPT = ON` now write OpenPGP (AES-256), which GnuPG, Kleopatra and other tools open. File connections take `PGP_KEY` and can sign. The names changed too: `ENCRYPT FILE ... PASSWORD` adds `.pgp` (was `.enc`); a connection to `sales.csv` with `COMPRESS` writes `sales.zip` (was `sales.csv.zip`), and `sales.zip.pgp` when it also encrypts (was `sales.csv.zip`, which no ZIP tool opened); `COMPRESS FILE 'sales.csv'` without a file name in `TO` writes `sales.zip` (was `sales.csv.zip`), and `DECOMPRESS FILE 'sales.zip'` without `TO` extracts to the folder `sales`; `ENCRYPT = MACHINE` and `PORTAL`, which still write the ETL-SQL format, use `.etlenc` (was `.pgp`). `KEYFILE` encrypts no new files. Dataset files and `EXPORT DATASET` are unchanged.
 - **Who is affected**: Scripts that use `ENCRYPT FILE` or `ENCRYPT DIRECTORY` with `PASSWORD` or `KEYFILE`, a file connection with `ENCRYPT` or `COMPRESS`, or `COMPRESS FILE` without a file name in `TO`. Jobs that pick the files up by name. Older ETL-SQL versions can't open the new files from a password; `DECRYPT FILE ... PASSWORD` needs 0.24.

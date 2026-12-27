@@ -30,12 +30,30 @@ The target is the only copy of its history, so a load that can't keep it exact f
 
 - **An existing target keeps its column names and types.** Snapshot values are converted to them, as `INSERT` does. A value that can't be converted is an error that names the column. Stored versions keep their exact values.
 - **The snapshot needs every column of the target,** apart from the three date and status columns. A column that only the snapshot has is added to a temporary table or file. A database table must already have it.
-- **Load snapshots in the order of their dates.** If a key changes and `EFFECTIVE_DATE` is before the latest date in its history, the load fails and names the key.
+- **Load snapshots in the order of their dates.** If a key changes and `EFFECTIVE_DATE` is before the latest date in its history, the load fails.
 - **A second change on the same day** closes the first version with `EffectiveTo` equal to `EffectiveFrom`. That version stays in the table, but a query for a date does not find it.
 - **`EffectiveTo` is exclusive.** It equals the `EffectiveFrom` of the next version, and is `NULL` for the current one. For a date `@d`, use `EffectiveFrom <= @d AND (EffectiveTo > @d OR EffectiveTo IS NULL)`.
 - **Only `TRACK_COLS` open a new version.** A change in another column alone is not stored.
 - **A key that is missing from the snapshot stays current.**
 - **The whole target is written back.** If another session changed a database table meanwhile, the load fails with [`DESTINATION_CHANGED`](../connectors/files/transactional-writes.md#merge-update-delete-and-transform-that-rewrite-the-whole-table). Run it again.
+
+## Find the rows behind an error
+
+Errors name the table and the key columns, but not the key, because logs and the job history keep the text. These queries find the rows:
+
+```sql
+-- "more than one row for a key" in the snapshot
+SELECT CustomerId, COUNT(*) AS n FROM #incoming_snapshot GROUP BY CustomerId HAVING COUNT(*) > 1;
+
+-- "more than one current row for a key" in the target
+SELECT CustomerId, COUNT(*) AS n FROM #dim_customer WHERE IsCurrent = 1 GROUP BY CustomerId HAVING COUNT(*) > 1;
+
+-- "before the latest date in the history": keys with a later version than the load's date
+SELECT CustomerId, EffectiveFrom, EffectiveTo FROM #dim_customer WHERE EffectiveFrom > '2026-01-01' OR EffectiveTo > '2026-01-01';
+
+-- "cannot store a value": values that don't fit the type of the target column
+SELECT CustomerId, Amount FROM #incoming_snapshot WHERE Amount IS NOT NULL AND TRY_CAST(Amount AS DECIMAL(18,4)) IS NULL;
+```
 
 ## Examples
 
