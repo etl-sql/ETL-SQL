@@ -10,6 +10,7 @@ using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -21,7 +22,8 @@ public class AlterConnectionStatementHandler(
     IConnectorRegistry connectorRegistry,
     ILogger logger,
     ISecretProvider? secretProvider = null,
-    IConnectionCatalogProvider? connectionCatalog = null) : IStatementHandler
+    IConnectionCatalogProvider? connectionCatalog = null,
+    IConfiguration? config = null) : IStatementHandler
 {
     private readonly IConnectorRegistry _connectorRegistry = connectorRegistry;
     private readonly ILogger _logger = logger;
@@ -111,6 +113,7 @@ public class AlterConnectionStatementHandler(
 
         // #181 (D-6): a file connection rejects an option it does not honor, whichever statement supplies it.
         FileConnectorOptionValidator.Validate(connector, options.Keys);
+        PgpCryptoPolicy.ApplyToConnection(connector, options, context, config, _logger, "ALTER CONNECTION");
 
         if (string.IsNullOrEmpty(target) && options.Count > 0)
         {

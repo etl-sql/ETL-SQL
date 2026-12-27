@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Connectors.Json;
 using ETL_SQL.Connectors.Xml;
 using ETL_SQL.Core;
@@ -27,7 +28,7 @@ namespace ETL_SQL.Connectors.FlatFile
         public HashSet<string> GetSupportedFunctions() => new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> GetSupportedKeywords() => new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
+        public Dictionary<string, string[]> GetSupportedOptions() => new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             { "PATH", Array.Empty<string>() },
             { "HEADER", new[] { "ON", "OFF" } },
@@ -47,8 +48,6 @@ namespace ETL_SQL.Connectors.FlatFile
             { "END_AT", Array.Empty<string>() },
             { "COUNT_AT_END", new[] { "ON", "OFF" } },
             { "COMPRESS", new[] { "ON", "OFF" } },
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } },
-            { "PASSWORD", Array.Empty<string>() },
             { "TRANSACTIONAL", new[] { "ON", "OFF" } },
             { "CULTURE", Array.Empty<string>() },
             { "TRIM", new[] { "ON", "OFF" } },
@@ -57,7 +56,7 @@ namespace ETL_SQL.Connectors.FlatFile
             { "WAIT_FOR_LOCK", new[] { "ON", "OFF", "TRUE", "FALSE" } },
             { "LOCK_TIMEOUT_SEC", Array.Empty<string>() },
             { "TRUNCATE_STRING", new[] { "ON", "OFF" } }
-        };
+        }.WithEncryption();
 
         public Dictionary<string, string[]> GetOptionValues() => new(StringComparer.OrdinalIgnoreCase)
         {
@@ -76,7 +75,7 @@ namespace ETL_SQL.Connectors.FlatFile
             { "FORMAT", new[] { "DELIMITED", "FIXED" } },
             { "TRUNCATE_STRING", new[] { "ON", "OFF" } },
             { "TRANSACTIONAL", new[] { "ON", "OFF" } },
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } }
+            { "ENCRYPT", FileEncryptionHelp.Modes }
         };
 
         public string GetHelp() =>
@@ -99,9 +98,8 @@ namespace ETL_SQL.Connectors.FlatFile
             "  START_AT: <n> (Skip n lines before the header)\n" +
             "  END_AT: <n> (Skip n rows at the end)\n" +
             "  COUNT_AT_END: ON (Validate row count at trailer)\n" +
-            "  COMPRESS: ON | OFF (ZIP archive; adds .zip to the path)\n" +
-            "  ENCRYPT: ON | OFF | MACHINE | PASSWORD | KEYFILE | PORTAL (AES encryption for the file)\n" +
-            "  PASSWORD: Password for encryption/decryption";
+            "  COMPRESS: ON | OFF (ZIP archive; adds .zip to the name)\n" +
+            FileEncryptionHelp.Text;
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
              => CreateDataSource(context, connectionString, options, null);

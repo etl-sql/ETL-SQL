@@ -342,7 +342,7 @@ public class DatasetViewerService(
         var copy = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
         try
         {
-            await new EncryptionOptions(decryptOptions).DecryptFileAsync(encryptedPath, copy, CancellationToken.None);
+            await EncryptionOptions.ForDatasetFile(decryptOptions).DecryptFileAsync(encryptedPath, copy, CancellationToken.None);
             return copy;
         }
         catch

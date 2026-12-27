@@ -46,7 +46,7 @@ public sealed class FileOperationToDirectoryTests : IDisposable
             ENCRYPT FILE '{srcFile}' TO DIRECTORY '{encDir}' PASSWORD 'test-passphrase';
             """);
 
-        var expectedEnc = Path.Combine(encDir, "payroll.csv.enc");
+        var expectedEnc = Path.Combine(encDir, "payroll.csv.pgp");
         Assert.True(File.Exists(expectedEnc));
         Assert.NotEqual("id,amount\n1,42\n", await File.ReadAllTextAsync(expectedEnc));
 
@@ -58,7 +58,7 @@ public sealed class FileOperationToDirectoryTests : IDisposable
         Assert.True(File.Exists(expectedDec));
         Assert.Equal("id,amount\n1,42\n", await File.ReadAllTextAsync(expectedDec));
 
-        // Non-.enc/.pgp filename with TO DIRECTORY must fail clearly rather than guessing.
+        // Non-.pgp/.enc filename with TO DIRECTORY must fail clearly rather than guessing.
         var ex = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync($"""
             DECRYPT FILE '{srcFile}' TO DIRECTORY '{decDir}' PASSWORD 'test-passphrase';
             """));
@@ -122,7 +122,7 @@ public sealed class FileOperationToDirectoryTests : IDisposable
             COMPRESS FILE '{srcFile}' TO my_dir WITH (FORMAT = 'GZIP');
             """);
 
-        Assert.True(File.Exists(Path.Combine(connDir, "orders.csv.enc")));
+        Assert.True(File.Exists(Path.Combine(connDir, "orders.csv.pgp")));
         Assert.True(File.Exists(Path.Combine(connDir, "orders.csv.gz")));
     }
 

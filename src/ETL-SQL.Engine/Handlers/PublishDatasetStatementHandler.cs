@@ -130,9 +130,9 @@ public class PublishDatasetStatementHandler(ILogger logger) : IStatementHandler
             var atRestPath = registry.NewDatasetFilePath(id, stmt.DatasetName);
             using var fileTransaction = DatasetFileTransaction.Create(atRestPath, "PUBLISH DATASET");
 
-            var transport = new EncryptionOptions(BuildTransportOptions(stmt, keyFile));
+            var transport = EncryptionOptions.ForDatasetFile(BuildTransportOptions(stmt, keyFile));
             using var datasetKey = await DatasetKeyResolution.ResolveAsync(context);
-            var atRest = new EncryptionOptions(BuildAtRestOptions(datasetKey.Password));
+            var atRest = EncryptionOptions.ForDatasetFile(BuildAtRestOptions(datasetKey.Password));
 
             var tempPlain = FileConnectorPathHelper.CreatePrivateWorkPath();
             try

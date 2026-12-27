@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Functions;
@@ -400,14 +401,8 @@ namespace ETL_SQL.Engine.Functions
                 var match = ds.Options.FirstOrDefault(kv => kv.Key.Equals(propName, StringComparison.OrdinalIgnoreCase));
                 if (match.Key != null)
                 {
-                    bool isSensitive = match.Key.Contains("PASSWORD", StringComparison.OrdinalIgnoreCase) ||
+                    bool isSensitive = SecretRedactor.IsSensitiveKey(match.Key) ||
                                        match.Key.Contains("CONNECTIONSTRING", StringComparison.OrdinalIgnoreCase) ||
-                                       match.Key.Contains("SECRET", StringComparison.OrdinalIgnoreCase) ||
-                                       match.Key.Contains("APIKEY", StringComparison.OrdinalIgnoreCase) ||
-                                       match.Key.Contains("API_KEY", StringComparison.OrdinalIgnoreCase) ||
-                                       match.Key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase) ||
-                                       match.Key.Contains("CREDENTIAL", StringComparison.OrdinalIgnoreCase) ||
-                                       match.Key.Contains("PRIVATEKEY", StringComparison.OrdinalIgnoreCase) ||
                                        match.Key.Contains("KEYFILE", StringComparison.OrdinalIgnoreCase) ||
                                        match.Value.StartsWith("ENC:", StringComparison.OrdinalIgnoreCase);
 

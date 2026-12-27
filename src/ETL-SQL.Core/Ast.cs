@@ -77,6 +77,11 @@ public sealed record CreateConnectionStatement(string name, string? type = null,
     public Expression? TargetExpression { get; } = target;
     public Dictionary<string, Expression>? Options { get; } = options;
     public ObjectCreationMode Mode { get; } = mode;
+    /// <summary>
+    /// Set by the dataset statements, never by the parser: the file belongs to a dataset, so it keeps the
+    /// ETL-SQL encryption format and its exact path (#539).
+    /// </summary>
+    public bool IsDatasetFile { get; init; }
 }
 
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors.Json
@@ -24,30 +25,27 @@ namespace ETL_SQL.Connectors.Json
         public HashSet<string> GetSupportedFunctions() => new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> GetSupportedKeywords() => new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
+        public Dictionary<string, string[]> GetSupportedOptions() => new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             { "PATH", Array.Empty<string>() },
             { "ROOT_PATH", Array.Empty<string>() },
             { "COMPRESS", new[] { "ON", "OFF" } },
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } },
-            { "PASSWORD", Array.Empty<string>() },
             { "ENCODING", new[] { "UTF8", "ANSI", "UTF16", "UNICODE", "LATIN1" } },
             { "TRIM", new[] { "ON", "OFF" } },
             { "TRANSACTIONAL", new[] { "ON", "OFF", "TRUE", "FALSE" } }
-        };
+        }.WithEncryption();
 
         public Dictionary<string, string[]> GetOptionValues() => new(StringComparer.OrdinalIgnoreCase)
         {
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } }
+            { "ENCRYPT", FileEncryptionHelp.Modes }
         };
 
         public string GetHelp() =>
             "JSON Connector: Connects to JSON files.\n" +
             "Options:\n" +
             "  ROOT_PATH: JSONPath to the data array (e.g. '$.Rows')\n" +
-            "  COMPRESS: ON | OFF (ZIP archive; adds .zip to the path)\n" +
-            "  ENCRYPT: ON | OFF | MACHINE | PASSWORD | KEYFILE | PORTAL (AES encryption for the file)\n" +
-            "  PASSWORD: Password for encryption/decryption\n" +
+            "  COMPRESS: ON | OFF (ZIP archive; adds .zip to the name)\n" +
+            FileEncryptionHelp.Text + "\n" +
             "  TRANSACTIONAL: ON | OFF (Accepted for older scripts; every write is staged and renamed atomically)";
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)

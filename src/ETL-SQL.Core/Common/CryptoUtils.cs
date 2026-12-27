@@ -921,11 +921,62 @@ public static class CryptoUtils
         return SHA256.HashData(Encoding.UTF8.GetBytes(key));
     }
     /// <summary>
+    /// Encrypts a file with a password as standard OpenPGP (#539), so other tools open it. The output appears
+    /// only when it is complete.
+    /// </summary>
+    public static void EncryptFileWithPgpPassword(string inputFile, string outputFile, string password, bool overwrite,
+        PgpProfile? profile = null, HashAlgorithmName? keyHash = null, string? contentName = null, CancellationToken cancellationToken = default)
+    {
+        if (File.Exists(outputFile) && !overwrite)
+            throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
+        var tempFile = outputFile + ".etlsql-encrypt-" + Guid.NewGuid().ToString("N")[..12];
+        try
+        {
+            PgpPasswordFile.Encrypt(inputFile, tempFile, password, profile ?? PgpProfile.Default, keyHash,
+                contentName ?? Path.GetFileName(inputFile), cancellationToken);
+            File.Move(tempFile, outputFile, overwrite);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    /// <summary>
+    /// Decrypts a file that was encrypted with a password: OpenPGP from any tool, or the format of ETL-SQL
+    /// before 0.24. A wrong password or a changed file leaves no output.
+    /// </summary>
+    public static PgpDecryptResult DecryptFileWithPassword(string inputFile, string outputFile, string password, bool overwrite,
+        bool requireIntegrity = false, HashAlgorithmName? algo = null, CancellationToken cancellationToken = default)
+    {
+        if (EncryptedFile.Detect(inputFile) != EncryptedFileFormat.OpenPgp)
+        {
+            // The old format always carries an integrity check.
+            DecryptFile(inputFile, outputFile, password, overwrite, algo);
+            return new PgpDecryptResult(IntegrityProtected: true);
+        }
+
+        if (File.Exists(outputFile) && !overwrite)
+            throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
+        var tempFile = outputFile + ".etlsql-decrypt-" + Guid.NewGuid().ToString("N")[..12];
+        try
+        {
+            var result = PgpPasswordFile.Decrypt(inputFile, tempFile, password, requireIntegrity, cancellationToken);
+            File.Move(tempFile, outputFile, overwrite);
+            return result;
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    /// <summary>
     /// Encrypts a file to a PGP public key and, when <paramref name="signingKeyFile"/> is given, signs it
     /// with that private key in the same pass (ROADMAP FO11).
     /// </summary>
     public static async Task EncryptFileWithPgp(string inputFile, string outputFile, string keyFile, bool overwrite,
-        string? signingKeyFile = null, string? signingPassphrase = null, PgpProfile? profile = null)
+        string? signingKeyFile = null, string? signingPassphrase = null, PgpProfile? profile = null, string? contentName = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -933,20 +984,24 @@ public static class CryptoUtils
         // PgpCore leaves a partial output when signing fails (a wrong passphrase, a public key given
         // as SIGNING_KEY), so write beside the destination and move into place only on success.
         var tempFile = outputFile + ".etlsql-encrypt-" + Guid.NewGuid().ToString("N")[..12];
+        contentName ??= Path.GetFileName(inputFile);
         try
         {
+            await PgpFactory.RequireRecipientKeyAsync(keyFile);
+            using var recipient = PgpFactory.OpenRecipientKey(keyFile);
             if (signingKeyFile == null)
             {
-                using var pgp = PgpFactory.Create(new EncryptionKeys(new FileInfo(keyFile)), profile);
-                await pgp.EncryptAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true);
+                using var pgp = PgpFactory.Create(new EncryptionKeys(recipient), profile);
+                await pgp.EncryptAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true, name: contentName);
             }
             else
             {
                 try
                 {
-                    var keys = new EncryptionKeys(new FileInfo(keyFile), new FileInfo(signingKeyFile), signingPassphrase ?? string.Empty);
+                    using var signer = File.OpenRead(signingKeyFile);
+                    var keys = new EncryptionKeys(recipient, signer, signingPassphrase ?? string.Empty);
                     using var pgp = PgpFactory.Create(keys, profile);
-                    await pgp.EncryptAndSignAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true);
+                    await pgp.EncryptAndSignAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true, name: contentName);
                 }
                 catch (Exception ex) when (ex is not ExecutionException and not IOException and not OperationCanceledException)
                 {
@@ -991,6 +1046,10 @@ public static class CryptoUtils
         // partial output (ROADMAP FO06, FO11). PgpCore writes the plaintext before it checks.
         var tempFile = outputFile + ".etlsql-decrypt-" + Guid.NewGuid().ToString("N")[..12];
         var name = Path.GetFileName(inputFile);
+        if (EncryptedFile.Detect(inputFile) is EncryptedFileFormat.Password or EncryptedFileFormat.KeyFile)
+            throw new ExecutionException($"Could not decrypt '{name}': it is in the format of ETL-SQL before 0.24, not PGP. Use the PASSWORD or KEYFILE it was encrypted with.");
+        if (PgpFactory.HoldsOnlyPublicKeys(keyFile))
+            throw new ExecutionException($"Could not decrypt '{name}': PGP_KEY '{Path.GetFileName(keyFile)}' is a public key. Reading an encrypted file needs the private key.");
         // Old files without an integrity packet still open; the caller warns. Refuse first when asked,
         // so nothing unauthenticated is written (TODO CR01).
         // When the check can't tell, "required" fails closed.

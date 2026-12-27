@@ -343,7 +343,7 @@ internal static class DatasetAtRestRotationStaging
         var verifyPlainPath = Path.Combine(stagingDirectory, $"{VerifyPlainPrefix}{Guid.NewGuid():N}.tmp");
         try
         {
-            var options = new EncryptionOptions(new Dictionary<string, string>
+            var options = EncryptionOptions.ForDatasetFile(new()
             {
                 ["ENCRYPT"] = "PASSWORD",
                 ["PASSWORD"] = key

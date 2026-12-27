@@ -297,7 +297,8 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         var connStmt = new CreateConnectionStatement(
             connAlias, "PARQUET",
             new LiteralExpression(parquetPath, TokenType.STRING_LITERAL),
-            BuildParquetOptions(stmt, includeCompression: true, resolvedAtRestKey));
+            BuildParquetOptions(stmt, includeCompression: true, resolvedAtRestKey))
+        { IsDatasetFile = true };
 
         var insertStmt = new InsertStatement(
             new TableReference("FILE", null, null, connAlias),
@@ -326,7 +327,8 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
             BuildParquetOptions(
                 stmt,
                 includeCompression: false,
-                datasetKey.Password));
+                datasetKey.Password))
+        { IsDatasetFile = true };
 
         var selectStmt = new SelectStatement(
             new List<SelectColumn> { new(new IdentifierExpression("*"), null, null) },

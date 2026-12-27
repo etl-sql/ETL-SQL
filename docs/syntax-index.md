@@ -856,8 +856,10 @@ CREATE CONNECTION name AS <Provider>( ... )
 | `ENCRYPT` | Enable SSL/TLS encryption | [MSSQL](reference/connectors/databases/mssql.md) |
 | `PATH` | Root path for file-based connectors | [FLATFILE](reference/connectors/files/flatfile.md) |
 | `DSN` / `DRIVER` | ODBC specific identifiers | [ODBC](reference/connectors/databases/odbc.md) |
-| `KEYFILE` | Path to private key (SFTP/PGP) | [SFTP](reference/connectors/services/sftp.md) |
+| `KEYFILE` | Path to private key (SFTP) | [SFTP](reference/connectors/services/sftp.md) |
 | `PASSPHRASE` | Keyfile decryption password | [SFTP](reference/connectors/services/sftp.md) |
+| `PGP_KEY` | PGP key that encrypts or opens a file | [FLATFILE](reference/connectors/files/flatfile.md) |
+| `SIGNING_KEY` / `VERIFY_KEY` | PGP key that signs a file, or checks who signed it | [FLATFILE](reference/connectors/files/flatfile.md) |
 | `SSL_MODE` | Postgres SSL behavior | [Postgres](reference/connectors/databases/postgres.md) |
 
 ### 7.2 CREATE TABLE

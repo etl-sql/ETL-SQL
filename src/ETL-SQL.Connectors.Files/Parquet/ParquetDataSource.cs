@@ -27,8 +27,12 @@ namespace ETL_SQL.Connectors.Parquet
     public class ParquetDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly CompressionMethod _compression;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, false);
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
@@ -50,10 +54,11 @@ namespace ETL_SQL.Connectors.Parquet
             _compression = compression.Equals("UNCOMPRESSED", StringComparison.OrdinalIgnoreCase) ? CompressionMethod.None
                 : !int.TryParse(compression, out _) && Enum.TryParse<CompressionMethod>(compression, true, out var method) ? method
                 : throw FileOptionValues.Refused("COMPRESSION", compression, "SNAPPY, GZIP, LZO, BROTLI, LZ4, ZSTD or UNCOMPRESSED");
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, false);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, false);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -71,10 +76,10 @@ namespace ETL_SQL.Connectors.Parquet
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            string effectivePath = _filePath;
+            string effectivePath = ReadPath;
             string? tempFile = null;
 
             if (_encryption.Enabled)
@@ -83,7 +88,7 @@ namespace ETL_SQL.Connectors.Parquet
                 tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try
                 {
-                    await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken);
+                    await _encryption.DecryptFileAsync(ReadPath, tempFile, effectiveCancellationToken);
                     effectivePath = tempFile;
                 }
                 catch
@@ -188,7 +193,7 @@ namespace ETL_SQL.Connectors.Parquet
             {
                 _logger.Debug("[ParquetDataSource.WriteBatches] Received empty batch stream for '{FilePath}'. No file will be created.", _filePath);
                 // Nothing names the new columns, so a replaced file keeps its own and loses its rows.
-                if (!append && System.IO.File.Exists(_filePath))
+                if (!append && System.IO.File.Exists(ReadPath))
                     await TruncateToEmptyFileAsync(effectiveCancellationToken);
                 return;
             }
@@ -211,16 +216,16 @@ namespace ETL_SQL.Connectors.Parquet
             {
                 // INSERT INTO a Parquet file arrives here with append: true. The existing file is
                 // staged as plain Parquet and the new rows are added as row groups, in its schema.
-                bool appendToExisting = append && System.IO.File.Exists(_filePath);
+                bool appendToExisting = append && System.IO.File.Exists(ReadPath);
                 ParquetSchema schema;
                 // DOUBLE columns whose type comes from the replaced file: a value they can't hold exactly is refused.
                 var inheritedDoubles = new HashSet<string>(StringComparer.Ordinal);
                 if (appendToExisting)
                 {
                     if (_encryption.Enabled)
-                        await _encryption.DecryptFileAsync(_filePath, targetPath, effectiveCancellationToken);
+                        await _encryption.DecryptFileAsync(ReadPath, targetPath, effectiveCancellationToken);
                     else
-                        System.IO.File.Copy(_filePath, targetPath, overwrite: true);
+                        System.IO.File.Copy(ReadPath, targetPath, overwrite: true);
                     schema = await ReadAppendableSchemaAsync(targetPath, colNames, effectiveCancellationToken);
                 }
                 else
@@ -275,7 +280,7 @@ namespace ETL_SQL.Connectors.Parquet
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
-                    await _encryption.EncryptFileAsync(targetPath, publicationFile, effectiveCancellationToken);
+                    await _encryption.EncryptFileAsync(targetPath, publicationFile, effectiveCancellationToken, _filePath);
                     fileToPublish = publicationFile;
                 }
 
@@ -292,7 +297,7 @@ namespace ETL_SQL.Connectors.Parquet
         public async Task TruncateAsync()
         {
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) return;
+            if (!System.IO.File.Exists(ReadPath)) return;
             // COMPAT_BREAK: 0.24 — TRUNCATE used to delete the file.
             try
             {
@@ -316,11 +321,11 @@ namespace ETL_SQL.Connectors.Parquet
             string stagedFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             try
             {
-                string schemaSource = _filePath;
+                string schemaSource = ReadPath;
                 if (_encryption.Enabled)
                 {
                     plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
-                    await _encryption.DecryptFileAsync(_filePath, plainCopy, cancellationToken);
+                    await _encryption.DecryptFileAsync(ReadPath, plainCopy, cancellationToken);
                     schemaSource = plainCopy;
                 }
 
@@ -343,7 +348,7 @@ namespace ETL_SQL.Connectors.Parquet
                 if (_encryption.Enabled)
                 {
                     publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
-                    await _encryption.EncryptFileAsync(stagedFile, publicationFile, cancellationToken);
+                    await _encryption.EncryptFileAsync(stagedFile, publicationFile, cancellationToken, _filePath);
                     fileToPublish = publicationFile;
                 }
 
@@ -634,16 +639,16 @@ namespace ETL_SQL.Connectors.Parquet
         private async Task<Dictionary<string, Type>> ReadReplacedColumnTypesAsync(CancellationToken cancellationToken)
         {
             var types = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
-            if (!System.IO.File.Exists(_filePath)) return types;
+            if (!System.IO.File.Exists(ReadPath)) return types;
             string? plainCopy = null;
             try
             {
                 if (_encryption.Enabled)
                 {
                     plainCopy = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
-                    await _encryption.DecryptFileAsync(_filePath, plainCopy, cancellationToken);
+                    await _encryption.DecryptFileAsync(ReadPath, plainCopy, cancellationToken);
                 }
-                await using var existing = System.IO.File.OpenRead(plainCopy ?? _filePath);
+                await using var existing = System.IO.File.OpenRead(plainCopy ?? ReadPath);
                 await using var reader = await ParquetReader.CreateAsync(existing, cancellationToken: cancellationToken);
                 foreach (var field in reader.Schema.Fields.OfType<DataField>().Where(f => !f.IsArray && AppendableTypes.Contains(f.ClrType)))
                     types.TryAdd(field.Name, field.ClrType);
@@ -922,13 +927,13 @@ namespace ETL_SQL.Connectors.Parquet
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
             _logger.Debug("[PARQUET] GetColumnsAsync requested for {FilePath}", _filePath);
-            if (!System.IO.File.Exists(_filePath))
+            if (!System.IO.File.Exists(ReadPath))
             {
                 _logger.Debug("[PARQUET] GetColumnsAsync failed: File does not exist at {FilePath}", _filePath);
                 return Enumerable.Empty<string>();
             }
 
-            string effectivePath = _filePath;
+            string effectivePath = ReadPath;
             string? tempFile = null;
 
             if (_encryption.Enabled)
@@ -937,7 +942,7 @@ namespace ETL_SQL.Connectors.Parquet
                 tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try
                 {
-                    await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken);
+                    await _encryption.DecryptFileAsync(ReadPath, tempFile, effectiveCancellationToken);
                     effectivePath = tempFile;
                     _logger.Debug("[PARQUET] Decrypted to {TempFile} for schema discovery.", tempFile);
                 }
@@ -975,14 +980,14 @@ namespace ETL_SQL.Connectors.Parquet
 
         void IFileBackedDataSource.EnsureReadable()
         {
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureOpenable(_filePath);
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
         }
 
         // COMPAT_BREAK: 0.24 — a replaced file used to be emptied first and keep its old columns.
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
-            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

@@ -46,9 +46,9 @@ COMPRESS FILE @arc TO @arc + '.gz';
 DELETE FILE @arc;
 
 -- Encrypt a sensitive export before transfer
-ENCRYPT FILE 'C:\export\payroll.csv' TO 'C:\export\payroll.enc' PASSWORD(@enc_key);
-SEND FILE 'C:\export\payroll.enc' TO 'secure/payroll.enc' AT PartnerSFTP;
-DELETE FILE 'C:\export\payroll.enc';
+ENCRYPT FILE 'C:\export\payroll.csv' TO 'C:\export\payroll.csv.pgp' PASSWORD(@enc_key);
+SEND FILE 'C:\export\payroll.csv.pgp' TO 'secure/payroll.csv.pgp' AT PartnerSFTP;
+DELETE FILE 'C:\export\payroll.csv.pgp';
 ```
 
 References:

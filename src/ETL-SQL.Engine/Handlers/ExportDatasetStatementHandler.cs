@@ -86,8 +86,8 @@ public class ExportDatasetStatementHandler(ILogger logger) : IStatementHandler
         }
 
         using var datasetKey = await DatasetKeyResolution.ResolveAsync(context, existing.AtRestKeyVersion);
-        var atRest = new EncryptionOptions(BuildAtRestOptions(datasetKey.Password));
-        var transport = new EncryptionOptions(BuildTransportOptions(stmt, keyFile));
+        var atRest = EncryptionOptions.ForDatasetFile(BuildAtRestOptions(datasetKey.Password));
+        var transport = EncryptionOptions.ForDatasetFile(BuildTransportOptions(stmt, keyFile));
         var tempPlain = FileConnectorPathHelper.CreatePrivateWorkPath();
         using var fileTransaction = DatasetFileTransaction.Create(targetPath, "EXPORT DATASET");
         try

@@ -24,8 +24,12 @@ namespace ETL_SQL.Connectors.Avro
     public class AvroDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly string? _schemaFile;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, false);
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
@@ -49,10 +53,11 @@ namespace ETL_SQL.Connectors.Avro
                 _schemaFile = context.ResolvePath(sf);
                 context.SecurityService.ValidatePath(_schemaFile);
             }
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, false);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, false);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -70,9 +75,9 @@ namespace ETL_SQL.Connectors.Avro
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
-            string effectivePath = _filePath;
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
+            string effectivePath = ReadPath;
             string? tempFile = null;
 
             if (_encryption.Enabled)
@@ -81,7 +86,7 @@ namespace ETL_SQL.Connectors.Avro
                 tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
                 try
                 {
-                    await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken);
+                    await _encryption.DecryptFileAsync(ReadPath, tempFile, effectiveCancellationToken);
                     effectivePath = tempFile;
                 }
                 catch
@@ -166,7 +171,7 @@ namespace ETL_SQL.Connectors.Avro
             await using var enumerator = batches.GetAsyncEnumerator(effectiveCancellationToken);
             var firstBatch = await enumerator.MoveNextAsync() ? enumerator.Current : null;
             // Nothing names the new columns, so a replaced file keeps its own and loses its rows.
-            bool emptied = firstBatch == null && !append && System.IO.File.Exists(_filePath);
+            bool emptied = firstBatch == null && !append && System.IO.File.Exists(ReadPath);
             if (firstBatch == null && !emptied) return;
 
             var dir = System.IO.Path.GetDirectoryName(_filePath);
@@ -175,7 +180,7 @@ namespace ETL_SQL.Connectors.Avro
             // Rows are written to a plain staging file, then published (encrypted when asked).
             // INSERT INTO an Avro file arrives with append: true; the existing file is staged first
             // and the new records are appended to it in its own schema. It used to be overwritten.
-            bool appendToExisting = append && System.IO.File.Exists(_filePath);
+            bool appendToExisting = append && System.IO.File.Exists(ReadPath);
             string stagingFile = FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             try
@@ -184,9 +189,9 @@ namespace ETL_SQL.Connectors.Avro
                 if (appendToExisting || emptied)
                 {
                     if (_encryption.Enabled)
-                        await _encryption.DecryptFileAsync(_filePath, stagingFile, effectiveCancellationToken);
+                        await _encryption.DecryptFileAsync(ReadPath, stagingFile, effectiveCancellationToken);
                     else
-                        System.IO.File.Copy(_filePath, stagingFile, overwrite: true);
+                        System.IO.File.Copy(ReadPath, stagingFile, overwrite: true);
                     schema = ReadAppendableSchema(stagingFile, firstBatch?.ColumnNames ?? []);
                 }
                 else if (!string.IsNullOrEmpty(_schemaFile) && System.IO.File.Exists(_schemaFile))
@@ -230,7 +235,7 @@ namespace ETL_SQL.Connectors.Avro
                 if (_encryption.Enabled)
                 {
                     publicationFile = FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
-                    await _encryption.EncryptFileAsync(stagingFile, publicationFile, effectiveCancellationToken);
+                    await _encryption.EncryptFileAsync(stagingFile, publicationFile, effectiveCancellationToken, _filePath);
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                 }
                 FileConnectorPathHelper.PublishStagedFile(publicationFile ?? stagingFile, _filePath);
@@ -335,16 +340,16 @@ namespace ETL_SQL.Connectors.Avro
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
 
-            string effectivePath = _filePath;
+            string effectivePath = ReadPath;
             string? tempFile = null;
 
             if (_encryption.Enabled)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.CreatePrivateWorkPath();
-                try { await _encryption.DecryptFileAsync(_filePath, tempFile, effectiveCancellationToken); effectivePath = tempFile; }
+                try { await _encryption.DecryptFileAsync(ReadPath, tempFile, effectiveCancellationToken); effectivePath = tempFile; }
                 catch (OperationCanceledException) { TempFileHelper.SafeDelete(tempFile, _logger); throw; }
                 catch (Exception ex) { TempFileHelper.SafeDelete(tempFile, _logger); _logger.Debug("[AvroDataSource.GetColumnsAsync] Failed to decrypt '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
             }
@@ -362,13 +367,13 @@ namespace ETL_SQL.Connectors.Avro
 
         void IFileBackedDataSource.EnsureReadable()
         {
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureOpenable(_filePath);
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
         }
 
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
-            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

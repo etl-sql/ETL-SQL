@@ -98,7 +98,8 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
         var connStmt = new CreateConnectionStatement(
             connAlias, "PARQUET",
             new LiteralExpression(fileTransaction.StagingPath, TokenType.STRING_LITERAL),
-            encOptions);
+            encOptions)
+        { IsDatasetFile = true };
 
         var insertStmt = new InsertStatement(
             new TableReference("FILE", null, null, connAlias),

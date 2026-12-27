@@ -200,8 +200,9 @@ namespace ETL_SQL.Tests.Analysis
             Assert.True(result1);
             Assert.Null(error1);
 
-            // Scenario 2: Encrypt with Keyfile
-            var tokens2 = Tokenize("ENCRYPT FILE 'C:\\raw.csv' KEYFILE 'C:\\id_rsa' WITH ( OVERWRITE = OFF )").ToList();
+            // Scenario 2: Encrypt with a PGP key; KEYFILE no longer encrypts (#539)
+            Assert.False(tree.ValidateSequence(Tokenize("ENCRYPT FILE 'C:\\raw.csv' KEYFILE 'C:\\id_rsa'").ToList(), out _));
+            var tokens2 = Tokenize("ENCRYPT FILE 'C:\\raw.csv' PGP_KEY 'C:\\pub.asc' WITH ( OVERWRITE = OFF )").ToList();
             bool result2 = tree.ValidateSequence(tokens2, out var error2);
             Assert.True(result2);
             Assert.Null(error2);

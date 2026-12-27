@@ -154,12 +154,16 @@ public sealed class KeyMaterialHardeningTests : IDisposable
     }
 
     [Fact]
-    public async Task KeyfileEncrypt_To2048BitKey_WorksWithAWarning_AndOldFilesStillDecrypt()
+    public async Task Keyfile_WritesNoNewFiles_AndOldFilesStillDecrypt()
     {
         File.WriteAllText(P("plain.csv"), "a\n1\n");
         var pub = PublicKey(2048);
-        var messages = await RunAsync($"ENCRYPT FILE '{P("plain.csv")}' TO '{P("a.enc")}' KEYFILE '{pub}';");
-        Assert.Contains(messages, m => m.Contains("3072", StringComparison.Ordinal));
+        // #539: KEYFILE wrote a format that only ETL-SQL reads. A file from before 0.24 is made with the old writer.
+        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+            RunAsync($"ENCRYPT FILE '{P("plain.csv")}' TO '{P("a.enc")}' KEYFILE '{pub}';"));
+        Assert.Contains("PGP_KEY", error.Message);
+        Assert.False(File.Exists(P("a.enc")));
+        await CryptoUtils.EncryptFileWithSshAsync(P("plain.csv"), P("a.enc"), pub, overwrite: true);
 
         await RunAsync($"DECRYPT FILE '{P("a.enc")}' TO '{P("out.csv")}' KEYFILE '{P("rsa2048")}';");
         Assert.Equal("a\n1\n", File.ReadAllText(P("out.csv")));

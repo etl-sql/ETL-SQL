@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
@@ -184,7 +185,12 @@ public class CreateConnectionStatementHandler(
         // #181 (D-6): every option the connection will carry: the ones written here, the ones CREATE OR ALTER carries
         // over (possibly from a connection of another type) and the ones a SHARED: catalog entry supplies.
         if (options != null)
+        {
             FileConnectorOptionValidator.Validate(connector, options.Keys);
+            // After the check, which refuses it in a script: a dataset file keeps the ETL-SQL format (#539).
+            if (stmt.IsDatasetFile) options[EncryptionOptions.DatasetFileOption] = "ON";
+            PgpCryptoPolicy.ApplyToConnection(connector, options, context, _config, _logger, "CREATE CONNECTION");
+        }
 
         // Security Hardening: Validate path for file-based connectors
         if (connector.IsFileBased)

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Connector: Encrypted files are standard OpenPGP (#539)
+- **What changed**: `PASSWORD` and `KEYFILE` wrote a format that only ETL-SQL could open, also in files named `.pgp`. `ENCRYPT FILE`, `ENCRYPT DIRECTORY` and file connections with `ENCRYPT = ON` now write OpenPGP (AES-256), which GnuPG, Kleopatra and other tools open. File connections take `PGP_KEY` and can sign. The names changed too: `ENCRYPT FILE ... PASSWORD` adds `.pgp` (was `.enc`); a connection with `COMPRESS` and `ENCRYPT` writes `sales.csv.zip.pgp` (was `sales.csv.zip`, which no ZIP tool opened); `ENCRYPT = MACHINE` and `PORTAL`, which still write the ETL-SQL format, use `.etlenc` (was `.pgp`). `KEYFILE` encrypts no new files. Dataset files and `EXPORT DATASET` are unchanged.
+- **Who is affected**: Scripts that use `ENCRYPT FILE` or `ENCRYPT DIRECTORY` with `PASSWORD` or `KEYFILE`, or a file connection with `ENCRYPT`. Jobs that pick the files up by name. Older ETL-SQL versions can't open the new files from a password; `DECRYPT FILE ... PASSWORD` needs 0.24.
+- **Migration**: Change `.enc` to `.pgp`, and `.zip` to `.zip.pgp`, where a script or another system names the file. Replace `KEYFILE` with `PGP_KEY` and the recipient's public key; `CREATE PGP_KEY_PAIR` makes a pair. Old files need no conversion: `DECRYPT` and file connections open them with the same `PASSWORD` or `KEYFILE`, also under their old names. Rows added to an old file go to a new `.pgp` file that also holds the old rows; delete the old file when you no longer need it. To give an old file to somebody else, decrypt it and encrypt it again.
+- **Diagnostic**: `KEYFILE no longer encrypts files, because only ETL-SQL can open the result.` The changed names have none.
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: `OUTPUT` on a change that a connected database makes itself is an error (#537)
 - **What changed**: `UPDATE ... OUTPUT` and `DELETE ... OUTPUT` on a table of a connected database, and `MERGE ... OUTPUT` between two tables of one SQL Server connection, made the change and gave no `OUTPUT` rows, without a message. They are an error now, before anything changes. `INSERT ... OUTPUT`, `#temp` tables and a `MERGE` from a `#temp` table work as before.
 - **Who is affected**: Scripts with such a statement. Their audit tables stayed empty. SQLite is not affected.
@@ -628,8 +635,8 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Runtime: RSA key sizes have a floor, and key files aren't replaced silently
-- **What changed**: `CREATE SSH_KEY_PAIR` and `CREATE PGP_KEY_PAIR` make 4096-bit RSA keys by default (was 2048) and refuse `BITS` under 3072. They refuse to replace an existing key unless `OVERWRITE = ON`. The private key is created owner-only on Linux and macOS, and a key without a passphrase logs a warning. `ENCRYPT FILE ... KEYFILE` refuses an RSA key under 2048 bits and warns under 3072; `DECRYPT FILE` still opens old files with a warning. Enterprise policy verification refuses a policy-signing key under 2048 bits, and enrollment warns under 3072. Portal `private_key_jwt` workload bindings refuse keys under 2048 bits (`workload_key_too_small`) and log a warning under 3072.
-- **Who is affected**: Scripts that pass `BITS = 2048` or less, or that rerun key generation into the same folder. Files encrypted to a 1024-bit KEYFILE key.
+- **What changed**: `CREATE SSH_KEY_PAIR` and `CREATE PGP_KEY_PAIR` make 4096-bit RSA keys by default (was 2048) and refuse `BITS` under 3072. They refuse to replace an existing key unless `OVERWRITE = ON`. The private key is created owner-only on Linux and macOS, and a key without a passphrase logs a warning. `DECRYPT FILE ... KEYFILE` warns about a small key. Enterprise policy verification refuses a policy-signing key under 2048 bits, and enrollment warns under 3072. Portal `private_key_jwt` workload bindings refuse keys under 2048 bits (`workload_key_too_small`) and log a warning under 3072.
+- **Who is affected**: Scripts that pass `BITS = 2048` or less, or that rerun key generation into the same folder.
 - **Migration**: Drop `BITS` (4096) or use 3072 or more. Add `OVERWRITE = ON` where a script means to replace a key. Replace RSA keys under 2048 bits.
 - **Diagnostic**: `BITS = <n> is too small. RSA keys must be at least 3072 bits`; `'<file>' already exists ... Set OVERWRITE = ON to replace it.`; `is a <n>-bit RSA key. Keys under 2048 bits can be broken`.
 - **Earliest removal**: N/A

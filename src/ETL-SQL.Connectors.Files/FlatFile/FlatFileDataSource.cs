@@ -22,6 +22,7 @@ namespace ETL_SQL.Connectors.FlatFile
     public class FlatFileDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly bool _hasHeader;
         private readonly char _delimiter;
         private readonly Encoding _encoding;
@@ -45,6 +46,9 @@ namespace ETL_SQL.Connectors.FlatFile
         private readonly bool _mapByHeaderName;
         private readonly bool _compress;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly Dictionary<string, string>? _options;
         private readonly List<FixedWidthColumn>? _fixedColumns;
         private readonly bool _trim = true;
@@ -297,14 +301,15 @@ namespace ETL_SQL.Connectors.FlatFile
                 }
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var cleanPath = filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n');
             if (context == null)
                 throw new ArgumentNullException(nameof(context), "An execution context is required for path resolution and Zero-Trust path validation.");
 
             var resolvedPath = context.ResolvePath(cleanPath);
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -577,13 +582,13 @@ namespace ETL_SQL.Connectors.FlatFile
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
             // #181: a missing file or a directory is an error, not zero rows.
-            FileSourceAcquisition.EnsureExists(_filePath);
+            FileSourceAcquisition.EnsureExists(ReadPath);
 
             ValidateFileAccess();
 
-            using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
             using var reader = new StreamReader(stream, _encoding);
             var recordReader = OpenRecordReader(reader);
 
@@ -1079,7 +1084,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
             try
             {
-                bool appendToExisting = append && System.IO.File.Exists(_filePath);
+                bool appendToExisting = append && System.IO.File.Exists(ReadPath);
                 // Rows for a file with a header go under its own columns, whatever order they arrive in (#358).
                 var header = appendToExisting && _fixedColumns == null && (_hasHeader || _headerFile != null)
                     ? (await GetColumnsAsync(effectiveCancellationToken)).ToList() : [];
@@ -1088,14 +1093,14 @@ namespace ETL_SQL.Connectors.FlatFile
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     if (!_compress && !_encryption.Enabled)
                     {
-                        System.IO.File.Copy(_filePath, tempFile, true);
+                        System.IO.File.Copy(ReadPath, tempFile, true);
                     }
                     else
                     {
                         // A compressed or encrypted file is staged as its plain content, so the new
                         // rows are appended to the existing rows and the whole file is re-packed.
                         // Copying nothing here published a file holding only the new batch.
-                        await using var existing = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+                        await using var existing = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
                         await using var staged = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None);
                         await existing.CopyToAsync(staged, effectiveCancellationToken);
                     }
@@ -1274,12 +1279,7 @@ namespace ETL_SQL.Connectors.FlatFile
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
                     {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
+                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
                         zip.CreateEntryFromFile(tempFile, entryName);
                     }
                     fileToEncrypt = zippedTemp;
@@ -1289,7 +1289,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
@@ -1315,7 +1315,7 @@ namespace ETL_SQL.Connectors.FlatFile
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
 
             ValidateFileAccess();
 
@@ -1334,7 +1334,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 }
                 else
                 {
-                    using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+                    using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
                     using var reader = new StreamReader(stream, _encoding);
                     var recordReader = OpenRecordReader(reader);
                     for (int i = 0; i < _startAtRows; i++)
@@ -1356,24 +1356,24 @@ namespace ETL_SQL.Connectors.FlatFile
 
         void IFileBackedDataSource.EnsureReadable()
         {
-            FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureOpenable(_filePath);
+            FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
         }
 
         async Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken)
         {
-            if (!System.IO.File.Exists(_filePath)) return null;
+            if (!System.IO.File.Exists(ReadPath)) return null;
 
             // The plain header is read directly. Templates, header files, fixed widths, header-less
             // files and custom row delimiters shape the columns at read time, so the reader decides.
             if (_templateSchema != null || _headerFile != null || _fixedColumns != null || !_hasHeader
                 || _rowDelimiter is not ("\n" or "\r\n" or "\r"))
-                return await FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
+                return await FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
 
-            FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureOpenable(_filePath);
+            FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
             ValidateFileAccess();
-            using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
             using var reader = new StreamReader(stream, _encoding);
             var recordReader = OpenRecordReader(reader);
             for (int i = 0; i < _startAtRows; i++)
@@ -1389,7 +1389,7 @@ namespace ETL_SQL.Connectors.FlatFile
             _hasValidatedAccess = true;
             if (_context != null)
             {
-                CryptoUtils.ValidateFileAccess(_filePath, _options, _context);
+                CryptoUtils.ValidateFileAccess(ReadPath, _options, _context);
             }
         }
 
@@ -1398,7 +1398,7 @@ namespace ETL_SQL.Connectors.FlatFile
             // Security Hardening: Block truncating script files
             _context?.SecurityService.ValidateWriteAccess(_filePath);
 
-            if (!System.IO.File.Exists(_filePath)) return;
+            if (!System.IO.File.Exists(ReadPath)) return;
 
             // COMPAT_BREAK: 0.24 — TRUNCATE used to delete the file.
             // #181: a truncated file is an empty table, not a missing one, because reading a missing

@@ -90,7 +90,7 @@ public class CompressAfterEncryptRule : ILintRule
             }
             else if (path != null)
             {
-                encryptedPaths.Add(path + (fileOp.PgpKey != null ? ".pgp" : ".enc"));
+                encryptedPaths.Add(path + ".pgp");
             }
         }
 

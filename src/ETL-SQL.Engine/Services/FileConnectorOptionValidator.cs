@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 
@@ -18,8 +19,6 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 internal static class FileConnectorOptionValidator
 {
-    private static readonly string[] EncryptionOptions = ["ENCRYPT", "PASSWORD", "PASSPHRASE", "KEYFILE", "ALGORITHM"];
-
     // Options a data source reads that its connector does not advertise.
     private static readonly Dictionary<string, string[]> ReadButNotAdvertised = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -31,13 +30,17 @@ internal static class FileConnectorOptionValidator
         ["AVRO"] = [],
     };
 
+    /// <summary>True for the connectors whose options are checked here.</summary>
+    public static bool IsFileConnector(IConnector connector) =>
+        connector.Name is { } name && ReadButNotAdvertised.ContainsKey(name);
+
     /// <summary>Throws when <paramref name="optionNames"/> names an option the file connector does not honor.</summary>
     public static void Validate(IConnector connector, IEnumerable<string> optionNames)
     {
         if (connector.Name is not { } name || !ReadButNotAdvertised.TryGetValue(name, out var extra)) return;
 
         var accepted = new HashSet<string>(connector.GetSupportedOptions().Keys, StringComparer.OrdinalIgnoreCase);
-        accepted.UnionWith(EncryptionOptions);
+        accepted.UnionWith(EncryptionOptions.OptionNames);
         accepted.UnionWith(extra);
 
         // COMPAT_BREAK: 0.24 — an option the file connector does not honor used to be ignored.

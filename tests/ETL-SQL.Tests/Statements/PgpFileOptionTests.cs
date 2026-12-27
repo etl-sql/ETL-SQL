@@ -81,15 +81,17 @@ public sealed class PgpFileOptionTests : IDisposable
     [InlineData("ENCRYPT FILE 'a' TO 'b' PGP_KEY 'pub.asc' WITH (PGP_CIPHER = 'RECIPIENT');")]
     [InlineData("DECRYPT FILE 'a' TO 'b' PGP_KEY 'priv.asc' PASSWORD 'p' WITH (PGP_REQUIRE_INTEGRITY = ON);")]
     [InlineData("SIGN FILE 'a' PGP_KEY 'priv.asc' WITH (PGP_HASH = 'SHA256', PGP_ARMOR = OFF);")]
+    [InlineData("ENCRYPT FILE 'a' TO 'b' PASSWORD 'p' WITH (PGP_CIPHER = 'AES128');")]
+    [InlineData("DECRYPT FILE 'a' TO 'b' PASSWORD 'p' WITH (PGP_REQUIRE_INTEGRITY = ON);")]
     public void PgpOptions_Parse(string sql)
     {
         Assert.Empty(Errors(sql));
     }
 
     [Theory]
-    [InlineData("ENCRYPT FILE 'a' TO 'b' PASSWORD 'p' WITH (PGP_CIPHER = 'AES128');", "PGP_KEY")]
+    [InlineData("ENCRYPT FILE 'a' TO 'b' PASSWORD 'p' WITH (PGP_CIPHER = 'RECIPIENT');", "PGP_KEY")]
     [InlineData("ENCRYPT FILE 'a' TO 'b' KEYFILE 'k.pem' WITH (PGP_ARMOR = OFF);", "PGP_KEY")]
-    [InlineData("DECRYPT FILE 'a' TO 'b' PASSWORD 'p' WITH (PGP_REQUIRE_INTEGRITY = ON);", "PGP_KEY")]
+    [InlineData("DECRYPT FILE 'a' TO 'b' KEYFILE 'k' WITH (PGP_REQUIRE_INTEGRITY = ON);", "PGP_KEY")]
     [InlineData("ENCRYPT FILE 'a' TO 'b' PGP_KEY 'pub.asc' WITH (PGP_HASH = 'SHA512');", "SIGNING_KEY")]
     [InlineData("ENCRYPT FILE 'a' TO 'b' PGP_KEY 'pub.asc' WITH (PGP_CIPHER = 'BLOWFISH');", "Unsupported PGP_CIPHER")]
     [InlineData("SIGN FILE 'a' PGP_KEY 'priv.asc' WITH (PGP_HASH = 'MD5');", "Unsupported PGP_HASH")]

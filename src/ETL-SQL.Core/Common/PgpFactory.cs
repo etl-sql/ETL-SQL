@@ -102,6 +102,76 @@ public static class PgpFactory
     }
 
     /// <summary>
+    /// Opens the key a file is encrypted for. A private key file is accepted too, and its public half is used,
+    /// so one connection can write a file and read it again.
+    /// </summary>
+    public static Stream OpenRecipientKey(string keyFile)
+    {
+        var secrets = ReadSecretKeys(keyFile);
+        if (secrets == null) return File.OpenRead(keyFile);
+        var publicKeys = new MemoryStream();
+        foreach (var ring in secrets.GetKeyRings())
+            foreach (var key in ring.GetSecretKeys())
+                key.PublicKey.Encode(publicKeys);
+        publicKeys.Position = 0;
+        return publicKeys;
+    }
+
+    /// <summary>Names a recipient key that is no key, or that its owner made for signing only, before anything is written.</summary>
+    public static async Task RequireRecipientKeyAsync(string keyFile)
+    {
+        using var recipient = OpenRecipientKey(keyFile);
+        try
+        {
+            // PgpCore looks for the encryption key when it encrypts, so encrypt nothing to find out.
+            using var pgp = new PGP(new EncryptionKeys(recipient));
+            using var nothing = new MemoryStream();
+            using var discarded = new MemoryStream();
+            await pgp.EncryptAsync(nothing, discarded);
+        }
+        catch (Exception ex) when (ex is not (IOException or UnauthorizedAccessException or OutOfMemoryException))
+        {
+            var name = Path.GetFileName(keyFile);
+            throw new ExecutionException(HoldsOnlyPublicKeys(keyFile)
+                ? $"PGP_KEY '{name}' can sign but not encrypt. Ask the recipient for a public key with an encryption key."
+                : $"PGP_KEY '{name}' is not a PGP public key.");
+        }
+    }
+
+    /// <summary>True when the file is a usable PGP key file without a private key.</summary>
+    public static bool HoldsOnlyPublicKeys(string keyFile)
+    {
+        if (ReadSecretKeys(keyFile) != null) return false;
+        try
+        {
+            using var raw = File.OpenRead(keyFile);
+            using var decoder = PgpUtilities.GetDecoderStream(raw);
+            return new PgpPublicKeyRingBundle(decoder).GetKeyRings().Any();
+        }
+        catch (Exception ex) when (ex is PgpException or IOException or InvalidCastException or ArgumentException)
+        {
+            // Not a key file, or a missing one: the operation that uses it names the problem.
+            return false;
+        }
+    }
+
+    private static PgpSecretKeyRingBundle? ReadSecretKeys(string keyFile)
+    {
+        try
+        {
+            using var raw = File.OpenRead(keyFile);
+            using var decoder = PgpUtilities.GetDecoderStream(raw);
+            var secrets = new PgpSecretKeyRingBundle(decoder);
+            return secrets.GetKeyRings().Any() ? secrets : null;
+        }
+        catch (Exception ex) when (ex is PgpException or IOException or InvalidCastException or ArgumentException)
+        {
+            // A public key, or not a key at all.
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Reads only the packet headers of an encrypted file and reports whether it carries an integrity
     /// (MDC) packet. PgpCore checks the MDC only when one is present, so a file without one decrypts
     /// silently; this lets the caller warn or refuse first. Null when the file is not PGP-encrypted

@@ -24,11 +24,15 @@ namespace ETL_SQL.Connectors.Xml
     public class XmlDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly string? _rootPath;
         private readonly bool _compress;
         private readonly Encoding _encoding = Encoding.UTF8;
         private readonly bool _trim = true;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
@@ -54,10 +58,11 @@ namespace ETL_SQL.Connectors.Xml
                 _trim = FileOptionValues.IsOn(options, "TRIM", _trim);
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -72,10 +77,10 @@ namespace ETL_SQL.Connectors.Xml
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xml");
+            Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
 
             try
             {
@@ -374,12 +379,7 @@ namespace ETL_SQL.Connectors.Xml
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
                     {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
+                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
                         zip.CreateEntryFromFile(tempFile, entryName);
                     }
                     fileToEncrypt = zippedTemp;
@@ -389,7 +389,7 @@ namespace ETL_SQL.Connectors.Xml
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
@@ -418,10 +418,10 @@ namespace ETL_SQL.Connectors.Xml
         /// </summary>
         private async Task<List<XElement>?> ReadExistingRowElementsAsync(string[] pathParts, CancellationToken cancellationToken)
         {
-            if (!System.IO.File.Exists(_filePath) || new System.IO.FileInfo(_filePath).Length == 0) return null;
+            if (!System.IO.File.Exists(ReadPath) || new System.IO.FileInfo(ReadPath).Length == 0) return null;
 
             XDocument document;
-            await using (var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xml"))
+            await using (var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress))
             using (var textReader = new StreamReader(stream, _encoding))
             {
                 document = await XDocument.LoadAsync(textReader, LoadOptions.None, cancellationToken);
@@ -444,7 +444,7 @@ namespace ETL_SQL.Connectors.Xml
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
             try
             {
                 await using var enumerator = ReadBatches(1, effectiveCancellationToken).GetAsyncEnumerator(effectiveCancellationToken);
@@ -467,14 +467,14 @@ namespace ETL_SQL.Connectors.Xml
 
         void IFileBackedDataSource.EnsureReadable()
         {
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureOpenable(_filePath);
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
         }
 
         // COMPAT_BREAK: 0.24 — a replaced file used to be emptied before the new rows were read.
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
-            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
 
         public async ValueTask DisposeAsync()
         {

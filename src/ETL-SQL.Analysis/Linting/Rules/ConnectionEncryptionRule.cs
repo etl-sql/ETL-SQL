@@ -7,7 +7,7 @@ using ETL_SQL.Core.Governance;
 namespace ETL_SQL.Analysis.Linting.Rules;
 /// <summary>
 /// Validates encryption settings in CREATE/ALTER CONNECTION statements.
-/// Ensures that if ENCRYPT=ON, a password or keyfile is provided, and that the algorithm is valid.
+/// Ensures that if ENCRYPT=ON, a password or key is provided, and that the algorithm is valid.
 /// </summary>
 public class ConnectionEncryptionRule : ILintRule
 {
@@ -23,7 +23,7 @@ public class ConnectionEncryptionRule : ILintRule
     }
 
     public string Name => "ConnectionEncryption";
-    public string Description => "Validates that a password or SSH key is provided when ENCRYPT=ON for file connections.";
+    public string Description => "Validates that a password or PGP key is provided when ENCRYPT=ON for file connections.";
 
     private static readonly HashSet<string> FileConnectors = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -103,15 +103,15 @@ public class ConnectionEncryptionRule : ILintRule
         if (isEncryptOn)
         {
             bool hasPassword = conn.Options.ContainsKey("PASSWORD");
-            bool hasKeyFile = conn.Options.ContainsKey("KEYFILE");
+            bool hasKey = conn.Options.ContainsKey("PGP_KEY") || conn.Options.ContainsKey("KEYFILE");
 
-            if (!hasPassword && !hasKeyFile)
+            if (!hasPassword && !hasKey)
             {
                 results.Add(new LintResult
                 {
                     RuleName = Name,
                     Severity = LintSeverity.Error,
-                    Message = $"Connection '{conn.ConnectionName}': ENCRYPT=ON requires either a PASSWORD or a KEYFILE.",
+                    Message = $"Connection '{conn.ConnectionName}': ENCRYPT=ON requires a PASSWORD or a PGP_KEY.",
                     LineNumber = conn.Line,
                     ColumnNumber = conn.Column
                 });
@@ -190,7 +190,7 @@ public class ConnectionEncryptionRule : ILintRule
         // 2. Check Options (PASSWORD, API_KEY, APIKEY, CLIENT_SECRET, CLIENTSECRET)
         if (conn.Options != null)
         {
-            var sensitiveKeys = new[] { "PASSWORD", "API_KEY", "APIKEY", "CLIENT_SECRET", "CLIENTSECRET", "SECRET_KEY", "SECRETKEY", "SASL_PASSWORD", "SASL_JAAS_CONFIG" };
+            var sensitiveKeys = new[] { "PASSWORD", "API_KEY", "APIKEY", "CLIENT_SECRET", "CLIENTSECRET", "SECRET_KEY", "SECRETKEY", "SASL_PASSWORD", "SASL_JAAS_CONFIG", "SIGNING_PASSWORD", "PASSPHRASE" };
             foreach (var key in sensitiveKeys)
             {
                 if (conn.Options.TryGetValue(key, out var valExpr) && valExpr is LiteralExpression valLit && valLit.Value is string valStr)

@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
@@ -467,16 +468,17 @@ public class FileOperationStatementHandler(
                         }
                         else if (stmt.KeyFile != null)
                         {
-                            string keyFilePath = context.ResolvePath((await context.EvaluateOperand(stmt.KeyFile, new Row()))?.ToString() ?? "");
-                            keyFilePath = pathAuthorizer.Authorize(context, keyFilePath, FileSystemAccessKind.Read).CanonicalPath;
-                            await MutationGuard.LocalFileAsync(operation, () => CryptoUtils.EncryptFileWithSshAsync(source, dest, keyFilePath, overwrite, onWarning: _logger.Warning));
+                            // The parser refuses this too; a statement can also be built without it.
+                            throw new ExecutionException(EncryptionOptions.KeyFileRetired, null, stmt.Line, stmt.Column);
                         }
                         else
                         {
                             var pwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
                             if (string.IsNullOrEmpty(pwd))
-                                throw new ExecutionException("ENCRYPT FILE requires a PASSWORD, KEYFILE or PGP_KEY clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                            MutationGuard.LocalFile(operation, () => CryptoUtils.EncryptFile(source, dest, pwd, overwrite));
+                                throw new ExecutionException("ENCRYPT FILE requires a PASSWORD or PGP_KEY clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
+                            // COMPAT_BREAK: 0.24. PASSWORD wrote a format that only ETL-SQL reads (#539).
+                            var pgpProfile = await ResolvePgpProfileAsync(stmt, context, "ENCRYPT FILE");
+                            MutationGuard.LocalFile(operation, () => CryptoUtils.EncryptFileWithPgpPassword(source, dest, pwd, overwrite, pgpProfile, cancellationToken: context.CancellationToken));
                         }
                     }
                     break;
@@ -501,14 +503,9 @@ public class FileOperationStatementHandler(
                                 verifyKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.VerifyKey, new Row()))?.ToString() ?? "");
                                 verifyKeyPath = pathAuthorizer.Authorize(context, verifyKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                             }
-                            var statementRequires = stmt.PgpOptions?.TryGetValue("PGP_REQUIRE_INTEGRITY", out var requireExpr) == true
-                                && await EvaluateOnOffAsync(requireExpr!, "PGP_REQUIRE_INTEGRITY", context);
-                            var requireIntegrity = PgpCryptoPolicy.RequireIntegrity(
-                                OperationPolicyBoundary.Refresh(context, "DECRYPT FILE"), _configuration, statementRequires);
+                            var requireIntegrity = await RequiresIntegrityAsync(stmt, context);
                             var decrypted = await MutationGuard.LocalFileAsync(operation, () => CryptoUtils.DecryptFileWithPgp(source, dest, pgpKeyPath, pwd, overwrite, verifyKeyPath, requireIntegrity));
-                            if (!decrypted.IntegrityProtected)
-                                _logger.Warning($"DECRYPT FILE: '{Path.GetFileName(source)}' has no integrity check (an old PGP format), so a change to it would not be detected. " +
-                                    "Ask the sender for a current PGP format, or set PGP_REQUIRE_INTEGRITY = ON to refuse such files.");
+                            WarnWithoutIntegrity(decrypted, source);
                         }
                         else if (stmt.KeyFile != null)
                         {
@@ -522,7 +519,9 @@ public class FileOperationStatementHandler(
                             var pwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
                             if (string.IsNullOrEmpty(pwd))
                                 throw new ExecutionException("DECRYPT FILE requires a PASSWORD, KEYFILE or PGP_KEY clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                            MutationGuard.LocalFile(operation, () => CryptoUtils.DecryptFile(source, dest, pwd, overwrite));
+                            var requireIntegrity = await RequiresIntegrityAsync(stmt, context);
+                            var decrypted = MutationGuard.LocalFile(operation, () => CryptoUtils.DecryptFileWithPassword(source, dest, pwd, overwrite, requireIntegrity, cancellationToken: context.CancellationToken));
+                            WarnWithoutIntegrity(decrypted, source);
                         }
                     }
                     break;
@@ -579,6 +578,22 @@ public class FileOperationStatementHandler(
         await Task.CompletedTask;
     }
 
+    internal static readonly string[] DecryptSuffixes = [".pgp", ".gpg", ".enc"];
+
+    private async Task<bool> RequiresIntegrityAsync(FileOperationStatement stmt, IExecutionContext context)
+    {
+        var statementRequires = stmt.PgpOptions?.TryGetValue("PGP_REQUIRE_INTEGRITY", out var require) == true
+            && await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context);
+        return PgpCryptoPolicy.RequireIntegrity(OperationPolicyBoundary.Refresh(context, "DECRYPT FILE"), _configuration, statementRequires);
+    }
+
+    private void WarnWithoutIntegrity(PgpDecryptResult decrypted, string source)
+    {
+        if (!decrypted.IntegrityProtected)
+            _logger.Warning($"DECRYPT FILE: '{Path.GetFileName(source)}' has no integrity check (an old PGP format), so a change to it would not be detected. " +
+                "Ask the sender for a current PGP format, or set PGP_REQUIRE_INTEGRITY = ON to refuse such files.");
+    }
+
     private static string DeriveDefaultCryptoDestination(
         FileOperationStatement stmt,
         string source,
@@ -587,22 +602,19 @@ public class FileOperationStatementHandler(
     {
         if (stmt.Type == FileOpType.Encrypt)
         {
-            return stmt.PgpKey != null ? source + ".pgp" : source + ".enc";
+            // COMPAT_BREAK: 0.24. PASSWORD and KEYFILE files ended in .enc (#539).
+            return source + ".pgp";
         }
 
-        const string pgpSuffix = ".pgp";
-        const string encSuffix = ".enc";
-        string? derived = null;
-        if (source.EndsWith(pgpSuffix, StringComparison.OrdinalIgnoreCase))
-            derived = source[..^pgpSuffix.Length];
-        else if (source.EndsWith(encSuffix, StringComparison.OrdinalIgnoreCase))
-            derived = source[..^encSuffix.Length];
+        // .enc is what versions before 0.24 wrote; .gpg is the other common name for PGP.
+        var suffix = DecryptSuffixes.FirstOrDefault(end => source.EndsWith(end, StringComparison.OrdinalIgnoreCase));
+        var derived = suffix == null ? null : source[..^suffix.Length];
 
         if (string.IsNullOrEmpty(derived) || string.IsNullOrEmpty(Path.GetFileName(derived)))
         {
             var form = viaToDirectory ? "with TO DIRECTORY" : "without TO";
             throw new ExecutionException(
-                $"DECRYPT FILE {form} requires a '.pgp' or '.enc' file extension on '{sourceDisplay}', or specify TO '<destination>'.",
+                $"DECRYPT FILE {form} requires a '.pgp', '.gpg' or '.enc' file extension on '{sourceDisplay}', or specify TO '<destination>'.",
                 null, stmt.Line, stmt.Column);
         }
 
@@ -626,29 +638,7 @@ public class FileOperationStatementHandler(
         var profile = PgpProfile.FromOptions(
             await Text("PGP_CIPHER"), await Text("PGP_HASH"), await Text("PGP_COMPRESSION"),
             await OnOff("PGP_ARMOR"), await OnOff("PGP_ALLOW_LEGACY") ?? false);
-        if (!profile.UsesLegacyAlgorithms) return profile;
-
-        var snapshot = OperationPolicyBoundary.Refresh(context, operation);
-        var decision = PgpCryptoPolicy.LegacyOutputDecision(snapshot, _configuration, operation, profile);
-        if (!decision.IsAllowed) throw new OperationPolicyDeniedException(decision);
-
-        var reason = $"{operation} can write legacy PGP ({profile.Describe()}) because PGP_ALLOW_LEGACY = ON.";
-        _logger.Warning(reason + " Move this partner to AES and SHA-256 or stronger when they can read it.");
-        SecurityEventRuntime.Emit(SecurityEventContract.Create(
-            SecurityEventSeverity.Warning,
-            SecurityEventType.OverrideAttempt,
-            snapshot.Actor,
-            snapshot.Actor,
-            operation,
-            SecurityEventDecision.Warning,
-            reason) with
-        {
-            HostName = Environment.MachineName,
-            ScriptHash = snapshot.ScriptHash,
-            JobId = snapshot.JobId,
-            CorrelationId = snapshot.CorrelationId,
-            PolicyVersion = snapshot.PolicyVersion,
-        });
+        PgpCryptoPolicy.AuthorizeOutput(profile, context, _configuration, _logger, operation);
         return profile;
     }
 

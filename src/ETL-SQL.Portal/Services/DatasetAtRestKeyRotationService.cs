@@ -606,7 +606,7 @@ public sealed class DatasetAtRestKeyRotationService
     }
 
     private static EncryptionOptions Password(string key) =>
-        new(new Dictionary<string, string> { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = key });
+        EncryptionOptions.ForDatasetFile(new() { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = key });
 
     private static bool IsPathWithinRoot(string root, string candidate, out string resolved)
     {

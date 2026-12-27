@@ -36,103 +36,66 @@ namespace ETL_SQL.Core.Common
                     validateFileType: false);
         }
 
-        public static string CoerceFilePathExtension(string path, bool encrypt, bool compress)
+        private static readonly string[] PgpExtensions = [".pgp", ".gpg", ".asc"];
+
+        /// <summary>The extension of the ETL-SQL encryption format, which only ETL-SQL opens (#539).</summary>
+        public const string InternalFormatExtension = ".etlenc";
+
+        /// <summary>
+        /// Makes the name say what is in the file: <c>.zip</c> for compressed content, then <c>.pgp</c> for
+        /// OpenPGP or <c>.etlenc</c> for the ETL-SQL format. <c>sales.csv</c> becomes <c>sales.csv.zip.pgp</c>.
+        /// </summary>
+        public static string CoerceFilePathExtension(string path, bool encrypt, bool compress, bool internalFormat = false)
         {
-            if (string.IsNullOrEmpty(path)) return path;
+            if (string.IsNullOrEmpty(path) || (!encrypt && !compress)) return path;
 
-            // Do not coerce temporary, backup, or staging files used internally by the engine
-            if (path.Contains(".tmp", StringComparison.OrdinalIgnoreCase) ||
-                path.Contains(".bak", StringComparison.OrdinalIgnoreCase) ||
-                path.Contains(".staged", StringComparison.OrdinalIgnoreCase))
-            {
-                return path;
-            }
+            // COMPAT_BREAK: 0.24. Encrypted and compressed files ended in .zip, which no ZIP tool could open.
+            var content = WithoutEncryptedExtension(path);
+            var given = path[content.Length..];
+            var isZip = content.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+            if (compress && !isZip) content += ".zip";
+            else if (!compress && isZip) content = content[..^4];
+            if (!encrypt) return content;
 
-            // Do not coerce exported dataset files (which end in .etlds)
-            if (path.EndsWith(".etlds", StringComparison.OrdinalIgnoreCase))
-            {
-                return path;
-            }
+            var isInternalName = given.Equals(InternalFormatExtension, StringComparison.OrdinalIgnoreCase);
+            if (given.Length > 0 && isInternalName == internalFormat) return content + given;
+            return content + (internalFormat ? InternalFormatExtension : PgpExtensions[0]);
+        }
 
-            // Do not coerce portal dataset registry/cache files (which end in _<id>.parquet or _<id>.avro)
-            int lastDot = path.LastIndexOf('.');
-            if (lastDot > 0)
-            {
-                string stem = path.Substring(0, lastDot);
-                int lastUnderscore = stem.LastIndexOf('_');
-                if (lastUnderscore > 0 && lastUnderscore < stem.Length - 1)
-                {
-                    string idStr = stem.Substring(lastUnderscore + 1);
-                    if (int.TryParse(idStr, out _) && (path.EndsWith(".parquet", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".avro", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return path;
-                    }
-                }
-            }
-
-            if (encrypt)
-            {
-                if (compress)
-                {
-                    // Encrypted and compressed: must end with .zip
-                    if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (path.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            path = path.Substring(0, path.Length - 4);
-                        path += ".zip";
-                    }
-                }
-                else
-                {
-                    // Encrypted only: must end with .pgp
-                    if (!path.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            path = path.Substring(0, path.Length - 4);
-                        path += ".pgp";
-                    }
-                }
-            }
-            else if (compress)
-            {
-                // Compressed only: must end with .zip
-                if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (path.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                        path = path.Substring(0, path.Length - 4);
-                    path += ".zip";
-                }
-            }
+        /// <summary>The name of the content inside an encrypted file: the name without .pgp, .gpg, .asc or .etlenc.</summary>
+        public static string WithoutEncryptedExtension(string path)
+        {
+            foreach (var extension in (string[])[.. PgpExtensions, InternalFormatExtension])
+                if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return path[..^extension.Length];
             return path;
         }
 
-        public static Stream OpenReadStream(string filePath, EncryptionOptions encryption, bool compress, string defaultExtension)
+        /// <summary>The name of the file inside the ZIP at <paramref name="path"/>.</summary>
+        public static string ZipEntryName(string path)
         {
-            var baseStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            Stream currentStream = baseStream;
+            var name = WithoutEncryptedExtension(System.IO.Path.GetFileName(path));
+            return name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+        }
 
-            if (encryption.Enabled)
+        public static Stream OpenReadStream(string filePath, EncryptionOptions encryption, bool compress, CancellationToken cancellationToken = default)
+        {
+            var content = encryption.OpenDecrypted(filePath, cancellationToken);
+            if (!compress || (!encryption.Enabled && !filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
+                return content;
+
+            try
             {
-                currentStream = encryption.DecryptStream(currentStream);
+                var archive = new System.IO.Compression.ZipArchive(content, System.IO.Compression.ZipArchiveMode.Read);
+                if (archive.Entries.FirstOrDefault() is { } entry)
+                    return new ChainedStream(entry.Open(), archive, content);
+                archive.Dispose();
+                return content;
             }
-
-            if (compress && (filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                             || encryption.Enabled))
+            catch
             {
-                var archive = new System.IO.Compression.ZipArchive(currentStream, System.IO.Compression.ZipArchiveMode.Read);
-                var entry = archive.Entries.FirstOrDefault();
-                if (entry != null)
-                {
-                    var entryStream = entry.Open();
-                    return new ChainedStream(entryStream, archive, currentStream, baseStream);
-                }
-                else
-                {
-                    archive.Dispose();
-                }
+                content.Dispose();
+                throw;
             }
-
-            return new ChainedStream(currentStream, baseStream);
         }
 
         /// <summary>

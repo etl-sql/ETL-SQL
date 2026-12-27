@@ -9,19 +9,27 @@ schema file.
 | :--- | :--- | :---: |
 | `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
 | `SCHEMA_FILE` | Path to an external `.avsc` Avro schema file | No |
-| `ENCRYPT` | `ON`/`OFF`/`PASSWORD`/`KEYFILE`/`MACHINE`/`PORTAL` — encrypt on write and decrypt on read (default: `OFF`). Adds `.pgp` to the path | No |
-| `PASSWORD` | Password for AES encryption/decryption (required for `ENCRYPT=ON`/`PASSWORD` when `KEYFILE` is not set) | Conditional |
-| `ALGORITHM` | Key-derivation hash for password encryption: `SHA2_256`/`SHA256` (default) or `SHA2_512`/`SHA512` (`MD5` and `SHA1` are rejected) | No |
-| `KEYFILE` | Path to SSH key file for key-pair encryption/decryption | Conditional |
-| `PASSPHRASE` | Passphrase for an encrypted `KEYFILE` | Conditional |
+| `ENCRYPT` | `ON`/`OFF` (default). `ON` writes standard OpenPGP with `PASSWORD` or `PGP_KEY`, and adds `.pgp` to the name. `MACHINE` and `PORTAL` write a file that only ETL-SQL opens (`.etlenc`) | No |
+| `PASSWORD` | Password for the file | With `ENCRYPT=ON`, this or `PGP_KEY` |
+| `PGP_KEY` | PGP key file: the recipient's public key to write, or your private key to read. With the private key, one connection writes and reads | With `ENCRYPT=ON`, this or `PASSWORD` |
+| `PASSPHRASE` | Passphrase of the private `PGP_KEY` or `KEYFILE` | No |
+| `SIGNING_KEY`, `SIGNING_PASSWORD` | Your PGP private key and its passphrase, to sign the file. With `PGP_KEY` | No |
+| `VERIFY_KEY` | The sender's PGP public key. Reading fails unless that key signed the file. With `PGP_KEY` | No |
+| `PGP_CIPHER`, `PGP_HASH`, `PGP_COMPRESSION`, `PGP_ARMOR`, `PGP_ALLOW_LEGACY`, `PGP_REQUIRE_INTEGRITY` | As in [ENCRYPT FILE](../../file-operations/encrypt-file.md#pgp-algorithms) | No |
+| `KEYFILE` | SSH private key, to read a file that a version before 0.24 encrypted. It writes no new files | No |
+| `ALGORITHM` | Hash that makes the key from `PASSWORD`: `SHA256` (default) or `SHA512` | No |
 
 > [!NOTE]
-> **Write-time encryption:** `AVRO` does not support the `COMPRESS` ZIP wrapper option. When
-> `ENCRYPT=ON` is set, writes stage the Avro file and then encrypt it (appending `.pgp`); reads
-> decrypt first and then decode Avro. `PASSWORD`, `KEYFILE` (+ optional `PASSPHRASE`),
-> `ENCRYPT=MACHINE`, and `ENCRYPT=PORTAL` are alternative key sources: set one. If several are set, `MACHINE` wins over `KEYFILE`,
-> `KEYFILE` over `PASSWORD`, and a `PASSWORD` option replaces the `ENCRYPT=PORTAL` key. Enabling encryption
-> without a key source fails closed.
+> **Encryption**
+>
+> - **Any OpenPGP tool opens the file**, such as GnuPG, Gpg4win or Kleopatra. Use `PGP_KEY` for a partner or
+>   an automated system, and `PASSWORD` for a person. Send a password separately from the file.
+> - **The name says what is in the file.** `ENCRYPT=ON` gives `data.avro.pgp`. There is no `COMPRESS` option.
+> - **Reading and adding rows** needs the password or the private key. With only a public key, `INSERT` into an
+>   existing file fails and leaves the file as it was; `SELECT … INTO` replaces it.
+> - **Old files stay readable.** A file from before 0.24 is found under its old name and read with the same
+>   `PASSWORD` or `KEYFILE`. The next write makes a PGP file beside it.
+> - `ENCRYPT=ON` without a key is an error, and so is an option that would have no effect.
 
 ## Authentication
 
@@ -33,7 +41,7 @@ Avro file operations use file system permissions or storage connector credential
 -- Read Avro with an external schema definition
 CREATE CONNECTION avro_src AS AVRO('C:\Data\events.avro', SCHEMA_FILE='C:\Schemas\events.avsc');
 
--- Easy button: encrypt on write, decrypt on read
+-- Encrypt: writes events.avro.pgp
 CREATE CONNECTION avro_secure AS AVRO(PATH='C:\Secure\events.avro', ENCRYPT=ON, PASSWORD='SECRET:events/avro_key');
 INSERT INTO avro_secure.FILE SELECT * FROM #events;
 SELECT * FROM avro_secure.FILE;

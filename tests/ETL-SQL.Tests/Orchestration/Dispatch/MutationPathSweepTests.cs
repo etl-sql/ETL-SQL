@@ -65,7 +65,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
         /// </summary>
         private static readonly Dictionary<string, FileHandlerRules> FileHandlers = new(StringComparer.Ordinal)
         {
-            ["ETL-SQL.Engine/Handlers/FileOperationStatementHandler.cs"] = new(19, new Dictionary<string, (int, string)>(StringComparer.Ordinal)
+            ["ETL-SQL.Engine/Handlers/FileOperationStatementHandler.cs"] = new(18, new Dictionary<string, (int, string)>(StringComparer.Ordinal)
             {
                 ["Directory.CreateDirectory("] = (1, "creates the engine temp root that stages a cross-connection remote copy; not an effect"),
                 ["File.Delete("] = (1, "removes the engine temp file of a cross-connection remote copy; not an effect"),

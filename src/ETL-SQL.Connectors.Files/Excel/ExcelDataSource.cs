@@ -23,12 +23,16 @@ namespace ETL_SQL.Connectors.Excel
     public class ExcelDataSource : IDataSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly string? _sheetName;
         private readonly int? _sheetIndex;
         private readonly int? _startRow;
         private readonly bool _hasHeader;
         private readonly bool _compress;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly string? _range;
         private readonly Dictionary<string, string>? _options;
         private readonly IEnumerable<ColumnDefinition>? _templateSchema;
@@ -59,7 +63,7 @@ namespace ETL_SQL.Connectors.Excel
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             derived["SHEET"] = tableName;
             derived.Remove("SHEET_INDEX");
-            return new ExcelDataSource(_context!, _filePath, derived, _templateSchema);
+            return new ExcelDataSource(_context!, _givenPath, derived, _templateSchema);
         }
         public string ConnectorType => "EXCEL";
         public WriteContract Writes => WriteContract.StagedFile;
@@ -102,10 +106,11 @@ namespace ETL_SQL.Connectors.Excel
                 _overwriteWorkbook = FileOptionValues.IsOn(options, "OVERWRITE_WORKBOOK", _overwriteWorkbook);
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -127,10 +132,10 @@ namespace ETL_SQL.Connectors.Excel
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             if (batchSize <= 0) throw new ArgumentOutOfRangeException(nameof(batchSize));
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureExists(_filePath); // #181: missing or directory is an error, not zero rows
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
             using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
             using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -518,7 +523,7 @@ namespace ETL_SQL.Connectors.Excel
             string? zippedTemp = null;
             try
             {
-                var existingInfo = new System.IO.FileInfo(_filePath);
+                var existingInfo = new System.IO.FileInfo(ReadPath);
                 if ((append || !_overwriteWorkbook) && existingInfo.Exists && existingInfo.Length > 0)
                 {
                     if (!_overwriteWorkbook && await TryCopyExistingWorkbookToTempAsync(tempFile, effectiveCancellationToken))
@@ -550,7 +555,7 @@ namespace ETL_SQL.Connectors.Excel
                         try
                         {
                             effectiveCancellationToken.ThrowIfCancellationRequested();
-                            var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+                            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
                             using (var stream = GetSeekableStream(baseStream))
                             using (var reader = ExcelReaderFactory.CreateReader(stream))
                             {
@@ -637,12 +642,7 @@ namespace ETL_SQL.Connectors.Excel
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
                     using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
                     {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
+                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
                         zip.CreateEntryFromFile(tempFile, entryName);
                     }
                     fileToEncrypt = zippedTemp;
@@ -652,7 +652,7 @@ namespace ETL_SQL.Connectors.Excel
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
@@ -677,7 +677,7 @@ namespace ETL_SQL.Connectors.Excel
             try
             {
                 ct.ThrowIfCancellationRequested();
-                using var sourceStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+                using var sourceStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
                 using (var dest = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     await sourceStream.CopyToAsync(dest, ct);
@@ -1138,11 +1138,11 @@ namespace ETL_SQL.Connectors.Excel
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
 
             try
             {
-                var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
                 await using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -1200,7 +1200,7 @@ namespace ETL_SQL.Connectors.Excel
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath))
+            if (!System.IO.File.Exists(ReadPath))
             {
                 if (throwOnError)
                     throw new ExecutionException($"EXCEL workbook not found: {System.IO.Path.GetFileName(_filePath)}");
@@ -1209,7 +1209,7 @@ namespace ETL_SQL.Connectors.Excel
 
             try
             {
-                var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
                 await using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -1257,18 +1257,18 @@ namespace ETL_SQL.Connectors.Excel
             options["SHEET"] = sheet;
             options.Remove("SHEET_INDEX");
             options.Remove("RANGE");
-            return await new ExcelDataSource(_context, _filePath, options, _templateSchema).GetColumnsAsync(cancellationToken);
+            return await new ExcelDataSource(_context, _givenPath, options, _templateSchema).GetColumnsAsync(cancellationToken);
         }
 
         void IFileBackedDataSource.EnsureReadable()
         {
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            FileSourceAcquisition.EnsureOpenable(_filePath);
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
         }
 
 
         Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
-            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, _filePath, cancellationToken);
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
 
         public async ValueTask DisposeAsync() => await Task.CompletedTask;
 

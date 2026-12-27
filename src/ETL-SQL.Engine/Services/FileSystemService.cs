@@ -97,9 +97,9 @@ public class FileSystemService
             context.IncrementOperationCount(OperationType.FileSystem, file);
             var sourceFile = authorizer.Authorize(context, file, FileSystemAccessKind.Read).CanonicalPath;
             string destFile = authorizer.Authorize(context,
-                Path.Combine(destDir, Path.GetFileName(file) + ".enc"),
+                Path.Combine(destDir, Path.GetFileName(file) + ".pgp"),
                 FileSystemAccessKind.Write).CanonicalPath;
-            await Task.Run(() => CryptoUtils.EncryptFile(sourceFile, destFile, password, overwrite));
+            await Task.Run(() => CryptoUtils.EncryptFileWithPgpPassword(sourceFile, destFile, password, overwrite, cancellationToken: context.CancellationToken));
         }
         foreach (string subDir in Directory.GetDirectories(sourceDir))
         {
@@ -110,7 +110,7 @@ public class FileSystemService
         }
     }
 
-    public async Task DecryptDirectory(string sourceDir, string destDir, string password, bool overwrite, IExecutionContext context)
+    public async Task DecryptDirectory(string sourceDir, string destDir, string password, bool overwrite, IExecutionContext context, bool requireIntegrity = false)
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
         sourceDir = authorizer.Authorize(context, sourceDir, FileSystemAccessKind.Enumerate,
@@ -121,19 +121,19 @@ public class FileSystemService
         if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
         foreach (string file in Directory.GetFiles(sourceDir))
         {
-            if (!file.EndsWith(".enc")) continue;
+            if (!Handlers.FileOperationStatementHandler.DecryptSuffixes.Any(end => file.EndsWith(end, StringComparison.OrdinalIgnoreCase))) continue;
             context.IncrementOperationCount(OperationType.FileSystem, file);
             var sourceFile = authorizer.Authorize(context, file, FileSystemAccessKind.Read).CanonicalPath;
             string destFile = authorizer.Authorize(context,
                 Path.Combine(destDir, Path.GetFileNameWithoutExtension(file)),
                 FileSystemAccessKind.Write).CanonicalPath;
-            await Task.Run(() => CryptoUtils.DecryptFile(sourceFile, destFile, password, overwrite));
+            await Task.Run(() => CryptoUtils.DecryptFileWithPassword(sourceFile, destFile, password, overwrite, requireIntegrity, cancellationToken: context.CancellationToken));
         }
         foreach (string subDir in Directory.GetDirectories(sourceDir))
         {
             using (context.EnterRecursiveScope())
             {
-                await DecryptDirectory(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), password, overwrite, context);
+                await DecryptDirectory(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), password, overwrite, context, requireIntegrity);
             }
         }
     }

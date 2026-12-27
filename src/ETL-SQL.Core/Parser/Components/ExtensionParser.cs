@@ -345,7 +345,7 @@ public class ExtensionParser : ParserComponent
                     type == FileOpType.Encrypt, password, keyFile, pgpKey, startToken);
                 RejectMisplacedSigningClauses(type, pgpKey, signingKey, signingPassword, verifyKey, startToken);
             }
-            if (pgpOptions != null) ValidatePgpOptions(type, pgpKey, signingKey, pgpOptions, startToken);
+            if (pgpOptions != null) ValidatePgpOptions(type, password, pgpKey, signingKey, pgpOptions, startToken);
         }
 
         if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
@@ -368,15 +368,18 @@ public class ExtensionParser : ParserComponent
     private static readonly string[] PgpSignOptions = ["PGP_HASH", "PGP_ARMOR", "PGP_ALLOW_LEGACY"];
 
     /// <summary>
-    /// PGP options apply only to PGP_KEY, and PGP_HASH on ENCRYPT FILE only when it signs. A literal
+    /// PGP options apply to PASSWORD and PGP_KEY, not to KEYFILE, and PGP_HASH on ENCRYPT FILE only when it signs. A literal
     /// value is checked here so a typo fails before the run (TODO CR01).
     /// </summary>
-    private static void ValidatePgpOptions(FileOpType type, Expression? pgpKey, Expression? signingKey,
+    private static void ValidatePgpOptions(FileOpType type, Expression? password, Expression? pgpKey, Expression? signingKey,
         IReadOnlyDictionary<string, Expression> options, Token at)
     {
         var name = $"{type.ToString().ToUpperInvariant()} FILE";
-        if (pgpKey == null)
-            throw new SyntaxException($"{name} takes {string.Join(", ", options.Keys)} only with PGP_KEY.", at.Line, at.Column);
+        if (pgpKey == null && password == null)
+            throw new SyntaxException($"{name} takes {string.Join(", ", options.Keys)} only with PASSWORD or PGP_KEY.", at.Line, at.Column);
+        if (pgpKey == null && options.TryGetValue("PGP_CIPHER", out var choice) && choice is LiteralExpression { Value: string named }
+            && named.Trim().Equals("RECIPIENT", StringComparison.OrdinalIgnoreCase))
+            throw new SyntaxException("PGP_CIPHER = 'RECIPIENT' takes the cipher from the recipient's key, so it needs PGP_KEY.", at.Line, at.Column);
         if (type == FileOpType.Encrypt && options.ContainsKey("PGP_HASH") && signingKey == null)
             throw new SyntaxException("PGP_HASH sets the signature hash, so ENCRYPT FILE needs SIGNING_KEY to use it.", at.Line, at.Column);
         try
@@ -403,8 +406,11 @@ public class ExtensionParser : ParserComponent
             throw new SyntaxException($"{name} does not take PASSWORD, KEYFILE or PGP_KEY; only ENCRYPT FILE and DECRYPT FILE do.", at.Line, at.Column);
         if (keyFile != null && pgpKey != null)
             throw new SyntaxException($"{name} takes KEYFILE (an SSH RSA key) or PGP_KEY, not both.", at.Line, at.Column);
-        if (isEncrypt && password != null && (keyFile != null || pgpKey != null))
-            throw new SyntaxException($"{name} with {(pgpKey != null ? "PGP_KEY" : "KEYFILE")} encrypts to a public key and takes no PASSWORD. PASSWORD is the private-key passphrase on DECRYPT FILE.", at.Line, at.Column);
+        // COMPAT_BREAK: 0.24. KEYFILE wrote a format that only ETL-SQL reads (#539). DECRYPT FILE still takes it.
+        if (isEncrypt && keyFile != null)
+            throw new SyntaxException(ETL_SQL.Core.Common.EncryptionOptions.KeyFileRetired, at.Line, at.Column);
+        if (isEncrypt && password != null && pgpKey != null)
+            throw new SyntaxException($"{name} with PGP_KEY encrypts to a public key and takes no PASSWORD. PASSWORD is the private-key passphrase on DECRYPT FILE.", at.Line, at.Column);
     }
 
     /// <summary>
@@ -425,7 +431,7 @@ public class ExtensionParser : ParserComponent
             throw new SyntaxException("ENCRYPT FILE does not take VERIFY_KEY. To sign the file, use SIGNING_KEY with your private key.", at.Line, at.Column);
         if (pgpKey == null)
             throw new SyntaxException(type == FileOpType.Encrypt
-                ? "SIGNING_KEY works with PGP_KEY only. PASSWORD and KEYFILE encryption cannot be signed."
+                ? "SIGNING_KEY works with PGP_KEY only. PASSWORD encryption cannot be signed."
                 : "VERIFY_KEY works with PGP_KEY only. PASSWORD and KEYFILE files carry no signature.", at.Line, at.Column);
         if (signingPassword != null && signingKey == null)
             throw new SyntaxException("SIGNING_PASSWORD needs SIGNING_KEY: it is the passphrase of the private key that signs.", at.Line, at.Column);
