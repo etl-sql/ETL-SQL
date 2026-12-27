@@ -39,13 +39,44 @@ public class PushdownEngine(ILogger logger)
         ["SNOWFLAKE"] = new(StringComparer.OrdinalIgnoreCase) { "DATETRUNC" },
     };
 
-    private bool ContainsLocalOnlyEngineFunctions(Expression? expr, HashSet<string>? extra = null)
+    /// <summary>
+    /// Whether the database lacks a function that the query uses, so that the engine has to run the query. Several of these
+    /// take a date part first. Sent anyway, the part reads as a column name: column "year" does not exist (#594).
+    /// </summary>
+    internal static bool LacksFunction(Statement query, string dialect) =>
+        ContainsLocalOnlyEngineFunctions(query, call => LacksFunction(call, dialect));
+
+    private static bool LacksFunction(FunctionCallExpression call, string dialect)
+    {
+        var name = call.FunctionName.ToUpperInvariant();
+        if (UnsupportedFunctions.TryGetValue(dialect, out var unsupported) && unsupported.Contains(name)) return true;
+
+        var part = call.Arguments.FirstOrDefault() is IdentifierExpression identifier ? identifier.Name.ToUpperInvariant() : null;
+        return (name, dialect.ToUpperInvariant()) switch
+        {
+            // SQL Server counts these from the session's first day of the week and has other names for a quarter.
+            ("DATEPART" or "DATENAME", "MSSQL") => part is null or "WEEK" or "WK" or "WW" or "WEEKDAY" or "DW" or "W" or "DOY"
+                || name == "DATENAME" && part is "QUARTER" or "QQ" or "Q",
+            ("DATEADD" or "DATEDIFF", "MSSQL") => part is null,
+            // MySQL has its own DATEDIFF, with two dates.
+            ("DATEDIFF", "MYSQL") => call.Arguments.Count != 2,
+            // The database has these, with the part as text.
+            ("DATE_PART" or "DATE_TRUNC", "POSTGRES") => part != null,
+            ("DATEADD" or "DATEDIFF" or "DATE_PART" or "DATE_TRUNC", "SNOWFLAKE") => false,
+            // BigQuery takes the part last.
+            ("DATE_TRUNC", "BIGQUERY") => false,
+            ("DATEPART" or "DATENAME" or "DATEADD" or "DATEDIFF" or "DATE_PART" or "DATE_TRUNC" or "DATETRUNC", _) => true,
+            _ => false,
+        };
+    }
+
+    private static bool ContainsLocalOnlyEngineFunctions(Expression? expr, Func<FunctionCallExpression, bool>? extra = null)
     {
         if (expr == null) return false;
 
         if (expr is FunctionCallExpression f)
         {
-            if (LocalOnlyFunctions.Contains(f.FunctionName) || (extra != null && extra.Contains(f.FunctionName))) return true;
+            if (LocalOnlyFunctions.Contains(f.FunctionName) || (extra != null && extra(f))) return true;
             if (f.Arguments.Any(a => ContainsLocalOnlyEngineFunctions(a, extra))) return true;
             if (f.Filter != null && ContainsLocalOnlyEngineFunctions(f.Filter, extra)) return true;
         }
@@ -113,7 +144,7 @@ public class PushdownEngine(ILogger logger)
         return false;
     }
 
-    private bool ContainsLocalOnlyEngineFunctions(Statement? stmt, HashSet<string>? extra = null)
+    private static bool ContainsLocalOnlyEngineFunctions(Statement? stmt, Func<FunctionCallExpression, bool>? extra = null)
     {
         if (stmt == null) return false;
         if (stmt is SelectStatement sel)
@@ -179,8 +210,7 @@ public class PushdownEngine(ILogger logger)
         {
             if (context.Connections.TryGetValue(connectionName, out var ds) && ds is IDatabaseSource db)
             {
-                if (UnsupportedFunctions.TryGetValue(db.Dialect, out var unsupported) && ContainsLocalOnlyEngineFunctions(stmt, unsupported))
-                    return false;
+                if (LacksFunction(stmt, db.Dialect)) return false;
                 context.CompileQuery(stmt, db.Dialect);
             }
             else

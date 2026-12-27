@@ -104,6 +104,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
 
     private static bool CanSend(SelectStatement query, IExecutionContext context, string dialect)
     {
+        if (ETL_SQL.Engine.Services.PushdownEngine.LacksFunction(query, dialect)) return false;
         try
         {
             context.CompileQuery(query, dialect);

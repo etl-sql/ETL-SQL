@@ -257,6 +257,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     /// <summary>Whether the database can run the query. The engine runs it otherwise, and writes the rows (#359).</summary>
     private static bool CanSend(SelectStatement query, string dialect, IExecutionContext context)
     {
+        if (PushdownEngine.LacksFunction(query, dialect)) return false;
         try
         {
             context.CompileQuery(query, dialect);

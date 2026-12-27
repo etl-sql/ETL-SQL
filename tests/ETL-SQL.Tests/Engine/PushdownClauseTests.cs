@@ -76,6 +76,55 @@ public class PushdownClauseTests
         Assert.Single(database.Queries);
     }
 
+    // The date part was sent as the name of a column (#594).
+    [Theory]
+    [InlineData("POSTGRES", "DATEPART(YEAR, d)", "2026")]
+    [InlineData("POSTGRES", "DATEPART(SECOND, x)", "12")]
+    [InlineData("POSTGRES", "DATEDIFF(DAY, d, '2026-03-10')", "6")]
+    [InlineData("POSTGRES", "DATEADD(MONTH, 1, d)", "2026-04-04")]
+    [InlineData("POSTGRES", "DATENAME(MONTH, d)", "March")]
+    [InlineData("POSTGRES", "DATE_TRUNC(MONTH, d)", "2026-03-01")]
+    [InlineData("POSTGRES", "DATE_PART(MONTH, d)", "3")]
+    [InlineData("MYSQL", "DATEDIFF(DAY, d, '2026-03-10')", "6")]
+    [InlineData("MYSQL", "DATEPART(YEAR, d)", "2026")]
+    [InlineData("ORACLE", "DATEPART(YEAR, d)", "2026")]
+    [InlineData("ORACLE", "DATEADD(DAY, 1, d)", "2026-03-05")]
+    [InlineData("SNOWFLAKE", "DATEPART(YEAR, d)", "2026")]
+    [InlineData("BIGQUERY", "DATEPART(YEAR, d)", "2026")]
+    [InlineData("ODBC", "DATEPART(YEAR, d)", "2026")]
+    [InlineData("MSSQL", "DATE_TRUNC(MONTH, d)", "2026-03-01")]
+    [InlineData("MSSQL", "DATEPART(WEEK, d)", "10")]
+    [InlineData("MSSQL", "DATENAME(QUARTER, d)", "Q1")]
+    public async Task The_engine_runs_a_date_part_that_the_database_does_not_read_the_same_way(string dialect, string call, string expected)
+    {
+        foreach (var query in new[] { $"SELECT {call} AS v FROM db.t", $"SELECT {call} AS v FROM db.t WHERE {call} IS NOT NULL ORDER BY {call}" })
+        {
+            var database = new RecordingDatabase(dialect) { HoldsDates = true };
+            Assert.Equal($"v: {expected}", await RunAsync(query, database));
+            Assert.Empty(database.Queries);
+        }
+
+        var both = new RecordingDatabase(dialect) { HoldsDates = true };
+        await RunAsync($"CREATE TABLE #x (n INT); INSERT INTO db.u (d) SELECT {call} AS v FROM db.t; "
+            + $"FOREACH @r IN (SELECT {call} AS v FROM db.t) BEGIN INSERT INTO #x VALUES (1); END", both);
+        Assert.DoesNotContain(both.Queries, sql => sql.Contains("DATE", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("MSSQL", "DATEPART(YEAR, d)")]
+    [InlineData("MSSQL", "DATEADD(WEEK, 1, d)")]
+    [InlineData("MSSQL", "DATEDIFF(DAY, d, d)")]
+    [InlineData("MYSQL", "DATEDIFF(d, d)")]
+    [InlineData("SNOWFLAKE", "DATEDIFF(DAY, d, d)")]
+    [InlineData("POSTGRES", "DATE_TRUNC('month', d)")]
+    [InlineData("POSTGRES", "YEAR(d)")]
+    public async Task A_date_part_that_the_database_knows_is_sent(string dialect, string call)
+    {
+        var database = new RecordingDatabase(dialect) { HoldsDates = true };
+        await RunAsync($"SELECT {call} AS v FROM db.t", database);
+        Assert.Single(database.Queries);
+    }
+
     // The parts of a function call after its arguments, and DISTINCT, were left out (#533).
     [Theory]
     [InlineData("MSSQL", "SELECT COUNT(DISTINCT id) AS n FROM db.t", "COUNT(DISTINCT id)")]
@@ -203,7 +252,7 @@ public class PushdownClauseTests
         evaluator.Connections["db"] = database;
         await evaluator.Evaluate(Parse(script));
         var table = evaluator.LastResult;
-        return table == null ? "" : $"{string.Join(",", table.ColumnNames)}: {string.Join(" | ", table.Rows.Select(row => row[0]))}";
+        return table == null ? "" : $"{string.Join(",", table.ColumnNames)}: {string.Join(" | ", table.Rows.Select(row => row[0] is DateOnly or DateTime ? ETL_SQL.Core.Data.TypeConverter.ToInvariantText(row[0]) : row[0]))}";
     }
 
     /// <summary>A database with the rows 1, 2 and 3. It records the queries that it is sent.</summary>
@@ -213,6 +262,9 @@ public class PushdownClauseTests
         public List<object?> Written { get; } = [];
         public bool Emptied { get; private set; }
         public int Reads { get; private set; }
+
+        /// <summary>One row with the date d and the time x, instead of the ids.</summary>
+        public bool HoldsDates { get; init; }
         public WriteContract Writes { get; } = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
         public string ConnectorType => "MOCK";
         public string Path => "mock";
@@ -231,6 +283,13 @@ public class PushdownClauseTests
         {
             Reads++;
             var table = new DataTable();
+            if (HoldsDates)
+            {
+                table.SetColumns(["d", "x"]);
+                table.Rows.Add(new Row(table.Schema, [new DateOnly(2026, 3, 4), new TimeSpan(10, 11, 12)]));
+                yield return table;
+                yield break;
+            }
             table.SetColumns(["id"]);
             foreach (var id in new[] { 1, 2, 3 }) table.Rows.Add(new Row(table.Schema, [id]));
             yield return table;
@@ -243,7 +302,7 @@ public class PushdownClauseTests
         }
 
         public Task TruncateAsync() { Emptied = true; return Task.CompletedTask; }
-        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(["id"]);
+        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(HoldsDates ? ["d", "x"] : ["id"]);
         public Task<IEnumerable<string>> GetColumnsAsync(string tableName) => GetColumnsAsync();
         public Task<IEnumerable<string>> GetTablesAsync() => Task.FromResult<IEnumerable<string>>([]);
         public Task<IEnumerable<string>> GetViewsAsync() => GetTablesAsync();
