@@ -431,7 +431,7 @@ public class AggregateEngine
         return clause.GroupSets.Select(s => s.ToList()).ToList();
     }
 
-    private string NormalizedToSql(Expression e)
+    internal static string NormalizedToSql(Expression e)
     {
         if (e == null) return "";
         var sql = e.ToSql().ToUpperInvariant();
@@ -728,9 +728,9 @@ public class AggregateEngine
                         return string.Join(separator, listToJoin);
                     }
                 case "PERCENTILE_CONT":
-                    return await EvaluatePercentileCont(f, rows, scope);
+                    return await EvaluatePercentileCont(WithOrder(f), rows, scope);
                 case "PERCENTILE_DISC":
-                    return await EvaluatePercentileDisc(f, rows, scope);
+                    return await EvaluatePercentileDisc(WithOrder(f), rows, scope);
                 case "VAR":
                 case "VAR_SAMP":
                     return Float(CalculateVariance(valsByArg[0], false));
@@ -1005,6 +1005,13 @@ public class AggregateEngine
         }
     }
 
+    // COMPAT_BREAK: 0.24 — a percentile without WITHIN GROUP was always NULL.
+    private static FunctionCallExpression WithOrder(FunctionCallExpression f) => f.Arguments.Count == 1 && f.WithinGroupOrderBy is { Count: > 0 }
+        ? f
+        : throw new ExecutionException(
+            $"{f.FunctionName} needs one fraction and WITHIN GROUP (ORDER BY ...), for example {f.FunctionName}(0.5) WITHIN GROUP (ORDER BY amount).",
+            null, f.Line, f.Column);
+
     private AggregateState CreateState(FunctionCallExpression f)
     {
         var name = AggregateName(f);
@@ -1025,7 +1032,7 @@ public class AggregateEngine
             "COVAR_SAMP" or "COVAR_POP" or "CORR" => new CovarianceState(name),
             "STRING_AGG" or "LIST_AGG" or "LISTAGG" or "GROUP_CONCAT" => new StringCollectionState(),
             "MEDIAN" => new MedianState(f.IsDistinct),
-            "PERCENTILE_CONT" or "PERCENTILE_DISC" => new PercentileState(name == "PERCENTILE_CONT"),
+            "PERCENTILE_CONT" or "PERCENTILE_DISC" => new PercentileState(WithOrder(f).FunctionName.Equals("PERCENTILE_CONT", StringComparison.OrdinalIgnoreCase)),
             _ => new GenericState(f)
         };
     }

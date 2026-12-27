@@ -17,6 +17,27 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: A CTE keeps the types of its columns (#517)
+- **What changed**: A CTE turned every value of its query into text. Numbers, dates and `BIT` values keep their types now. Through a CTE, `i / 4` for an `INT` of 9 was 2.25 and is 2, and `WHERE b = 1` on a `BIT` lost rows that it returns now. A recursive CTE also keeps `TINYINT`, `SMALLINT`, `FLOAT` and columns that start with `NULL`.
+- **Who is affected**: Scripts that calculate with or compare columns of a CTE, and scripts that write a CTE to a new table: the new table has the real types instead of text.
+- **Migration**: None in most scripts. For a fraction from two `INT` columns, write `i / 4.0`. Where text is needed, use `CAST(column AS VARCHAR(50))`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: Window functions inside expressions of a grouped query have a value (#518)
+- **What changed**: With `GROUP BY`, an expression around a window function, such as `SUM(a) - LAG(SUM(a)) OVER (ORDER BY m)`, was always `NULL`. It has its value now. `QUALIFY d > 5` for `a - LAG(a) OVER (...) AS d` compared the result of `LAG`; it compares `d` now.
+- **Who is affected**: Scripts with such expressions, and scripts that filter on the alias of one with `QUALIFY`. They get different rows.
+- **Migration**: Remove workarounds that replaced the `NULL`. No other change is needed.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: Percentiles need `WITHIN GROUP` (#519)
+- **What changed**: `PERCENTILE_CONT` and `PERCENTILE_DISC` without `WITHIN GROUP (ORDER BY ...)`, or with more than one argument, returned `NULL`. They are an error now.
+- **Who is affected**: Scripts that use the form of another database, such as `PERCENTILE_CONT(amount, 0.5)`.
+- **Migration**: Write `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount)`.
+- **Diagnostic**: `PERCENTILE_CONT needs one fraction and WITHIN GROUP (ORDER BY ...)`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: `MIN` and `MAX` order values as `ORDER BY` does (#350)
 - **What changed**: `MIN` and `MAX` compared text by the language of the machine, and read `'00123'` as text where `ORDER BY` reads it as a number. They use the order of `ORDER BY` now: numbers, then dates, then other text. `MAX` of `'Zebra'` and `'_x'` was `'Zebra'` and is `'_x'`. They also follow `SET CASE_SENSITIVE`.
 - **Who is affected**: Scripts that use `MIN` or `MAX` on text with punctuation, accents or leading zeros, or that differs only in case. Numbers and dates give the same result as before.

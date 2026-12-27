@@ -113,14 +113,31 @@ public class SelectExecutionEngine
             || WindowEngine.ContainsWindowFunction(stmt.QualifyClause)
             || stmt.OrderBy is { } order && order.Any(item => WindowEngine.ContainsWindowFunction(item.Expression));
         bool hasGroupBy = stmt.GroupBy != null || stmt.GroupingSet != null;
+        // The optimizer below needs the names of the source.
+        var sourceStatement = stmt;
+        List<SelectColumn> hiddenKeys = [];
+        if (hasWindow && (hasAggInColumns || hasGroupBy))
+        {
+            var groupedWindows = new GroupedWindows(stmt, finalColumns, sourceColumns);
+            finalColumns = finalColumns.Select(groupedWindows.Rewrite).ToList();
+            stmt = stmt with
+            {
+                Columns = finalColumns,
+                QualifyClause = stmt.QualifyClause == null ? null : groupedWindows.Rewrite(WithWindowAliases(stmt.QualifyClause, finalColumns)),
+                OrderBy = stmt.OrderBy?.Select(item => WindowEngine.ContainsWindowFunction(item.Expression) ? item.On(groupedWindows.Rewrite(item.Expression)) : item).ToList(),
+            };
+            hiddenKeys = groupedWindows.HiddenKeys;
+        }
+        else if (stmt.QualifyClause != null)
+            stmt = stmt with { QualifyClause = WithWindowAliases(stmt.QualifyClause, stmt.Columns) };
 
         // Aggregation calculates only what its columns need, so it also gets the window functions in QUALIFY (#354) and ORDER BY.
         List<FunctionCallExpression> qualifyWindows = [.. WindowEngine.CollectWindowCalls(stmt.QualifyClause),
             .. (stmt.OrderBy ?? []).SelectMany(item => WindowEngine.CollectWindowCalls(item.Expression))];
-        List<SelectColumn> aggregateColumns = qualifyWindows.Count == 0
-            ? finalColumns : [.. finalColumns, .. qualifyWindows.Select(window => new SelectColumn(window))];
-        List<string> aggregateNames = qualifyWindows.Count == 0
-            ? colNames : [.. colNames, .. qualifyWindows.Select((_, i) => $"__qualify_{i}")];
+        List<SelectColumn> aggregateColumns = qualifyWindows.Count + hiddenKeys.Count == 0
+            ? finalColumns : [.. finalColumns, .. qualifyWindows.Select(window => new SelectColumn(window)), .. hiddenKeys];
+        List<string> aggregateNames = qualifyWindows.Count + hiddenKeys.Count == 0
+            ? colNames : [.. colNames, .. qualifyWindows.Select((_, i) => $"__qualify_{i}"), .. hiddenKeys.Select(key => key.Alias!)];
         bool hasPreEvaluatedColumns = hasAggInColumns || hasWindow || hasGroupBy;
         // COMPAT_BREAK: 0.24 — grouping gives rows that have the output columns. A window function only adds its result to the source row, where the
         // name of an output column can be another column: SELECT UPPER(name) AS name (#428).
@@ -756,7 +773,7 @@ public class SelectExecutionEngine
 
         // 3. WINDOW FUNCTIONS
         var postWhereRequired = whereApplied
-            ? RequiredColumnAnalyzer.Analyze(stmt, includeWhere: false)
+            ? RequiredColumnAnalyzer.Analyze(sourceStatement, includeWhere: false)
             : logicalPlan.RequiredColumns;
         bool canPrunePostWhere = whereApplied
             && postWhereRequired != null
@@ -795,6 +812,12 @@ public class SelectExecutionEngine
             {
                 allRows = await _windowEngine.ApplyWindowFunctions(allRows, stmt);
             }
+
+            if (rowsHaveResults)
+            {
+                if (externalEngineStream != null) externalEngineStream = FillWindowColumns(externalEngineStream, finalColumns, colNames);
+                else allRows = await FillWindowColumns(allRows.ToAsyncEnumerable(), finalColumns, colNames).ToListAsync();
+            }
         }
 
         // 4. QUALIFY
@@ -806,13 +829,8 @@ public class SelectExecutionEngine
             }
             else
             {
-                // Temporarily add aliases to rows so QUALIFY can reference them by alias (e.g., QUALIFY rnk <= 1)
-                var qualifyAliases = BuildQualifyAliasMap(stmt.Columns);
-                foreach (var row in allRows)
-                    AddQualifyAliases(row, qualifyAliases);
-
                 var filtered = new List<Row>();
-                var compiledQualify = RowExpressionCompiler.TryCompilePredicate(_context, stmt.QualifyClause, out var qualifyPredicate)
+                var compiledQualify = TryCompileQualify(stmt.QualifyClause!, out var qualifyPredicate)
                     ? qualifyPredicate
                     : null;
                 foreach (var r in allRows)
@@ -1771,13 +1789,11 @@ public class SelectExecutionEngine
 
     private async IAsyncEnumerable<Row> QualifyStream(IAsyncEnumerable<Row> source, SelectStatement stmt)
     {
-        var compiledQualify = RowExpressionCompiler.TryCompilePredicate(_context, stmt.QualifyClause, out var qualifyPredicate)
+        var compiledQualify = TryCompileQualify(stmt.QualifyClause!, out var qualifyPredicate)
             ? qualifyPredicate
             : null;
-        var aliasMap = BuildQualifyAliasMap(stmt.Columns);
         await foreach (var row in source)
         {
-            AddQualifyAliases(row, aliasMap);
             var passesQualify = compiledQualify != null
                 ? compiledQualify(row)
                 : await _context.EvaluateCondition(stmt.QualifyClause!, row);
@@ -1786,38 +1802,36 @@ public class SelectExecutionEngine
     }
 
     /// <summary>
-    /// Resolves, once per statement, the alias → window-result-column pairs QUALIFY needs so it can
-    /// reference a windowed column by its alias (<c>QUALIFY rnk &lt;= 1</c>).
-    ///
-    /// <para>Every step here depends only on the SELECT list, never on the row. Deriving them
-    /// per row — which is what this replaces — walked each column's expression tree and
-    /// re-serialized the window call back to SQL text, then upper-cased it, once per row per
-    /// windowed column, to arrive at the same constant string every time.</para>
+    /// Replaces the alias of a select item with a window function by the item, so that <c>QUALIFY d &gt; 5</c> compares the
+    /// value of the column. For <c>a - LAG(a) OVER (...) AS d</c> it compared the result of LAG.
     /// </summary>
-    private static (string Alias, string WindowKey)[] BuildQualifyAliasMap(List<SelectColumn> columns)
+    // COMPAT_BREAK: 0.24
+    private static Expression WithWindowAliases(Expression clause, List<SelectColumn> columns) => new ExpressionRewriter(expression =>
+        expression is IdentifierExpression id
+            ? columns.Find(column => string.Equals(column.Alias, id.Name, StringComparison.OrdinalIgnoreCase) && WindowEngine.ContainsWindowFunction(column.Expression))?.Expression
+            : null).Rewrite(clause);
+
+    /// <summary>The rows have the results of the window functions, so the filter can read them by name.</summary>
+    private bool TryCompileQualify(Expression clause, out RowExpressionCompiler.RowPredicate predicate) => RowExpressionCompiler.TryCompilePredicate(
+        _context, new ExpressionRewriter(expression => WindowKey(expression) is { } key ? new IdentifierExpression(key) : null).Rewrite(clause), out predicate);
+
+    /// <summary>
+    /// The row of a group has a place for each select item. This fills the ones with a window function, which grouping left
+    /// empty. ORDER BY and the projection read them.
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — SUM(a) - LAG(SUM(a)) OVER (...) was NULL.
+    private async IAsyncEnumerable<Row> FillWindowColumns(IAsyncEnumerable<Row> rows, List<SelectColumn> columns, List<string> names)
     {
-        List<(string, string)>? pairs = null;
-        foreach (var col in columns)
+        var windowColumns = Enumerable.Range(0, columns.Count).Where(i => WindowEngine.ContainsWindowFunction(columns[i].Expression)).ToArray();
+        await foreach (var row in rows)
         {
-            if (col.Alias == null || !WindowEngine.ContainsWindowFunction(col.Expression))
-                continue;
-
-            var winCalls = WindowEngine.CollectWindowCalls(col.Expression);
-            if (winCalls.Count != 1)
-                continue;
-
-            (pairs ??= []).Add((col.Alias, $"WINDOW_{winCalls[0].ToSql().ToUpperInvariant()}"));
-        }
-        return pairs?.ToArray() ?? [];
-    }
-
-    private static void AddQualifyAliases(Row row, (string Alias, string WindowKey)[] aliasMap)
-    {
-        for (var i = 0; i < aliasMap.Length; i++)
-        {
-            var (alias, windowKey) = aliasMap[i];
-            if (row.HasColumn(windowKey))
-                row[alias] = row[windowKey];
+            foreach (var i in windowColumns)
+            {
+                var value = await _context.EvaluateValue(columns[i].Expression, row);
+                if (row.Schema != null) row[i] = value;
+                else row[names[i]] = value;
+            }
+            yield return row;
         }
     }
 

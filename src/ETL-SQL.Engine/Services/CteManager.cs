@@ -111,13 +111,15 @@ public class CteManager(ILogger logger)
                         foreach (var colName in currentStep.ColumnNames)
                         {
                             var val = firstRow[colName];
-                            string type = "STRING";
+                            // Any other type, and a column that starts with NULL, keeps its values as they are.
+                            string type = "ANY";
                             // Intermediate iterations use DECIMAL for every numeric column. The schema is
                             // locked from the first iteration but later iterations can produce fractional
                             // values; typing INT here would Math.Truncate them mid-recursion (TypeConverter
                             // "INT" cast) and corrupt the result. DECIMAL holds integers losslessly. The
                             // final result is re-typed below once all values are known.
-                            if (val is int || val is long || val is decimal || val is double || val is float) type = "DECIMAL";
+                            // A FLOAT stays as it is: it can be too large for DECIMAL.
+                            if (val is int || val is long || val is decimal) type = "DECIMAL";
                             else if (val is DateOnly) type = "DATE";
                             else if (val is DateTime) type = "DATETIME";
                             else if (val is bool) type = "BOOLEAN";
@@ -126,7 +128,7 @@ public class CteManager(ILogger logger)
                     }
                     else if (depth == 1)
                     {
-                        foreach (var colName in currentStep.ColumnNames) colDefs.Add(new ColumnDefinition(colName, "STRING", false));
+                        foreach (var colName in currentStep.ColumnNames) colDefs.Add(new ColumnDefinition(colName, "ANY", false));
                     }
 
                     mem.SetSchema(colDefs);
@@ -223,7 +225,8 @@ public class CteManager(ILogger logger)
         mem.Validator = context as IDataValidator;
         mem.ExecutionContext = context;
         mem.MaxInMemoryBatches = context.MaxInMemoryBatches;
-        mem.SetSchema(cteResult.ColumnNames.Select(c => new ColumnDefinition(c, "STRING", false)));
+        // COMPAT_BREAK: 0.24 — ANY keeps the values as the query returned them. A type name here would convert them.
+        mem.SetSchema(cteResult.ColumnNames.Select(c => new ColumnDefinition(c, "ANY", false)));
         await MutationGuard.WriteWorkTable(mem, new[] { cteResult }.ToAsyncEnumerable());
         await scope.SetAsync(cte.Name, mem);
     }
