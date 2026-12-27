@@ -18,7 +18,7 @@ USING NORMALIZE (
   - `MIN_MAX` (default) — Scales values linearly to the range `[0, 1]` using `(x - min) / (max - min)`.
   - `Z_SCORE` — Standardizes values to have a mean of `0` and standard deviation of `1` using `(x - mean) / stddev`.
 - **BY_GROUP = 'group_column[, ...]'** — Optional comma-separated list of columns to partition/group by. Scaling statistics are computed independently within each group.
-- **NORM_COL = 'normalized_column_name[, ...]'** — Output column name(s), matching the count of `VALUE_COL`/`VALUE_COLS`. Defaults to `'{col}_Normalized'` for each input column.
+- **NORM_COL = 'normalized_column_name[, ...]'** — Output column name(s), matching the count of `VALUE_COL`/`VALUE_COLS`. Defaults to `'{col}_Normalized'` for each input column. They can't be names of source columns.
 
 ## Examples
 

@@ -1105,3 +1105,53 @@ USING SCD2 (
   KEY_COLS = 'CustomerId',
   TRACK_COLS = 'Tier'
 );
+
+# 15. SCD2 keeps the history exact, or changes nothing (#567, #568, #569)
+statement ok
+CREATE TABLE #t_hist (id INT, amt DECIMAL(18,4), EffectiveFrom DATE, EffectiveTo DATE, IsCurrent INT);
+
+statement ok
+INSERT INTO #t_hist VALUES (1, 12.3456, '2025-01-01', '2025-06-01', 0), (1, 45.6789, '2025-06-01', NULL, 1);
+
+statement ok
+CREATE TABLE #t_hist_snap (id INT, amt INT);
+
+statement ok
+INSERT INTO #t_hist_snap VALUES (1, 46);
+
+statement error is before 2025-06-01, the latest date in the history of key id = '1'
+TRANSFORM #t_hist FROM #t_hist_snap
+USING SCD2 (KEY_COLS = 'id', TRACK_COLS = 'amt', EFFECTIVE_DATE = '2025-05-01');
+
+statement ok
+TRANSFORM #t_hist FROM #t_hist_snap
+USING SCD2 (KEY_COLS = 'id', TRACK_COLS = 'amt', EFFECTIVE_DATE = '2026-01-01');
+
+query TTTI
+SELECT CAST(amt AS STRING), CAST(EffectiveFrom AS STRING), COALESCE(CAST(EffectiveTo AS STRING), 'NULL'), IsCurrent FROM #t_hist ORDER BY EffectiveFrom;
+----
+12.3456
+2025-01-01
+2025-06-01
+0
+45.6789
+2025-06-01
+2026-01-01
+0
+46.0
+2026-01-01
+NULL
+1
+
+statement ok
+INSERT INTO #t_hist VALUES (1, 47, '2026-02-01', NULL, 1);
+
+# INSERT writes a whole number the same way as SCD2 does above.
+query T
+SELECT CAST(amt AS STRING) FROM #t_hist WHERE amt = 47;
+----
+47.0
+
+statement error more than one current row for key id = '1'
+TRANSFORM #t_hist FROM #t_hist_snap
+USING SCD2 (KEY_COLS = 'id', TRACK_COLS = 'amt', EFFECTIVE_DATE = '2026-03-01');

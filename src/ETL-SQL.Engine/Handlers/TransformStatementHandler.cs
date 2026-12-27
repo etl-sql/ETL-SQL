@@ -102,6 +102,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         List<string> Columns,
         Dictionary<string, ColumnDefinition> SourceSchema,
         string SourceName,
+        RewriteBaseline? Baseline,
         IMemoryGrantLease Lease) : IDisposable
     {
         public void Dispose() => Lease.Dispose();
@@ -124,10 +125,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ? (long)context.OperatorMemoryGrantMB * 1024L * 1024L
             : 0L;
 
+        var batches = source.ReadBatches(context.EffectiveBatchSize, context.CancellationToken);
+        var baseline = IsSameTable(sourceTable, stmt.TargetTable) ? RememberRows(source, ref batches, context) : null;
+
         var lease = context.MemoryArbiter.AcquireLease();
         try
         {
-            await foreach (var batch in source.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
+            await foreach (var batch in batches)
             {
                 foreach (var row in batch.Rows)
                 {
@@ -154,13 +158,55 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 sourceSchema.TryAdd(col, new ColumnDefinition(col, "UNKNOWN", false));
             }
 
-            return new StagedTransformSource(rows, columns, sourceSchema, sourceTable.TableName, lease);
+            return new StagedTransformSource(rows, columns, sourceSchema, sourceTable.TableName, baseline, lease);
         }
         catch
         {
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// COMPAT_BREAK: 0.24.0 — a result column with the name of a source column replaced its values, also with the default
+    /// names, and cut the result to the type of that column (#580).
+    /// </summary>
+    private static void RefuseToOverwriteSourceColumns(TransformStatement stmt, List<string> sourceColumns)
+    {
+        string[] options = stmt.Algorithm.ToUpperInvariant() switch
+        {
+            "BIN" or "BUCKETIZE" => ["BIN_START_COL", "BIN_END_COL", "BIN_LABEL_COL"],
+            "OUTLIERS" => ["FLAG_COL"],
+            "NORMALIZE" => ["NORM_COL"],
+            "ROLLING_AGGREGATE" => ["ROLLING_COL"],
+            "SHARE_OF_TOTAL" => ["SHARE_COL"],
+            "PERIOD_COMPARISON" => ["DIFF_COL", "PCT_COL"],
+            // The others check their own names, or replace a column because that is their purpose.
+            _ => []
+        };
+        if (options.Length == 0) return;
+
+        var added = TransformSchemaProjection.GetComputedColumns(stmt).Where(c => !c.ReplacesExisting).ToList();
+        var taken = added.FindIndex(c => sourceColumns.Contains(c.TargetColumn, StringComparer.OrdinalIgnoreCase));
+        if (taken >= 0)
+            throw new ExecutionException(
+                $"{stmt.Algorithm.ToUpperInvariant()} would overwrite the source column '{added[taken].TargetColumn}'. Nothing was changed. " +
+                $"Give the result another name with {options[Math.Min(taken, options.Length - 1)]}.", null, stmt.Line, stmt.Column);
+    }
+
+    private static bool IsSameTable(TableReference left, TableReference right) =>
+        string.Equals(left.FullyQualifiedName, right.FullyQualifiedName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Remembers the rows read from a table that this statement writes back. The write then fails when another session
+    /// changed them meanwhile, as for MERGE, instead of undoing that change (#587).
+    /// </summary>
+    private static RewriteBaseline? RememberRows(IDataSource table, ref IAsyncEnumerable<DataTable> batches, IExecutionContext context)
+    {
+        if (!DestinationReplacement.ChecksRewrites(table)) return null;
+        var baseline = new RewriteBaseline();
+        batches = baseline.Observe(batches, context.CancellationToken);
+        return baseline;
     }
 
     private static async Task<Dictionary<string, ColumnDefinition>> ResolveSourceSchemaAsync(
@@ -295,7 +341,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         bool nullableOutputs = isForwardFill || GetValue(gapFillValue) == null;
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema, forceNullablePassThrough: nullableOutputs);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "FILL_DATES", targetSchemaDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "FILL_DATES", targetSchemaDefs, staged.Baseline, _logger);
 
         bool isHourly = string.Equals(interval, "HOUR", StringComparison.OrdinalIgnoreCase);
 
@@ -416,7 +462,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         foreach (var numericCol in valueCols) ValidateNumericColumn(rows, numericCol, "INTERPOLATE");
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "INTERPOLATE", targetSchemaDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "INTERPOLATE", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
@@ -549,6 +595,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 throw new ExecutionException($"DEDUPLICATE REJECT_INTO target '{rejectInto}' cannot be the same as the target table.");
             }
+            // COMPAT_BREAK: 0.24.0 — the rejected rows replaced the source (#574).
+            if (stmt.SourceTable != null && string.Equals(rejectInto, stmt.SourceTable.TableName, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ExecutionException($"DEDUPLICATE REJECT_INTO target '{rejectInto}' cannot be the same as the source table.");
+            }
         }
 
         List<SortKey>? sortKeys = !string.IsNullOrWhiteSpace(orderByStr) ? ParseOrderBy(orderByStr) : null;
@@ -560,7 +611,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ("ORDER_BY", sortKeys?.Select(sk => sk.ColumnName) ?? []));
 
         var targetSchemaDefs = CopySourceSchemaDefinitions(columns, sourceSchema);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "DEDUPLICATE", targetSchemaDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "DEDUPLICATE", targetSchemaDefs, staged.Baseline, _logger);
         TransformOutputSink? rejectSink = rejectInto != null
             ? await TransformOutputSink.CreateForTableAsync(
                 new TableReference(rejectInto),
@@ -673,7 +724,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             targetSchemaDefs.Add(new ColumnDefinition(entry.ColumnName, pivotColType, false) { IsNullable = true });
         }
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "PIVOT", targetSchemaDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "PIVOT", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, rowFields, context.CaseSensitiveComparison)))
         {
@@ -770,7 +821,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         targetSchemaDefs.Add(new ColumnDefinition(nameCol, "VARCHAR", false) { IsNullable = false });
         targetSchemaDefs.Add(new ColumnDefinition(valueCol, valueColType, false) { IsNullable = true });
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetSchemaDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var row in rows)
         {
@@ -822,7 +873,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ("BY_GROUP", groupColumns));
 
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema, forceNullablePassThrough: true);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "TOP_N_OTHERS", targetSchemaDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "TOP_N_OTHERS", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
@@ -937,7 +988,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         ValidateNumericColumn(rows, valueCol, "PERIOD_COMPARISON");
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "PERIOD_COMPARISON", targetSchemaDefs, _logger);
+        RefuseToOverwriteSourceColumns(stmt, staged.Columns);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "PERIOD_COMPARISON", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
@@ -1057,7 +1109,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         ValidateNumericColumn(rows, valueCol, "SHARE_OF_TOTAL");
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "SHARE_OF_TOTAL", targetSchemaDefs, _logger);
+        RefuseToOverwriteSourceColumns(stmt, staged.Columns);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "SHARE_OF_TOTAL", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
@@ -1128,7 +1181,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         foreach (var numericCol in valueCols) ValidateNumericColumn(rows, numericCol, "NORMALIZE");
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "NORMALIZE", targetSchemaDefs, _logger);
+        RefuseToOverwriteSourceColumns(stmt, staged.Columns);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "NORMALIZE", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
@@ -1235,7 +1289,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ("BY_GROUP", groupColumns));
 
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema);
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "ROLLING_AGGREGATE", targetSchemaDefs, _logger);
+        RefuseToOverwriteSourceColumns(stmt, staged.Columns);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "ROLLING_AGGREGATE", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
         {
@@ -1755,7 +1810,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         var targetColumnDefs = CopySourceSchemaDefinitions(columns, sourceSchema);
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "CLEAN", targetColumnDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "CLEAN", targetColumnDefs, staged.Baseline, _logger);
         foreach (var row in staged.Rows)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -1838,7 +1893,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         AddOrUpdateColumnDef(targetColumnDefs, endCol, "DECIMAL", isNullable: true);
         AddOrUpdateColumnDef(targetColumnDefs, labelCol, "VARCHAR", isNullable: true);
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+        RefuseToOverwriteSourceColumns(stmt, staged.Columns);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
 
         var groups = groupCols.Count > 0
             ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols, context.CaseSensitiveComparison)).Select(g => g.ToList()).ToList()
@@ -1965,7 +2021,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 targetColumnDefs[existing].IsNullable = true;
         }
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+        RefuseToOverwriteSourceColumns(stmt, staged.Columns);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
 
         var groups = groupCols.Count > 0
             ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols, context.CaseSensitiveComparison)).Select(g => g.ToList()).ToList()
@@ -2242,7 +2299,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             }
         }
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
 
         var groups = groupCols.Count > 0
             ? staged.Rows.GroupBy(r => BuildGroupKey(r, groupCols, context.CaseSensitiveComparison)).Select(g => g.ToList()).ToList()
@@ -2439,7 +2496,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             if (!string.IsNullOrEmpty(indexCol))
                 AddOrUpdateColumnDef(targetColumnDefs, indexCol, "INT", isNullable: true);
 
-            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
             foreach (var (row, parts) in parsedRows)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -2473,7 +2530,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 AddOrUpdateColumnDef(targetColumnDefs, $"{colPrefix}{i}", "VARCHAR", isNullable: true);
             EnsureSplitColumnsDoNotOverwrite(staged.Columns, sourceCol, Enumerable.Range(1, colCount).Select(i => $"{colPrefix}{i}"), algoName);
 
-            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
             foreach (var (row, parts) in parsedRows)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -2601,7 +2658,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             if (!string.IsNullOrEmpty(indexCol))
                 AddOrUpdateColumnDef(targetColumnDefs, indexCol, "INT", isNullable: true);
 
-            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
             var scalarTargetCol = outputCol ?? sourceCol;
 
             foreach (var (row, elements) in parsedRows)
@@ -2659,7 +2716,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 AddOrUpdateColumnDef(targetColumnDefs, $"{colPrefix}{i}", "VARCHAR", isNullable: true);
             EnsureSplitColumnsDoNotOverwrite(staged.Columns, sourceCol, Enumerable.Range(1, colCount).Select(i => $"{colPrefix}{i}"), algoName);
 
-            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+            await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
             foreach (var (row, elements) in parsedRows)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -2798,7 +2855,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 AddOrUpdateColumnDef(targetColumnDefs, col, "VARCHAR", isNullable: true);
         }
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, staged.Baseline, _logger);
 
         foreach (var row in staged.Rows)
         {
@@ -2831,7 +2888,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
     private static string RedactEmailValue(string text, char maskChar)
     {
         var trimmed = text.Trim();
-        var atIdx = trimmed.IndexOf('@');
+        // With two of them, the text between is no part of the domain (#586).
+        var atIdx = trimmed.LastIndexOf('@');
         var mask = new string(maskChar, 3);
         if (atIdx <= 0 || atIdx == trimmed.Length - 1)
             return mask;
@@ -2902,24 +2960,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             var rawDate = GetValue(await context.EvaluationContext.EvaluateOperand(effExpr, Row.Empty));
             if (rawDate == null || !TryGetDateTime(rawDate, out var parsedDate))
                 throw new ExecutionException($"{algoName} EFFECTIVE_DATE could not be converted to a date.");
-            effectiveDate = parsedDate.Date;
+            effectiveDate = parsedDate;
         }
 
         using var stagedSource = await StageSourceRows(stmt, context, algoName);
         ValidateColumnsExist(stagedSource.SourceName, stagedSource.Columns, algoName,
             ("KEY_COLS", keyCols),
             ("TRACK_COLS", trackCols));
-
-        // Verify incoming snapshot has unique business keys before touching the target.
-        var incomingByKey = new Dictionary<string, Row>(StringComparer.Ordinal);
-        var incomingOrder = new List<string>(stagedSource.Rows.Count);
-        foreach (var srcRow in stagedSource.Rows)
-        {
-            var key = BuildGroupKey(srcRow, keyCols, context.CaseSensitiveComparison);
-            if (!incomingByKey.TryAdd(key, srcRow))
-                throw new ExecutionException($"{algoName} incoming source '{stagedSource.SourceName}' contains duplicate KEY_COLS row.");
-            incomingOrder.Add(key);
-        }
 
         // Read existing target history (if target already exists) before creating the sink so WHAT_IF is non-mutating.
         var existingRows = new List<Row>();
@@ -2928,12 +2975,15 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             : await context.ResolveReadSourceAsync(stmt.TargetTable) != null;
 
         IDataSource? existingTarget = null;
+        RewriteBaseline? baseline = null;
         if (targetExists)
         {
             existingTarget = await context.ResolveReadSourceAsync(stmt.TargetTable);
             if (existingTarget != null)
             {
-                await foreach (var batch in existingTarget.ReadBatches(context.EffectiveBatchSize, context.CancellationToken))
+                var batches = existingTarget.ReadBatches(context.EffectiveBatchSize, context.CancellationToken);
+                baseline = RememberRows(existingTarget, ref batches, context);
+                await foreach (var batch in batches)
                 {
                     foreach (var r in batch.Rows)
                         existingRows.Add(r.Clone());
@@ -2941,71 +2991,104 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             }
         }
 
-        var targetColumnDefs = CopySourceSchemaDefinitions(stagedSource.Columns, stagedSource.SourceSchema);
-        AddOrUpdateColumnDef(targetColumnDefs, fromCol, "DATE", isNullable: false);
-        AddOrUpdateColumnDef(targetColumnDefs, toCol, "DATE", isNullable: true);
-        AddOrUpdateColumnDef(targetColumnDefs, curCol, "INT", isNullable: false);
+        var targetColumnDefs = await BuildScd2ColumnsAsync(
+            stmt, context, stagedSource, existingTarget, existingRows.Count > 0, [fromCol, toCol, curCol]);
+        var businessCols = targetColumnDefs.Select(c => c.ColumnName)
+            .Where(c => !new[] { fromCol, toCol, curCol }.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
 
-        // The target is the only copy of the dimension's history, and the sink empties it when it opens.
-        // So refuse a target column this rewrite would drop (for example a surrogate key), and compute
-        // every output row before the sink opens: a comparison or conversion error then leaves the
-        // existing history untouched.
-        if (existingTarget != null)
+        // COMPAT_BREAK: 0.24.0 — the time was dropped without a message (#568).
+        if (effectiveDate.TimeOfDay != TimeSpan.Zero &&
+            targetColumnDefs.FirstOrDefault(c => IsScd2DateColumn(c, fromCol) || IsScd2DateColumn(c, toCol)) is { } dateOnly)
         {
-            var outputNames = new HashSet<string>(targetColumnDefs.Select(c => c.ColumnName), StringComparer.OrdinalIgnoreCase);
-            var dropped = (await existingTarget.GetColumnsAsync(context.CancellationToken))
-                .Where(c => !outputNames.Contains(c))
-                .ToList();
-            if (dropped.Count > 0)
-                throw new ExecutionException(
-                    $"{algoName} target '{stmt.TargetTable.TableName}' has column(s) {string.Join(", ", dropped.Select(c => $"'{c}'"))} " +
-                    $"that are not in source '{stagedSource.SourceName}'; rewriting the dimension would drop them. " +
-                    "Add them to the source, or write the history to a new target.");
+            throw new ExecutionException(
+                $"{algoName} EFFECTIVE_DATE has a time, but column '{dateOnly.ColumnName}' has the type {dateOnly.DataType} and would lose it. " +
+                "Use CAST(... AS DATE), or a target column that holds a date and a time.", null, stmt.Line, stmt.Column);
         }
 
+        // Verify incoming snapshot has unique business keys before touching the target.
+        var incomingByKey = new Dictionary<string, Row>(StringComparer.Ordinal);
+        var incomingOrder = new List<string>(stagedSource.Rows.Count);
+        var convertsHere = existingTarget != null && DestinationReplacement.IsTempTable(existingTarget);
+        foreach (var srcRow in stagedSource.Rows)
+        {
+            // The dimension stores the converted value, so that is the one to compare. Otherwise a value that the
+            // conversion rounds would look changed on every load.
+            if (convertsHere) ConvertScd2Row(srcRow, targetColumnDefs, stmt);
+            var key = BuildGroupKey(srcRow, keyCols, context.CaseSensitiveComparison);
+            if (!incomingByKey.TryAdd(key, srcRow))
+                throw new ExecutionException(
+                    $"{algoName} incoming source '{stagedSource.SourceName}' contains duplicate KEY_COLS row for {DescribeScd2Key(srcRow, keyCols)}.",
+                    null, stmt.Line, stmt.Column);
+            incomingOrder.Add(key);
+        }
+
+        // The latest date that each key of the snapshot has in the history. A new version may not start before it.
+        var historyEnds = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        var currentKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var existing in existingRows)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            var key = BuildGroupKey(existing, keyCols, context.CaseSensitiveComparison);
+            var isCurrent = IsScd2CurrentRow(existing, curCol);
+            // COMPAT_BREAK: 0.24.0 — one source row added a version for every open row (#569).
+            if (isCurrent && !currentKeys.Add(key))
+                throw new ExecutionException(
+                    $"{algoName} target '{stmt.TargetTable.TableName}' has more than one current row for {DescribeScd2Key(existing, keyCols)}. " +
+                    $"Nothing was changed. Keep one row per key with {curCol} = 1, then run the load again.", null, stmt.Line, stmt.Column);
+            if (!incomingByKey.ContainsKey(key)) continue;
+            // The end of a current row is open, or a far date that stands for open.
+            foreach (var column in isCurrent ? new[] { fromCol } : [fromCol, toCol])
+            {
+                if (existing.TryGetValue(column, out var raw) && TryGetDateTime(raw, out var date) &&
+                    (!historyEnds.TryGetValue(key, out var latest) || date > latest))
+                    historyEnds[key] = date;
+            }
+        }
+
+        // The target is the only copy of the dimension's history, so compute every output row before the sink opens:
+        // a comparison or conversion error then leaves the existing history untouched.
         var output = new List<Dictionary<string, object?>>(existingRows.Count + incomingOrder.Count);
         var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        Dictionary<string, object?> OpenVersion(string key)
+        {
+            var incoming = incomingByKey[key];
+            // COMPAT_BREAK: 0.24.0 — a late date wrote versions that end before they start, or overlap (#568).
+            if (historyEnds.TryGetValue(key, out var latest) && effectiveDate < latest)
+                throw new ExecutionException(
+                    $"{algoName} EFFECTIVE_DATE {DescribeScd2Date(effectiveDate)} is before {DescribeScd2Date(latest)}, " +
+                    $"the latest date in the history of {DescribeScd2Key(incoming, keyCols)}. Nothing was changed. " +
+                    "Load snapshots in the order of their dates.", null, stmt.Line, stmt.Column);
+            return BuildNewScd2Row(incoming, businessCols, fromCol, toCol, curCol, effectiveDate);
+        }
 
         // Existing historical and current rows, closing changed current rows and appending new versions.
         foreach (var existing in existingRows)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            if (!IsScd2CurrentRow(existing, curCol))
-            {
-                output.Add(CopyScd2Row(existing, stagedSource.Columns, fromCol, toCol, curCol));
-                continue;
-            }
+            var row = CopyScd2Row(existing, businessCols, fromCol, toCol, curCol);
+            output.Add(row);
+            if (!IsScd2CurrentRow(existing, curCol)) continue;
 
             var key = BuildGroupKey(existing, keyCols, context.CaseSensitiveComparison);
-            if (!incomingByKey.TryGetValue(key, out var incoming))
-            {
-                output.Add(CopyScd2Row(existing, stagedSource.Columns, fromCol, toCol, curCol));
-                continue;
-            }
+            if (!incomingByKey.TryGetValue(key, out var incoming)) continue;
 
             matchedKeys.Add(key);
-            bool changed = trackCols.Any(tc => CompareValues(GetValue(existing[tc]), GetValue(incoming[tc]), context.CaseSensitiveComparison) != 0);
-            if (!changed)
-            {
-                output.Add(CopyScd2Row(existing, stagedSource.Columns, fromCol, toCol, curCol));
-                continue;
-            }
+            if (trackCols.All(tc => CompareValues(GetValue(existing[tc]), GetValue(incoming[tc]), context.CaseSensitiveComparison) == 0)) continue;
 
-            var closed = CopyScd2Row(existing, stagedSource.Columns, fromCol, toCol, curCol);
-            closed[toCol] = effectiveDate;
-            closed[curCol] = 0m;
-            output.Add(closed);
-            output.Add(BuildNewScd2Row(incoming, stagedSource.Columns, fromCol, toCol, curCol, effectiveDate));
+            row[toCol] = effectiveDate;
+            row[curCol] = 0m;
+            output.Add(OpenVersion(key));
         }
 
         // Brand-new keys from the incoming snapshot.
         foreach (var key in incomingOrder)
         {
-            if (matchedKeys.Contains(key)) continue;
-            output.Add(BuildNewScd2Row(incomingByKey[key], stagedSource.Columns, fromCol, toCol, curCol, effectiveDate));
+            if (!matchedKeys.Contains(key)) output.Add(OpenVersion(key));
         }
 
-        await using var sink = await TransformOutputSink.CreateAsync(stmt, context, algoName, targetColumnDefs, _logger);
+        await using var sink = await TransformOutputSink.CreateAsync(
+            stmt, context, algoName, targetColumnDefs, baseline, _logger, refusesInvalidRows: true);
         foreach (var values in output)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -3017,6 +3100,77 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         await sink.CompleteAsync();
     }
+
+    /// <summary>
+    /// The columns of the dimension after the load. An existing dimension keeps its own names and types: the snapshot's
+    /// types may be narrower, and converting the history to them would lose data for good (#567).
+    /// </summary>
+    private static async Task<List<ColumnDefinition>> BuildScd2ColumnsAsync(
+        TransformStatement stmt, IExecutionContext context, StagedTransformSource source, IDataSource? target, bool hasHistory, string[] scdCols)
+    {
+        var columns = new List<ColumnDefinition>();
+        if (target != null)
+        {
+            var names = (await target.GetColumnsAsync(context.CancellationToken)).ToList();
+            bool InTarget(string name) => names.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+            // Refuse a target column that this rewrite would drop, for example a surrogate key.
+            var dropped = names.Where(c => !source.Columns.Concat(scdCols).Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
+            var missing = scdCols.Where(c => !InTarget(c)).ToList();
+            if (missing.Count > 0 && hasHistory)
+                throw new ExecutionException(
+                    $"SCD2 target '{stmt.TargetTable.TableName}' has rows, but no column {string.Join(", ", missing.Select(c => $"'{c}'"))}. " +
+                    "If its columns have other names, set EFFECTIVE_FROM_COL, EFFECTIVE_TO_COL and IS_CURRENT_COL.", null, stmt.Line, stmt.Column);
+            if (dropped.Count > 0)
+                throw new ExecutionException(
+                    $"SCD2 target '{stmt.TargetTable.TableName}' has column(s) {string.Join(", ", dropped.Select(c => $"'{c}'"))} " +
+                    $"that are not in source '{source.SourceName}'; rewriting the dimension would drop them. " +
+                    "Add them to the source, or write the history to a new target.", null, stmt.Line, stmt.Column);
+            if (target is IDatabaseSource && source.Columns.Concat(scdCols).FirstOrDefault(c => !InTarget(c)) is { } unknown)
+                throw new ExecutionException(
+                    $"SCD2 target '{stmt.TargetTable.TableName}' has no column '{unknown}'. Add it to the table, or leave it out of source '{source.SourceName}'.",
+                    null, stmt.Line, stmt.Column);
+
+            columns.AddRange(CopySourceSchemaDefinitions(names, await ResolveSourceSchemaAsync(target, stmt.TargetTable, context)));
+        }
+
+        bool IsNew(string name) => !columns.Exists(c => c.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        // The history has no value for a column that the snapshot adds.
+        columns.AddRange(CopySourceSchemaDefinitions(source.Columns.Where(IsNew).ToList(), source.SourceSchema, forceNullable: hasHistory));
+        foreach (var (name, type, isNullable) in new[] { (scdCols[0], "DATE", false), (scdCols[1], "DATE", true), (scdCols[2], "INT", false) })
+        {
+            if (target == null || IsNew(name)) AddOrUpdateColumnDef(columns, name, type, isNullable);
+        }
+        return columns;
+    }
+
+    private static bool IsScd2DateColumn(ColumnDefinition column, string name) =>
+        column.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase) && column.DataType.Trim().Equals("DATE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gives the values of a snapshot row the types of the dimension, as INSERT does.</summary>
+    private static void ConvertScd2Row(Row row, List<ColumnDefinition> columns, TransformStatement stmt)
+    {
+        foreach (var column in columns)
+        {
+            if (!row.TryGetValue(column.ColumnName, out var raw) || GetValue(raw) is not { } value) continue;
+            try
+            {
+                row[column.ColumnName] = TypeConverter.Cast(value, column.DataType);
+            }
+            catch (Exception ex) when (ex is ExecutionException or FormatException or OverflowException or InvalidCastException or ArgumentException)
+            {
+                throw new ExecutionException(
+                    $"SCD2 cannot store the value '{DescribeValue(value)}' in column '{column.ColumnName}' of '{stmt.TargetTable.TableName}', which has the type {column.DataType}. " +
+                    "Nothing was changed.", ex);
+            }
+        }
+    }
+
+    private static string DescribeScd2Date(DateTime date) =>
+        TypeConverter.ToInvariantText(date.TimeOfDay == TimeSpan.Zero ? DateOnly.FromDateTime(date) : date)!;
+
+    private static string DescribeScd2Key(Row row, IEnumerable<string> keyCols) =>
+        "key " + string.Join(", ", keyCols.Select(c => $"{c} = {(GetValue(row[c]) is { } value ? $"'{DescribeValue(TypeConverter.ToInvariantText(value))}'" : "NULL")}"));
 
     private static bool IsScd2CurrentRow(Row row, string curCol)
     {
@@ -3077,6 +3231,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         private bool _swapped;
         private DataTable _batch;
         private bool _replaceOnNextWrite;
+        private readonly RewriteBaseline? _baseline;
 
         // #234 C-1: a staged file target is replaced by one streamed write, fed through this channel, so it keeps
         // its old contents until CompleteAsync. Disposing before completion aborts the write.
@@ -3098,7 +3253,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             DataTable batch,
             bool replaceOnNextWrite = false,
             IDataSource? originalTempTarget = null,
-            bool createdTempTarget = false)
+            bool createdTempTarget = false,
+            RewriteBaseline? baseline = null)
         {
             _targetTable = targetTable;
             _context = context;
@@ -3110,8 +3266,9 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             _createdTempTarget = createdTempTarget;
             _batch = batch;
             _replaceOnNextWrite = replaceOnNextWrite;
+            _baseline = baseline;
             _streamSingleWrite = replaceOnNextWrite && target != null
-                && ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target);
+                && (baseline != null || ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target));
         }
 
         public static Task<TransformOutputSink> CreateAsync(
@@ -3119,8 +3276,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             IExecutionContext context,
             string algorithm,
             List<ColumnDefinition> targetColumnDefs,
-            ILogger logger) =>
-            CreateForTableAsync(stmt.TargetTable, stmt, context, algorithm, targetColumnDefs, logger);
+            RewriteBaseline? baseline,
+            ILogger logger,
+            bool refusesInvalidRows = false) =>
+            CreateForTableAsync(stmt.TargetTable, stmt, context, algorithm, targetColumnDefs, logger, baseline, refusesInvalidRows);
 
         public static async Task<TransformOutputSink> CreateForTableAsync(
             TableReference targetTable,
@@ -3128,7 +3287,9 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             IExecutionContext context,
             string algorithm,
             List<ColumnDefinition> targetColumnDefs,
-            ILogger logger)
+            ILogger logger,
+            RewriteBaseline? baseline = null,
+            bool refusesInvalidRows = false)
         {
             var targetColumns = targetColumnDefs.Select(c => c.ColumnName).ToList();
             var initialBatch = new DataTable();
@@ -3168,7 +3329,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
 
             IDataSource? originalTempTarget = null;
-            var truncateTarget = !isTempTarget && !ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target) && target is IDatabaseSource { SupportsSqlPushdown: true };
+            var truncateTarget = !isTempTarget && baseline == null && !ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target) && target is IDatabaseSource { SupportsSqlPushdown: true };
             if (truncateTarget)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -3203,12 +3364,16 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     replacement.SetSchema(targetColumnDefs);
                     target = replacement;
                 }
+
+                // SKIP_ERROR would drop a row of the history, and nothing else holds it.
+                if (refusesInvalidRows && target is InMemoryDataSource rows) rows.RefusesInvalidRows = true;
             }
 
             return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target, initialBatch,
                 replaceOnNextWrite: !truncateTarget && !isTempTarget,
                 originalTempTarget: originalTempTarget,
-                createdTempTarget: createdTempTarget);
+                createdTempTarget: createdTempTarget,
+                baseline: baseline);
         }
 
         private static bool SchemaDiffers(
@@ -3264,6 +3429,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 if (_originalTempTarget != null && _target != null)
                 {
                     _context.CancellationToken.ThrowIfCancellationRequested();
+                    if (_target is InMemoryDataSource written) written.RefusesInvalidRows = false;
                     await ETL_SQL.Engine.Services.DestinationReplacement.SwapTempTableAsync(
                         _context, _targetTable.TableName, _originalTempTarget, _target);
                     _swapped = true;
@@ -3290,7 +3456,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 {
                     var stream = System.Threading.Channels.Channel.CreateBounded<DataTable>(1);
                     _stream = stream;
-                    _streamWrite = ETL_SQL.Engine.Services.DestinationReplacement.WriteWholeAsync(_context, _target!, stream.Reader.ReadAllAsync(_context.CancellationToken), _context.CancellationToken);
+                    _streamWrite = ETL_SQL.Engine.Services.DestinationReplacement.WriteWholeAsync(_context, _target!, stream.Reader.ReadAllAsync(_context.CancellationToken), _context.CancellationToken,
+                        _baseline?.CheckFor(_targetTable.FullyQualifiedName));
                     // A write that stops early closes the channel, so the producer fails instead of waiting forever.
                     _ = _streamWrite.ContinueWith(
                         t => stream.Writer.TryComplete(t.Exception?.GetBaseException() ?? new OperationCanceledException()),

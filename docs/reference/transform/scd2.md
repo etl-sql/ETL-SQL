@@ -19,10 +19,23 @@ USING SCD2 (
 
 ## Options
 
-- **KEY_COLS** — Comma-separated business key columns (required; must be unique within `#incoming_snapshot`).
+- **KEY_COLS** — Comma-separated business key columns (required). A key must be unique within `#incoming_snapshot`, and may have only one current row in the target.
 - **TRACK_COLS** — Comma-separated tracked attribute columns whose changes close the prior version (`EffectiveTo = EFFECTIVE_DATE`, `IsCurrent = 0`) and open a new current version (`EffectiveFrom = EFFECTIVE_DATE`, `EffectiveTo = NULL`, `IsCurrent = 1`).
-- **EFFECTIVE_DATE** — Date for newly opened and closed versions (defaults to current UTC date).
+- **EFFECTIVE_DATE** — Date for newly opened and closed versions (defaults to current UTC date). A time is kept if the target's date columns can hold one, such as `DATETIME`. For `DATE` columns, which a new target gets, a time is refused: use `CAST(... AS DATE)`.
 - **EFFECTIVE_FROM_COL / EFFECTIVE_TO_COL / IS_CURRENT_COL** — Optional custom SCD2 metadata column names (defaults: `EffectiveFrom`, `EffectiveTo`, `IsCurrent`).
+
+## Rules
+
+The target is the only copy of its history, so a load that can't keep it exact fails and changes nothing.
+
+- **An existing target keeps its column names and types.** Snapshot values are converted to them, as `INSERT` does. A value that can't be converted is an error that names the column. Stored versions keep their exact values.
+- **The snapshot needs every column of the target,** apart from the three date and status columns. A column that only the snapshot has is added to a temporary table or file. A database table must already have it.
+- **Load snapshots in the order of their dates.** If a key changes and `EFFECTIVE_DATE` is before the latest date in its history, the load fails and names the key.
+- **A second change on the same day** closes the first version with `EffectiveTo` equal to `EffectiveFrom`. That version stays in the table, but a query for a date does not find it.
+- **`EffectiveTo` is exclusive.** It equals the `EffectiveFrom` of the next version, and is `NULL` for the current one. For a date `@d`, use `EffectiveFrom <= @d AND (EffectiveTo > @d OR EffectiveTo IS NULL)`.
+- **Only `TRACK_COLS` open a new version.** A change in another column alone is not stored.
+- **A key that is missing from the snapshot stays current.**
+- **The whole target is written back.** If another session changed a database table meanwhile, the load fails with [`DESTINATION_CHANGED`](../connectors/files/transactional-writes.md#merge-update-delete-and-transform-that-rewrite-the-whole-table). Run it again.
 
 ## Examples
 

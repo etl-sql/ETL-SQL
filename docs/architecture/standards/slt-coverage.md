@@ -564,7 +564,7 @@ history. Review coordinated file and manifest edits together. Run
 | temporal_same_type.test | 4 | 12 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | text_and_document_functions.test | 20 | 81 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | text_spaces.test | 19 | 49 | I | Memory and spill | Arrow and JSON eligible | Local |
-| transform.test | 96 | 33 | IRT | Memory and spill | Arrow and JSON eligible | Local |
+| transform.test | 104 | 35 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_coercion.test | 2 | 21 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | type_limits.test | 61 | 42 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | type_names.test | 150 | 84 | T | Memory and spill | Arrow and JSON eligible | Local |

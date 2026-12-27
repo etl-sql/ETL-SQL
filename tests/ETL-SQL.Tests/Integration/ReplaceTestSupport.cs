@@ -87,7 +87,7 @@ internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : I
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-/// <summary>UPDATE, DELETE and MERGE rewrite the whole table when the engine computes them (#260).</summary>
+/// <summary>UPDATE, DELETE and MERGE rewrite the whole table when the engine computes them (#260), and TRANSFORM always does (#587).</summary>
 internal static class RewriteTest
 {
     public static async Task KeepsTheOtherSessionsChangeAsync(
@@ -97,7 +97,8 @@ internal static class RewriteTest
         {
             ($"UPDATE {target} SET b = 'new' WHERE a = '7';", "7:new,8:keep"),
             ($"DELETE FROM {target} WHERE a = '7';", "8:keep"),
-            ($"MERGE INTO {target} AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';", "7:new,8:keep")
+            ($"MERGE INTO {target} AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';", "7:new,8:keep"),
+            ($"TRANSFORM {target} USING DEDUPLICATE (KEY_COLS = 'a');", "7:keep,8:keep")
         })
         {
             foreach (var (change, expected) in new[]

@@ -211,7 +211,14 @@ compare the results with the ones of the old version. A difference is usually a 
   `INSERT INTO` if that is acceptable, or let the database do the work inside `EXECUTE … BEGIN … END`.
 - **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran,
   it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
-  the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself.
+  the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself, and to a `TRANSFORM`
+  that reads its own target.
+- **`TRANSFORM ... USING SCD2` refuses loads that would damage the history:** an `EFFECTIVE_DATE` before the latest date
+  of a changed key, a time in it for a `DATE` column, and a target with several current rows for a key. The target now
+  keeps its own column types. Earlier versions took those of the snapshot, so check temporary-table and file dimensions
+  for shortened values, and all dimensions for versions that end before they start or overlap.
+- **`TRANSFORM` refuses** a result column with the name of a source column, `REJECT_INTO` with the source table, and an
+  option that is given twice.
 - **`UPDATE`, `DELETE` and `MERGE` on Neo4j and MongoDB can be refused** with `REWRITE_LOSES_DATA`. Earlier versions
   silently removed relationships, labels and fields, and turned nested values into text. Check graphs and collections
   that such scripts changed.

@@ -86,11 +86,12 @@ empties the table, writes the rows and commits in one transaction.
 - **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either
   the previous rows or the whole new result. Check it before you run the statement again.
 
-### `MERGE`, `UPDATE` and `DELETE` that rewrite the whole table
+### `MERGE`, `UPDATE`, `DELETE` and `TRANSFORM` that rewrite the whole table
 
 `MERGE`, except between two tables of the same SQL Server database, reads the whole table and writes it back. So does an
-`UPDATE` or `DELETE` that the engine computes itself, as it does for Neo4j and MongoDB. The database first compares its
-rows with the ones the statement read.
+`UPDATE` or `DELETE` that the engine computes itself, as it does for Neo4j and MongoDB, and a `TRANSFORM` that reads its
+own target: every `SCD2` load, and any algorithm without `FROM` or with the target after `FROM`. The database first
+compares its rows with the ones the statement read.
 
 - **If another session changed them**, the statement fails with `DESTINATION_CHANGED` and changes nothing. Run it again.
 - **The table is locked** from that comparison to the commit. MongoDB has no such lock, so a change in the moment between

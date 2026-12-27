@@ -83,14 +83,16 @@ internal static class DestinationReplacement
     /// that spills to the encrypted store: a source that fails or is cancelled never reaches the destination, a query
     /// can read the table it replaces, and the table is locked only for the write.
     /// </summary>
+    /// <param name="check">Given when the result was computed from the destination's own rows: accepts or refuses the rows it holds now.</param>
     public static async Task WriteWholeAsync(
         IExecutionContext context,
         IDataSource destination,
         IAsyncEnumerable<DataTable> batches,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CurrentRowsCheck? check = null)
     {
         EnsureAllowed(destination, WriteAction.Replace);
-        if (ContractOf(destination).Replace != ReplaceMethod.Transaction)
+        if (check == null && ContractOf(destination).Replace != ReplaceMethod.Transaction)
         {
             await MutationGuard.WriteBatches(destination, batches, append: false, cancellationToken);
             return;
@@ -103,6 +105,11 @@ internal static class DestinationReplacement
         };
         await MutationGuard.WriteWorkTable(saved, batches, append: true, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        if (check != null)
+        {
+            await MutationGuard.ReplaceChecked((ICheckedReplacement)destination, saved.ReadBatches(context.EffectiveBatchSize), check, cancellationToken);
+            return;
+        }
         await MutationGuard.WriteBatches(
             destination, saved.ReadBatches(context.EffectiveBatchSize), append: false, cancellationToken);
     }

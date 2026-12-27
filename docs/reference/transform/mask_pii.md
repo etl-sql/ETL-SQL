@@ -22,7 +22,7 @@ USING MASK_PII (
 
 - **COLS** — Comma-separated list of columns to mask (required).
 - **METHOD** — Masking strategy (required):
-  - **`REDACT_EMAIL`** — Keeps the first character of the local part and masks the rest before `@` (e.g. `alice@example.com` -> `a***@example.com`).
+  - **`REDACT_EMAIL`** — Keeps the first character of the local part and masks the rest before `@` (e.g. `alice@example.com` -> `a***@example.com`). With more than one `@`, the last one counts.
   - **`MASK_LAST_4`** — Masks all characters except the last 4 (values of 4 characters or fewer are masked in full).
   - **`HASH_SHA256`** — Replaces values with a lowercase hex HMAC-SHA256 token keyed by `SALT` (required). The same value and key always give the same token, so joins across masked tables still work; without the key the token cannot be recomputed from a guessed value.
   - **`PERTURB_DATE`** — Shifts date values by a non-zero offset within `[-MAX_DAYS, +MAX_DAYS]` (cryptographically random by default, or deterministic when `SEED` is supplied).

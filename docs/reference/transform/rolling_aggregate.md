@@ -20,7 +20,7 @@ USING ROLLING_AGGREGATE (
 - **WINDOW_SIZE = window_size** — The integer size of the trailing rolling window.
 - **AGGREGATE = 'aggregate_function'** — The aggregation function to apply over the rolling window: `AVG`, `SUM`, `MIN`, `MAX`, or `COUNT`. Defaults to `AVG`.
 - **BY_GROUP = 'group_column[, ...]'** — Optional comma-separated list of columns to partition/group by. Rolling metrics are computed independently within each group.
-- **ROLLING_COL = 'rolling_column_name'** — Output column name. Defaults to `'{VALUE_COL}_Rolling'`.
+- **ROLLING_COL = 'rolling_column_name'** — Output column name. Defaults to `'{VALUE_COL}_Rolling'`. It can't be the name of a source column.
 
 ## Examples
 

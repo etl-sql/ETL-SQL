@@ -172,7 +172,9 @@ public class DataParser : ParserComponent
                 valTok = new IdentifierExpression("OFF") { Line = keyTok.Line, Column = keyTok.Column };
             else
                 valTok = ParseExpression();
-            options[keyTok.Value] = valTok;
+            // COMPAT_BREAK: 0.24.0 — the last value won without a message (#574).
+            if (!options.TryAdd(keyTok.Value, valTok))
+                throw new SyntaxException($"TRANSFORM {algorithm} has the option {keyTok.Value} more than once.", keyTok.Line, keyTok.Column);
             if (!Match(TokenType.COMMA))
             {
                 Consume(TokenType.RPAREN, "Expected ')' or ','");

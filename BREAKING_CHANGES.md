@@ -17,6 +17,55 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: `TRANSFORM ... USING SCD2` keeps the history exact (#567, #568, #569)
+- **What changed**: A load took the column types of the snapshot, so narrower ones shortened every stored value. An `EFFECTIVE_DATE` before the current version wrote versions that end before they start or overlap, and a time in it was dropped. A key with several current rows got a new version for each. The target now keeps its types, and such loads fail and change nothing.
+- **Who is affected**: Scripts that use `SCD2` with a snapshot whose column types differ from the target, that load snapshots out of order, that pass a time such as `GETDATE()` as `EFFECTIVE_DATE`, or whose target has several current rows for a key.
+- **Migration**: Load snapshots in the order of their dates. Use `CAST(... AS DATE)` for `EFFECTIVE_DATE`, or give the target `DATETIME` columns. Keep one current row per key. Check existing dimensions for shortened values, and for versions that end before they start.
+- **Diagnostic**: N/A. The errors start with `SCD2`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: `TRANSFORM` no longer undoes changes of another session (#587)
+- **What changed**: A `TRANSFORM` that reads the database table it writes replaced all rows, also those that another session had changed meanwhile. It now compares the rows first and fails without a change.
+- **Who is affected**: Scripts that use `SCD2` on a database table, or another algorithm on a database table in place, while others write to that table.
+- **Migration**: Run the statement again, or schedule the two jobs apart.
+- **Diagnostic**: `DESTINATION_CHANGED`
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `TRANSFORM` refuses to replace source data that the script did not name (#574, #580)
+- **What changed**: A result column with the name of a source column replaced its values in `BIN`, `OUTLIERS`, `NORMALIZE`, `ROLLING_AGGREGATE`, `SHARE_OF_TOTAL` and `PERIOD_COMPARISON`. `REJECT_INTO` with the source table of `DEDUPLICATE` replaced that table. An option that was given twice took the last value. All three are now errors.
+- **Who is affected**: Scripts that run one of these algorithms twice on the same table, that set `NORM_COL` or a similar option to a source column, or that repeat an option.
+- **Migration**: Give the result another name with the option that the error names. Use another table for `REJECT_INTO`. Remove the repeated option.
+- **Diagnostic**: N/A. The errors contain `would overwrite the source column`, `cannot be the same as the source table` and `more than once`.
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `MASK_PII` with `REDACT_EMAIL` splits at the last `@` (#586)
+- **What changed**: Text with two `@` kept everything after the first one, so `x@y@z.com` became `x***@y@z.com`. It is now `x***@z.com`.
+- **Who is affected**: Scripts that mask columns with such values.
+- **Migration**: None.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Connector: PostgreSQL `time` columns are read as `TIME`, with seconds (#592)
+- **What changed**: A `time` value arrived as a type whose text has only hours and minutes, so `10:11:12` was loaded and written back as `10:11:00`. It is now the engine's `TIME` value with all its digits.
+- **Who is affected**: Scripts that read a PostgreSQL `time` column.
+- **Migration**: None. Load tables again if they were filled from such a column without a declared `TIME` column.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Connector: PostgreSQL load errors are shorter (#593)
+- **What changed**: The error for a rejected row now has only the rule, the table, the line and, if known, the column.
+- **Who is affected**: Scripts that read more than that from `ERROR_MESSAGE()`.
+- **Migration**: Find the row in the source by its line number.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Runtime: Date-part functions run in the engine when the database reads them differently (#594)
+- **What changed**: `DATEPART`, `DATENAME`, `DATEADD`, `DATEDIFF`, `DATE_PART` and `DATE_TRUNC` were sent to every database. Most failed, because the part was read as a column name. The engine now runs the query. On SQL Server this also applies to `DATEPART` with `WEEK` or `WEEKDAY` and to `DATENAME` with `WEEK`, `WEEKDAY` or `QUARTER`, whose results depended on the server.
+- **Who is affected**: Queries on SQL Server tables that use those parts: week numbers now follow ISO 8601, a quarter is `Q1`, and `WEEKDAY` 1 is always Sunday. Such a query reads its rows into the engine.
+- **Migration**: Use native SQL inside `EXECUTE ... BEGIN ... END` to keep the server's own numbering.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: Encrypted files are standard OpenPGP (#539)
 - **What changed**: `PASSWORD` and `KEYFILE` wrote a format that only ETL-SQL could open, also in files named `.pgp`. `ENCRYPT FILE`, `ENCRYPT DIRECTORY` and file connections with `ENCRYPT = ON` now write OpenPGP (AES-256), which GnuPG, Kleopatra and other tools open. File connections take `PGP_KEY` and can sign. The names changed too: `ENCRYPT FILE ... PASSWORD` adds `.pgp` (was `.enc`); a connection to `sales.csv` with `COMPRESS` writes `sales.zip` (was `sales.csv.zip`), and `sales.zip.pgp` when it also encrypts (was `sales.csv.zip`, which no ZIP tool opened); `COMPRESS FILE 'sales.csv'` without a file name in `TO` writes `sales.zip` (was `sales.csv.zip`), and `DECOMPRESS FILE 'sales.zip'` without `TO` extracts to the folder `sales`; `ENCRYPT = MACHINE` and `PORTAL`, which still write the ETL-SQL format, use `.etlenc` (was `.pgp`). `KEYFILE` encrypts no new files. Dataset files and `EXPORT DATASET` are unchanged.
 - **Who is affected**: Scripts that use `ENCRYPT FILE` or `ENCRYPT DIRECTORY` with `PASSWORD` or `KEYFILE`, a file connection with `ENCRYPT` or `COMPRESS`, or `COMPRESS FILE` without a file name in `TO`. Jobs that pick the files up by name. Older ETL-SQL versions can't open the new files from a password; `DECRYPT FILE ... PASSWORD` needs 0.24.
