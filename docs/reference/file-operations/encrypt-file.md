@@ -99,7 +99,7 @@ for something else. They work with `PGP_KEY` and with `PASSWORD`.
 | `PGP_COMPRESSION` | `NONE` | `NONE`, `ZIP`, `ZLIB`, `BZIP2`. Compressing before encrypting can leak information about the content; prefer `COMPRESS FILE` first when the partner allows it. |
 | `PGP_ARMOR` | `ON` | `ON` writes ASCII (`-----BEGIN PGP MESSAGE-----`). `OFF` writes binary. |
 | `PGP_ALLOW_LEGACY` | `OFF` | `ON` allows `TRIPLEDES` and `SHA1`, for partners whose software can read nothing newer. |
-| `PGP_REQUIRE_INTEGRITY` (`DECRYPT FILE`) | `ON` with `PASSWORD`, `OFF` with `PGP_KEY` | `ON` refuses a file that has no integrity packet. |
+| `PGP_REQUIRE_INTEGRITY` (`DECRYPT FILE`) | `ON` | Refuses a file that has no integrity packet. `OFF` reads it with a warning. |
 
 - `RECIPIENT` needs `PGP_KEY`. It takes the first cipher from the partner key's own preference list. It skips legacy
   ciphers unless `PGP_ALLOW_LEGACY = ON`, and fails when the key lists nothing else. A key with no
@@ -108,10 +108,9 @@ for something else. They work with `PGP_KEY` and with `PASSWORD`.
   `Security:ForbidLegacyCrypto` refuses it outright.
 - Reading never needs these options. `DECRYPT FILE` and `VERIFY FILE SIGNATURE` open whatever the
   file uses, old 3DES, CAST5 and SHA-1 files included.
-- A change to a file with no integrity packet (old PGP software) can't be detected. With `PASSWORD`, such a
-  file is refused unless the statement has `PGP_REQUIRE_INTEGRITY = OFF`. With `PGP_KEY`, it decrypts with a
-  warning unless it has `PGP_REQUIRE_INTEGRITY = ON`. `DECRYPT DIRECTORY` always refuses it, and the policy
-  `Security:RequirePgpIntegrity` refuses it everywhere.
+- A change to a file with no integrity packet (old PGP software) can't be detected, so such a
+  file is refused. `PGP_REQUIRE_INTEGRITY = OFF` on `DECRYPT FILE` reads it with a warning.
+  `DECRYPT DIRECTORY` always refuses it, and the policy `Security:RequirePgpIntegrity` refuses it everywhere.
 - Before 0.24, PGP output was TripleDES with SHA-1 signatures. See
   [BREAKING_CHANGES.md](../../../BREAKING_CHANGES.md).
 

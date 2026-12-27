@@ -385,7 +385,7 @@ public sealed class DatasetViewerServiceTests : IDisposable
         }
         else
         {
-            await new EncryptionOptions(encryptOptions).EncryptFileAsync(plain, dest);
+            await EncryptionOptions.ForDatasetFile(encryptOptions).EncryptFileAsync(plain, dest);
         }
         File.Delete(plain);
         return dest;

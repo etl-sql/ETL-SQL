@@ -166,13 +166,27 @@ public sealed class PgpFileOptionTests : IDisposable
         using (var pgp = new PGP(new EncryptionKeys(new FileInfo(pub))) { SymmetricKeyAlgorithm = SymmetricKeyAlgorithmTag.Cast5 })
             await pgp.EncryptAsync(new FileInfo(_plain), new FileInfo(P("old.pgp")), armor: true, withIntegrityCheck: false);
 
-        await RunAsync($"DECRYPT FILE '{P("old.pgp")}' TO '{P("out1.csv")}' PGP_KEY '{priv}' PASSWORD '{Pass}';");
+        await RunAsync($"DECRYPT FILE '{P("old.pgp")}' TO '{P("out1.csv")}' PGP_KEY '{priv}' PASSWORD '{Pass}' WITH (PGP_REQUIRE_INTEGRITY = OFF);");
         Assert.Equal(File.ReadAllText(_plain), File.ReadAllText(P("out1.csv")));
 
+        foreach (var options in new[] { "", " WITH (PGP_REQUIRE_INTEGRITY = ON)", " WITH (PGP_REQUIRE_INTEGRITY = @unset)" })
+        {
+            var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(
+                $"DECLARE @unset VARCHAR(5) = NULL; DECRYPT FILE '{P("old.pgp")}' TO '{P("out2.csv")}' PGP_KEY '{priv}' PASSWORD '{Pass}'{options};"));
+            Assert.Contains("no integrity check", error.Message);
+            Assert.Contains("PGP_REQUIRE_INTEGRITY = OFF", error.Message);
+            Assert.False(File.Exists(P("out2.csv")));
+        }
+    }
+
+    [Fact]
+    public async Task DecryptFile_WithAKey_SaysWhenTheFileIsNotEncrypted()
+    {
+        var (_, priv) = await NewPair("rcpt");
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(
-            $"DECRYPT FILE '{P("old.pgp")}' TO '{P("out2.csv")}' PGP_KEY '{priv}' PASSWORD '{Pass}' WITH (PGP_REQUIRE_INTEGRITY = ON);"));
-        Assert.Contains("integrity", error.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.False(File.Exists(P("out2.csv")));
+            $"DECRYPT FILE '{_plain}' TO '{P("out.csv")}' PGP_KEY '{priv}' PASSWORD '{Pass}';"));
+        Assert.Contains("not a PGP-encrypted file", error.Message);
+        Assert.False(File.Exists(P("out.csv")));
     }
 
     [Fact]

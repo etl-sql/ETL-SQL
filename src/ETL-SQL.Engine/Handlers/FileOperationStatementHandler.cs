@@ -387,6 +387,12 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateWriteAccess(compressDest.CanonicalPath);
                         context.SecurityService.ValidateFileType(compressDest.CanonicalPath);
 
+                        // Before the old archive goes.
+                        if (!Directory.Exists(source) && !File.Exists(source))
+                        {
+                            throw new ExecutionException($"Source for COMPRESS FILE does not exist: {source}");
+                        }
+
                         if (File.Exists(compressDest.CanonicalPath))
                         {
                             if (!overwrite)
@@ -396,11 +402,6 @@ public class FileOperationStatementHandler(
                             context.SecurityService.ValidateWriteAccess(deleteDest.CanonicalPath);
                             context.SecurityService.ValidateFileType(deleteDest.CanonicalPath);
                             MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteDest));
-                        }
-
-                        if (!Directory.Exists(source) && !File.Exists(source))
-                        {
-                            throw new ExecutionException($"Source for COMPRESS FILE does not exist: {source}");
                         }
 
                         await MutationGuard.LocalFileAsync(operation, async () =>
@@ -589,11 +590,10 @@ public class FileOperationStatementHandler(
 
     private async Task<bool> RequiresIntegrityAsync(FileOperationStatement stmt, IExecutionContext context)
     {
-        // PASSWORD files always had an integrity check before they were OpenPGP (#539), so they keep needing one
-        // unless the statement says otherwise. PGP_KEY files are read with a warning, as before.
+        // COMPAT_BREAK: 0.24. A PGP_KEY file without an integrity check opened (#539).
         var statementRequires = stmt.PgpOptions?.TryGetValue("PGP_REQUIRE_INTEGRITY", out var require) == true
-            ? await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context, whenNull: stmt.PgpKey == null)
-            : stmt.PgpKey == null;
+            ? await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context, whenNull: true)
+            : true;
         return PgpCryptoPolicy.RequireIntegrity(OperationPolicyBoundary.Refresh(context, "DECRYPT FILE"), _configuration, statementRequires);
     }
 
@@ -601,7 +601,7 @@ public class FileOperationStatementHandler(
     {
         if (!decrypted.IntegrityProtected)
             _logger.Warning($"DECRYPT FILE: '{Path.GetFileName(source)}' has no integrity check (an old PGP format), so a change to it would not be detected. " +
-                "Ask the sender for a current PGP format, or set PGP_REQUIRE_INTEGRITY = ON to refuse such files.");
+                "Ask the sender for a current PGP format.");
     }
 
     private static string DeriveDefaultCryptoDestination(

@@ -101,6 +101,8 @@ public sealed class FileConnectorPgpTests : IDisposable
         Assert.Equal("out.zip", message.Name);
         Assert.Equal("out." + extension, message.SingleZipEntry().Name);
         Assert.Equal("Alice", await ReadName(connection));
+        // Reading leaves no unpacked copy beside it.
+        Assert.Equal([file], Directory.GetFiles(_root));
     }
 
     [Fact]

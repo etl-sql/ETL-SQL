@@ -140,6 +140,7 @@ internal static class PgpPasswordFile
                 var part = digest.GetHashAndReset();
                 var used = Math.Min(part.Length, size - done);
                 part.AsSpan(0, used).CopyTo(key.AsSpan(done));
+                CryptographicOperations.ZeroMemory(part);
                 done += used;
             }
             return key;

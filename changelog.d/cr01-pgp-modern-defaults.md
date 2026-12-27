@@ -8,5 +8,5 @@
   `SIGN FILE`. `PGP_CIPHER = 'RECIPIENT'` follows the partner key's own list. TripleDES and SHA-1
   need `PGP_ALLOW_LEGACY = ON`, are logged with a security event, and are refused under the new
   policy `Security:ForbidLegacyCrypto`.
-- A PGP file with no integrity packet decrypts with a warning. `PGP_REQUIRE_INTEGRITY = ON` on
-  `DECRYPT FILE`, or the policy `Security:RequirePgpIntegrity`, refuses it.
+- **Breaking:** `DECRYPT FILE` refuses a PGP file with no integrity packet, because a change to it can't be
+  detected. `PGP_REQUIRE_INTEGRITY = OFF` reads it, unless the policy `Security:RequirePgpIntegrity` forbids it.

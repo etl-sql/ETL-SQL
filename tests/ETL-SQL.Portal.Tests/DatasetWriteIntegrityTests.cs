@@ -825,7 +825,7 @@ public abstract class DatasetWriteIntegrityContract : IAsyncLifetime
         string.Join(" UNION ALL ", Enumerable.Repeat($"SELECT {generation} AS v", generation));
 
     private static EncryptionOptions Password(string value) =>
-        new(new Dictionary<string, string> { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = value });
+        EncryptionOptions.ForDatasetFile(new() { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = value });
 
     protected PortalConfig Config(string current)
     {

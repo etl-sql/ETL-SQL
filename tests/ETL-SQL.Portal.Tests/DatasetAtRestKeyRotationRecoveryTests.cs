@@ -1060,7 +1060,7 @@ public sealed class DatasetAtRestKeyRotationRecoveryTests : IDisposable
     }
 
     private static EncryptionOptions PasswordOptions(string key) =>
-        new(new Dictionary<string, string>
+        EncryptionOptions.ForDatasetFile(new()
         {
             ["ENCRYPT"] = "PASSWORD",
             ["PASSWORD"] = key

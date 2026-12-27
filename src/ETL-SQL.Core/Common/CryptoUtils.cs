@@ -1057,7 +1057,7 @@ public static class CryptoUtils
         if (requireIntegrity && detected != true)
             throw new ExecutionException(detected == false
                 ? $"Could not decrypt '{name}': it has no integrity check (an old PGP format), so a change to it cannot be detected. " + PgpPasswordFile.NoIntegrityHelp
-                : $"Could not decrypt '{name}': its integrity check could not be read, and integrity is required. No output was written.");
+                : $"Could not decrypt '{name}': it is not a PGP-encrypted file, or its integrity check could not be read. No output was written.");
         var integrityProtected = detected ?? true;
         try
         {

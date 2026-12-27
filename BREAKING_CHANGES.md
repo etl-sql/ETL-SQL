@@ -649,10 +649,10 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Runtime: PGP output uses AES-256 and SHA-512
-- **What changed**: `ENCRYPT FILE ... PGP_KEY`, `SIGN FILE`, and tenant-bundle encryption and manifest signatures used PgpCore's defaults, TripleDES and SHA-1. They now write AES-256 with SHA-512 signatures. `CREATE PGP_KEY_PAIR` keys now list AES-256 and SHA-512 first (they listed only TripleDES and SHA-1) and protect the private key with AES-256. Decrypting and verifying are unchanged: old TripleDES, CAST5 and SHA-1 files and signatures still open. A PGP file with no integrity packet still decrypts, now with a warning.
-- **Who is affected**: Partners whose PGP software cannot read AES or check SHA-512 signatures. Almost every current tool can.
-- **Migration**: For a partner with a spec, set it on the statement: `WITH (PGP_CIPHER = 'AES128', PGP_HASH = 'SHA256')`. For a partner that reads only TripleDES or SHA-1, add `PGP_ALLOW_LEGACY = ON` with `PGP_CIPHER = 'TRIPLEDES'` or `PGP_HASH = 'SHA1'`; that run is logged and the policy `Security:ForbidLegacyCrypto` can refuse it.
-- **Diagnostic**: N/A. The partner reports that it cannot read the file.
+- **What changed**: `ENCRYPT FILE ... PGP_KEY`, `SIGN FILE`, and tenant-bundle encryption and manifest signatures used PgpCore's defaults, TripleDES and SHA-1. They now write AES-256 with SHA-512 signatures. `CREATE PGP_KEY_PAIR` keys now list AES-256 and SHA-512 first (they listed only TripleDES and SHA-1) and protect the private key with AES-256. Decrypting and verifying are unchanged: old TripleDES, CAST5 and SHA-1 files and signatures still open. A PGP file with no integrity packet is the exception: `DECRYPT FILE` refuses it, because a change to it can't be detected (#539).
+- **Who is affected**: Partners whose PGP software cannot read AES or check SHA-512 signatures. Almost every current tool can. Scripts that decrypt files from very old PGP software, which writes no integrity packet.
+- **Migration**: For a partner with a spec, set it on the statement: `WITH (PGP_CIPHER = 'AES128', PGP_HASH = 'SHA256')`. For a partner that reads only TripleDES or SHA-1, add `PGP_ALLOW_LEGACY = ON` with `PGP_CIPHER = 'TRIPLEDES'` or `PGP_HASH = 'SHA1'`; that run is logged and the policy `Security:ForbidLegacyCrypto` can refuse it. To decrypt a file with no integrity packet, ask the sender for a current format or add `PGP_REQUIRE_INTEGRITY = OFF`.
+- **Diagnostic**: `Could not decrypt 'orders.pgp': it has no integrity check (an old PGP format), so a change to it cannot be detected.` For output, none: the partner reports that it cannot read the file.
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Semantic: `SECRET` and `SENSITIVE` are aliases of `ENCRYPTED`

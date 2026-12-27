@@ -171,6 +171,22 @@ DECOMPRESS FILE '{Sql(archiveName)}' TO '{Sql("out_" + format)}';
         Assert.Equal(["a.txt"], ZipEntries("sales.zip"));
     }
 
+    [Theory]
+    [InlineData("COMPRESS FILE '{0}/sales.csv';")]
+    [InlineData("COMPRESS FILE '{0}/sales.csv' TO '{0}/sales.zip';")]
+    [InlineData("COMPRESS DIRECTORY '{0}/sales.csv' TO '{0}/sales.zip';")]
+    public async Task AMissingSource_KeepsTheZipOfTheLastRun(string sql)
+    {
+        await File.WriteAllTextAsync(P("sales.csv"), "id\n1\n");
+        await RunAsync($"COMPRESS FILE '{Sql("sales.csv")}' WITH (DELETE_SOURCE = ON);");
+        var root = Path.GetDirectoryName(P("sales.csv"))!.Replace('\\', '/');
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(sql.Replace("{0}", root)));
+
+        Assert.Contains("does not exist", error.ToString());
+        Assert.Equal(["sales.csv"], ZipEntries("sales.zip"));
+    }
+
     private string[] ZipEntries(string zip)
     {
         using var archive = System.IO.Compression.ZipFile.OpenRead(P(zip));

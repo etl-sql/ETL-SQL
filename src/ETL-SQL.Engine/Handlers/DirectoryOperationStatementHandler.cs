@@ -485,6 +485,12 @@ public class DirectoryOperationStatementHandler(
                         // Security Hardening: Block writing to script files
                         context.SecurityService.ValidateWriteAccess(compressDest.CanonicalPath);
 
+                        // Before the old archive goes.
+                        if (!Directory.Exists(path))
+                        {
+                            throw new ExecutionException($"Source directory for COMPRESS DIRECTORY does not exist: {path}");
+                        }
+
                         if (File.Exists(compressDest.CanonicalPath))
                         {
                             if (!overwrite)
@@ -494,10 +500,6 @@ public class DirectoryOperationStatementHandler(
                                 FileSystemAccessKind.Delete, validateFileType: true);
                             context.SecurityService.ValidateWriteAccess(deleteDest.CanonicalPath);
                             MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteDest));
-                        }
-                        if (!Directory.Exists(path))
-                        {
-                            throw new ExecutionException($"Source directory for COMPRESS DIRECTORY does not exist: {path}");
                         }
                         await MutationGuard.LocalFileAsync(operation, async () =>
                         {
