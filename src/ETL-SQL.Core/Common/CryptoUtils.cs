@@ -836,47 +836,8 @@ public static class CryptoUtils
                 : Rfc2898DeriveBytes.Pbkdf2(mounted, Encoding.UTF8.GetBytes(entropy), 1000, HashAlgorithmName.SHA256, 32);
         }
 
-        bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string etlSqlDir = Path.Combine(appData, "etl-sql");
-        if (!Directory.Exists(etlSqlDir))
-        {
-            // Owner-only directory on Unix (no-op flag on Windows, where the per-user profile already scopes it).
-            if (isWindows)
-                Directory.CreateDirectory(etlSqlDir);
-            else
-                Directory.CreateDirectory(etlSqlDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        string keyPath = Path.Combine(etlSqlDir, "machine.key");
-        byte[] baseKey;
-
-        if (File.Exists(keyPath))
-        {
-            baseKey = ReadMachineKeyFile(keyPath);
-        }
-        else
-        {
-            baseKey = RandomNumberGenerator.GetBytes(32);
-            // CreateNew so two processes starting together cannot each keep a different key: the
-            // loser reads the winner's. On Unix the file is owner read/write only (0600) from creation.
-            var options = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None
-            };
-            if (!isWindows) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            try
-            {
-                using var fs = new FileStream(keyPath, options);
-                fs.Write(baseKey);
-            }
-            catch (IOException) when (File.Exists(keyPath))
-            {
-                baseKey = ReadMachineKeyFile(keyPath);
-            }
-        }
+        byte[] baseKey = LoadOrCreateMachineKeyFile(Path.Combine(appData, "etl-sql"));
 
         if (entropy == null) return baseKey;
 
@@ -884,9 +845,65 @@ public static class CryptoUtils
         return Rfc2898DeriveBytes.Pbkdf2(baseKey, Encoding.UTF8.GetBytes(entropy), 1000, HashAlgorithmName.SHA256, 32);
     }
 
+    /// <summary>
+    /// Reads <c>machine.key</c> in <paramref name="directory"/>, or creates it on first use. The key appears
+    /// under its name only when it is complete, so a program that is killed while it creates the key
+    /// cannot leave an empty file that stops every later start (#540).
+    /// </summary>
+    internal static byte[] LoadOrCreateMachineKeyFile(string directory)
+    {
+        string keyPath = Path.Combine(directory, "machine.key");
+        if (File.Exists(keyPath)) return ReadMachineKeyFile(keyPath);
+
+        // Owner-only directory and files on Unix; on Windows the per-user profile already scopes them.
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(directory);
+        else if (!Directory.Exists(directory))
+            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        // Two programs starting together must not each keep a different key. A move cannot decide that:
+        // on Unix it can replace a file that appeared a moment ago. The system frees the lock of a killed program.
+        using var ownership = LockMachineKeyCreation(keyPath + ".lock");
+        if (File.Exists(keyPath)) return ReadMachineKeyFile(keyPath);
+
+        var key = RandomNumberGenerator.GetBytes(32);
+        var newPath = keyPath + ".new";
+        // Only the owner of the lock writes this file, so one that exists is left from a killed program.
+        File.Delete(newPath);
+        using (var stream = new FileStream(newPath, OwnerOnly(FileMode.CreateNew)))
+        {
+            stream.Write(key);
+            stream.Flush(flushToDisk: true);
+        }
+        File.Move(newPath, keyPath);
+        return key;
+    }
+
+    private static FileStream LockMachineKeyCreation(string lockPath)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(lockPath, OwnerOnly(FileMode.OpenOrCreate));
+            }
+            catch (IOException) when (attempt < 400)
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
+    private static FileStreamOptions OwnerOnly(FileMode mode)
+    {
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return options;
+    }
+
     private static byte[] ReadMachineKeyFile(string keyPath)
     {
-        // Another process may still be writing the file it just created; an empty read is that, not a key.
+        // A program of an older version may still be writing the file it just created.
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -897,7 +914,10 @@ public static class CryptoUtils
             catch (IOException) when (attempt < 20)
             {
             }
-            if (attempt >= 20) throw new ExecutionException("The ETL-SQL machine key file is unreadable or incomplete.");
+            if (attempt >= 20)
+                throw new ExecutionException(
+                    $"The ETL-SQL machine key file is unreadable or incomplete: {keyPath}. Restore it from a backup. " +
+                    "If the file is empty and there is no backup, delete it and ETL-SQL creates a new key; values protected with a lost key cannot be read again.");
             Thread.Sleep(25);
         }
     }

@@ -628,10 +628,12 @@ public partial class SecurityService
         }
     }
 
-    // The engine's machine key: <LocalApplicationData>/etl-sql/machine.key, or a mounted key file.
+    // The engine's machine key: <LocalApplicationData>/etl-sql/machine.key with the files that create it
+    // (machine.key.new, machine.key.lock), or a mounted key file.
     private static bool IsMachineKeyFile(string fullPath, string fileName)
     {
-        if (string.Equals(fileName, "machine.key", StringComparison.OrdinalIgnoreCase)
+        if ((string.Equals(fileName, "machine.key", StringComparison.OrdinalIgnoreCase)
+                || fileName.StartsWith("machine.key.", StringComparison.OrdinalIgnoreCase))
             && string.Equals(Path.GetFileName(Path.GetDirectoryName(fullPath)), "etl-sql", StringComparison.OrdinalIgnoreCase))
             return true;
         var mounted = Environment.GetEnvironmentVariable("ETLSQL_MACHINE_KEY_FILE");
