@@ -66,6 +66,61 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
     }
 
     /// <summary>
+    /// Checks what is inside a folder before a statement takes the folder as a whole. The folder's own path
+    /// can be allowed while something in it is not: ETL-SQL's own files and the paths an administrator
+    /// blocked. Call it before the change starts, so a refusal leaves everything as it was.
+    /// </summary>
+    /// <param name="followLinks">True when the statement reads what a link points to, as a ZIP archive does.</param>
+    /// <param name="newLocation">Where the content will be, for a move.</param>
+    public void AuthorizeDirectoryContent(
+        IExecutionContext context,
+        AuthorizedFileSystemPath directory,
+        bool followLinks = false,
+        AuthorizedFileSystemPath? newLocation = null)
+    {
+        var pending = new Stack<string>([directory.CanonicalPath]);
+        var linkTargets = new HashSet<string>(StringComparer.Ordinal);
+        while (pending.TryPop(out var folder))
+        {
+            if (!Directory.Exists(folder)) continue;
+            foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                RequireAllowedContent(context, directory, entry.FullName);
+                if (newLocation != null)
+                    RequireAllowedContent(context, newLocation, Path.Combine(newLocation.CanonicalPath,
+                        Path.GetRelativePath(directory.CanonicalPath, entry.FullName)));
+
+                // A reparse point without a target is an ordinary file, such as a deduplicated one.
+                var isLink = entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget != null;
+                if (!isLink)
+                {
+                    if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                }
+                else if (followLinks)
+                {
+                    var target = Authorize(context, entry.FullName, directory.Access, validateFileType: false).CanonicalPath;
+                    if (linkTargets.Add(target)) pending.Push(target);
+                }
+            }
+        }
+    }
+
+    private void RequireAllowedContent(IExecutionContext context, AuthorizedFileSystemPath directory, string path)
+    {
+        try
+        {
+            securityService.ValidateNeverAllowed(path);
+        }
+        catch (SecurityException ex)
+        {
+            var snapshot = RefreshSnapshotAtBoundary(context);
+            throw new FileSystemPolicyDeniedException(OperationPolicyDecision.Deny(snapshot, PolicyKey(directory.Access),
+                Sanitize(path, path), EffectiveConstraint(snapshot, directory.Access), ex.Message), ex);
+        }
+    }
+
+    /// <summary>
     /// Opens the authorized file for reading and verifies the OS-resolved final path of the
     /// opened handle still matches the authorized canonical target (link-race re-check).
     /// </summary>

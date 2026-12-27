@@ -417,6 +417,7 @@ public class DirectoryOperationStatementHandler(
                         validateFileType: false);
                     // Security Hardening: Block deleting directories containing scripts (or with script extensions)
                     context.SecurityService.ValidateWriteAccess(deletePath.CanonicalPath);
+                    pathAuthorizer.AuthorizeDirectoryContent(context, deletePath);
 
                     if (MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedDirectory(context, deletePath, recursive, stmt.IfExists)))
                     {
@@ -448,6 +449,8 @@ public class DirectoryOperationStatementHandler(
                         // Security Hardening: Validate the target path
                         context.SecurityService.ValidatePath(moveDest.CanonicalPath);
                         context.SecurityService.ValidateWriteAccess(moveDest.CanonicalPath);
+                        pathAuthorizer.AuthorizeDirectoryContent(context, moveSource, newLocation: moveDest);
+                        if (overwrite) pathAuthorizer.AuthorizeDirectoryContent(context, moveDest);
 
                         MutationGuard.LocalFile(operation, () => pathAuthorizer.MoveValidatedDirectory(context, moveSource, moveDest, overwrite));
                         path = moveSource.CanonicalPath;
@@ -490,6 +493,7 @@ public class DirectoryOperationStatementHandler(
                         {
                             throw new ExecutionException($"Source directory for COMPRESS DIRECTORY does not exist: {path}");
                         }
+                        SafeArchiveService.AuthorizeDirectory(context, pathAuthorizer, path, compressFormat);
 
                         if (File.Exists(compressDest.CanonicalPath))
                         {

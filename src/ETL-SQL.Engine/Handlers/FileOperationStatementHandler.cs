@@ -392,6 +392,8 @@ public class FileOperationStatementHandler(
                         {
                             throw new ExecutionException($"Source for COMPRESS FILE does not exist: {source}");
                         }
+                        if (Directory.Exists(source))
+                            SafeArchiveService.AuthorizeDirectory(context, pathAuthorizer, source, compressFormat);
 
                         if (File.Exists(compressDest.CanonicalPath))
                         {

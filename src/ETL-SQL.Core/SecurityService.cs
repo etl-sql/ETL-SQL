@@ -466,8 +466,7 @@ public partial class SecurityService
         // Security Hardening: Canonicalize symlinks (including in parent components) to prevent sandbox escapes.
         fullPath = ResolvePathSymlinks(fullPath, strict: true);
 
-        EnforceApplicationFileProtection(fullPath);
-        EnforceAdditionalBlockedPaths(fullPath);
+        ValidateNeverAllowed(fullPath);
 
         // 0.1 Unrestricted Mode Bypass
         if (ProtectionMode == PathProtectionMode.Unrestricted) return;
@@ -589,6 +588,16 @@ public partial class SecurityService
         }
     }
 
+    /// <summary>
+    /// Refuses what no safe zone or protection mode opens to a script: ETL-SQL's own files and the paths
+    /// that an administrator blocked. <paramref name="canonicalPath"/> has its links resolved.
+    /// </summary>
+    internal void ValidateNeverAllowed(string canonicalPath)
+    {
+        EnforceApplicationFileProtection(canonicalPath);
+        EnforceAdditionalBlockedPaths(canonicalPath);
+    }
+
     private bool IsSensitivePath(string fullPath)
     {
         var normalizedPath = fullPath.Replace('\\', '/');
@@ -629,7 +638,8 @@ public partial class SecurityService
     }
 
     // The engine's machine key: <LocalApplicationData>/etl-sql/machine.key with the files that create it
-    // (machine.key.new, machine.key.lock), or a mounted key file.
+    // (machine.key.new, machine.key.lock), or a mounted key file. Outside a folder named etl-sql these are
+    // ordinary names, and such a file belongs to the user.
     private static bool IsMachineKeyFile(string fullPath, string fileName)
     {
         if ((string.Equals(fileName, "machine.key", StringComparison.OrdinalIgnoreCase)

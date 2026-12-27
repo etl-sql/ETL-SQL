@@ -227,6 +227,16 @@ public static class SafeArchiveService
         }
     }
 
+    /// <summary>
+    /// Checks everything that <see cref="CompressDirectoryAsync"/> will read. ZIP stores what a link points to,
+    /// TAR stores the link.
+    /// </summary>
+    public static void AuthorizeDirectory(
+        IExecutionContext context, FileSystemPolicyAuthorizer pathAuthorizer, string sourceDirectory, ArchiveFormat format) =>
+        pathAuthorizer.AuthorizeDirectoryContent(context,
+            pathAuthorizer.Authorize(context, sourceDirectory, FileSystemAccessKind.Read, validateFileType: false),
+            followLinks: format == ArchiveFormat.Zip);
+
     public static async Task CompressDirectoryAsync(
         string sourceDirectory,
         Stream destStream,
