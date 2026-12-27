@@ -533,6 +533,7 @@ public class AggregateEngine
                 if (f.Window == null) return;
                 foreach (var key in f.Window.PartitionBy ?? []) CollectAggregates(key, aggs, wanted);
                 foreach (var order in f.Window.OrderBy ?? []) CollectAggregates(order.Expression, aggs, wanted);
+                if (f.Filter != null) CollectAggregates(f.Filter, aggs, wanted);
             }
         }
         else if (expr is BinaryExpression b)

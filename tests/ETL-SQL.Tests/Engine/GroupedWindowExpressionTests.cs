@@ -41,6 +41,7 @@ public class GroupedWindowExpressionTests
     [InlineData("SELECT g, b + LAG(b) OVER (ORDER BY b) AS n FROM #t GROUP BY g, b", "g,n: a,3 | a,null | b,5")]
     [InlineData("SELECT x.g, RANK() OVER (ORDER BY x.b DESC) AS r FROM #t x GROUP BY x.g, x.b", "g,r: a,2 | a,3 | b,1")]
     [InlineData("SELECT x.g, RANK() OVER (ORDER BY b DESC) AS r FROM #t x GROUP BY x.g, x.b", "g,r: a,2 | a,3 | b,1")]
+    [InlineData("SELECT g, SUM(SUM(a)) FILTER (WHERE COUNT(*) = 2 AND g = 'b') OVER () AS s FROM #t GROUP BY g", "g,s: a,50 | b,50")]
     [InlineData("SELECT g FROM #t GROUP BY g, b QUALIFY RANK() OVER (ORDER BY b DESC) = 1", "g: b")]
     [InlineData("SELECT g FROM #t GROUP BY g, b QUALIFY b < 3 AND RANK() OVER (ORDER BY b) = 1", "g: a")]
     [InlineData("SELECT TOP 1 g FROM #t GROUP BY g, b ORDER BY RANK() OVER (ORDER BY b DESC)", "g: b")]
