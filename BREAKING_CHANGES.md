@@ -66,6 +66,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Runtime: Statements for a whole folder follow the rules for its files
+- **What changed**: `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`, and `COMPRESS FILE` with a folder, checked only the path of the folder. They now also check everything in it before they start, as `COPY DIRECTORY` does: ETL-SQL's own files, protected places such as `.ssh`, `.git` or `bin`, and paths that an administrator blocked. `MOVE`, `RENAME` and `DELETE DIRECTORY` also refuse a folder with scripts (`.etlsql`, `.rptsql`, `.sql`, `.etls`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`).
+- **Who is affected**: Scripts that archive, move or delete such folders, for example a work folder with generated `.sql` files.
+- **Migration**: Keep scripts and protected places out of folders that a script moves or deletes, or do this step outside ETL-SQL.
+- **Diagnostic**: N/A. The errors are the ones for a single file, such as `Script Immutability Guardrail`.
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Connector: Encrypted files are standard OpenPGP (#539)
 - **What changed**: `PASSWORD` and `KEYFILE` wrote a format that only ETL-SQL could open, also in files named `.pgp`. `ENCRYPT FILE`, `ENCRYPT DIRECTORY` and file connections with `ENCRYPT = ON` now write OpenPGP (AES-256), which GnuPG, Kleopatra and other tools open. File connections take `PGP_KEY` and can sign. The names changed too: `ENCRYPT FILE ... PASSWORD` adds `.pgp` (was `.enc`); a connection to `sales.csv` with `COMPRESS` writes `sales.zip` (was `sales.csv.zip`), and `sales.zip.pgp` when it also encrypts (was `sales.csv.zip`, which no ZIP tool opened); `COMPRESS FILE 'sales.csv'` without a file name in `TO` writes `sales.zip` (was `sales.csv.zip`), and `DECOMPRESS FILE 'sales.zip'` without `TO` extracts to the folder `sales`; `ENCRYPT = MACHINE` and `PORTAL`, which still write the ETL-SQL format, use `.etlenc` (was `.pgp`). `KEYFILE` encrypts no new files. Dataset files and `EXPORT DATASET` are unchanged.
 - **Who is affected**: Scripts that use `ENCRYPT FILE` or `ENCRYPT DIRECTORY` with `PASSWORD` or `KEYFILE`, a file connection with `ENCRYPT` or `COMPRESS`, or `COMPRESS FILE` without a file name in `TO`. Jobs that pick the files up by name. Older ETL-SQL versions can't open the new files from a password; `DECRYPT FILE ... PASSWORD` needs 0.24.

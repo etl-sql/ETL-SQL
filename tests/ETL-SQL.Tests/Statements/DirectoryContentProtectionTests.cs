@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Core;
 using ETL_SQL.Engine;
+using ETL_SQL.Services;
 using ETL_SQL.Tests.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -55,7 +56,7 @@ public sealed class DirectoryContentProtectionTests : IDisposable
     private static async Task Refused(string sql, string expected, Action<Evaluator>? configure = null)
     {
         var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(sql, configure));
-        Assert.Contains(expected, error.ToString());
+        Assert.True(error.ToString().Contains(expected), $"{sql}\n{error}");
     }
 
     [Theory]
@@ -84,6 +85,46 @@ public sealed class DirectoryContentProtectionTests : IDisposable
         Assert.Equal("old archive", File.ReadAllText(P("keep.zip")));
         Assert.True(File.Exists(P("data/sub/orders.csv")));
         Assert.DoesNotContain(Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName), n => n!.StartsWith("out") || n is "moved" or "renamed");
+    }
+
+    /// <summary>COPY DIRECTORY and the statements for one file always refused these.</summary>
+    [Theory]
+    [InlineData("home/.ssh/id_test.txt", "Protected directory inside a safe zone", true)]
+    [InlineData("home/deep/.aws/credentials.txt", "Protected directory inside a safe zone", true)]
+    [InlineData("home/deep/job.etlsql", "Script Immutability Guardrail", false)]
+    [InlineData("home/tool.sh", "Script Immutability Guardrail", false)]
+    [Trait("CompatBreak", "0.24")]
+    public async Task AFolderFollowsTheRulesForItsFiles_AndIsLeftAsItWas(string name, string refusal, bool alsoReads)
+    {
+        Write(name, "SYNTHETIC");
+        // In test mode the temporary folder is open, except with approved folders only.
+        void OnlyThisFolder(Evaluator evaluator)
+        {
+            var security = ((IExecutionContext)evaluator).SecurityService;
+            security.ProtectionMode = PathProtectionMode.Defined;
+            security.ApprovedSafeZones.Add(_dir);
+        }
+
+        string[] reads =
+        [
+            $"COMPRESS DIRECTORY '{P("home")}' TO '{P("out.zip")}';",
+            $"COMPRESS DIRECTORY '{P("home")}' TO '{P("out.tar")}';",
+            $"COMPRESS FILE '{P("home")}' TO '{P("out2.zip")}';",
+        ];
+        string[] changes =
+        [
+            $"MOVE DIRECTORY '{P("home")}' TO '{P("moved")}';",
+            $"RENAME DIRECTORY '{P("home")}' TO '{P("renamed")}';",
+            $"DELETE DIRECTORY '{P("home")}' WITH (RECURSIVE = ON);",
+            $"MOVE DIRECTORY '{P("data")}' TO '{P("home")}' WITH (OVERWRITE = ON);",
+        ];
+        foreach (var sql in alsoReads ? reads.Concat(changes) : changes) await Refused(sql, refusal, OnlyThisFolder);
+        Assert.Equal("SYNTHETIC", File.ReadAllText(P(name)));
+        Assert.True(File.Exists(P("data/sub/orders.csv")));
+        Assert.DoesNotContain(Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName), n => n!.StartsWith("out") || n is "moved" or "renamed");
+
+        // Reading a script is allowed, so an archive can hold it.
+        if (!alsoReads) await RunAsync(reads[0], OnlyThisFolder);
     }
 
     [Fact]

@@ -47,7 +47,7 @@ When `TO` is omitted:
 - `DECOMPRESS FILE` / `DECOMPRESS DIRECTORY` strips `.tar.gz`, `.tgz`, `.zip`, `.tar`, or `.gz` in the same directory (for example, `'x.csv.gz'` -> `'x.csv'`, `'x.zip'` -> `'x'`).
 
 - Files that differ only in their extension, and a directory of that name, share one default ZIP name: `x.csv`, `x.json` and the directory `x` all become `x.zip`. A statement that would replace the ZIP of another one fails. Give the ZIP its own name with `TO`.
-- `COMPRESS DIRECTORY` always includes subfolders. It fails, and writes no archive, if the folder contains ETL-SQL's own files or a path that an administrator blocked, or if a ZIP would follow a link to a place that the script can't read.
+- `COMPRESS DIRECTORY` always includes subfolders. It fails, and writes no archive, if the folder contains ETL-SQL's own files, a protected place such as `.ssh`, `.git` or `bin`, or a path that an administrator blocked, or if a ZIP would follow a link to a place that the script can't read.
 - `TO DIRECTORY '<dir>'` on `COMPRESS FILE` writes the derived archive name (`x.zip` for `x.csv`; `x.csv.gz`, `x.csv.tar` or `x.csv.tar.gz` per `FORMAT`) inside `<dir>`. On `DECOMPRESS FILE`, `TO DIRECTORY '<dir>'` extracts archives (or the decompressed single `.gz` file) into `<dir>`. `DATE_SUFFIX` is not supported on `COMPRESS` or `DECOMPRESS` (only `COPY`, `MOVE`, and `RENAME`).
 - Source and destination are local paths. `TO` a remote connection (SFTP, FTP, cloud storage) is rejected rather than copying the uncompressed file: compress or extract locally, then `COPY FILE` the result.
 - Inspect archive entries without extracting to disk using [`ARCHIVE_LIST`](../functions/file-path/archive_list.md).
