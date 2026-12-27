@@ -185,6 +185,7 @@ namespace ETL_SQL.Tests.Analysis.Statements
         public async Task CreateTable_SeedsInlineColumnTags()
         {
             var eval = NewEval();
+            eval.LineageEnabled = true;
             var script = TestHelpers.Parse(@"
                 CREATE TABLE #tagged_table (
                     Id INT NOT NULL PRIMARY KEY /*@d: The unique ID; @owner: sales*/,

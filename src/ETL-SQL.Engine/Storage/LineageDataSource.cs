@@ -69,15 +69,7 @@ namespace ETL_SQL.Engine.Storage
             // silently lost the transformation on every renamed column, exactly the columns where a
             // transformation is most likely to exist. Merge instead: one row per hop, carrying
             // everything either observation established.
-            var deduped = entries
-                .GroupBy(e => (
-                    Target: e.TargetTable.ToLowerInvariant(),
-                    Column: e.TargetColumn?.ToLowerInvariant(),
-                    Operation: e.Operation.ToLowerInvariant(),
-                    Sources: string.Join("|", e.SourceTables).ToLowerInvariant(),
-                    SourceColumns: string.Join("|", e.SourceColumns).ToLowerInvariant()))
-                .Select(MergeObservations)
-                .ToList();
+            var deduped = MergeHops(entries).ToList();
 
             // Order origin-first so the result reads as a walkable chain rather than as the order
             // the entries happened to be recorded in.
@@ -134,6 +126,15 @@ namespace ETL_SQL.Engine.Storage
 
             await Task.CompletedTask;
         }
+
+        internal static IEnumerable<LineageEntry> MergeHops(IEnumerable<LineageEntry> entries) =>
+            entries.GroupBy(e => (
+                Target: e.TargetTable.ToLowerInvariant(),
+                Column: e.TargetColumn?.ToLowerInvariant(),
+                Operation: e.Operation.ToLowerInvariant(),
+                Sources: string.Join("|", e.SourceTables).ToLowerInvariant(),
+                SourceColumns: string.Join("|", e.SourceColumns).ToLowerInvariant()))
+                .Select(MergeObservations);
 
         internal static LineageEntry MergeObservations(IEnumerable<LineageEntry> observations)
         {
