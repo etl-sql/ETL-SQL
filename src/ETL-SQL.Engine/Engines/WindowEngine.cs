@@ -22,10 +22,11 @@ public class WindowEngine
         _aggregateEngine = aggregateEngine;
     }
 
-    /// <summary>Calculates and appends window function results to the result set based on partitioning and ordering.</summary>
-    public async Task<List<Row>> ApplyWindowFunctions(List<Row> allBufferedRows, SelectStatement stmt)
+    /// <summary>The different window functions of a query, for memory and for disk.</summary>
+    // COMPAT_BREAK: 0.24 — a rank without ORDER BY ran for a table on disk and for an empty one.
+    internal static List<FunctionCallExpression> CallsOf(SelectStatement stmt)
     {
-        var windowFunctionCalls = stmt.Columns
+        var calls = stmt.Columns
             .Where(c => ContainsWindowFunction(c.Expression))
             .SelectMany(c => CollectWindowCalls(c.Expression))
             .Concat(CollectWindowCalls(stmt.QualifyClause))
@@ -33,6 +34,19 @@ public class WindowEngine
             .GroupBy(f => f.ToSql().ToUpperInvariant())
             .Select(g => g.First())
             .ToList();
+        foreach (var call in calls)
+        {
+            var name = call.FunctionName.ToUpperInvariant();
+            if (name is "RANK" or "DENSE_RANK" or "PERCENT_RANK" or "CUME_DIST" && call.Window?.OrderBy is not { Count: > 0 })
+                throw new ExecutionException($"{name}() requires an ORDER BY clause in the OVER window.");
+        }
+        return calls;
+    }
+
+    /// <summary>Calculates and appends window function results to the result set based on partitioning and ordering.</summary>
+    public async Task<List<Row>> ApplyWindowFunctions(List<Row> allBufferedRows, SelectStatement stmt)
+    {
+        var windowFunctionCalls = CallsOf(stmt);
         if (windowFunctionCalls.Count == 0) return allBufferedRows;
 
         foreach (var f in windowFunctionCalls)
@@ -125,24 +139,16 @@ public class WindowEngine
                             break;
                         case "ROW_NUMBER": winVal = (decimal)(i + 1); break;
                         case "RANK":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("RANK() requires an ORDER BY clause in the OVER window.");
                             winVal = (decimal)currentRank;
                             break;
                         case "DENSE_RANK":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("DENSE_RANK() requires an ORDER BY clause in the OVER window.");
                             winVal = (decimal)currentDenseRank;
                             break;
                         case "PERCENT_RANK":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("PERCENT_RANK() requires an ORDER BY clause in the OVER window.");
                             winVal = partitionRows.Count <= 1 ? 0m
                                 : (decimal)(currentRank - 1) / (partitionRows.Count - 1);
                             break;
                         case "CUME_DIST":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("CUME_DIST() requires an ORDER BY clause in the OVER window.");
                             {
                                 // Find the last row in the current peer group (same sort values)
                                 int peerEnd = i;

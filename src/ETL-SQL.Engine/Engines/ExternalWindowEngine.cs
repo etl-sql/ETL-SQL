@@ -94,14 +94,7 @@ public class ExternalWindowEngine
             _context.SessionId ?? "DEFAULT",
             effectiveCancellationToken,
             owner: this);
-        var allWindowCalls = stmt.Columns
-            .Where(c => WindowEngine.ContainsWindowFunction(c.Expression))
-            .SelectMany(c => WindowEngine.CollectWindowCalls(c.Expression))
-            .Concat(WindowEngine.CollectWindowCalls(stmt.QualifyClause))
-            .Concat((stmt.OrderBy ?? []).SelectMany(item => WindowEngine.CollectWindowCalls(item.Expression)))
-            .GroupBy(f => f.ToSql().ToUpperInvariant())
-            .Select(g => g.First())
-            .ToList();
+        var allWindowCalls = WindowEngine.CallsOf(stmt);
         if (allWindowCalls.Count == 0)
         {
             await foreach (var row in inputStream.WithCancellation(effectiveCancellationToken)) yield return row;

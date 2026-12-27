@@ -31,6 +31,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Semantic: A rank without `ORDER BY` is always an error (#524)
+- **What changed**: `RANK`, `DENSE_RANK`, `PERCENT_RANK` and `CUME_DIST` without `ORDER BY` in the `OVER` clause were an error for a small table only. A table that was large enough for the disk got values without meaning, and an empty table got no error. All of them get the error now.
+- **Who is affected**: Scripts that call these functions for large or empty tables without `ORDER BY`.
+- **Migration**: Add `ORDER BY` to the `OVER` clause. Without an order, use `ROW_NUMBER()`.
+- **Diagnostic**: `RANK() requires an ORDER BY clause in the OVER window.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: Percentiles need `WITHIN GROUP` (#519)
 - **What changed**: `PERCENTILE_CONT` and `PERCENTILE_DISC` without `WITHIN GROUP (ORDER BY ...)`, or with more than one argument, returned `NULL`. They are an error now.
 - **Who is affected**: Scripts that use the form of another database, such as `PERCENTILE_CONT(amount, 0.5)`.
