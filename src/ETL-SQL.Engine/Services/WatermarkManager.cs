@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
@@ -204,7 +202,7 @@ public static class WatermarkManager
         }
         else
         {
-            var localVal = GetLocalJobState(context, config.StateKey);
+            var localVal = LocalJobState.Read(context, config.StateKey);
             if (!string.IsNullOrEmpty(localVal)) return localVal;
         }
 
@@ -312,25 +310,4 @@ public static class WatermarkManager
 
     // Three digits if they are enough: a DATETIME of SQL Server does not accept a text with more.
     private static string Fraction(long ticks) => ticks % TimeSpan.TicksPerMillisecond == 0 ? "fff" : "fffffff";
-
-    private static string? GetLocalJobState(IExecutionContext ctx, string key)
-    {
-        if (string.IsNullOrEmpty(ctx.CurrentScriptPath)) return null;
-        try
-        {
-            var stateFile = Path.ChangeExtension(ctx.CurrentScriptPath, ".etlstate");
-            if (File.Exists(stateFile))
-            {
-                var text = File.ReadAllText(stateFile);
-                var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(text);
-                if (dict != null && dict.TryGetValue(key, out var val))
-                    return val;
-            }
-        }
-        catch (Exception ex)
-        {
-            ctx.Logger.Warning("Failed to read local job state: " + ex.Message);
-        }
-        return null;
-    }
 }

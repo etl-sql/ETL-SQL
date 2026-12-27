@@ -1049,7 +1049,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 return;
 
             // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
-            using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
+            // It carries the job's identity, so the run reads and saves the state of this job (#605).
+            using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter(job.Id);
 
             // Renew the lease while the job runs (retries with backoff can far outlive the lease
             // duration). Losing the lease cancels the run: another instance may now own the job.

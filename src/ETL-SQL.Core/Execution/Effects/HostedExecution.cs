@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Data;
 
 namespace ETL_SQL.Core.Execution.Effects;
 
@@ -20,6 +21,7 @@ public static class HostedExecution
     public const string HostedRunEnvironmentName = "ETLSQL_HOSTED_RUN";
 
     private static readonly AsyncLocal<bool> s_entered = new();
+    private static readonly AsyncLocal<JobId> s_job = new();
 
     /// <summary>True when the current flow runs an unattended hosted run.</summary>
     public static bool IsActive =>
@@ -27,15 +29,25 @@ public static class HostedExecution
         || WorkerConfigurationBoundary.IsOrchestratorWorker()
         || Environment.GetEnvironmentVariable(HostedRunEnvironmentName) == "1";
 
-    /// <summary>Marks the current flow as an unattended hosted run until the returned scope is disposed.</summary>
-    public static IDisposable Enter()
+    /// <summary>
+    /// The job whose run this flow is, or <see cref="JobId.None"/>. A script executor hands it to the engine, which
+    /// reads and saves the job's state (<c>WATERMARK</c>, <c>SET_JOB_STATE</c>) by it (#605).
+    /// </summary>
+    public static JobId CurrentJob => s_job.Value;
+
+    /// <summary>
+    /// Marks the current flow as an unattended hosted run until the returned scope is disposed. A run that is not a
+    /// run of a job (a notification, a subscription, an ad-hoc run) names none, also inside the flow of a job.
+    /// </summary>
+    public static IDisposable Enter(JobId job = default)
     {
-        var previous = s_entered.Value;
+        var scope = new Scope(s_entered.Value, s_job.Value);
         s_entered.Value = true;
-        return new Scope(previous);
+        s_job.Value = job;
+        return scope;
     }
 
-    private sealed class Scope(bool previous) : IDisposable
+    private sealed class Scope(bool previous, JobId previousJob) : IDisposable
     {
         private bool _disposed;
 
@@ -44,6 +56,7 @@ public static class HostedExecution
             if (_disposed) return;
             _disposed = true;
             s_entered.Value = previous;
+            s_job.Value = previousJob;
         }
     }
 }

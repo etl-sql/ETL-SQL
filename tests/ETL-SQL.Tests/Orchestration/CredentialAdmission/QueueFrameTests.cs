@@ -39,6 +39,27 @@ public class QueueFrameTests
         Assert.Equal(39, System.Text.Json.JsonSerializer.Deserialize<ETL_SQL.App.WarmRunnerRequest>(payload)!.QueueWaitMs);
     }
 
+    [Fact]
+    public void AWorkerReceivesTheIdentityOfItsJob()
+    {
+        var job = ETL_SQL.Core.Data.JobId.New();
+        var inputs = ProcessJobExecutor.BuildRunInputs(null, null, jobId: job);
+        Assert.True(ProcessJobExecutor.HasRunInputs(inputs));
+        Assert.Equal(job, WorkerRunInputs.Parse(inputs.Serialize()).JobId);
+
+        var request = new ETL_SQL.Orchestrator.Execution.WarmRunnerRequest("id", "fixture", null, null, 0, 1, JobId: job);
+        Assert.Equal(job, System.Text.Json.JsonSerializer.Deserialize<ETL_SQL.App.WarmRunnerRequest>(
+            System.Text.Json.JsonSerializer.Serialize(request))!.JobId);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("1")]
+    [InlineData("\" \"")]
+    [InlineData("\"a\",\"jobId\":\"b\"")]
+    public void RejectsAMalformedJob(string value) =>
+        Assert.Throws<InvalidDataException>(() => WorkerRunInputs.Parse("""{"v":1,"variables":{},"jobId":""" + value + "}"));
+
     [Theory]
     [InlineData(0)]
     [InlineData(42)]

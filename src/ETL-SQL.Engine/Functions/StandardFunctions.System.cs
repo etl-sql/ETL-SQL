@@ -107,7 +107,7 @@ namespace ETL_SQL.Engine.Functions
                 }
                 else
                 {
-                    return GetLocalJobState(ctx, key);
+                    return Services.LocalJobState.Read(ctx, key);
                 }
                 return null;
             }, "GET_JOB_STATE(key): Returns the saved state value for the current script/job execution context.");
@@ -122,29 +122,6 @@ namespace ETL_SQL.Engine.Functions
                 ctx.PendingJobStateUpdates[key] = value ?? "";
                 return value;
             }, "SET_JOB_STATE(key, value): Sets the saved state value for the current script/job context (committed only on successful execution).");
-        }
-
-        private static string? GetLocalJobState(IExecutionContext ctx, string key)
-        {
-            if (string.IsNullOrEmpty(ctx.CurrentScriptPath)) return null;
-            try
-            {
-                var stateFile = System.IO.Path.ChangeExtension(ctx.CurrentScriptPath, ".etlstate");
-                if (System.IO.File.Exists(stateFile))
-                {
-                    var text = System.IO.File.ReadAllText(stateFile);
-                    var dict = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(text);
-                    if (dict != null && dict.TryGetValue(key, out var val))
-                    {
-                        return val;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                ctx.Logger.Warning("Failed to read local job state: " + ex.Message);
-            }
-            return null;
         }
 
         private static object? AddToList(List<object?> args, IExecutionContext ctx)

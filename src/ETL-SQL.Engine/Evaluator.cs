@@ -102,6 +102,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public Dictionary<string, string> PendingJobStateUpdates => _pendingJobStateUpdates;
     public HashSet<string> WatermarkKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _watermarksBeforeTransaction = [];
+    /// <summary>In a fork: the unsaved job state it started with. What differs from it at the end is the branch's own.</summary>
+    private Dictionary<string, string> _jobStateAtFork = [];
     public Dictionary<string, string> SessionJobState => _sessionJobState;
 
     private readonly VariableScopeManager _variableScopeManager;
@@ -198,6 +200,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         set { _options.RegexMatchTimeoutMs = value; _securityService.RegexMatchTimeout = TimeSpan.FromMilliseconds(value); }
     }
     public string? CurrentScriptPath { get; set; }
+    private string? _startedScriptPath;
+    public string? JobStateScriptPath => _startedScriptPath ?? CurrentScriptPath;
     /// <summary>When true (default), file-backed scripts are sealed via <see cref="SecurityService.SecureScriptForSave"/> on first run.</summary>
     public bool SealScriptOnFirstRun { get; set; } = true;
     /// <summary>
@@ -1282,6 +1286,13 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
         if (_evaluateNesting == 0 && _forkParent is null && QuarantineReplayDepth == 0)
             TargetWriteOutcomes.Clear();
+        if (_evaluateNesting == 0 && _forkParent is null)
+        {
+            // A new run. State that an earlier run of this session set and did not save, because it failed, is gone.
+            _startedScriptPath = CurrentScriptPath;
+            PendingJobStateUpdates.Clear();
+            WatermarkKeys.Clear();
+        }
         _evaluateNesting++;
         bool runFaulted = false;
         try
@@ -1462,16 +1473,16 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (CurrentRecursiveDepth == 0)
             {
                 await AutoExportOpenLineageAsync(cancellationToken);
-                // The end of the script rolls back an open transaction, so its watermarks must not be saved (#443).
-                if (TranCount > 0 && AutoRollbackOnFinish) WatermarkManager.Restore(this, _watermarksBeforeTransaction);
-                await CommitPendingJobStateAsync();
             }
+            await SaveJobStateAtEndAsync();
         }
         catch (ReturnException ex)
         {
             Core.Governance.SecurityEventRuntime.ThrowIfWorkerAuditFault();
             if (ex.Value != null) _logger.Info("[RETURN] {Value}", ex.Value);
             else _logger.Info("[RETURN]");
+            // RETURN ends the script without an error, so its state is saved too (#605).
+            await SaveJobStateAtEndAsync();
         }
         catch (Exception) when (MarkFaulted(ref runFaulted))
         {
@@ -1633,6 +1644,18 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _securityService.DefaultNoSaveConnection = previousDefaultNoSaveConnection;
             _securityService.DefaultConnectionEncryption = previousDefaultConnectionEncryption;
         }
+    }
+
+    /// <summary>
+    /// Saves the job state when the script that was started ends without an error. A nested run (RUN SCRIPT, the script
+    /// of an exported report, a branch of PARALLEL) saves nothing: its caller can still fail (#605).
+    /// </summary>
+    private async Task SaveJobStateAtEndAsync()
+    {
+        if (_evaluateNesting != 1 || CurrentRecursiveDepth != 0 || _forkParent is not null) return;
+        // The end of the script rolls back an open transaction, so its watermarks must not be saved (#443).
+        if (TranCount > 0 && AutoRollbackOnFinish) WatermarkManager.Restore(this, _watermarksBeforeTransaction);
+        await CommitPendingJobStateAsync();
     }
 
     private async Task CommitPendingJobStateAsync()
@@ -2300,8 +2323,14 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             StatementDate = StatementDate,
             _statementDateDepth = _statementDateDepth,
             _noticeStatement = _noticeStatement,
-            _statementNotices = _statementNotices
+            _statementNotices = _statementNotices,
+            _startedScriptPath = JobStateScriptPath,
+            _jobStateAtFork = new Dictionary<string, string>(PendingJobStateUpdates)
         };
+        // A branch continues from the state that this run has set so far.
+        foreach (var (key, value) in PendingJobStateUpdates) fork.PendingJobStateUpdates[key] = value;
+        fork.WatermarkKeys.UnionWith(WatermarkKeys);
+        foreach (var (key, value) in _sessionJobState) fork._sessionJobState[key] = value;
 
         fork.Telemetry.TelemetryEnabled = Telemetry.TelemetryEnabled;
         fork.Telemetry.IsProfiling = Telemetry.IsProfiling;
@@ -2317,7 +2346,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     public void Merge(IExecutionContext spawned)
     {
-        if (spawned is Evaluator eval) _variableScopeManager.Merge(eval._variableScopeManager);
+        if (spawned is Evaluator eval)
+        {
+            _variableScopeManager.Merge(eval._variableScopeManager);
+            MergeJobState(eval);
+        }
         lock (_lastResultSetsLock)
         {
             LastResultSets.AddRange(spawned.LastResultSets);
@@ -2335,6 +2368,29 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         Telemetry.RowsProcessed += spawned.Telemetry.RowsProcessed;
         Telemetry.TotalSpilledBytes += spawned.Telemetry.TotalSpilledBytes;
+    }
+
+    /// <summary>
+    /// Takes over the job state that a branch changed (#605). Branches are merged in the order of the script, so the
+    /// last SET_JOB_STATE of a key wins. If two branches moved the same watermark, the lower one stays: the next run may
+    /// read some rows again, but it does not skip rows that one of the branches never read.
+    /// </summary>
+    private void MergeJobState(Evaluator branch)
+    {
+        foreach (var (key, value) in branch.PendingJobStateUpdates)
+        {
+            if (branch._jobStateAtFork.TryGetValue(key, out var before) && before == value) continue;
+            var isWatermark = branch.WatermarkKeys.Contains(key);
+            if (isWatermark && PendingJobStateUpdates.TryGetValue(key, out var other)
+                && !(branch._jobStateAtFork.TryGetValue(key, out before) && before == other)
+                && WatermarkManager.CompareWatermarkValues(other, value) is var order && order != 0)
+            {
+                Log($"[WATERMARK] Two parallel branches moved the watermark '{key}'. The lower value is kept, so the next run can read some rows again. Give each branch its own KEY.", ConsoleColor.Yellow);
+                if (order < 0) continue;
+            }
+            PendingJobStateUpdates[key] = value;
+            if (isWatermark) WatermarkKeys.Add(key);
+        }
     }
 
     /// <summary>

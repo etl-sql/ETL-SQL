@@ -98,6 +98,9 @@ the backup have to be entered or run again.
   expiry. This also applies to the Portal without a remote Orchestrator, and to the TUI.
 - **Tenant sessions moved to `Session:TenantRoot`.** Add it to external backup and cleanup jobs. Rerun
   interrupted tenant jobs from the start. A custom `Jobs:ArgumentsTemplate` must start the ETL-SQL executable.
+- **Incremental jobs now continue from their last run.** Since v0.18.0, scheduled jobs lost their `WATERMARK` and
+  `SET_JOB_STATE` values and loaded all rows each time. The first run after the upgrade loads everything once
+  more. Check your targets for duplicate rows, and remove a workaround that relies on a full load.
 - **A job that started isn't retried.** `MAX_RETRIES` now covers only failures before the script starts. Set up
   an alert for failed runs, check what the run wrote, then start it again.
 - **Set `Orchestrator:TenantId` when one Portal owns the Orchestrator.** Use the Portal's tenant (default

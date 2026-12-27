@@ -171,8 +171,9 @@ public class CliContext
     public ETL_SQL.Core.Governance.ExecutionIdentity? VerifiedExecutionIdentity { get; set; }
 
     /// <summary>
-    /// Protocol-worker runs only: the job the parent assigned, when the assignment carries its state.
-    /// The run's job state is that assignment's, never a store's, and the job is never looked up by name.
+    /// The job that the Orchestrator started this process for; null for every other run. A protocol worker has it when
+    /// the assignment carries the job's state: that state is used, never a store's. A one-shot worker reads and saves
+    /// the state in the Orchestrator store. The job is never looked up by name.
     /// </summary>
     public string? AssignedJobId { get; set; }
 

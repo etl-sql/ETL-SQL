@@ -59,7 +59,8 @@ namespace ETL_SQL.Orchestrator.Execution
             long queueWaitMs = 0,
             ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity = null,
             IReadOnlyDictionary<string, string>? variableOverrides = null,
-            bool resume = false)
+            bool resume = false,
+            ETL_SQL.Core.Data.JobId jobId = default)
         {
             var result = new ExecutionResult();
             var timer = Stopwatch.StartNew();
@@ -176,6 +177,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     evaluator.CheckpointKeyScope = storageAuthority.Tenant.Tenant.Value;
                 }
                 evaluator.JobName = jobName;
+                evaluator.JobId = jobId;
                 evaluator.ExecutionIdentity = executionIdentity;
                 evaluator.Telemetry.IsProfiling = true;
                 evaluator.Telemetry.QueueWaitMs = queueWaitMs;

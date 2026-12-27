@@ -2579,6 +2579,7 @@ namespace ETL_SQL.App
                     cliContext.Variables[name] = ETL_SQL.Core.Common.VariableOverrideValueParser.Parse(value);
                 cliContext.CallerIdentityKey = inputs.IdentityKey;
                 cliContext.QueueWaitMs = inputs.QueueWaitMs;
+                cliContext.AssignedJobId = inputs.JobId.IsAssigned ? inputs.JobId.Value : null;
                 cliContext.IsOrchestratorWorker = true;
                 runInputs = inputs;
             }

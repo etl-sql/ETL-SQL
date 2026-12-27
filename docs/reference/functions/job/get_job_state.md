@@ -22,8 +22,9 @@ Returns the saved state value as `STRING`, or `NULL` when the key has not been s
 
 ## Remarks
 
-- If running as a scheduled orchestrator job, state is retrieved from the orchestrator store.
-- If running from the CLI, state falls back to a local JSON `.etlstate` file next to the script.
+- In a run of an Orchestrator job, the state of that job is read from the Orchestrator database.
+- In any other run, the state is read from a JSON `.etlstate` file next to the script that was started. A called script reads the same file. If the key is not there, the `.etlstate` file of the called script is read.
+- The function returns the value that an earlier run saved, not a value that `SET_JOB_STATE` set in this run.
 - To inspect saved state across jobs, query `eng.job_state` and filter by `job_name` when needed.
 - Used in conjunction with `SET_JOB_STATE` for incremental watermarking.
 

@@ -190,7 +190,7 @@ namespace ETL_SQL.Orchestrator.Execution
                 {
                     result = await session.ExecuteAsync(
                         scriptText, cancellationToken, jobName, queueWaitMs, executionIdentity,
-                        variableOverrides, resume);
+                        variableOverrides, resume, ETL_SQL.Core.Execution.Effects.HostedExecution.CurrentJob);
                 }
                 LastEvaluator = session.LastEvaluator;
 

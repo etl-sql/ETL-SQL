@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 
 namespace ETL_SQL.Core.Governance;
@@ -22,9 +23,11 @@ namespace ETL_SQL.Core.Governance;
 /// attaches it before any script text runs: an included script runs from its captured text, and one not listed is
 /// refused (<see cref="ArtifactBinding.VerifyIncluded"/>).
 /// </param>
+/// <param name="JobId">The job whose state the run reads and saves (#605); none for a run that is not a job.</param>
 public sealed record WorkerRunInputs(
     IReadOnlyDictionary<string, string> Variables,
-    string? IdentityKey, int QueueWaitMs = 0, IReadOnlyList<BoundArtifact>? Includes = null)
+    string? IdentityKey, int QueueWaitMs = 0, IReadOnlyList<BoundArtifact>? Includes = null,
+    JobId JobId = default)
 {
     /// <summary>Hidden <c>run</c> option that tells the worker to read this payload.</summary>
     public const string CommandLineFlag = "--inputs-stdin";
@@ -70,6 +73,8 @@ public sealed record WorkerRunInputs(
                 writer.WriteString("identityKey", IdentityKey);
             if (QueueWaitMs > 0)
                 writer.WriteNumber("queueWaitMs", QueueWaitMs);
+            if (JobId.IsAssigned)
+                writer.WriteString("jobId", JobId.Value);
             if (Includes is not null)
             {
                 writer.WriteStartArray("includes");
@@ -148,6 +153,7 @@ public sealed record WorkerRunInputs(
             }
 
             int? queueWaitMs = null;
+            var jobId = JobId.None;
             List<BoundArtifact>? includes = null;
             foreach (var property in root.EnumerateObject())
             {
@@ -156,6 +162,14 @@ public sealed record WorkerRunInputs(
                     if (includes is not null || property.Value.ValueKind != JsonValueKind.Array)
                         throw new InvalidDataException(InvalidPayloadMessage);
                     includes = ParseIncludes(property.Value);
+                    continue;
+                }
+                if (property.NameEquals("jobId"))
+                {
+                    if (jobId.IsAssigned || property.Value.ValueKind != JsonValueKind.String)
+                        throw new InvalidDataException(InvalidPayloadMessage);
+                    jobId = JobId.From(property.Value.GetString());
+                    if (!jobId.IsAssigned) throw new InvalidDataException(InvalidPayloadMessage);
                     continue;
                 }
                 if (property.NameEquals("queueWaitMs"))
@@ -170,7 +184,7 @@ public sealed record WorkerRunInputs(
                     throw new InvalidDataException(InvalidPayloadMessage);
             }
 
-            return new WorkerRunInputs(variables, identityKey, queueWaitMs ?? 0, includes);
+            return new WorkerRunInputs(variables, identityKey, queueWaitMs ?? 0, includes, jobId);
         }
         catch (JsonException)
         {

@@ -126,7 +126,8 @@ namespace ETL_SQL.App
                 queueWaitMs: request.QueueWaitMs,
                 executionIdentity: executionIdentity,
                 variableOverrides: request.VariableOverrides,
-                resume: request.Resume);
+                resume: request.Resume,
+                jobId: request.JobId);
 
             process.Refresh();
             var cpuSeconds = Math.Max(0, process.TotalProcessorTime.TotalSeconds - startCpu);
@@ -174,7 +175,8 @@ namespace ETL_SQL.App
         IReadOnlyDictionary<string, string>? VariableOverrides = null,
         bool Resume = false,
         string? IdentityEnvelopeFile = null,
-        string? IdentityKey = null);
+        string? IdentityKey = null,
+        ETL_SQL.Core.Data.JobId JobId = default);
 
     internal sealed record WarmRunnerResponse(
         string Type,

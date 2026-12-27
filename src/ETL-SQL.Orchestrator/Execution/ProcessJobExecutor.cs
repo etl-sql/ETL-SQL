@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
@@ -158,7 +159,8 @@ namespace ETL_SQL.Orchestrator.Execution
                         return await RunWarmProcessAsync(
                             staged.ScriptFile, sessionId, cancellationToken, jobName, queueWaitMs,
                             variableOverrides, resume, staged.EnvelopeFile, prepared.IdentityKey,
-                            prepared.WorkerGrantBytes, prepared.BackedByBufferManager, prepared.TenantPartition);
+                            prepared.WorkerGrantBytes, prepared.BackedByBufferManager, prepared.TenantPartition,
+                            HostedExecution.CurrentJob);
                     }
                     catch (WarmRunnerHandoffException ex)
                     {
@@ -180,7 +182,8 @@ namespace ETL_SQL.Orchestrator.Execution
                 return await RunProcessAsync(
                     staged.ScriptFile, sessionId, cancellationToken, jobName, queueWaitMs,
                     variableOverrides, resume, staged.EnvelopeFile, prepared.IdentityKey,
-                    prepared.WorkerGrantBytes, prepared.BackedByBufferManager, prepared.TenantPartition);
+                    prepared.WorkerGrantBytes, prepared.BackedByBufferManager, prepared.TenantPartition,
+                    jobId: HostedExecution.CurrentJob);
             }
         }
 
@@ -611,14 +614,15 @@ namespace ETL_SQL.Orchestrator.Execution
             bool backedByBufferManager = false,
             string tenantPartition = UnscopedTenantPartition,
             ProcessRunObservation? observation = null,
-            IReadOnlyList<BoundArtifact>? includes = null)
+            IReadOnlyList<BoundArtifact>? includes = null,
+            JobId jobId = default)
         {
             var exePath = ResolveExecutablePath();
             // Variable values and the run's identity key go to the child on stdin, never in argv
             // (listable by other local users) or the environment. The payload is never logged.
             // The flag is added only when there is something to send, so a run without inputs keeps
             // exactly the arguments an operator's ArgumentsTemplate produces.
-            var runInputs = BuildRunInputs(variableOverrides, identityKey, queueWaitMs, includes);
+            var runInputs = BuildRunInputs(variableOverrides, identityKey, queueWaitMs, includes, jobId);
             var hasRunInputs = HasRunInputs(runInputs);
             var inputsPayload = hasRunInputs ? runInputs.Serialize() : string.Empty;
             var argList = BuildArguments(
@@ -785,11 +789,12 @@ namespace ETL_SQL.Orchestrator.Execution
         }
 
         internal static bool HasRunInputs(WorkerRunInputs inputs) =>
-            inputs.Variables.Count > 0 || inputs.IdentityKey is not null || inputs.QueueWaitMs > 0 || inputs.Includes is not null;
+            inputs.Variables.Count > 0 || inputs.IdentityKey is not null || inputs.QueueWaitMs > 0 || inputs.Includes is not null
+            || inputs.JobId.IsAssigned;
 
         internal static WorkerRunInputs BuildRunInputs(
             IReadOnlyDictionary<string, string>? variableOverrides, string? identityKey, long queueWaitMs = 0,
-            IReadOnlyList<BoundArtifact>? includes = null)
+            IReadOnlyList<BoundArtifact>? includes = null, JobId jobId = default)
         {
             var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, value) in variableOverrides ?? new Dictionary<string, string>())
@@ -802,7 +807,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     throw new ArgumentException($"Duplicate variable override name: '{LogSanitizer.Clean(name)}'");
             }
             return new WorkerRunInputs(variables, string.IsNullOrWhiteSpace(identityKey) ? null : identityKey,
-                checked((int)queueWaitMs), includes);
+                checked((int)queueWaitMs), includes, jobId);
         }
 
         private async Task WriteRunInputsAsync(Process process, string payload, CancellationToken ct)
@@ -854,7 +859,8 @@ namespace ETL_SQL.Orchestrator.Execution
             string? identityKey = null,
             long reservedMemoryBytes = 0,
             bool backedByBufferManager = false,
-            string tenantPartition = UnscopedTenantPartition)
+            string tenantPartition = UnscopedTenantPartition,
+            JobId jobId = default)
         {
             var exePath = ResolveExecutablePath();
             var childEnv = BuildChildHostEnvironment(tenantPartition);
@@ -886,7 +892,8 @@ namespace ETL_SQL.Orchestrator.Execution
                         variableOverrides,
                         resume,
                         envelopeFile,
-                        identityKey),
+                        identityKey,
+                        jobId),
                     cts.Token,
                     reservedMemoryBytes,
                     backedByBufferManager);
@@ -1655,7 +1662,9 @@ namespace ETL_SQL.Orchestrator.Execution
         string? IdentityEnvelopeFile = null,
         // Per-run envelope key, sent over the private stdin pipe so it never sits in the warm
         // runner's long-lived environment.
-        string? IdentityKey = null);
+        string? IdentityKey = null,
+        // The job whose state the run reads and saves; null for a run that is not a job.
+        JobId JobId = default);
 
     internal sealed record WarmRunnerResponse(
         string Type,

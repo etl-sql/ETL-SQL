@@ -23,9 +23,23 @@ public sealed class HostedExecutionTests
         Assert.False(HostedExecution.IsActive);
     }
 
+    /// <summary>#605: only the run of a job has that job's state, not a notification that is sent in its flow.</summary>
+    [Fact]
+    public void TheScopeOfAJobCarriesItsIdentityAndAnotherRunInsideItDoesNot()
+    {
+        var job = ETL_SQL.Core.Data.JobId.New();
+        using (HostedExecution.Enter(job))
+        {
+            Assert.Equal(job, HostedExecution.CurrentJob);
+            using (HostedExecution.Enter()) Assert.False(HostedExecution.CurrentJob.IsAssigned);
+            Assert.Equal(job, HostedExecution.CurrentJob);
+        }
+        Assert.False(HostedExecution.CurrentJob.IsAssigned);
+    }
+
     /// <summary>Every unattended hosted caller of a legacy executor, and the sandbox child's environment.</summary>
     [Theory]
-    [InlineData(@"src\ETL-SQL.Orchestrator\Scheduling\SchedulerService.cs", "HostedExecution.Enter()")]
+    [InlineData(@"src\ETL-SQL.Orchestrator\Scheduling\SchedulerService.cs", "HostedExecution.Enter(job.Id)")]
     [InlineData(@"src\ETL-SQL.Orchestrator\Scheduling\NotificationDispatchService.cs", "HostedExecution.Enter()")]
     [InlineData(@"src\ETL-SQL.Orchestrator.Service\JobApiEndpoints.cs", "HostedExecution.Enter()")]
     [InlineData(@"src\ETL-SQL.Portal\Services\SubscriptionDeliveryService.cs", "HostedExecution.Enter()")]
