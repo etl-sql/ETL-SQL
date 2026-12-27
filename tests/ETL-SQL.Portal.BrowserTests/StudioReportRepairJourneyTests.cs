@@ -96,6 +96,35 @@ public sealed partial class StudioPaginatedJourneyTests
         await FailAndRepairAsync(session, kind);
     }
 
+    /// <summary>The requests that read the code into the canvas, counted from its construction.</summary>
+    private sealed class ParseRequests
+    {
+        private readonly IPage _page;
+        private int _sent;
+        private int _answered;
+
+        public ParseRequests(IPage page)
+        {
+            _page = page;
+            page.Request += (_, request) => { if (IsParse(request)) Interlocked.Increment(ref _sent); };
+            page.RequestFinished += (_, request) => { if (IsParse(request)) Interlocked.Increment(ref _answered); };
+            page.RequestFailed += (_, request) => { if (IsParse(request)) Interlocked.Increment(ref _answered); };
+        }
+
+        private static bool IsParse(IRequest request) => request.Url.EndsWith("/api/designer/parse", StringComparison.Ordinal);
+
+        /// <summary>Waits until at least one request was sent, all have their answer, and the page has drawn it.</summary>
+        public async Task AppliedAsync()
+        {
+            await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+                "the canvas to read the code",
+                _ => Task.FromResult((Answered: Volatile.Read(ref _answered), Sent: Volatile.Read(ref _sent))),
+                parses => parses.Sent > 0 && parses.Answered >= parses.Sent,
+                TimeSpan.FromSeconds(20));
+            await _page.EvaluateAsync("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))");
+        }
+    }
+
     private static async Task FailAndRepairAsync(BrowserSession session, string kind)
     {
         var page = session.Page;
@@ -109,6 +138,7 @@ public sealed partial class StudioPaginatedJourneyTests
         var loaded = await ScriptAsync(page);
 
         // ── 1 · A code change typed in the middle of the notes ──────────────
+        var parses = new ParseRequests(page);
         await editor.ClickAsync();
         await GoToLineAsync(page, $"-- Note 31: {RepairNote}");
         await page.Keyboard.PressAsync("End");
@@ -147,6 +177,8 @@ public sealed partial class StudioPaginatedJourneyTests
         Assert.Equal(place, await PlaceAsync(page));
 
         // ── 3 · A visual edit: rename the table on the canvas ───────────────
+        // The canvas has the typed change first. A parse answer that arrives during the rename still drops it (#614).
+        await parses.AppliedAsync();
         await page.Locator(".etlsql-dsgn-visual-card", new PageLocatorOptions { HasText = "Price list" }).First.ClickAsync();
         var title = page.Locator("#pp-title");
         await title.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
