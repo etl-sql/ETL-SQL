@@ -73,8 +73,8 @@ namespace ETL_SQL.SqlLogicTests
                     using var runner = new SltRunner();
                     runner.CurrentFile = filePath;
                     var relative = Path.GetRelativePath(FindRoot()!, filePath).Replace('\\', '/');
-                    runner.UseSqliteFormat = importedFiles.Contains(relative);
-                    var records = SltParser.ParseFile(filePath);
+                    runner.Source = SourceOf(relative, importedFiles);
+                    var records = SltParser.ParseFile(filePath, runner.Source);
 
                     foreach (var record in records)
                     {
@@ -207,6 +207,12 @@ namespace ETL_SQL.SqlLogicTests
             return Directory.Exists(root) ? root : null;
         }
 
+        /// <summary>The project that a file comes from. Its path is relative to slt_data.</summary>
+        internal static SltSource SourceOf(string path, IReadOnlySet<string> sqliteFiles) =>
+            path.StartsWith("duckdb/", StringComparison.OrdinalIgnoreCase) ? SltSource.DuckDb
+            : path.StartsWith("datafusion/", StringComparison.OrdinalIgnoreCase) ? SltSource.DataFusion
+            : sqliteFiles.Contains(path) ? SltSource.Sqlite : SltSource.Own;
+
         public static IEnumerable<object[]> GetTestFiles()
         {
             var root = FindRoot();
@@ -221,7 +227,8 @@ namespace ETL_SQL.SqlLogicTests
             if (tier is "PR" or "Certification")
             {
                 files = files.Where(f => Path.GetFileName(f) == "multi_pass_sort.test" ||
-                    (tier == "Certification" && Path.GetDirectoryName(f) == Path.TrimEndingDirectorySeparator(root)));
+                    (tier == "Certification" && (Path.GetDirectoryName(f) == Path.TrimEndingDirectorySeparator(root)
+                        || SourceOf(RelativePath(root, f), new HashSet<string>()) != SltSource.Own)));
             }
 
             if (!string.IsNullOrWhiteSpace(fileFilter))

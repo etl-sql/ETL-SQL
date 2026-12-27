@@ -361,9 +361,11 @@ ${npm.map(pkg => `| ${md(pkg.name)} | ${md([...pkg.versions].join('; '))} | ${md
 
 ## SQL logic test sources
 
-[SQLite sqllogictest](${slt.origin}) · ${slt.license} · test data only.
-[Mirror revision](${slt.mirror}/tree/${slt.revision}) · ${slt.files.length} retained files,
-${slt.files.filter(f => f.adaptation).length} adapted. See [file hashes](tests/slt_data/upstream/PROVENANCE.json).
+Test data only. None of it is part of a release. The file hashes are in the last column.
+
+| Project | License | Revision | Files | Changed by us | Source and hash of each file |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+${slt.map(source => `| [${source.name}](${source.origin}) | ${[source.license, ...(source.licenseFiles ?? []).map((file, i) => `[text${i ? ' ' + (i + 1) : ''}](tests/slt_data/upstream/${file})`)].join(', ')} | [${source.revision.slice(0, 12)}](${source.mirror}/tree/${source.revision}) | ${source.files.length} | ${source.files.filter(f => f.adaptation).length} | [${source.manifest}](tests/slt_data/upstream/${source.manifest}) |`).join('\n')}
 
 ## Review Notes
 

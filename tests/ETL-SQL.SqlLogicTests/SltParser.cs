@@ -43,8 +43,9 @@ namespace ETL_SQL.SqlLogicTests
 
     public static class SltParser
     {
-        public static IEnumerable<SltRecord> ParseFile(string path)
+        public static IEnumerable<SltRecord> ParseFile(string path, SltSource source = SltSource.Own)
         {
+            var isForeign = source is SltSource.DuckDb or SltSource.DataFusion;
             using var reader = new StreamReader(path);
             var buffer = new LineBuffer(reader);
             var pending = new List<SltCondition>();
@@ -91,6 +92,15 @@ namespace ETL_SQL.SqlLogicTests
                     if (!record.ExpectSuccess && parts.Length > 2) record.ExpectedError = string.Join(' ', parts.Skip(2));
                     buffer.Consume();
                     record.Sql = ReadSql(buffer);
+                    // The message of the other database.
+                    if (isForeign) ReadResults(buffer);
+                }
+                else if (isForeign && cmd == "query" && parts.ElementAtOrDefault(1) == "error")
+                {
+                    record = new SltRecord { Type = SltRecordType.Statement, LineNumber = buffer.LineNumber, ExpectSuccess = false };
+                    buffer.Consume();
+                    record.Sql = ReadSql(buffer);
+                    ReadResults(buffer);
                 }
                 else if (cmd == "query")
                 {
@@ -98,7 +108,7 @@ namespace ETL_SQL.SqlLogicTests
                     record.ExpectedClrTypes = expectedTypes;
                     expectedTypes = null;
                     if (parts.Length > 1) record.ColumnTypes = parts[1].ToUpperInvariant();
-                    if (record.ColumnTypes?.Any(c => !"IRDT".Contains(c)) == true)
+                    if (!isForeign && record.ColumnTypes?.Any(c => !"IRDT".Contains(c)) == true)
                         throw new FormatException($"Line {buffer.LineNumber}: unknown result code.");
                     int labelIdx = 2;
                     if (parts.Length > 2)
@@ -121,6 +131,10 @@ namespace ETL_SQL.SqlLogicTests
                     // so the reader keeps going and the caller decides via AppliesTo.
                     record = new SltRecord { Type = SltRecordType.Halt, LineNumber = buffer.LineNumber };
                     buffer.Consume();
+                }
+                else if (isForeign && cmd != "hash-threshold")
+                {
+                    throw new FormatException($"Line {buffer.LineNumber}: the runner doesn't know the directive '{cmd}'.");
                 }
                 else
                 {

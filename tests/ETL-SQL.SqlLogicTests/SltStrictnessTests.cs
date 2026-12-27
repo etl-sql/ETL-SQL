@@ -6,16 +6,17 @@ namespace ETL_SQL.SqlLogicTests;
 public class SltStrictnessTests
 {
     [Fact]
-    public void Every_expected_error_of_our_files_has_its_text()
+    public void Every_expected_error_has_its_text()
     {
         var root = SltTests.FindRoot()!;
         var imported = SqliteCorpus.ReadImportedFiles(root);
         var loose =
             from file in Directory.EnumerateFiles(root, "*.test", SearchOption.AllDirectories)
             let path = Path.GetRelativePath(root, file).Replace('\\', '/')
-            where !imported.Contains(path) && !path.StartsWith("upstream/", StringComparison.Ordinal)
-            from record in SltParser.ParseFile(file)
-            where record.Type == SltRecordType.Statement && !record.ExpectSuccess && record.ExpectedError == null
+            let source = SltTests.SourceOf(path, imported)
+            where source != SltSource.Sqlite && !path.StartsWith("upstream/", StringComparison.Ordinal)
+            from record in SltParser.ParseFile(file, source)
+            where record.AppliesTo(SltRunner.OurEngineName) && record.Type == SltRecordType.Statement && !record.ExpectSuccess && record.ExpectedError == null
             select $"{path}:{record.LineNumber}";
         Assert.Equal("", string.Join(", ", loose));
     }
@@ -43,7 +44,7 @@ public class SltStrictnessTests
         await File.WriteAllTextAsync(path, script);
         try
         {
-            using var runner = new SltRunner { UseSqliteFormat = imported };
+            using var runner = new SltRunner { Source = imported ? SltSource.Sqlite : SltSource.Own };
             foreach (var record in SltParser.ParseFile(path)) await runner.RunTestAsync(record);
         }
         finally

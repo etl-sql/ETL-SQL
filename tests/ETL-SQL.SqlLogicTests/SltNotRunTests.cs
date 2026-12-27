@@ -44,6 +44,8 @@ public class SltNotRunTests
     [InlineData("skipif etlsql|query I|onlyif mssql # comment|statement ok|query I", "skipif etlsql query, onlyif mssql statement")]
     [InlineData("onlyif etlsql|query I|skipif mysql|query I", "")]
     [InlineData("onlyif mssql|halt|statement ok", "onlyif mssql halt")]
+    [InlineData("# not run: EXPLAIN|skipif etlsql|query I|query I", "EXPLAIN")]
+    [InlineData("# not run: EXPLAIN|query I|skipif etlsql|query I", "EXPLAIN is a reason for a record that runs, skipif etlsql query")]
     [InlineData("halt|statement ok|query I", "after halt, after halt")]
     [InlineData("", "empty")]
     public void The_causes_are_those_of_the_parser(string lines, string expected)

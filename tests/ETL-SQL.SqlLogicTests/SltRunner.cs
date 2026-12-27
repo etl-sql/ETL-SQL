@@ -67,8 +67,11 @@ namespace ETL_SQL.SqlLogicTests
         public bool UseColumnStorage { get; set; } =
             Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1";
 
+        /// <summary>Where the file comes from. Imported files use the result format of their own project.</summary>
+        internal SltSource Source { get; set; }
+
         /// <summary>Prints text in an integer column the way SQLite does. For files imported from SQLite only.</summary>
-        internal bool UseSqliteFormat { get; set; }
+        internal bool UseSqliteFormat => Source == SltSource.Sqlite;
 
         /// <summary>The number of queries that needed <see cref="UseSqliteFormat"/>.</summary>
         internal int TextAsIntegerQueries { get; private set; }
@@ -186,7 +189,7 @@ SET TELEMETRY = OFF;";
                     System.Threading.Interlocked.Increment(ref _queriesRun);
                     if ((_evaluator.Telemetry?.TotalSpilledBytes ?? 0) > spilledBefore)
                         System.Threading.Interlocked.Increment(ref _queriesSpilled);
-                    VerifyResults(record, _evaluator.LastResult);
+                    VerifyResults(record, _evaluator.LastResult, script);
                 }
 
                 // Clear results to prevent memory accumulation during long test runs
@@ -379,7 +382,7 @@ SET TELEMETRY = OFF;";
         private static readonly Regex _hashPattern =
             new(@"^(\d+) values hashing to ([0-9a-f]+)$", RegexOptions.Compiled);
 
-        private void VerifyResults(SltRecord record, DataTable? actual)
+        private void VerifyResults(SltRecord record, DataTable? actual, Script script)
         {
             if (record.ExpectedClrTypes != null)
                 SltRuntimeTypes.Verify(record.ExpectedClrTypes, actual, record.LineNumber);
@@ -389,6 +392,19 @@ SET TELEMETRY = OFF;";
             {
                 if (!string.IsNullOrEmpty(expectedTrimmed))
                     throw new Exception($"Line {record.LineNumber}: Expected results, but query returned no data.");
+                return;
+            }
+
+            if (Source is SltSource.DuckDb or SltSource.DataFusion && !_hashPattern.IsMatch(expectedTrimmed))
+            {
+                var hasOrder = script.Statements.LastOrDefault() switch
+                {
+                    SelectStatement select => select.OrderBy is { Count: > 0 } || select.OrderByAll,
+                    SetOperationStatement set => set.Tail is { } tail && (tail.OrderBy is { Count: > 0 } || tail.OrderByAll),
+                    _ => true
+                };
+                if (SltImportedFormat.Compare(Source, record, actual, hasOrder) is { } problem)
+                    throw new Exception($"Line {record.LineNumber}: {problem}");
                 return;
             }
 

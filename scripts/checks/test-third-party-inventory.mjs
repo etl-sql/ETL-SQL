@@ -34,12 +34,25 @@ try {
   write('tests/slt_data/upstream/PROVENANCE.json', {
     files, origin: 'fixture', mirror: 'mirror', license: 'Public domain', revision: '0'.repeat(40)
   });
+  for (const [name, count, folder, license] of [['duckdb', 30, 'test/sql/', 'MIT'], ['datafusion', 6, 'datafusion/sqllogictest/test_files/', 'Apache-2.0']]) {
+    fs.mkdirSync(path.join(fixture, 'tests/slt_data', name));
+    const imports = Array.from({ length: count }, (_, i) => {
+      fs.writeFileSync(path.join(fixture, 'tests/slt_data', name, i + '.test'), '');
+      return { path: `${name}/${i}.test`, source: `${folder}${i}.test`, upstreamSha256: sha256, sha256 };
+    });
+    write(`tests/slt_data/upstream/${name.toUpperCase()}.json`, {
+      files: imports, origin: name, mirror: name, license, licenseFiles: [name + '-LICENSE.txt'], revision: '1'.repeat(40)
+    });
+    write(`tests/slt_data/upstream/${name}-LICENSE.txt`, 'license');
+  }
   fs.writeFileSync(path.join(fixture, 'docs/architecture/standards/slt-coverage.md'), '<!-- generated suite rows -->\n');
   execFileSync(process.execPath, ['scripts/slt-provenance.js', '--update'], { cwd: fixture });
   const run = () => execFileSync(process.execPath, ['scripts/generate-third-party-inventory.js'],
     { cwd: fixture, env: environment, encoding: 'utf8' });
   run();
   const cold = fs.readFileSync(path.join(fixture, 'THIRD-PARTY-INVENTORY.md'), 'utf8');
+  assert.match(cold, /\| \[DuckDB\]\(duckdb\) \| MIT, \[text\]\(tests\/slt_data\/upstream\/duckdb-LICENSE\.txt\) \| .* \| 30 \| 0 \|/);
+  assert.match(cold, /\| \[Apache DataFusion\]\(datafusion\) \| Apache-2\.0, /);
   assert.match(cold, /glob \| \^13\.0\.6 \| development \| BlueOak-1\.0\.0 \| https:\/\/www\.npmjs\.com\/package\/glob/);
 
   write('src/etl-sql-vscode/node_modules/glob/package.json',

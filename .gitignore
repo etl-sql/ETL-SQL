@@ -177,6 +177,8 @@ etlsql.db
 !/browser-typecheck-baseline.txt
 # Browser lint-gate baseline. Same file, same trap, same reason as the line above it.
 !/browser-lint-baseline.txt
+# Licenses of the imported SQL logic tests. The import check fails without them.
+!/tests/slt_data/upstream/*.txt
 # Reporting golden terminal renders. Same reasoning, same trap: the blanket *.txt above swallowed
 # every one of them on the commit that introduced the lane, so the artifacts passed locally and
 # were absent on a fresh checkout. The lane fails when a hash matches but its artifact is missing,

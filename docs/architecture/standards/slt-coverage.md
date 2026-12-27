@@ -53,7 +53,8 @@ test does not list the function with a reason, such as the need for a file or a 
 
 ## How strict a record is
 
-`SltStrictnessTests` and the runner check our own files. The imported files keep the format of SQLite.
+`SltStrictnessTests` and the runner check our own files. The files from SQLite keep the format of SQLite. For the files from
+DuckDB and DataFusion, see [below](#files-from-duckdb-and-datafusion).
 
 - `statement error` needs text of the expected error. Without it, a typo in the record passes too. One record expected a
   `CHECK` error from `MERGE` and got an error for an unknown column (#464).
@@ -155,8 +156,8 @@ To run them again, put `random/` below a copy of `slt_data` outside the reposito
 
 ### Other collections
 
-Other databases publish tests in a similar format. We compared the versions of 2026-12-25 with our parser only. Nothing
-was copied or run in the engine.
+Other databases publish tests in a similar format. We compared the versions of 2026-12-25 with our parser. These counts
+say how much of a collection could be used. The section below says what we copied.
 
 | Collection | Revision | License | Records our parser accepts | Files that parse completely without other directives |
 | --- | --- | --- | ---: | ---: |
@@ -171,7 +172,30 @@ was copied or run in the engine.
   `P`, `D` and `?`.
 - **What they add:** many more records for window frames with `GROUPS` and `EXCLUDE`, aggregates with `FILTER`,
   `GROUPING SETS`, and the `SEMI`, `ANTI`, `ASOF` and `FULL` joins. RisingWave adds none of the features that we counted.
-- **What we do with it:** #480 proposes to import the files of these features only.
+- **What we do with it:** #480 imported files for these features only.
+
+### Files from DuckDB and DataFusion
+
+`duckdb/` has 30 files and `datafusion/` has 6. They test window frames, `FILTER`, `GROUPING SETS`, `CUBE`, `ROLLUP` and
+the `SEMI`, `ANTI`, `ASOF` and `FULL` joins. In each lane 721 of their queries run, and 45 statements that must give an
+error. They run in the `slt` lane and in the Certification and Extended tiers.
+
+- **Queries are unchanged.** Only setup statements were written again for ETL-SQL, such as `CREATE TABLE ... AS`. Loops
+  are written out. The first line of a changed file says what changed.
+- **Expected errors have our text.** Without it, an error record would also pass when ETL-SQL does not know the syntax.
+- **Results have the format of the other project:** one line for each row, `true` and `false`, and `(empty)`.
+  `SltImportedFormat` compares them. A whole number must be equal. A fraction must be equal in the digits that the file
+  prints, if it prints six or more.
+- **Order:** DuckDB and DataFusion put `NULL` at the other end. With `ORDER BY`, only rows with a `NULL` may be in another
+  place. Two queries sort by equal keys, so they are marked `rowsort`.
+- **What does not run** has `# not run:` and a reason above it. `SltNotRun` counts the records of each reason. A reason that
+  is an issue number is a known bug of ETL-SQL.
+
+The work found wrong results that no file of ours had found: #517 to #524. We did not import files of which nearly nothing
+would run. That is why `ASOF JOIN` has only 16 of these queries: DataFusion writes it with `MATCH_CONDITION`.
+
+To add a file, copy it from the revision in the manifest, mark what does not run, and add its hashes to `DUCKDB.json` or
+`DATAFUSION.json` in `tests/slt_data/upstream`. `scripts/slt-provenance.js` has the number of files.
 
 ### Results that SQLite wrote
 
@@ -183,7 +207,11 @@ becomes text is still found.
 
 ## Provenance
 
-The [manifest](../../../tests/slt_data/upstream/PROVENANCE.json) lists 229 imports.
+Each project has a manifest with its license, revision and files: [SQLite](../../../tests/slt_data/upstream/PROVENANCE.json),
+[DuckDB](../../../tests/slt_data/upstream/DUCKDB.json) and [DataFusion](../../../tests/slt_data/upstream/DATAFUSION.json).
+The licenses of DuckDB and DataFusion are next to them.
+
+The SQLite manifest lists 229 imports.
 Both Git import revisions were compared with recorded hashes for the pinned SQLite mirror.
 All imports matched after CRLF normalization. The canonical Fossil revision remains unverified.
 225 files still match. Four are adapted, and the manifest says how: a wider VARCHAR, two index
@@ -225,6 +253,12 @@ history. Review coordinated file and manifest edits together. Run
 | cte.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
 | data_statement_coverage.test | 85 | 52 | IT | Memory and spill | Arrow and JSON eligible | Local |
+| datafusion/grouping.test | 16 | 40 | IPRT | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
+| datafusion/join.test | 119 | 98 | BIRTeor | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
+| datafusion/join_exact_index.test | 19 | 12 | I | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
+| datafusion/piecewise_merge_join_matrix.test | 74 | 90 | IR | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
+| datafusion/sort_merge_join_matrix.test | 13 | 25 | IT | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
+| datafusion/window_ordering.test | 23 | 72 | ITeor | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
 | date_function_coverage.test | 13 | 76 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | date_functions.test | 2 | 9 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | distinct.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | Local |
@@ -232,6 +266,36 @@ history. Review coordinated file and manifest edits together. Run
 | division_types.test | 6 | 20 | IRT | Memory and spill | Arrow and JSON eligible | Local |
 | dml.test | 19 | 16 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | dml_output_cte.test | 10 | 10 | I | Memory and spill | Arrow and JSON eligible | Local |
+| duckdb/10406-anti-on-ints-strings.test | 8 | 4 | I | Memory and spill | Arrow and JSON eligible | DuckDB |
+| duckdb/antijoin.test | 14 | 17 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/cube.test | 8 | 8 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/distinct_aggregate_rewrite.test | 26 | 32 | IT | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/duplicate_empty_grouping_sets_distinct.test | 2 | 6 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/full_outer_join_union.test | 7 | 5 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/group_by_all_window.test | 11 | 17 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/grouping.test | 11 | 13 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/grouping_sets.test | 4 | 19 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/grouping_sets_filter.test | 3 | 4 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/grouping_sets_repeated_term.test | 7 | 52 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/multiple_grouping_sets.test | 5 | 18 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/non_inner_decorrelation_regressions.test | 10 | 34 | IT | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/pair_dependent_full_outer_join_subquery.test | 79 | 37 | IT | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/pair_dependent_outer_reference_subquery.test | 14 | 20 | IT | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/rollup.test | 6 | 8 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/semijoin.test | 11 | 17 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_asof_join_filter_pushdown.test | 4 | 8 | IT | Memory and spill | Arrow and JSON eligible | DuckDB |
+| duckdb/test_asof_join_not_distinct_predicate.test | 5 | 5 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_asof_join_nulls.test | 5 | 5 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_full_outer_join.test | 6 | 4 | IT | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_group_by_index_named_alias.test | 22 | 35 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_join_always_true_conditions.test | 7 | 11 | I | Memory and spill | Arrow and JSON eligible | DuckDB |
+| duckdb/test_semianti_join_filter_pushdown.test | 5 | 10 | I | Memory and spill | Arrow and JSON eligible | DuckDB |
+| duckdb/test_simple_filter.test | 2 | 7 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_window_exclude.test | 6 | 44 | IT | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_window_filter.test | 13 | 17 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
+| duckdb/test_window_groups.test | 3 | 168 | I | Memory and spill | Arrow and JSON eligible | DuckDB |
+| duckdb/test_window_rows.test | 6 | 32 | I | Memory and spill | Arrow and JSON eligible | DuckDB |
+| duckdb/test_window_value_edges.test | 4 | 27 | I | Memory and spill | Arrow and JSON eligible | DuckDB, adapted |
 | evidence/in1.test | 29 | 187 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/in2.test | 9 | 45 | I | Memory and spill | Arrow and JSON eligible | Mirror |
 | evidence/slt_lang_aggfunc.test | 13 | 67 | IRT | Memory and spill | Arrow and JSON eligible | Adapted |

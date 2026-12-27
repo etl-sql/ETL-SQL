@@ -1,0 +1,216 @@
+{
+  "origin": "https://github.com/duckdb/duckdb",
+  "mirror": "https://github.com/duckdb/duckdb",
+  "revision": "0a7e8df597f639b8e9d582962b9ae329a76e38e9",
+  "license": "MIT",
+  "licenseFiles": [
+    "DUCKDB-LICENSE.txt"
+  ],
+  "normalization": "SHA-256 of UTF-8 with CRLF converted to LF",
+  "files": [
+    {
+      "path": "duckdb/10406-anti-on-ints-strings.test",
+      "source": "test/sql/join/semianti/10406-anti-on-ints-strings.test",
+      "upstreamSha256": "a6eb4e8a3ce3c8ba04200b2793d00cb3652b9024f6fd512792cf4237fd330767",
+      "sha256": "a6eb4e8a3ce3c8ba04200b2793d00cb3652b9024f6fd512792cf4237fd330767"
+    },
+    {
+      "path": "duckdb/antijoin.test",
+      "source": "test/sql/join/semianti/antijoin.test",
+      "upstreamSha256": "56da22638b4ec5bfb5bb0d906f2e9cf4794f70fe0f7fdd66aadd9d18bfcbf704",
+      "sha256": "eed710d4c7bd8b6c69f9b6eb626c4761c76907167a6605b025b403c821fec7be",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/cube.test",
+      "source": "test/sql/aggregate/grouping_sets/cube.test",
+      "upstreamSha256": "2697ba100d118ee820bdcbee3d0c93ac60071f90e7f6c93eb4f7b4cb2d555f6b",
+      "sha256": "ca15a8d245fc88821ae53b4649fb3bade467581a8d0d82a12a7f1c43a9fd57cb",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/distinct_aggregate_rewrite.test",
+      "source": "test/sql/aggregate/distinct/rewrite/distinct_aggregate_rewrite.test",
+      "upstreamSha256": "c84ea2a01b5183f698d9e0f6fee3120ce9842d21eb77e3d7c53b6a262d9588a6",
+      "sha256": "a13492ecb4de86a0404da7459d01d35dde5e23dd8675ea8c3ccd2861cd89701b",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS, range()); records that do not run are marked"
+    },
+    {
+      "path": "duckdb/duplicate_empty_grouping_sets_distinct.test",
+      "source": "test/sql/aggregate/grouping_sets/duplicate_empty_grouping_sets_distinct.test",
+      "upstreamSha256": "19a96f1a9ed3fcd8bcab3605938f70e22115098f25bef1fb80c7ad775148b201",
+      "sha256": "944b902688eaeb6487a8875b4eb93d672e58330043e9b6a42840f47aca8a0b95",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS, range()); records that do not run are marked"
+    },
+    {
+      "path": "duckdb/full_outer_join_union.test",
+      "source": "test/sql/join/full_outer/full_outer_join_union.test",
+      "upstreamSha256": "0cbe9ccc0d8f35fab2d1344a1a1862f80ca37aa7ac4af132f64bfa406c3f5d7b",
+      "sha256": "6d392c06e23482d505013ff193877833dfcedcd5c25775aff14f9e2c7a7966d4",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/group_by_all_window.test",
+      "source": "test/sql/aggregate/group/group_by_all_window.test",
+      "upstreamSha256": "6b6913a33bcb2e01451ca6bfcbe3280f336a3e64a6cd7f4a9b5832caa834d9d5",
+      "sha256": "f25760cd77af6cba66ecd255d8eecf8126f28cde28e748d0acc364f8fac0bbd1",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS, range()); expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/grouping.test",
+      "source": "test/sql/aggregate/grouping_sets/grouping.test",
+      "upstreamSha256": "80229bca8b542fc0ce11f52aa79cc603dcbe24798b3fcf3d53ea1adf3aea1290",
+      "sha256": "0584766e1fb0c2713fd6d224c54c80ad5902284a9af156896572d08efd55e059",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/grouping_sets.test",
+      "source": "test/sql/aggregate/grouping_sets/grouping_sets.test",
+      "upstreamSha256": "b3b3c4335f54d15b433eb8b6e6c5f2a7447690ae3e970334c1f01d338eec4dae",
+      "sha256": "8f728108632d18af6942a1e8115b328fbf921b9b603faefc1274197517cd6138",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/grouping_sets_filter.test",
+      "source": "test/sql/aggregate/grouping_sets/grouping_sets_filter.test",
+      "upstreamSha256": "6c056276784f1902854a1c97154b44080e2d1941bf02abb1c221b32e3c09f83c",
+      "sha256": "ba1f744e9604da6175a0d9bed2a7434ad36fa6f817af2f66d5ae06bd2e16a3cb",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/grouping_sets_repeated_term.test",
+      "source": "test/sql/aggregate/grouping_sets/grouping_sets_repeated_term.test",
+      "upstreamSha256": "28151dbcfc9c2fee8fe5943a6db8d87ac8939463a42993f10f6855221919b965",
+      "sha256": "1ed034c3238f38877df0bd97bbb8baca887c26002c1b7918fafbb0ca2940c098",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/multiple_grouping_sets.test",
+      "source": "test/sql/aggregate/distinct/grouped/multiple_grouping_sets.test",
+      "upstreamSha256": "2ab716e8763d0bccb35e576a0d2198344d844faa6ece5ae5bbaec05331c643f1",
+      "sha256": "9614eee637ce7af37658bc18a211bf09e470e1e62dc573b6cf3839d16f7c0eba",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/non_inner_decorrelation_regressions.test",
+      "source": "test/sql/join/non_inner_decorrelation_regressions.test",
+      "upstreamSha256": "b4a1941d837797fed0c97fbaaea209018ccdc4534c643319b0ab6d79ff920353",
+      "sha256": "634a71272de27450bc5ef500aff4974c3241543a034228fe57bc1763f8c241e4",
+      "adaptation": "1 foreach loop(s) written out; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/pair_dependent_full_outer_join_subquery.test",
+      "source": "test/sql/join/pair_dependent_full_outer_join_subquery.test",
+      "upstreamSha256": "7c979ddd10bc0d13ff673c7868e8b53e13ad80202345f210f2f44138a2a10faa",
+      "sha256": "90f24f4005b49c14218ac96aa0f20a17450b0538cac07ff36f87bab3c9346a7d",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/pair_dependent_outer_reference_subquery.test",
+      "source": "test/sql/join/pair_dependent_outer_reference_subquery.test",
+      "upstreamSha256": "39de8ac7d25683d4e0578adcc12722dfb797072a183e5379cbe1a08debe63d13",
+      "sha256": "2c637f80a643fcb8ea26772cf36f3d33c5826b48a3d92d1a65e8c3cacd0b8034",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/rollup.test",
+      "source": "test/sql/aggregate/grouping_sets/rollup.test",
+      "upstreamSha256": "0addeabf11e1731f835f6eb48da752544e4e97e600d20b0ce0c8f381406d0928",
+      "sha256": "399dd8263853e55079743331d0c46ef7de9043a7cf642cbc744c8999bde90384",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/semijoin.test",
+      "source": "test/sql/join/semianti/semijoin.test",
+      "upstreamSha256": "9872157a98a4688c8a7eadb093a11f14196d271ccf7e0c1484240f23f60e95f6",
+      "sha256": "f70446de393591eab82df0803ef92b6705bbb74b1ea7a880b9220acb8344c440",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_asof_join_filter_pushdown.test",
+      "source": "test/sql/join/asof/test_asof_join_filter_pushdown.test",
+      "upstreamSha256": "39daa8718133e4aa97d6fadcb9f79156dcefbb6a5760e92ef17595de7755f95e",
+      "sha256": "39daa8718133e4aa97d6fadcb9f79156dcefbb6a5760e92ef17595de7755f95e"
+    },
+    {
+      "path": "duckdb/test_asof_join_not_distinct_predicate.test",
+      "source": "test/sql/join/asof/test_asof_join_not_distinct_predicate.test",
+      "upstreamSha256": "94ac341dce27d4645043c6a6ef393c90cd8fdd01eddc3654012fa2c7a1e1f105",
+      "sha256": "457a4314e116460ef5e1d17173c04e2c2d86c6ba6301bc9c4600462a7da56c93",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_asof_join_nulls.test",
+      "source": "test/sql/join/asof/test_asof_join_nulls.test",
+      "upstreamSha256": "bb0898232724b721432af60fdb095c1cab98eb2d46cccae4286e07a779463aaf",
+      "sha256": "364f7308179078be2245cd59d1b95928845734e7ccc7e59fc2143ff69ba4d369",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_full_outer_join.test",
+      "source": "test/sql/join/full_outer/test_full_outer_join.test",
+      "upstreamSha256": "7ee4930c807220811ddebf763a086e506da7ce5066f535ae7a2fcd5a027b0110",
+      "sha256": "14c3985fd982bf664bb9c208a5120beb18514233c640d9b032d91c08380d6f69",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_group_by_index_named_alias.test",
+      "source": "test/sql/aggregate/group/test_group_by_index_named_alias.test",
+      "upstreamSha256": "532cf5d48f29d36d154d711fb7a5383b3522fdf0e74946a8b29d3994bc81fdc3",
+      "sha256": "0d3d74483b874aceb12396663f32d988ac93112baa3fa7dc41e2f793addeabc2",
+      "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_join_always_true_conditions.test",
+      "source": "test/sql/join/test_join_always_true_conditions.test",
+      "upstreamSha256": "33d3d2d7d8808eef07c3e23ab192fe57fa9fb05a1aacb1c8a7e04ce648666204",
+      "sha256": "33d3d2d7d8808eef07c3e23ab192fe57fa9fb05a1aacb1c8a7e04ce648666204"
+    },
+    {
+      "path": "duckdb/test_semianti_join_filter_pushdown.test",
+      "source": "test/sql/join/semianti/test_semianti_join_filter_pushdown.test",
+      "upstreamSha256": "7caded28cbe24f4e18d530bc0327c031511f63a3f7aa3b857de4731f58101264",
+      "sha256": "7caded28cbe24f4e18d530bc0327c031511f63a3f7aa3b857de4731f58101264"
+    },
+    {
+      "path": "duckdb/test_simple_filter.test",
+      "source": "test/sql/aggregate/aggregates/test_simple_filter.test",
+      "upstreamSha256": "3ebee76f6dd4a54f52ae78694e1ef3506760c7e59bcd1d8a3b6b3b8e39cf8414",
+      "sha256": "15141b19f74cb61e62162d712298ff9e2759be574f6b964776bafe83df57cf00",
+      "adaptation": "records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_window_exclude.test",
+      "source": "test/sql/window/test_window_exclude.test_slow",
+      "upstreamSha256": "47fd10904011b585d473f5137e1dc963cf48fa83be14a3503b6c95fbbc6d2cc3",
+      "sha256": "b8abc59bcd6475144dce16a9cd8a4cad5bfac710a7d6022d3d04f9d96535fe5f",
+      "adaptation": "setup statements in ETL-SQL syntax (type names); 2 queries with equal keys in ORDER BY are compared without order; expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_window_filter.test",
+      "source": "test/sql/window/test_window_filter.test",
+      "upstreamSha256": "56b41aa4f89d89ec4470c4fe2686a9a95e32cc2fff96ca5edc37e23463712538",
+      "sha256": "5055e28552712f99a4387bbb9697a107192580f157e8cf5860e1c5e689af36ba",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS, range()); 4 foreach loop(s) written out; records that do not run are marked"
+    },
+    {
+      "path": "duckdb/test_window_groups.test",
+      "source": "test/sql/window/test_window_groups.test_slow",
+      "upstreamSha256": "d11d9d8000245208cb081b1b0b76b2f7d171cdd0838b904012a6e5792d2611b4",
+      "sha256": "d11d9d8000245208cb081b1b0b76b2f7d171cdd0838b904012a6e5792d2611b4"
+    },
+    {
+      "path": "duckdb/test_window_rows.test",
+      "source": "test/sql/window/test_window_rows.test",
+      "upstreamSha256": "4ea1f2081f56cbc6b2d23bb5cbd887378de461f9126dfd421fad1465b43e168b",
+      "sha256": "4ea1f2081f56cbc6b2d23bb5cbd887378de461f9126dfd421fad1465b43e168b"
+    },
+    {
+      "path": "duckdb/test_window_value_edges.test",
+      "source": "test/sql/window/test_window_value_edges.test",
+      "upstreamSha256": "a4247f8908c759b2dc592ff08ea278a2f64aefdc8fea6e417751e371799105e1",
+      "sha256": "ffdaea0e49ddc371ce36296543b0181ea6c361ed0ccafec218b57c1ea2270c50",
+      "adaptation": "1 foreach loop(s) written out; records that do not run are marked"
+    }
+  ]
+}

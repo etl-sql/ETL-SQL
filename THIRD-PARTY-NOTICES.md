@@ -16,6 +16,14 @@ outside the package license.
 Tests include retained files, local adaptations and a select1 excerpt.
 See the [source manifest](tests/slt_data/upstream/PROVENANCE.json) for mirror revision, paths and changes.
 
+The repository also has test files of two other projects. The installed products do not contain them.
+
+- `tests/slt_data/duckdb`: [DuckDB](https://github.com/duckdb/duckdb), Copyright 2018-2026 Stichting DuckDB Foundation,
+  [MIT License](tests/slt_data/upstream/DUCKDB-LICENSE.txt). [Files and changes](tests/slt_data/upstream/DUCKDB.json).
+- `tests/slt_data/datafusion`: [Apache DataFusion](https://github.com/apache/datafusion), Copyright 2019-2026 The Apache
+  Software Foundation, [Apache License 2.0](tests/slt_data/upstream/DATAFUSION-LICENSE.txt) with its
+  [notice](tests/slt_data/upstream/DATAFUSION-NOTICE.txt). [Files and changes](tests/slt_data/upstream/DATAFUSION.json).
+
 ## Prominent Runtime Credits
 
 These projects are visible parts of the ETL-SQL user experience and are good

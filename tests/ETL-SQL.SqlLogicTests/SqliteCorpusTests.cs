@@ -28,7 +28,7 @@ public class SqliteCorpusTests
     [InlineData("SELECT 5", "0", true, false)]
     public async Task Only_an_imported_file_prints_text_as_an_integer(string sql, string expected, bool imported, bool passes)
     {
-        using var runner = new SltRunner { UseSqliteFormat = imported };
+        using var runner = new SltRunner { Source = imported ? SltSource.Sqlite : SltSource.Own };
         var record = new SltRecord { Type = SltRecordType.Query, Sql = sql + " AS v", ColumnTypes = "I", ExpectedResult = expected };
 
         var error = await Record.ExceptionAsync(() => runner.RunTestAsync(record));

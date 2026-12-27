@@ -161,9 +161,13 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 
 ## SQL logic test sources
 
-[SQLite sqllogictest](https://www.sqlite.org/sqllogictest) · Public domain · test data only.
-[Mirror revision](https://github.com/gregrahn/sqllogictest/tree/c93ac416f05635ff5cc490009add936d9753d01d) · 229 retained files,
-4 adapted. See [file hashes](tests/slt_data/upstream/PROVENANCE.json).
+Test data only. None of it is part of a release. The file hashes are in the last column.
+
+| Project | License | Revision | Files | Changed by us | Source and hash of each file |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| [SQLite sqllogictest](https://www.sqlite.org/sqllogictest) | Public domain | [c93ac416f056](https://github.com/gregrahn/sqllogictest/tree/c93ac416f05635ff5cc490009add936d9753d01d) | 229 | 4 | [PROVENANCE.json](tests/slt_data/upstream/PROVENANCE.json) |
+| [DuckDB](https://github.com/duckdb/duckdb) | MIT, [text](tests/slt_data/upstream/DUCKDB-LICENSE.txt) | [0a7e8df597f6](https://github.com/duckdb/duckdb/tree/0a7e8df597f639b8e9d582962b9ae329a76e38e9) | 30 | 24 | [DUCKDB.json](tests/slt_data/upstream/DUCKDB.json) |
+| [Apache DataFusion](https://github.com/apache/datafusion) | Apache-2.0, [text](tests/slt_data/upstream/DATAFUSION-LICENSE.txt), [text 2](tests/slt_data/upstream/DATAFUSION-NOTICE.txt) | [8a28db56bc25](https://github.com/apache/datafusion/tree/8a28db56bc254156921d3d029976093c2c513325) | 6 | 6 | [DATAFUSION.json](tests/slt_data/upstream/DATAFUSION.json) |
 
 ## Review Notes
 
