@@ -667,9 +667,10 @@ const string SharedCss = @"
     border-radius: 4px; background: #5470c6; color: white; cursor: pointer; font-size: 0.9em; }
   .filter-wrapper .filter-apply:hover { background: #3a56a8; }
   @media (max-width: 768px) {
-    .page-grid { grid-template-areas: none !important; grid-template-columns: 1fr !important;
-                 grid-template-rows: none !important; }
-    .page-grid > div { grid-area: auto !important; }
+    /* A MOBILE_LAYOUT brings its own areas and columns (#596). */
+    .page-grid { grid-template-rows: none !important; }
+    .page-grid:not([data-active-layout='MOBILE']) { grid-template-areas: none !important; grid-template-columns: 1fr !important; }
+    .page-grid:not([data-active-layout='MOBILE']) > div { grid-area: auto !important; }
     .page-grid .visual-card { flex: none; }
     .chart-wrapper { height: 240px !important; flex: none !important; }
     .nav-bar { flex-direction: column; }

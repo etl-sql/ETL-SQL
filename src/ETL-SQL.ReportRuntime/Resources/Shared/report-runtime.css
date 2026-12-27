@@ -864,9 +864,11 @@ body.theme-dark, body.vscode-dark, .theme-dark {
   .visual-card { flex: 1; min-height: 0; height: 100%; }
   .chart-wrapper { width: 100%; flex: 1; height: 100%; min-height: 300px; }
   @media (max-width: 768px) {
-    .page-grid { grid-template-areas: none !important; grid-template-columns: 1fr !important;
-                 grid-template-rows: none !important; }
-    .page-grid > div { grid-area: auto !important; flex: none; }
+    /* A MOBILE_LAYOUT brings its own areas and columns (#596). */
+    .page-grid { grid-template-rows: none !important; }
+    .page-grid:not([data-active-layout='MOBILE']) { grid-template-areas: none !important; grid-template-columns: 1fr !important; }
+    .page-grid:not([data-active-layout='MOBILE']) > div { grid-area: auto !important; }
+    .page-grid > div { flex: none; }
     .visual-card { width: auto !important; flex: none; }
     .chart-wrapper { height: 240px !important; flex: none !important; }
     .nav-bar { flex-direction: column; }
