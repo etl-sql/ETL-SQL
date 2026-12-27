@@ -3022,25 +3022,22 @@ namespace ETL_SQL.Orchestrator.Storage
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
             using var cmd = connection.CreateCommand();
-            // Tags is stored as a JSON object. Use LIKE to find the key; refine with value if provided.
-            var pattern = tagValue == null
-                ? $"%\"{tagKey}\"%"
-                : $"%\"{tagKey}\":\"{tagValue}\"%";
+            // Tags is stored as a JSON object. The query finds the key only. Versions before 0.24 stored the
+            // values unmasked, so the value is compared with what is shown, before the limit: neither the rows
+            // nor their number may depend on the hidden text.
+            var key = JsonSerializer.Serialize(tagKey).Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
             cmd.CommandText = @"
                 SELECT id, run_at, job_name, script_path, target_table, target_column,
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant) AND tags LIKE @pattern
-                ORDER BY run_at DESC, id DESC
-                LIMIT @limit;";
-            cmd.AddParam("@pattern", pattern);
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant) AND tags LIKE @pattern ESCAPE '\'
+                ORDER BY run_at DESC, id DESC;";
+            cmd.AddParam("@pattern", $"%{key}:%");
             cmd.AddParam("@tenant", (object?)tenantId ?? DBNull.Value);
-            cmd.AddParam("@limit", limit);
-            // Versions before 0.24 stored the values unmasked. Compare what is shown, or a search would confirm a guessed secret.
-            return (await ReadLineageHistoryAsync(cmd)).Where(entry => entry.Tags.Any(tag =>
+            return await ReadLineageHistoryAsync(cmd, limit, tags => tags.Any(tag =>
                 tag.Key.Equals(tagKey, StringComparison.OrdinalIgnoreCase)
-                && (tagValue == null || string.Equals(tag.Value, tagValue, StringComparison.OrdinalIgnoreCase)))).ToList();
+                && (tagValue == null || string.Equals(tag.Value, tagValue, StringComparison.OrdinalIgnoreCase))));
         }
 
         public async Task<IEnumerable<LineageMissingMetadataEntry>> GetMissingMetadataAsync(
@@ -3239,16 +3236,19 @@ namespace ETL_SQL.Orchestrator.Storage
 
         /// <summary>
         /// Every query of the stored lineage reads its rows here. Versions before 0.24 stored formulas and descriptions as the
-        /// script had them, so they are masked again.
+        /// script had them, so they are masked again. <paramref name="matches"/> sees the tags as they are shown, and
+        /// reading stops at <paramref name="limit"/> rows that pass it.
         /// </summary>
-        private static async Task<IEnumerable<LineageHistoryEntry>> ReadLineageHistoryAsync(DbCommand cmd)
+        private static async Task<IEnumerable<LineageHistoryEntry>> ReadLineageHistoryAsync(
+            DbCommand cmd, int limit = int.MaxValue, Func<Dictionary<string, string>, bool>? matches = null)
         {
             var results = new List<LineageHistoryEntry>();
             using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
+            while (results.Count < limit && await reader.ReadAsync())
             {
+                var tags = SecretRedactor.RedactValues(JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(8)) ?? new Dictionary<string, string>());
+                if (matches != null && !matches(tags)) continue;
                 var sourceTables = JsonSerializer.Deserialize<List<string>>(reader.GetString(6)) ?? new List<string>();
-                var tags = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(8)) ?? new Dictionary<string, string>();
                 var sourceColumns = reader.IsDBNull(11) ? new List<string>() : (JsonSerializer.Deserialize<List<string>>(reader.GetString(11)) ?? new List<string>());
                 var functions = reader.IsDBNull(14) ? new List<string>() : (JsonSerializer.Deserialize<List<string>>(reader.GetString(14)) ?? new List<string>());
                 results.Add(new LineageHistoryEntry(
@@ -3260,7 +3260,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.IsDBNull(5) ? null : reader.GetString(5),
                     sourceTables,
                     reader.GetString(7),
-                    SecretRedactor.RedactValues(tags),
+                    tags,
                     reader.IsDBNull(9) ? null : reader.GetString(9),
                     reader.IsDBNull(10) ? 0 : reader.GetInt32(10),
                     sourceColumns,

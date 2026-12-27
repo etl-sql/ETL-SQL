@@ -193,6 +193,64 @@ namespace ETL_SQL.Tests.Orchestration
         }
 
         [Fact]
+        public async Task ATagSearch_FillsItsLimit_AndDoesNotDependOnWhatIsHidden()
+        {
+            await _store.InitializeAsync();
+            var catalog = (ILineageCatalogStore)_store;
+            var at = DateTime.UtcNow.AddDays(-1);
+            async Task Save(string target, string key, string value) =>
+                await catalog.SaveLineageAsync([MakeEntry(target, tags: new() { [key] = value })], "Job1", null, at = at.AddMinutes(1));
+
+            // Older rows that match, then newer ones that match only when % and _ are taken as wildcards.
+            await Save("wanted1", "owner", "team_");
+            await Save("wanted2", "owner", "team%");
+            await Save("wanted3", "own_r", "x");
+            await Save("wanted4", "owner", "token%QA1");
+            await Save("other1", "owner", "teamA");
+            await Save("other2", "owner", "teamB");
+            await Save("other3", "owner", "x");
+            await Save("legacy", "owner", "replaced");
+
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_dbPath};Pooling=False");
+            await connection.OpenAsync();
+            // v0.23 stored the value as it was.
+            foreach (var hidden in new[] { "token=SYNTH_QA1", "token=SYNTH_QA2" })
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE lineage_history SET tags = json_object('owner', @value) WHERE target_table = 'legacy'";
+                command.Parameters.AddWithValue("@value", hidden);
+                Assert.Equal(1, await command.ExecuteNonQueryAsync());
+
+                foreach (var limit in new[] { 1, 100 })
+                {
+                    async Task<string> Find(string key, string value) =>
+                        string.Join(",", (await catalog.GetHistoryForTagAsync(key, value, limit)).Select(e => e.TargetTable));
+                    Assert.Equal("wanted1", await Find("owner", "team_"));
+                    Assert.Equal("wanted2", await Find("owner", "team%"));
+                    Assert.Equal("wanted3", await Find("own_r", "x"));
+                    Assert.Equal("wanted4", await Find("owner", "token%QA1"));
+                    Assert.Equal("", await Find("owner", hidden));
+                    Assert.Equal("", await Find("owner", "token=SYNTH%"));
+                }
+            }
+            Assert.Equal(["legacy", "other3"], (await catalog.GetHistoryForTagAsync("owner", null, 2)).Select(e => e.TargetTable));
+            Assert.Equal("wanted3", Assert.Single(await catalog.GetHistoryForTagAsync("own_r", null, 1)).TargetTable);
+        }
+
+        [Fact]
+        public async Task ATagSearch_FindsKeysThatJsonWritesDifferently()
+        {
+            await _store.InitializeAsync();
+            var catalog = (ILineageCatalogStore)_store;
+            foreach (var key in new[] { "eigentümer", "r&d", "a\\b", "it's" })
+            {
+                await catalog.SaveLineageAsync([MakeEntry("T", tags: new() { [key] = "v" })], "Job1", null, DateTime.UtcNow);
+                Assert.Single(await catalog.GetHistoryForTagAsync(key));
+                Assert.Single(await catalog.GetHistoryForTagAsync(key, "V"));
+            }
+        }
+
+        [Fact]
         public async Task GetHistoryForTable_CaseInsensitive()
         {
             await _store.InitializeAsync();
