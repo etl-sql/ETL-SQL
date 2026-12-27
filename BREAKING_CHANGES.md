@@ -17,6 +17,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: Aggregates in a connected database keep `DISTINCT` and `FILTER` (#533)
+- **What changed**: When a query ran in a connected database, `DISTINCT`, `FILTER (WHERE ...)` and `WITHIN GROUP (ORDER BY ...)` of an aggregate were left out without a message. `COUNT(DISTINCT customer)` counted every row with a customer. All of them count now. Queries on `#temp` tables, files and SQLite were always right.
+- **Who is affected**: Scripts with such an aggregate in a query that reads only SQL Server, PostgreSQL, MySQL, Oracle, Snowflake, BigQuery or ODBC tables of one connection. Their results change to the right ones.
+- **Migration**: Compare stored results of such queries, and run the scripts again where they are wrong. Remove workarounds.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.24.0 — Semantic: `FILTER` on a function that is not an aggregate is an error (#523)
+- **What changed**: `LAG(x) FILTER (WHERE x <> 2) OVER (ORDER BY x)`, `UPPER(name) FILTER (WHERE id > 2)` and the like ran as if `FILTER` was not there. They are an error now, as in PostgreSQL and DuckDB.
+- **Who is affected**: Scripts with `FILTER` on a window function such as `ROW_NUMBER`, `RANK`, `LAG`, `LEAD` or `FIRST_VALUE`, or on a function for one value.
+- **Migration**: Remove the `FILTER` to keep the result. To leave out rows, filter them in a subquery: `SELECT LAG(x) OVER (ORDER BY x) FROM (SELECT x FROM #t WHERE x <> 2) t`. For one value, use `CASE WHEN`.
+- **Diagnostic**: `LAG is not an aggregate function of ETL-SQL, so it cannot have FILTER.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: A CTE keeps the types of its columns (#517)
 - **What changed**: A CTE turned every value of its query into text. Numbers, dates and `BIT` values keep their types now. Through a CTE, `i / 4` for an `INT` of 9 was 2.25 and is 2, and `WHERE b = 1` on a `BIT` lost rows that it returns now. A recursive CTE also keeps `TINYINT`, `SMALLINT`, `FLOAT` and columns that start with `NULL`.
 - **Who is affected**: Scripts that calculate with or compare columns of a CTE, and scripts that write a CTE to a new table: the new table has the real types instead of text.

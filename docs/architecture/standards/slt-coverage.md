@@ -177,7 +177,7 @@ say how much of a collection could be used. The section below says what we copie
 ### Files from DuckDB and DataFusion
 
 `duckdb/` has 30 files and `datafusion/` has 6. They test window frames, `FILTER`, `GROUPING SETS`, `CUBE`, `ROLLUP` and
-the `SEMI`, `ANTI`, `ASOF` and `FULL` joins. In each lane 721 of their queries run, and 45 statements that must give an
+the `SEMI`, `ANTI`, `ASOF` and `FULL` joins. In each lane 722 of their queries run, and 56 statements that must give an
 error. They run in the `slt` lane and in the Certification and Extended tiers.
 
 - **Queries are unchanged.** Only setup statements were written again for ETL-SQL, such as `CREATE TABLE ... AS`. Loops

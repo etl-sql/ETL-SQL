@@ -285,6 +285,7 @@ namespace ETL_SQL.Engine.Engines
                 var isFirst = call.FunctionName.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
                 var isEdge = isFirst || call.FunctionName.Equals("LAST", StringComparison.OrdinalIgnoreCase);
                 if (call.Window != null || totals.ContainsKey(key) || !isEdge && !AggregateEngine.IsAggregateFunction(call)) continue;
+                AggregateEngine.RefuseUselessFilter(call);
                 if (isEdge && call.Arguments.Count != 1)
                     throw new ExecutionException($"MATCH_RECOGNIZE: {call.FunctionName.ToUpperInvariant()} takes one column or expression.");
 

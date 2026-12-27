@@ -110,9 +110,7 @@ FROM generate_series(0,10) tbl(x);
 
 # Non-aggregates do not support filtering.
 
-# not run: #523
-skipif etlsql
-statement error
+statement error RANK is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -124,9 +122,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error DENSE_RANK is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -138,9 +134,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error ROW_NUMBER is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -152,9 +146,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error PERCENT_RANK is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -166,9 +158,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error CUME_DIST is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -180,9 +170,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error NTILE is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -194,9 +182,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error FIRST_VALUE is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -208,9 +194,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error LAST_VALUE is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -222,9 +206,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error LEAD is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -236,9 +218,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error LAG is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y
@@ -250,9 +230,7 @@ FROM testing
 ORDER BY y, x;
 ----
 
-# not run: #523
-skipif etlsql
-statement error
+statement error NTH_VALUE is not an aggregate function of ETL-SQL, so it cannot have FILTER.
 SELECT
 	 x
 	,y

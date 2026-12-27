@@ -676,6 +676,7 @@ public class ExpressionEvaluator
     /// <summary>Evaluates a scalar or aggregate function call.</summary>
     private async ValueTask<object?> EvaluateFunction(FunctionCallExpression f, Row context, ProtectionScope scope)
     {
+        Engines.AggregateEngine.RefuseUselessFilter(f);
         if (f.Window != null)
         {
             var keys = GetFunctionLookupKeys(f);

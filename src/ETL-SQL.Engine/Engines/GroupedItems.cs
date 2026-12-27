@@ -62,10 +62,31 @@ internal sealed class GroupedItems
         return context;
     }
 
+    /// <summary>
+    /// Replaces the expressions of GROUP BY in HAVING, such as <c>a % 2</c> (#520). A name stays a name, because it can also be
+    /// the alias of a select item.
+    /// </summary>
+    public Expression BindHaving(Expression having) => new ExpressionRewriter(expression => expression switch
+    {
+        IdentifierExpression => null,
+        FunctionCallExpression { Window: null } call when _isAggregate(call) || IsGrouping(call) => call,
+        _ => Find(expression) is { } index ? Key(index) : null,
+    }).Rewrite(having);
+
+    /// <summary>Adds the values that <see cref="BindHaving"/> reads.</summary>
+    public void AddKeys(Row context, Func<int, object?> keyValue)
+    {
+        for (int i = 0; i < _keys.Count; i++) context[KeyPrefix + i] = keyValue(i);
+    }
+
+    private static Expression Key(int index) =>
+        index < 0 ? new LiteralExpression(null, TokenType.NULL) : new IdentifierExpression(KeyPrefix + index);
+
+    private static bool IsGrouping(FunctionCallExpression call) => call.FunctionName.Equals("GROUPING", StringComparison.OrdinalIgnoreCase);
+
     public Expression Bind(Expression expression)
     {
-        if (Find(expression) is { } index)
-            return index < 0 ? new LiteralExpression(null, TokenType.NULL) : new IdentifierExpression(KeyPrefix + index);
+        if (Find(expression) is { } index) return Key(index);
 
         return expression switch
         {
@@ -73,7 +94,7 @@ internal sealed class GroupedItems
                 ? throw Ungrouped(id.Name, id)
                 : id,
             FunctionCallExpression { Window: null } call when _isAggregate(call) => call,
-            FunctionCallExpression { Window: null, Arguments.Count: 1 } call when call.FunctionName.Equals("GROUPING", StringComparison.OrdinalIgnoreCase) =>
+            FunctionCallExpression { Window: null, Arguments.Count: 1 } call when IsGrouping(call) =>
                 Find(call.Arguments[0]) is { } key
                     ? new LiteralExpression(key < 0 ? 1m : 0m, TokenType.NUMBER)
                     : throw new ExecutionException("GROUPING needs a column or expression of GROUP BY.", null, call.Line, call.Column),

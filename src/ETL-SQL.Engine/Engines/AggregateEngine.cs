@@ -228,6 +228,7 @@ public class AggregateEngine
         long resultMaterializedBytes = 0;
         GroupedItems? items = null;
         var boundItems = new Expression?[finalColumns.Count];
+        Expression? boundHaving = null;
         foreach (var kvp in groupStates)
         {
             var key = kvp.Key;
@@ -309,16 +310,14 @@ public class AggregateEngine
                 {
                     for (int i = 0; i < groupBy.Count; i++)
                     {
-                        var colName = groupBy[i] is IdentifierExpression id ? id.Name.Split('.').Last() : groupBy[i].ToSql();
-                        havingContext[colName] = key.Original(i);
-                        // A grouping expression that is a function call, such as UPPER(region), is
-                        // looked up by its text like a finished aggregate. Its arguments are gone.
-                        if (groupBy[i] is FunctionCallExpression groupFunction)
-                            havingContext[$"AGG_{groupFunction.ToSql().ToUpperInvariant()}"] = key.Original(i);
+                        if (groupBy[i] is IdentifierExpression id) havingContext[id.Name.Split('.').Last()] = key.Original(i);
                     }
                 }
+                items ??= new GroupedItems(groupBy, allKeys, finalColumns, sourceColumns, NormalizedToSql, IsAggregateFunction);
+                boundHaving ??= items.BindHaving(havingClause);
+                items.AddKeys(havingContext, key.Original);
 
-                if (!await _context.EvaluateCondition(havingClause, havingContext)) continue;
+                if (!await _context.EvaluateCondition(boundHaving, havingContext)) continue;
             }
 
             if (memoryCeilingBytes > 0)
@@ -989,6 +988,15 @@ public class AggregateEngine
     /// </summary>
     internal void RequireOneArgument(SelectStatement statement)
     {
+        // An empty table evaluates no row, so the query itself is checked.
+        var filtered = new List<FunctionCallExpression>();
+        foreach (var expression in statement.Columns.Select(column => column.Expression).Concat(statement.GroupBy ?? [])
+                     .Concat((statement.OrderBy ?? []).Select(item => item.Expression))
+                     .Concat((statement.Joins ?? []).Select(join => join.Condition))
+                     .Append(statement.WhereClause).Append(statement.HavingClause).Append(statement.QualifyClause))
+            if (expression != null) CollectAggregates(expression, filtered, HasUselessFilter);
+        foreach (var call in filtered) RefuseUselessFilter(call);
+
         foreach (var expression in statement.Columns.Select(column => column.Expression).Append(statement.HavingClause).Append(statement.QualifyClause))
         {
             if (expression == null) continue;
@@ -1004,6 +1012,16 @@ public class AggregateEngine
                         null, call.Line, call.Column);
             }
         }
+    }
+
+    private static bool HasUselessFilter(FunctionCallExpression call) => call.Filter != null && !IsAggregateFunctionName(call.FunctionName);
+
+    // COMPAT_BREAK: 0.24 — such a FILTER was ignored (#523).
+    internal static void RefuseUselessFilter(FunctionCallExpression call)
+    {
+        if (HasUselessFilter(call))
+            throw new ExecutionException($"{call.FunctionName.ToUpperInvariant()} is not an aggregate function of ETL-SQL, so it cannot have FILTER.",
+                null, call.Line, call.Column);
     }
 
     // COMPAT_BREAK: 0.24 — a percentile without WITHIN GROUP was always NULL.

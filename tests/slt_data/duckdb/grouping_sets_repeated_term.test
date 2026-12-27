@@ -198,8 +198,6 @@ SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY GROUPING SETS ((1), (x)) HAVING
 1	3
 1	3
 
-# not run: #520
-skipif etlsql
 query II
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY GROUPING SETS ((1), (a % 2)) HAVING a % 2 = 1 ORDER BY ALL
 ----

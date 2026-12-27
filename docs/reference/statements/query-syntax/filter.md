@@ -20,6 +20,8 @@ GROUP BY department;
 ## Notes
 - Evaluated as part of the aggregation phase.
 - Supported for both grouped aggregates and window aggregates (e.g. `SUM(amount) FILTER (WHERE amount > 100) OVER (...)`).
+- Another function, such as `ROW_NUMBER`, `LAG` or `UPPER`, cannot have `FILTER`. It is an error that names the function. To leave out rows before `LAG` or `ROW_NUMBER`, filter them in a subquery.
+- When the query runs in a connected database, PostgreSQL gets the `FILTER`. For the other databases, ETL-SQL reads the rows and calculates the result.
 - Avoids multiple subqueries or complex `CASE WHEN` logic when computing multiple conditional metrics from the same table.
 
 References:

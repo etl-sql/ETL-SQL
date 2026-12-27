@@ -81,7 +81,7 @@
       "path": "duckdb/grouping_sets_repeated_term.test",
       "source": "test/sql/aggregate/grouping_sets/grouping_sets_repeated_term.test",
       "upstreamSha256": "28151dbcfc9c2fee8fe5943a6db8d87ac8939463a42993f10f6855221919b965",
-      "sha256": "1ed034c3238f38877df0bd97bbb8baca887c26002c1b7918fafbb0ca2940c098",
+      "sha256": "d62ffe817fb2e1ce5fc34cd3fdeeb0836d6f1700586e6af607958f994ae5bacd",
       "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
     },
     {
@@ -190,7 +190,7 @@
       "path": "duckdb/test_window_filter.test",
       "source": "test/sql/window/test_window_filter.test",
       "upstreamSha256": "56b41aa4f89d89ec4470c4fe2686a9a95e32cc2fff96ca5edc37e23463712538",
-      "sha256": "5055e28552712f99a4387bbb9697a107192580f157e8cf5860e1c5e689af36ba",
+      "sha256": "e1461e6e70a6f562536e3f9429d73fddbf430dcd984a4ae3df6118b535c47663",
       "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS, range()); 4 foreach loop(s) written out; records that do not run are marked"
     },
     {
