@@ -78,6 +78,7 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
         bool followLinks = false,
         AuthorizedFileSystemPath? newLocation = null)
     {
+        var snapshot = RefreshSnapshotAtBoundary(context);
         var pending = new Stack<string>([directory.CanonicalPath]);
         var linkTargets = new HashSet<string>(StringComparer.Ordinal);
         while (pending.TryPop(out var folder))
@@ -88,10 +89,10 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
                 context.CancellationToken.ThrowIfCancellationRequested();
                 // A reparse point without a target is an ordinary file, such as a deduplicated one.
                 var isLink = entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget != null;
-                RequireAllowedContent(context, directory, entry.FullName, isLink);
+                RequireAllowedContent(context, snapshot, directory, entry.FullName, entry is DirectoryInfo, isLink);
                 if (newLocation != null)
-                    RequireAllowedContent(context, newLocation, Path.Combine(newLocation.CanonicalPath,
-                        Path.GetRelativePath(directory.CanonicalPath, entry.FullName)), isLink);
+                    RequireAllowedContent(context, snapshot, newLocation, Path.Combine(newLocation.CanonicalPath,
+                        Path.GetRelativePath(directory.CanonicalPath, entry.FullName)), entry is DirectoryInfo, isLink);
 
                 if (!isLink)
                 {
@@ -106,7 +107,8 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
         }
     }
 
-    private void RequireAllowedContent(IExecutionContext context, AuthorizedFileSystemPath directory, string path, bool isLink)
+    private void RequireAllowedContent(IExecutionContext context, ExecutionPolicySnapshot snapshot,
+        AuthorizedFileSystemPath directory, string path, bool isDirectory, bool isLink)
     {
         try
         {
@@ -115,10 +117,10 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
             if (isLink) securityService.ValidateNeverAllowed(path);
             else securityService.ValidatePath(path);
             if (IsMutation(directory.Access)) securityService.ValidateWriteAccess(path);
+            if (!isDirectory) EnforceWriteExtensions(snapshot, path, directory.Access);
         }
         catch (SecurityException ex)
         {
-            var snapshot = RefreshSnapshotAtBoundary(context);
             throw new FileSystemPolicyDeniedException(OperationPolicyDecision.Deny(snapshot, PolicyKey(directory.Access),
                 Sanitize(path, path), EffectiveConstraint(snapshot, directory.Access), ex.Message), ex);
         }
