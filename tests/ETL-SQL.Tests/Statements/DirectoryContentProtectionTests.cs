@@ -127,6 +127,26 @@ public sealed class DirectoryContentProtectionTests : IDisposable
         if (!alsoReads) await RunAsync(reads[0], OnlyThisFolder);
     }
 
+    /// <summary>An approved folder opens these to a script, for a single file and so for a whole folder.</summary>
+    [Theory]
+    [InlineData(".git")]
+    [InlineData("bin")]
+    public async Task InAnApprovedFolder_WorkFoldersAreAllowed(string folder)
+    {
+        Write($"home/{folder}/a.txt", "SYNTHETIC");
+        Write($"home/{folder}/b.txt", "SYNTHETIC");
+        await RunAsync(
+            $"DELETE FILE '{P($"home/{folder}/a.txt")}'; COMPRESS DIRECTORY '{P("home")}' TO '{P("out.zip")}'; MOVE DIRECTORY '{P("home")}' TO '{P("moved")}';",
+            evaluator =>
+            {
+                var security = ((IExecutionContext)evaluator).SecurityService;
+                security.ProtectionMode = PathProtectionMode.Defined;
+                security.ApprovedSafeZones.Add(_dir);
+            });
+        Assert.False(File.Exists(P($"moved/{folder}/a.txt")));
+        Assert.True(File.Exists(P($"moved/{folder}/b.txt")) && File.Exists(P("out.zip")));
+    }
+
     [Fact]
     public async Task AMoveCannotPutAFileInThePlaceOfAKey()
     {

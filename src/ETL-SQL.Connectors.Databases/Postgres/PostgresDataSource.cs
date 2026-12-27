@@ -544,8 +544,8 @@ namespace ETL_SQL.Connectors.Postgres
         }
 
         /// <summary>
-        /// Says which rule failed, and in which line and column (#593). Takes only known parts from the server's text: the line
-        /// number, and names that the caller gives.
+        /// Says which rule failed, and in which line and column (#593). From the server's context it takes only the line number
+        /// and names that the caller gives. The server's message itself stays, without quoted values for class 22.
         /// </summary>
         internal static string DescribeCopyError(string? sqlState, string message, string where, string table, IEnumerable<string> columns)
         {

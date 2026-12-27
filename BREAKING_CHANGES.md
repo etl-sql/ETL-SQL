@@ -53,9 +53,9 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Connector: PostgreSQL load errors are shorter (#593)
-- **What changed**: The error for a rejected row now has only the rule, the table, the line and, if known, the column.
+- **What changed**: The error for a rejected row now has less detail. Where the server reports them, it names the line and the column.
 - **Who is affected**: Scripts that read more than that from `ERROR_MESSAGE()`.
-- **Migration**: Find the row in the source by its line number.
+- **Migration**: Use the reported line and column to find the row in the source.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
@@ -67,9 +67,9 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Runtime: Statements for a whole folder follow the rules for its files
-- **What changed**: `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`, and `COMPRESS FILE` with a folder, checked only the path of the folder. They now also check everything in it before they start, as `COPY DIRECTORY` does: ETL-SQL's own files, protected places such as `.ssh`, `.git` or `bin`, and paths that an administrator blocked. `MOVE`, `RENAME` and `DELETE DIRECTORY` also refuse a folder with scripts (`.etlsql`, `.rptsql`, `.sql`, `.etls`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`).
+- **What changed**: `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`, and `COMPRESS FILE` with a folder, now apply the access rules for a single file to everything in the folder before they start. `MOVE`, `RENAME` and `DELETE DIRECTORY` also refuse a folder with scripts (`.etlsql`, `.rptsql`, `.sql`, `.etls`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`).
 - **Who is affected**: Scripts that archive, move or delete such folders, for example a work folder with generated `.sql` files.
-- **Migration**: Keep scripts and protected places out of folders that a script moves or deletes, or do this step outside ETL-SQL.
+- **Migration**: Keep scripts, and files that a script may not use, out of folders that a script moves or deletes, or do this step outside ETL-SQL.
 - **Diagnostic**: N/A. The errors are the ones for a single file, such as `Script Immutability Guardrail`.
 - **Earliest removal**: N/A
 

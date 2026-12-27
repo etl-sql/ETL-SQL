@@ -218,8 +218,8 @@ compare the results with the ones of the old version. A difference is usually a 
   keeps its own column types. Earlier versions took those of the snapshot, so check temporary-table and file dimensions
   for shortened values, and all dimensions for versions that end before they start or overlap.
 - **Statements for a whole folder follow the rules for its files.** `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`
-  fail if the folder contains a protected place such as `.git` or `bin`. All except `COMPRESS` also fail if it contains
-  scripts, such as `.sql` or `.py` files. Keep generated `.sql` files out of folders that a script cleans up.
+  fail if the script may not use everything in the folder. All except `COMPRESS` also fail if it contains scripts, such
+  as `.sql` or `.py` files. Keep generated `.sql` files out of folders that a script cleans up.
 - **`TRANSFORM` refuses** a result column with the name of a source column, `REJECT_INTO` with the source table, and an
   option that is given twice.
 - **`UPDATE`, `DELETE` and `MERGE` on Neo4j and MongoDB can be refused** with `REWRITE_LOSES_DATA`. Earlier versions
