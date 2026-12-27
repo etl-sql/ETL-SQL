@@ -16,7 +16,7 @@ DECRYPT  DIRECTORY '<src_path>' TO '<dest_path>' PASSWORD('<passphrase>') [WITH 
 
 ## Local and remote paths
 - **Without `AT`** — The path is local or UNC and needs no `CREATE CONNECTION`. A `DIRECTORY` connection name also works in place of a path. Relative paths resolve against the script's folder, and every path goes through the engine's path policy.
-- **Protected content** — Scripts can't use ETL-SQL's own files, such as its keys and settings, or a path that an administrator blocked. A local statement also fails if its folder contains one of them. `MOVE`, `RENAME`, `COMPRESS` and `DELETE DIRECTORY` check this first and change nothing.
+- **Protected content** — Scripts can't use ETL-SQL's own files, such as its keys and settings, or a path that an administrator blocked. A local statement also fails if its folder contains one of them. `MOVE`, `RENAME`, `COMPRESS` and `DELETE DIRECTORY` check this first and change nothing. The check runs just before the statement, so don't let others change the folder while it runs.
 - **With `AT <connection>`** — The path is on an `SFTP`, `FTP`, `S3`, `AZURE_BLOB` or `SHAREPOINT` connection. `MOVE` and `RENAME` fail on a connector that can't rename directories. `COMPRESS`, `ENCRYPT` and `DECRYPT` are local only.
 
 ## Deleting directories
