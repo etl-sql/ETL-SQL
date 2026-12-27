@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
@@ -326,6 +327,7 @@ namespace ETL_SQL.Connectors.Postgres
         {
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             NpgsqlCopyTextWriter? writer = null;
+            IReadOnlyCollection<string> columns = [];
             try
             {
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -336,6 +338,7 @@ namespace ETL_SQL.Connectors.Postgres
                     {
                         // A column name is data here. An embedded quote is doubled so it stays
                         // inside the identifier.
+                        columns = batch.ColumnNames.ToList();
                         var cols = string.Join(", ", batch.ColumnNames.Select(c => $"\"{c.Replace("\"", "\"\"")}\""));
                         writer = (NpgsqlCopyTextWriter)await conn.BeginTextImportAsync(
                             $"COPY {QuoteIdentifier(_tableName!)} ({cols}) FROM STDIN",
@@ -365,8 +368,8 @@ namespace ETL_SQL.Connectors.Postgres
             }
             catch (PostgresException pg) when (!string.IsNullOrEmpty(pg.Where))
             {
-                // Where names the COPY line and column ("COPY orders, line 2, column id: ...").
-                throw ConnectorExceptionWrapper.Wrap("PostgreSQL", new InvalidOperationException($"{pg.Message} ({pg.Where})"));
+                throw ConnectorExceptionWrapper.Wrap("PostgreSQL",
+                    new InvalidOperationException(DescribeCopyError(pg.SqlState, pg.MessageText, pg.Where, _tableName!, columns)));
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -540,9 +543,39 @@ namespace ETL_SQL.Connectors.Postgres
             }
         }
 
+        /// <summary>
+        /// Says which rule failed, and in which line and column (#593). Takes only known parts from the server's text: the line
+        /// number, and names that the caller gives.
+        /// </summary>
+        internal static string DescribeCopyError(string? sqlState, string message, string where, string table, IEnumerable<string> columns)
+        {
+            // Quotes hold names of constraints, columns and tables, except in class 22.
+            if (sqlState?.StartsWith("22", StringComparison.Ordinal) == true)
+                message = QuotedValue().Replace(message, "(value not shown)");
+
+            // "COPY orders, line 2, column id: ..." The words depend on the language of the server.
+            var name = table[(table.LastIndexOf('.') + 1)..].Trim('"');
+            var place = $"COPY {name}";
+            var options = RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            var line = Regex.Match(where, $@"^COPY {Regex.Escape(name)}, \D{{0,20}}?(?<line>\d+)", options);
+            if (line.Success)
+            {
+                place += $", line {line.Groups["line"].Value}";
+                var rest = where[(line.Index + line.Length)..];
+                var column = columns.FirstOrDefault(c => Regex.IsMatch(rest, $@"\A, \p{{L}}+ {Regex.Escape(c)}(?=:|\r?$)", options));
+                if (column != null) place += $", column {column}";
+            }
+            return $"{sqlState}: {message} ({place})";
+        }
+
+        [GeneratedRegex("[\"\u00AB\u00BB\u201C\u201D\u201E].*[\"\u00AB\u00BB\u201C\u201D\u201E]|[\"\u00AB\u00BB\u201C\u201D\u201E].*$|(?<=: )0x.*$", RegexOptions.Singleline)]
+        private static partial Regex QuotedValue();
+
         private static object MapPostgresValue(NpgsqlDataReader reader, int ordinal)
         {
             var value = reader.GetValue(ordinal);
+            // The engine's TIME is a TimeSpan. The default text of a TimeOnly has no seconds (#592).
+            if (value is TimeOnly time) return time.ToTimeSpan();
             var providerType = reader.GetDataTypeName(ordinal);
             if (providerType.Equals("timestamp with time zone", StringComparison.OrdinalIgnoreCase)
                 || providerType.Equals("timestamptz", StringComparison.OrdinalIgnoreCase))
@@ -563,7 +596,7 @@ namespace ETL_SQL.Connectors.Postgres
             .Replace("\n", "\\n")
             .Replace("\r", "\\r");
 
-        private static string FormatCopyValue(object value) => value switch
+        internal static string FormatCopyValue(object value) => value switch
         {
             // bytea hex input format. EscapeCopyText then doubles the backslash for COPY.
             byte[] bytes => "\\x" + Convert.ToHexString(bytes),
@@ -571,6 +604,7 @@ namespace ETL_SQL.Connectors.Postgres
             DateTimeOffset offset => offset.UtcDateTime.ToString(
                 "yyyy-MM-dd HH:mm:ss.ffffff+00", System.Globalization.CultureInfo.InvariantCulture),
             DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            TimeOnly time => time.ToString("HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture),
             DateTime dateTime => dateTime.ToString("yyyy-MM-dd HH:mm:ss.ffffff",
                 System.Globalization.CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),

@@ -303,6 +303,8 @@ public static class TypeConverter
         string text => text,
         byte[] bytes => "0x" + Convert.ToHexStringLower(bytes),
         DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        // Its default text has no seconds.
+        TimeOnly time => ToInvariantText(time.ToTimeSpan()),
         DateTime dateTime => FormatDateTime(dateTime),
         DateTimeOffset offset => FormatDateTime(offset.DateTime) + offset.ToString(" zzz", CultureInfo.InvariantCulture),
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
