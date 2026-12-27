@@ -74,11 +74,11 @@ five operators. Extended also requires at least 35% of checked queries to spill.
 | Tier | Scope | Local memory / Arrow / JSON elapsed seconds |
 | --- | --- | --- |
 | PR | 140-row descending sort, two rows per spill chunk | 3.2 / 1.6 / 1.6 |
-| Certification | Top-level suites, 506 checked queries at measurement | 1.9 / 2.8 / 2.8 |
-| Extended | All eligible suites including upstream, 9,557 checked queries before exact_numeric was added | 37 / 251 / 248 |
+| Certification | Top-level suites, `duckdb/` and `datafusion/`, 2,433 checked queries | 12 / 38 / 35 |
+| Extended | All eligible suites, 11,539 checked queries | 30 / 350 / 392 |
 
-PR and Certification measurements include test process startup on Windows Release builds.
-Extended timings are Debug test durations. These samples guide planning, not thresholds.
+The measurements include test process startup on Windows Release builds. Other tests ran at the same time as Extended.
+These samples guide planning, not thresholds.
 Each invocation writes per-lane run.json under TestResults/slt-strategies. Operator counts
 classify completed nonempty chunks by internal naming convention. Other chunks still count
 toward format totals. The pass count is the maximum for any single sort, including the final
@@ -99,13 +99,13 @@ folder. The Nightly Tests workflow runs it too. Measured on 2026-12-26, all lane
 
 | Storage | Data in | Queries checked | Queries that used the disk | Tables stored by column | Sessions loaded |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Row | Memory | 10,818 | 1 | 0 | 0 |
-| Row | Arrow | 10,818 | 4,697 | 0 | 0 |
-| Row | JSON | 10,818 | 4,697 | 0 | 0 |
-| Column | Memory | 10,818 | 1 | 398 | 0 |
-| Column | Arrow | 10,818 | 4,633 | 398 | 0 |
-| Column | JSON | 10,818 | 4,633 | 398 | 0 |
-| Saved session | Memory | 10,818 | 1 | 0 | 359 |
+| Row | Memory | 11,539 | 1 | 0 | 0 |
+| Row | Arrow | 11,539 | 5,262 | 0 | 0 |
+| Row | JSON | 11,539 | 5,262 | 0 | 0 |
+| Column | Memory | 11,539 | 1 | 539 | 0 |
+| Column | Arrow | 11,539 | 5,196 | 539 | 0 |
+| Column | JSON | 11,539 | 5,196 | 539 | 0 |
+| Saved session | Memory | 11,539 | 1 | 0 | 468 |
 
 The saved session lane sets `ETL_SQL_SLT_SAVED_SESSION=1`. Before the first query after a change, it saves the tables
 and goes on in a new engine that loaded them. It found #477 and #478, and a file that stayed open (#479). A file stops
