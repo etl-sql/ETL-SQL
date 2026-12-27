@@ -2218,7 +2218,7 @@ CREATE VISUAL Total AS CARD (
         var scriptPath = Path.Combine(_factory.TempDir, "scripts", $"masked_{suffix}.rptsql");
         await File.WriteAllTextAsync(scriptPath,
             $"USE DATASET {dataset};\n" +
-            "SELECT CONCAT(c, 'password=hunter22') AS total /* @d: Uses password=hunter22; @owner: token=hunter22 */ INTO #sales FROM edw.Sales;\n" +
+            "SELECT CONCAT(c, 'password=hunter22') AS total /* @d: Uses password=hunter22; @owner: token=hunter22; @password: hunter22 */ INTO #sales FROM edw.Sales;\n" +
             $"SELECT * INTO #more FROM {dataset};\n" +
             "CREATE VISUAL salesBar AS BAR (SOURCE = #sales, MAPPINGS (X = total, Y = total));\n" +
             "CREATE VISUAL moreBar AS BAR (SOURCE = #more, MAPPINGS (X = kept, Y = kept));\n" +

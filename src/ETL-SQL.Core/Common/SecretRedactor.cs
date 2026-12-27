@@ -81,9 +81,15 @@ public static partial class SecretRedactor
             || value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The same names with masked values, for tags and descriptions that a script wrote.</summary>
+    /// <summary>
+    /// The same names with masked values, for tags that a script wrote. A name such as <c>password</c> masks the whole value,
+    /// unless it only says yes or no, as in <c>has_secret: true</c>.
+    /// </summary>
     public static Dictionary<string, string> RedactValues(IReadOnlyDictionary<string, string> values) =>
-        values.ToDictionary(v => v.Key, v => Redact(v.Value)!, (values as Dictionary<string, string>)?.Comparer);
+        values.ToDictionary(
+            v => v.Key,
+            v => IsSensitiveKey(v.Key) && !string.IsNullOrEmpty(v.Value) && !bool.TryParse(v.Value, out _) ? Mask : Redact(v.Value)!,
+            (values as Dictionary<string, string>)?.Comparer);
 
     public static string? Redact(string? text)
     {

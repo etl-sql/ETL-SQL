@@ -152,7 +152,7 @@ namespace ETL_SQL.Tests.Orchestration
             var catalog = (ILineageCatalogStore)_store;
             const string formula = "CONCAT(c, 'password=hunter22')";
             const string text = "Uses password=hunter22";
-            var entry = MakeEntry("Fact", tags: new Dictionary<string, string> { ["d"] = text, ["pii"] = "true" });
+            var entry = MakeEntry("Fact", tags: new Dictionary<string, string> { ["d"] = text, ["pii"] = "true", ["password"] = "hunter22", ["has_secret"] = "true" });
             entry.TransformationExpression = formula;
             entry.DerivedFromDescriptions = text;
             await catalog.SaveLineageAsync([entry], "Job1", null, DateTime.UtcNow);
@@ -178,6 +178,7 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.StartsWith("CONCAT(c, ", shown.TransformationExpression);
             Assert.StartsWith("Uses ", shown.DerivedFromDescriptions);
             Assert.Equal("true", shown.Tags["pii"]);
+            Assert.Equal("true", shown.Tags["has_secret"]);
             Assert.DoesNotContain("hunter22", System.Text.Json.JsonSerializer.Serialize(shown));
         }
 
