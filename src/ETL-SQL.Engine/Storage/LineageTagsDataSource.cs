@@ -71,6 +71,7 @@ namespace ETL_SQL.Engine.Storage
                 }
             }
 
+            var seen = new HashSet<(string Table, string? Column, string Key, string Value)>();
             foreach (var entry in _tracker.GetFullLineage())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -81,6 +82,8 @@ namespace ETL_SQL.Engine.Storage
                 foreach (var kv in entry.Metadata)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (!seen.Add((entry.TargetTable.ToUpperInvariant(), entry.TargetColumn?.ToUpperInvariant(),
+                        kv.Key.ToUpperInvariant(), kv.Value))) continue;
                     var row = new Row();
                     row["target_table"] = entry.TargetTable;
                     row["target_column"] = entry.TargetColumn;

@@ -894,6 +894,7 @@ public class LineageAnalyzer
                 CollectFunctionsImpl(be.Right, result);
                 break;
             case CaseExpression ce:
+                if (ce.InputExpression != null) CollectFunctionsImpl(ce.InputExpression, result);
                 foreach (var (cond, res) in ce.WhenClauses)
                 {
                     CollectFunctionsImpl(cond, result);

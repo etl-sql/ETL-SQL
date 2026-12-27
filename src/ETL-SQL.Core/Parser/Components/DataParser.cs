@@ -1041,10 +1041,11 @@ public class DataParser : ParserComponent
         var assignments = new List<Assignment>();
         do
         {
+            var start = _parser.Current;
             var col = ParseAssignmentTarget();
             Consume(TokenType.EQUALS, "Expected '=' in assignment");
             var expr = ParseExpression();
-            assignments.Add(new Assignment(col, expr));
+            assignments.Add(new Assignment(col, expr) { Line = start.Line, Column = start.Column });
         } while (Match(TokenType.COMMA));
 
         OutputClause? output = null;

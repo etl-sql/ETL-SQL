@@ -20,6 +20,30 @@ public sealed class RuntimeLineageBindingTests : IDisposable
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 
     [Fact]
+    public async Task MarkdownMergesObservationsAndRetainsSimpleCaseDetails()
+    {
+        await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        var tracker = ev.LineageTracker;
+        new ETL_SQL.Analysis.Lineage.LineageAnalyzer(tracker).Analyze(Parse("""
+            SELECT CASE UPPER(code) WHEN 'A|B' THEN 1 ELSE 0 END AS flag INTO #flags FROM #items;
+            """));
+        var entry = Assert.Single(tracker.GetFullLineage(), e => e.TargetColumn == "flag");
+        Assert.Contains("UPPER", entry.FunctionsApplied!);
+        tracker.Record(entry.TargetTable, entry.SourceTables, entry.Operation, entry.TargetColumn, entry.SourceColumns, line: 42);
+        var path = FileName("flags.md");
+        await ev.Evaluate(Parse($"EXPORT LINEAGE FOR #flags AS MARKDOWN TO '{path.Replace("'", "''")}';"));
+        var lines = await File.ReadAllLinesAsync(path);
+        var row = Assert.Single(lines, line => line.StartsWith('|') && line.Contains("#flags.flag"));
+        Assert.Contains("CaseExpression", row);
+        Assert.Contains("A&#124;B", row);
+        Assert.Contains("| UPPER |", row);
+        var edges = lines.Where(line => line.Contains(" --> ")).ToList();
+        Assert.NotEmpty(edges);
+        Assert.Equal(edges.Distinct().Count(), edges.Count);
+    }
+
+    [Fact]
     public async Task OpenLineageNamespacesUseConnectorLocationsAndPorts()
     {
         await using var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

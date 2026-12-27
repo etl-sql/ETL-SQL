@@ -75,6 +75,7 @@ public class LineageGraphRenderer
             ? tracker.GetAncestors(targetTable, targetColumn).ToList()
             : tracker.GetFullLineage().ToList();
 
+        var edges = new HashSet<(string Source, string Target)>();
         foreach (var entry in entries)
         {
             // Node identity stays logical (stable across scripts); only the label is physical.
@@ -101,7 +102,8 @@ public class LineageGraphRenderer
                 {
                     sb.AppendLine(MermaidNode(srcNodeId, srcTable, srcLabel));
                 }
-                sb.AppendLine($"    {srcNodeId} --> {nodeId}");
+                if (edges.Add((srcNodeId, nodeId)))
+                    sb.AppendLine($"    {srcNodeId} --> {nodeId}");
             }
         }
 

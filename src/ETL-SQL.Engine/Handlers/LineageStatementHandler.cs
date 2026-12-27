@@ -106,7 +106,7 @@ public class LineageStatementHandler : IStatementHandler
             ? "(Direct Values)"
             : string.Join(", ", entry.SourceTables.Select((name, i) => Display(entry, name, entry.SourceTableDisplay(i))));
 
-        static string Cell(string text) => text.Replace("|", "&#124;");
+        static string Cell(string text) => text.Replace("|", "&#124;").ReplaceLineEndings("<br/>");
 
         var targets = entries.Where(e => string.Equals(e.TargetTable, targetName, StringComparison.OrdinalIgnoreCase))
             .Select(e => Display(e, e.TargetTable, e.TargetTableDisplay)).Distinct().ToList();
@@ -135,10 +135,10 @@ public class LineageStatementHandler : IStatementHandler
             sb.AppendLine("```");
             sb.AppendLine();
             sb.AppendLine("## Detailed Audit Log");
-            sb.AppendLine("| Timestamp | Operation | Target | Sources | Metadata |");
-            sb.AppendLine("| :--- | :--- | :--- | :--- | :--- |");
+            sb.AppendLine("| Timestamp | Operation | Target | Sources | Metadata | transformation_kind | transformation_expression | functions_applied |");
+            sb.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
 
-            foreach (var entry in entries)
+            foreach (var entry in Storage.LineageDataSource.MergeHops(entries))
             {
                 string sources = Sources(entry);
                 if (entry.SourceColumns.Any()) sources += $" ({string.Join(", ", entry.SourceColumns)})";
@@ -147,7 +147,10 @@ public class LineageStatementHandler : IStatementHandler
                 if (!string.IsNullOrEmpty(entry.DerivedFromDescriptions)) metaParts.Add($"*Derived From*: {entry.DerivedFromDescriptions}");
                 string metadataStr = string.Join("<br/>", metaParts);
 
-                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation} | {Cell(Display(entry, entry.TargetTable, entry.TargetTableDisplay))} | {Cell(sources)} | {metadataStr} |");
+                var target = Display(entry, entry.TargetTable, entry.TargetTableDisplay);
+                if (entry.TargetColumn != null) target += "." + entry.TargetColumn;
+                var functions = string.Join(", ", entry.FunctionsApplied ?? []);
+                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {Cell(entry.Operation)} | {Cell(target)} | {Cell(sources)} | {Cell(metadataStr)} | {entry.TransformationKind} | {Cell(entry.TransformationExpression ?? "")} | {Cell(functions)} |");
             }
 
             var dir = Path.GetDirectoryName(fullPath);

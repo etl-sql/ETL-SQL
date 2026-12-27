@@ -299,8 +299,10 @@ public class SchemaValidationRule : ILintRule
                 if (tablesInScope.Any())
                 {
                     var scope = tablesInScope[0];
-                    var cols = await context.Metadata!.GetColumnsAsync(scope.Conn, scope.Table);
-                    if (!cols.Any(c => string.Equals(c, assign.ColumnName, StringComparison.OrdinalIgnoreCase)))
+                    var local = scope.Table.StartsWith('#') && update.TargetTable.ConnectionName == null;
+                    var cols = (await context.Metadata!.GetColumnsAsync(local ? "DEFAULT" : scope.Conn, scope.Table)).ToList();
+                    if (local && cols.Count == 0) continue;
+                    if (!cols.Contains(assign.ColumnName, StringComparer.OrdinalIgnoreCase))
                     {
                         results.Add(new LintResult
                         {
