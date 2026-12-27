@@ -208,28 +208,11 @@ namespace ETL_SQL.Core.Common
                 ? CreatePrivateWorkPath()
                 : GetStagingFilePath(context, targetFilePath);
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> PrivateWorkFolders = new();
-
         /// <summary>
-        /// Returns a path for plain content in a new folder that only this account can open (mode 0700 on Linux and macOS).
-        /// The permissions of a file would not do, because decryption and compression create their output anew. The folder
-        /// is never used again: after a temporary-folder cleaner, another account could own one of the same name.
+        /// Returns a path for plain content in a new folder that only this account can open.
         /// <see cref="ETL_SQL.Common.TempFileHelper.SafeDelete"/> removes the file and its folder.
         /// </summary>
-        public static string CreatePrivateWorkPath()
-        {
-            var folder = System.IO.Directory.CreateTempSubdirectory("etlsql-work-").FullName;
-            PrivateWorkFolders[folder] = 0;
-            return System.IO.Path.Combine(folder, "content");
-        }
-
-        /// <summary>Removes the folder of a path from <see cref="CreatePrivateWorkPath"/>, and nothing for any other path.</summary>
-        internal static void RemovePrivateWorkFolder(string path)
-        {
-            var folder = System.IO.Path.GetDirectoryName(path);
-            if (folder != null && PrivateWorkFolders.TryRemove(folder, out _) && System.IO.Directory.Exists(folder))
-                System.IO.Directory.Delete(folder, recursive: true);
-        }
+        public static string CreatePrivateWorkPath() => PrivateWorkFolders.Create();
 
         /// <summary>Publishes a completely written staging file with one rename in the target's folder.</summary>
         public static void PublishStagedFile(string stagingFilePath, string targetFilePath)

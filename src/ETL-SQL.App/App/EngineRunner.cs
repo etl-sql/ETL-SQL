@@ -34,6 +34,7 @@ namespace ETL_SQL.App
             var logger = Program.ServiceProvider.GetRequiredService<ILogger>();
             var loggerService = Program.ServiceProvider.GetRequiredService<ILoggerService>();
             var registry = Program.ServiceProvider.GetRequiredService<IConnectorRegistry>();
+            PrivateWorkFolders.RemoveAbandoned(log: message => logger.Info(message));
 
             // 1. Handle non-script commands first
             if (ctx.Command == "encrypt")

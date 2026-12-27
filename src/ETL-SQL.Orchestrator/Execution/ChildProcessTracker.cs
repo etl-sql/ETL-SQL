@@ -533,11 +533,14 @@ namespace ETL_SQL.Orchestrator.Execution
             }
         }
 
-        private void SweepTempSpillDirectories() =>
+        private void SweepTempSpillDirectories()
+        {
             SweepSpillRoots(
                 SpillParentOverride ?? Path.Combine(Path.GetTempPath(), "ETL-SQL-Spill"),
                 TimeSpan.FromHours(24),
                 _logger);
+            ETL_SQL.Core.Common.PrivateWorkFolders.RemoveAbandoned(log: message => _logger.LogInformation("{Message}", message));
+        }
 
         /// <summary>
         /// Removes disposable spill roots under <paramref name="spillParent"/> whose owning process is

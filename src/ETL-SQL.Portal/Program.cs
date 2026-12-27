@@ -937,6 +937,7 @@ builder.Services.AddScoped<ETL_SQL.Portal.Services.ISharedTenantLifecycleOrchest
 
 // ── App pipeline ──────────────────────────────────────────────────────────────
 var app = builder.Build();
+ETL_SQL.Core.Common.PrivateWorkFolders.RemoveAbandoned(log: message => app.Logger.LogInformation("{Message}", message));
 await app.Services.GetRequiredService<ETL_SQL.Portal.Services.OrchestratorSettingsService>()
     .InitializeAsync(app.Lifetime.ApplicationStopping);
 await app.Services.GetRequiredService<ETL_SQL.Portal.Services.PortalBrandingSettingsService>()

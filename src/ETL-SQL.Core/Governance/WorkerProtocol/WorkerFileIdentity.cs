@@ -50,6 +50,17 @@ public static class WorkerFileIdentity
         return (followLinks ? Stat(path, buffer) : LStat(path, buffer)) == 0 ? Read(buffer) : null;
     }
 
+    /// <summary>The user id of the owner of <paramref name="path"/>, or of a link itself; null when it cannot be read.</summary>
+    internal static uint? OwnerOf(string path)
+    {
+        if (!IsSupported) return null;
+        var buffer = new byte[StatBufferBytes];
+        // st_uid follows st_mode on x64, and st_nlink on arm64; see StatusOfHandle.
+        return LStat(path, buffer) == 0
+            ? BitConverter.ToUInt32(buffer, RuntimeInformation.ProcessArchitecture == Architecture.X64 ? 28 : 24)
+            : null;
+    }
+
     /// <summary>The identity of an open file; null when it cannot be read.</summary>
     public static UnixFileIdentity? OfHandle(SafeFileHandle handle)
     {

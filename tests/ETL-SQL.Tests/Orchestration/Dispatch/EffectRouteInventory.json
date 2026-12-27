@@ -435,7 +435,7 @@
       "route": "INFRASTRUCTURE",
       "sites": {
         "archive": 1,
-        "filesystem": 3
+        "filesystem": 2
       }
     },
     "ETL-SQL.Core/Common/InstalledConfigurationBootstrap.cs": {
@@ -460,6 +460,12 @@
       "route": "INFRASTRUCTURE",
       "sites": {
         "filesystem": 4
+      }
+    },
+    "ETL-SQL.Core/Common/PrivateWorkFolders.cs": {
+      "route": "INFRASTRUCTURE",
+      "sites": {
+        "filesystem": 6
       }
     },
     "ETL-SQL.Core/Common/ProtectedInstallFile.cs": {

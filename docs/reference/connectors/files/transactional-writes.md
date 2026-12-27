@@ -24,6 +24,7 @@ The option `TRANSACTIONAL = ON | OFF` is still accepted and no longer changes an
 - **Failure and cancellation** — the stage is removed and an existing target is left unchanged.
 - **Concurrent writers** — stages do not collide; each complete rename is atomic and the last successful publisher wins.
 - **Process loss** — stages older than 24 hours are reconciled on the next write for that exact target. Fresh and unrelated stages are not removed.
+- **Process loss with encrypted files** — a run that crashes while it reads or writes an encrypted file leaves plain content in its private temporary folder (`etlsql-work-…`). ETL-SQL, the Portal and the Orchestrator remove such folders when they start, and the Orchestrator also when jobs end. The folder of a run that still works is locked and stays. If ETL-SQL can't tell whether the run is over, the folder goes after 24 hours.
 - **Append and retry** — append first copies the prior target into the private stage. A retry creates a new stage and never resumes a partial stage.
 - **Multi-output formats** — the supported connectors above publish one final artifact. No group-level atomicity is claimed across multiple target files.
 
