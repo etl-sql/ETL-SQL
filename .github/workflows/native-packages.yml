@@ -168,9 +168,9 @@ jobs:
             runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
             startedAt = [DateTime]::UtcNow.ToString('o')
             status = 'Incomplete'
-            scope = 'Native ZIP, DMG, and VSIX packaging, checksum verification, extracted CLI launch, webview acceptance'
+            scope = 'Native ZIP, DMG, and VSIX packaging, checksum verification, launch of every extracted program, webview acceptance'
             uncovered = @('MSI in-place upgrade and deployment-profile certification use their separate evidence lanes.',
-              'DEB installation and live service startup are not established by this package check.')
+              'DEB installation and installed services are not established by this package check.')
           } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outDir 'certification.json')
           dotnet --info | Tee-Object -FilePath (Join-Path $outDir 'dotnet-info.log')
           if ($LASTEXITCODE -ne 0) { throw '.NET host inspection failed.' }
@@ -233,6 +233,14 @@ jobs:
             & node scripts/verify-packaged-browser-assets.mjs (Join-Path $expanded 'bin') *>&1 |
               Tee-Object -FilePath (Join-Path $outDir 'packaged-assets.log')
             if ($LASTEXITCODE -ne 0) { throw 'Packaged browser assets do not match the prepared inventory.' }
+            if (-not $IsWindows) {
+              # Expand-Archive drops the executable mode of the programs.
+              & find (Join-Path $expanded 'bin') -maxdepth 1 -type f -name 'ETL-SQL*' ! -name '*.*' -exec chmod +x '{}' +
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot set the executable mode of the extracted programs.' }
+            }
+            & node scripts/check-package-programs.mjs (Join-Path $expanded 'bin') *>&1 |
+              Tee-Object -FilePath (Join-Path $outDir 'package-programs.log')
+            if ($LASTEXITCODE -ne 0) { throw 'A program of the extracted package does not start.' }
             $dirty = @(git status --porcelain)
             if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Packaging changed candidate source files.' }
             $summary | Add-Member -NotePropertyName version -NotePropertyValue $version
@@ -295,6 +303,10 @@ jobs:
             & node scripts/verify-packaged-browser-assets.mjs '/Volumes/ETL-SQL/ETL-SQL.app/Contents/Resources/bin' *>&1 |
               Tee-Object -FilePath $dmgLog -Append
             if ($LASTEXITCODE -ne 0) { throw 'Packaged browser assets inside mounted DMG do not match inventory.' }
+
+            & node scripts/check-package-programs.mjs '/Volumes/ETL-SQL/ETL-SQL.app/Contents/Resources/bin' *>&1 |
+              Tee-Object -FilePath $dmgLog -Append
+            if ($LASTEXITCODE -ne 0) { throw 'A program inside the mounted DMG does not start.' }
           } catch {
             $acceptanceFailure = $_
             throw
