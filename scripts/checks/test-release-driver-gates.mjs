@@ -147,7 +147,8 @@ ${section(psSource, 'Write-Step "Verify published release"', '# Verification ass
   writeFileSync(path.join(root, 'published.sh'), `set -euo pipefail
 TAG=v1.2.3; VERSION=1.2.3; RELEASE_OK=1
 step() { :; }; ok() { :; }; info() { :; }; warn() { echo "$*"; }
-gh() { case "$*" in *isDraft*) echo false ;; *) printf '%s\\n' $ASSETS ;; esac; }
+# More names than a pipe holds: a check that stops reading at its match must not count as a missing file (#597).
+gh() { case "$*" in *isDraft*) echo false ;; *) printf '%s\\n' $ASSETS; seq -f 'other-file-%.0f.txt' 9000 ;; esac; }
 if true; then
 ${section(bashSource, '  step "Verify published release"', '# Verification assets are generated')}
 echo "OK=$RELEASE_OK"
