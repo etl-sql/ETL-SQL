@@ -79,13 +79,13 @@ public sealed class FileOperationToDirectoryTests : IDisposable
 
         await RunAsync($"""
             COMPRESS FILE '{srcFile}' TO DIRECTORY '{zipDir}';
-            DECOMPRESS FILE '{Path.Combine(zipDir, "ledger.csv.zip")}' TO DIRECTORY '{zipExtractDir}';
+            DECOMPRESS FILE '{Path.Combine(zipDir, "ledger.zip")}' TO DIRECTORY '{zipExtractDir}';
 
             COMPRESS FILE '{srcFile}' TO DIRECTORY '{gzDir}' WITH (FORMAT = 'GZIP');
             DECOMPRESS FILE '{Path.Combine(gzDir, "ledger.csv.gz")}' TO DIRECTORY '{gzExtractDir}';
             """);
 
-        Assert.True(File.Exists(Path.Combine(zipDir, "ledger.csv.zip")));
+        Assert.True(File.Exists(Path.Combine(zipDir, "ledger.zip")));
         Assert.Equal("acct,val\n100,99.5\n", await File.ReadAllTextAsync(Path.Combine(zipExtractDir, "ledger.csv")));
 
         Assert.True(File.Exists(Path.Combine(gzDir, "ledger.csv.gz")));

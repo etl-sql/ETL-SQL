@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -102,6 +103,14 @@ public static class SafeArchiveService
             basePath = sourcePath;
         }
 
+        // COMPAT_BREAK: 0.24. The ZIP of sales.csv was sales.csv.zip (#539). A name that is only an extension keeps it,
+        // and a .zip is not its own ZIP.
+        if (format == ArchiveFormat.Zip && !isDirectory && Path.GetFileNameWithoutExtension(basePath).Length > 0
+            && !basePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.ChangeExtension(basePath, ".zip");
+        }
+
         return format switch
         {
             ArchiveFormat.Zip => basePath + ".zip",
@@ -110,6 +119,45 @@ public static class SafeArchiveService
             ArchiveFormat.TarGz => basePath + ".tar.gz",
             _ => basePath + ".zip"
         };
+    }
+
+    /// <summary>
+    /// Fails when the ZIP at a default name holds something else than <paramref name="source"/>: <c>sales.csv</c>,
+    /// <c>sales.json</c> and the directory <c>sales</c> all become <c>sales.zip</c> (#539). A file that is not a ZIP is
+    /// replaced, as at any other name.
+    /// </summary>
+    public static void RequireSameContent(
+        IExecutionContext context, FileSystemPolicyAuthorizer pathAuthorizer, string zipPath, string source)
+    {
+        if (!File.Exists(zipPath)) return;
+        using var content = pathAuthorizer.OpenValidatedRead(context,
+            pathAuthorizer.Authorize(context, zipPath, FileSystemAccessKind.Read));
+        string? other;
+        try
+        {
+            using var archive = new ZipArchive(content, ZipArchiveMode.Read);
+            other = Directory.Exists(source) ? FileWithSameZipName(archive, zipPath, source)
+                : archive.Entries.FirstOrDefault(e => !e.FullName.Equals(Path.GetFileName(source), StringComparison.OrdinalIgnoreCase))?.FullName;
+        }
+        catch (InvalidDataException)
+        {
+            return;
+        }
+
+        if (other != null)
+            throw new ExecutionException(
+                $"'{Path.GetFileName(zipPath)}' holds '{other}', which does not come from '{Path.GetFileName(source)}'. Nothing was replaced. " +
+                "Give this ZIP its own name with TO.");
+    }
+
+    // A directory's files change between runs, so only the ZIP of a single file with this name counts as another one.
+    private static string? FileWithSameZipName(ZipArchive archive, string zipPath, string directory)
+    {
+        if (archive.Entries.Count != 1) return null;
+        var name = archive.Entries[0].FullName;
+        return !name.Contains('/') && !File.Exists(Path.Combine(directory, name))
+            && DeriveDefaultCompressDestination(name, ArchiveFormat.Zip, isDirectory: false)
+                .Equals(Path.GetFileName(zipPath), StringComparison.OrdinalIgnoreCase) ? name : null;
     }
 
     public static string DeriveDefaultDecompressDestination(string sourcePath, string sourceDisplay)

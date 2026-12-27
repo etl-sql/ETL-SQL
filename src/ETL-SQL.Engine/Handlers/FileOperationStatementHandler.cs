@@ -244,6 +244,13 @@ public class FileOperationStatementHandler(
                 validateFileType: destinationAccess != FileSystemAccessKind.Extract).CanonicalPath;
         }
 
+        // Before the preview, so WHAT_IF fails where the run would.
+        if (stmt.Type == FileOpType.Compress && archiveFormat == ArchiveFormat.Zip && overwrite && dest != null
+            && (stmt.Destination == null || destIsDirectory))
+        {
+            SafeArchiveService.RequireSameContent(context, pathAuthorizer, dest, source);
+        }
+
         if (deleteSourceAfter)
         {
             // Refuse before anything runs: deleting a source that is also the output would destroy
@@ -585,7 +592,7 @@ public class FileOperationStatementHandler(
         // PASSWORD files always had an integrity check before they were OpenPGP (#539), so they keep needing one
         // unless the statement says otherwise. PGP_KEY files are read with a warning, as before.
         var statementRequires = stmt.PgpOptions?.TryGetValue("PGP_REQUIRE_INTEGRITY", out var require) == true
-            ? await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context)
+            ? await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context, whenNull: stmt.PgpKey == null)
             : stmt.PgpKey == null;
         return PgpCryptoPolicy.RequireIntegrity(OperationPolicyBoundary.Refresh(context, "DECRYPT FILE"), _configuration, statementRequires);
     }
@@ -645,13 +652,13 @@ public class FileOperationStatementHandler(
         return profile;
     }
 
-    private static async Task<bool> EvaluateOnOffAsync(Expression expression, string option, IExecutionContext context)
+    private static async Task<bool> EvaluateOnOffAsync(Expression expression, string option, IExecutionContext context, bool whenNull = false)
     {
         var value = await context.EvaluateOperand(expression, new Row());
         return value switch
         {
             bool b => b,
-            null => false,
+            null => whenNull,
             _ when string.Equals(value.ToString(), "ON", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(value.ToString(), "TRUE", StringComparison.OrdinalIgnoreCase) => true,
             _ when string.Equals(value.ToString(), "OFF", StringComparison.OrdinalIgnoreCase)

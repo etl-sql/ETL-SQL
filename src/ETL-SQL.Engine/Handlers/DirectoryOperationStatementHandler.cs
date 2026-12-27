@@ -343,6 +343,13 @@ public class DirectoryOperationStatementHandler(
             }
         }
 
+        // Before the preview, so WHAT_IF fails where the run would.
+        if (stmt.Type == DirectoryOpType.Compress && archiveFormat == ArchiveFormat.Zip && overwrite && dest != null
+            && stmt.Destination == null)
+        {
+            SafeArchiveService.RequireSameContent(context, pathAuthorizer, dest, path);
+        }
+
         // COMPAT_BREAK: 0.24. A local DELETE DIRECTORY takes a non-empty directory only with RECURSIVE = ON,
         // like a remote one, and DELETE DIRECTORY_CONTENTS takes subdirectories only with RECURSIVE = ON.
         bool recursive = false;

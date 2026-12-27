@@ -133,6 +133,7 @@ public sealed class FilePasswordPgpTests : IDisposable
         {
             $"DECRYPT FILE '{P("partner.csv.pgp")}' PASSWORD '{Password}';",
             $"DECRYPT DIRECTORY '{_root}' TO '{P("plain")}' PASSWORD '{Password}';",
+            $"DECLARE @check VARCHAR(5) = NULL; DECRYPT FILE '{P("partner.csv.pgp")}' PASSWORD '{Password}' WITH (PGP_REQUIRE_INTEGRITY = @check);",
         })
         {
             var error = await Assert.ThrowsAnyAsync<ExecutionException>(() => RunAsync(sql));
