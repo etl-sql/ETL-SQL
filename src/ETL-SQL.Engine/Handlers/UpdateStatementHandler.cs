@@ -53,6 +53,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
         if (connection is IDatabaseSource sqlConn && context.IsSqlPushdown(connName) && !touchesDataQualityColumns)
         {
+            OutputClauseHelper.RefuseInDatabase(stmt.Output, "UPDATE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL UPDATE");
             var allParams = new Dictionary<string, object?>();
             int paramIdx = 0;

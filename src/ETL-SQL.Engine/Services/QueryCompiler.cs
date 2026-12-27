@@ -292,14 +292,16 @@ public class QueryCompiler(Evaluator evaluator)
     private string CompileMergeInternal(MergeStatement m, ISqlDialect dialect)
     {
         var targetTable = _evaluator.GetSqlTableName(m.TargetTable, dialect.Name);
-        var sql = $"MERGE INTO {targetTable}{dialect.FormatTableAlias("T")}";
+        // The conditions name the tables as the script does, by the alias or else by the table name.
+        string NameOf(TableReference table) =>
+            dialect.FormatTableAlias(_evaluator.GetSqlTableName(new TableReference(table.TableName.Split('.')[^1]), dialect.Name));
+        var sql = $"MERGE INTO {targetTable}{(m.TargetTable.Alias is { } alias ? dialect.FormatTableAlias(alias) : NameOf(m.TargetTable))}";
 
         sql += $" USING {CompileTableReferenceInternal(m.SourceTable, dialect)}";
 
-        // If the source table reference didn't have an alias, we explicitly add one for the ON clause (S and T are standard)
         if (m.SourceTable.Alias == null)
         {
-            sql += dialect.FormatTableAlias("S");
+            sql += string.IsNullOrEmpty(m.SourceTable.TableName) ? dialect.FormatTableAlias("S") : NameOf(m.SourceTable);
         }
 
         sql += $" ON {CompileExpressionInternal(m.OnCondition, dialect)}";

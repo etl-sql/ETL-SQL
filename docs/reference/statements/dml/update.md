@@ -7,6 +7,7 @@ UPDATE modifies column values in existing rows. Use WHERE to limit which rows ar
 ```sql
 UPDATE <target>
   SET col1 = val1, col2 = val2, ...
+  [OUTPUT <INSERTED.column | DELETED.column> [AS alias], ... [INTO <audit_table>]]
   [WHERE <condition>];
 ```
 
@@ -38,6 +39,8 @@ UPDATE SalesDB.dbo.Orders
 ```
 
 ## Guardrails
+
+`OUTPUT` lists the changed rows with their old (`DELETED`) and new (`INSERTED`) values. It works on `#temp` tables. On a table of a connected database other than SQLite it is refused, because the database makes the change itself. Copy the rows into a `#temp` table before the `UPDATE` instead.
 
 @@ROWCOUNT reflects the number of rows affected after UPDATE.
 

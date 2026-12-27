@@ -38,6 +38,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await connection.GetColumnsAsync(context.CancellationToken));
         if (connection is IDatabaseSource sqlConn && context.IsSqlPushdown(connName))
         {
+            OutputClauseHelper.RefuseInDatabase(stmt.Output, "DELETE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL DELETE");
             var sql = $"DELETE FROM {context.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)}";
             CompiledSql? compiledWhere = null;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
@@ -50,6 +51,22 @@ public static class OutputClauseHelper
                 // Not a naming error; the real evaluation after the mutation decides.
             }
         }
+    }
+
+    /// <summary>
+    /// Refuses <c>OUTPUT</c> on a change that the database makes itself. The statement is sent without the clause and returns
+    /// no rows, so the audit table stayed empty while the change succeeded.
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — OUTPUT was ignored there (#537).
+    public static void RefuseInDatabase(OutputClause? output, string statement, TableReference target, Statement stmt)
+    {
+        if (output == null) return;
+        var instead = statement == "MERGE"
+            ? "Load the source into a #temp table and merge from that table"
+            : $"Copy the rows into a #temp table with SELECT ... INTO before the {statement}";
+        throw new ExecutionException(
+            $"OUTPUT is not available here, because the database runs this {statement} of {target.ToSql()} itself and the changed rows do not come back. " +
+            $"Nothing was changed. {instead}.", null, stmt.Line, stmt.Column);
     }
 
     private static bool IsUnknownName(Exception ex) =>

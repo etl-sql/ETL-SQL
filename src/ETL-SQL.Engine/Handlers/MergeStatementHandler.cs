@@ -108,6 +108,7 @@ public class MergeStatementHandler : IStatementHandler
             targetSql.Writes.Native.HasFlag(NativeChanges.Merge) && targetSql.Dialect == sourceSql.Dialect &&
             string.Equals(targetSql.Path, sourceSql.Path, StringComparison.OrdinalIgnoreCase))
         {
+            OutputClauseHelper.RefuseInDatabase(stmt.Output, "MERGE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL MERGE Pushdown ({Dialect})", targetSql.Dialect);
             var compiled = context.CompileQuery(stmt, targetSql.Dialect);
             if (context.IsWhatIf)

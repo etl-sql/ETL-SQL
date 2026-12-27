@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.24.0 — Semantic: `OUTPUT` on a change that a connected database makes itself is an error (#537)
+- **What changed**: `UPDATE ... OUTPUT` and `DELETE ... OUTPUT` on a table of a connected database, and `MERGE ... OUTPUT` between two tables of one SQL Server connection, made the change and gave no `OUTPUT` rows, without a message. They are an error now, before anything changes. `INSERT ... OUTPUT`, `#temp` tables and a `MERGE` from a `#temp` table work as before.
+- **Who is affected**: Scripts with such a statement. Their audit tables stayed empty. SQLite is not affected.
+- **Migration**: For `MERGE`, load the source into a `#temp` table and merge from it. For `UPDATE` and `DELETE`, copy the rows first, as in `SELECT id, tier INTO #before FROM dw.customers WHERE id = 1`, and remove `OUTPUT`.
+- **Diagnostic**: `OUTPUT is not available here, because the database runs this UPDATE of dw.customers itself and the changed rows do not come back. Nothing was changed.`
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Semantic: Aggregates in a connected database keep `DISTINCT` and `FILTER` (#533)
 - **What changed**: When a query ran in a connected database, `DISTINCT`, `FILTER (WHERE ...)` and `WITHIN GROUP (ORDER BY ...)` of an aggregate were left out without a message. `COUNT(DISTINCT customer)` counted every row with a customer. All of them count now. Queries on `#temp` tables, files and SQLite were always right.
 - **Who is affected**: Scripts with such an aggregate in a query that reads only SQL Server, PostgreSQL, MySQL, Oracle, Snowflake, BigQuery or ODBC tables of one connection. Their results change to the right ones.
