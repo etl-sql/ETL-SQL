@@ -115,7 +115,7 @@ public class ShowDataQualityRulesStatementHandler(ILogger logger) : IStatementHa
                         row["TargetTable"] = captured.TargetTable;
                         row["TargetColumn"] = captured.TargetColumn;
                         row["RuleClause"] = capturedBinding.ClauseLabel;
-                        row["Rule"] = capturedRule.Text;
+                        row["Rule"] = ETL_SQL.Core.Common.SecretRedactor.Redact(capturedRule.Text);
                         row["Action"] = capturedBinding.Action.ToString().ToUpperInvariant()
                             + (capturedBinding.ActionExplicit ? "" : " (default)");
                         row["SourceFile"] = captured.SourceFile;

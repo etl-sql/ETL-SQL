@@ -1870,7 +1870,7 @@ public sealed class DataQualityRulesDataSource : IDataSource, IEngineLocalDataSo
                     row["target_table"] = entry.TargetTable;
                     row["target_column"] = entry.TargetColumn;
                     row["rule_clause"] = binding.ClauseLabel;
-                    row["rule"] = rule.Text;
+                    row["rule"] = SecretRedactor.Redact(rule.Text);
                     row["action"] = binding.Action.ToString().ToUpperInvariant() + (binding.ActionExplicit ? "" : " (default)");
                     row["source_file"] = entry.SourceFile;
                     row["line"] = (decimal)entry.Line;

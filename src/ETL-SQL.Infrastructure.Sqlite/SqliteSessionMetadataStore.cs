@@ -275,7 +275,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
             cmd.CommandText = "INSERT INTO lineage (entry_json) VALUES (@json)";
-            cmd.Parameters.AddWithValue("@json", await ProtectCheckpointAsync(JsonSerializer.Serialize(entry)));
+            cmd.Parameters.AddWithValue("@json", await ProtectCheckpointAsync(JsonSerializer.Serialize(entry.Masked())));
             await cmd.ExecuteNonQueryAsync();
         }
         await transaction.CommitAsync();

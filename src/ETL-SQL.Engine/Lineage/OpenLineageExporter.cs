@@ -155,6 +155,7 @@ namespace ETL_SQL.Engine.Lineage
         {
             var entries = tracker.GetFullLineage()
                 .Where(e => !(e.TargetTable == "VARIABLE" && e.Operation is "DECLARE" or "FOR_LOOP" or "FOREACH_LOOP"))
+                .Select(e => e.Masked())
                 .ToList();
             var now = DateTime.UtcNow.ToString("O");
             var runId = Guid.NewGuid().ToString();

@@ -78,7 +78,7 @@ public class LineageStatementHandler : IStatementHandler
             ? (stmt.ColumnName != null
                 ? context.LineageTracker.GetColumnLineage(targetName, stmt.ColumnName)
                 : context.LineageTracker.GetLineage(targetName))
-            : context.LineageTracker.GetFullLineage()).ToList();
+            : context.LineageTracker.GetFullLineage()).Select(e => e.Masked()).ToList();
 
         if (!string.IsNullOrEmpty(stmt.IntoTable))
         {

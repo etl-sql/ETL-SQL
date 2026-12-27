@@ -380,6 +380,52 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         Assert.Contains(ev.LineageTracker.GetFullLineage(), e => e.TransformationExpression?.Contains("hunter22") == true);
     }
 
+    /// <summary>Tags and descriptions follow the same rule as formulas, wherever lineage can be read.</summary>
+    [Fact]
+    public async Task ASecretInATagIsMaskedWhereverLineageIsRead()
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var ev = services.GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.LineageTracker.Record("#o", ["#s"], "SELECT INTO", "total", ["c"],
+            metadata: new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["d"] = "Uses password=hunter22",
+                ["owner"] = "token=hunter22",
+                ["password"] = "hunter22",
+                ["steward"] = "finance",
+                ["has_secret"] = "true"
+            },
+            derivedFromDescriptions: "Uses password=hunter22",
+            transformationKind: TransformationKind.FunctionCall, transformationExpression: "CONCAT(c, 'password=hunter22')");
+
+        var outputs = new Dictionary<string, string>();
+        foreach (var format in new[] { "MARKDOWN", "OPENLINEAGE" })
+        {
+            var path = FileName(format);
+            await ev.Evaluate(Parse($"EXPORT LINEAGE AS {format} TO '{path.Replace("'", "''")}';"));
+            outputs[format] = await File.ReadAllTextAsync(path);
+        }
+        async Task Read(string name, string sql)
+        {
+            await ev.Evaluate(Parse(sql));
+            outputs[name] = System.Text.Json.JsonSerializer.Serialize(ev.LastResult!.Rows.Select(row => ev.LastResult.ColumnNames.Select(c => row[c]?.ToString())));
+        }
+        await Read("eng.lineage", "SELECT * FROM eng.lineage;");
+        await Read("eng.tags", "/* @api_token: hunter22 */\nSELECT * FROM eng.tags;");
+        await Read("GET_TAG_VALUE", "SELECT GET_TAG_VALUE('#o', 'total', 'password') AS p, GET_TAG_VALUE('#o', 'total', 'd') AS d, GET_TAG_VALUE('#o', 'total', 'steward') AS s;");
+        outputs["stored"] = System.Text.Json.JsonSerializer.Serialize(ev.LineageTracker.GetLineageToStore());
+
+        Assert.All(outputs, output =>
+        {
+            Assert.True(output.Value.Contains("finance"), $"{output.Key} has no tags.");
+            Assert.False(output.Value.Contains("hunter22"), $"{output.Key} shows a secret.");
+        });
+        Assert.Contains(outputs, output => output.Key == "eng.tags" && output.Value.Contains("api_token"));
+        // The session keeps what the script says, and rules on tags read it.
+        Assert.Equal("hunter22", ev.LineageTracker.GetColumnMetadata("#o", "total")["password"]);
+    }
+
     [Fact]
     public async Task AuditDisplaysLogicalAndCapturedPhysicalNames()
     {

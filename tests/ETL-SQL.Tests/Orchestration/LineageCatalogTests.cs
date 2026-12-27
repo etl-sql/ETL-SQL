@@ -170,8 +170,10 @@ namespace ETL_SQL.Tests.Orchestration
             }
             else
             {
-                command.CommandText = "SELECT transformation_expression FROM lineage_history";
-                Assert.DoesNotContain("hunter22", (string)(await command.ExecuteScalarAsync())!);
+                command.CommandText = "SELECT transformation_expression || derived_from_descriptions || tags FROM lineage_history";
+                var stored = (string)(await command.ExecuteScalarAsync())!;
+                Assert.DoesNotContain("hunter22", stored);
+                Assert.Contains("\"has_secret\":\"true\"", stored);
             }
 
             var shown = Assert.Single(await catalog.GetRecentLineageAsync());
@@ -180,6 +182,14 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.Equal("true", shown.Tags["pii"]);
             Assert.Equal("true", shown.Tags["has_secret"]);
             Assert.DoesNotContain("hunter22", System.Text.Json.JsonSerializer.Serialize(shown));
+
+            // A search must not tell whether a guessed secret is right.
+            Assert.Empty(await catalog.GetHistoryForTagAsync("password", "hunter22"));
+            Assert.Empty(await catalog.GetHistoryForTagAsync("password", "hunter%"));
+            Assert.Empty(await catalog.GetHistoryForTagAsync("password\":\"hunter%"));
+            Assert.Empty(await catalog.GetHistoryForTagAsync("d", text));
+            Assert.Single(await catalog.GetHistoryForTagAsync("password"));
+            Assert.Single(await catalog.GetHistoryForTagAsync("PII", "TRUE"));
         }
 
         [Fact]

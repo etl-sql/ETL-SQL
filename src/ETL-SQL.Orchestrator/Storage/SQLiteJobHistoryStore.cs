@@ -2906,7 +2906,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     cmd.AddParam("@sources", JsonSerializer.Serialize(entry.SourceTables));
                     cmd.AddParam("@srcCols", JsonSerializer.Serialize(entry.SourceColumns));
                     cmd.AddParam("@op", entry.Operation);
-                    cmd.AddParam("@tags", JsonSerializer.Serialize(entry.Metadata));
+                    cmd.AddParam("@tags", JsonSerializer.Serialize(SecretRedactor.RedactValues(entry.Metadata)));
                     cmd.AddParam("@file", (object?)entry.SourceFile ?? DBNull.Value);
                     cmd.AddParam("@line", entry.Line);
                     cmd.AddParam("@tkind", entry.TransformationKind == ETL_SQL.Core.TransformationKind.Unknown ? (object)DBNull.Value : entry.TransformationKind.ToString());
@@ -3037,7 +3037,10 @@ namespace ETL_SQL.Orchestrator.Storage
             cmd.AddParam("@pattern", pattern);
             cmd.AddParam("@tenant", (object?)tenantId ?? DBNull.Value);
             cmd.AddParam("@limit", limit);
-            return await ReadLineageHistoryAsync(cmd);
+            // Versions before 0.24 stored the values unmasked. Compare what is shown, or a search would confirm a guessed secret.
+            return (await ReadLineageHistoryAsync(cmd)).Where(entry => entry.Tags.Any(tag =>
+                tag.Key.Equals(tagKey, StringComparison.OrdinalIgnoreCase)
+                && (tagValue == null || string.Equals(tag.Value, tagValue, StringComparison.OrdinalIgnoreCase)))).ToList();
         }
 
         public async Task<IEnumerable<LineageMissingMetadataEntry>> GetMissingMetadataAsync(

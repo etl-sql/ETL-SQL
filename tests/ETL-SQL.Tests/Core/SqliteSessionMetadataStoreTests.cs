@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text.Json;
+using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
 using ETL_SQL.Core.Security;
@@ -194,6 +196,39 @@ public sealed class SqliteSessionMetadataStoreTests
         finally
         {
             try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ASecretInLineageIsNotStoredInTheSession()
+    {
+        var root = Directory.CreateTempSubdirectory("etlsql-session-lineage-").FullName;
+        try
+        {
+            using (var store = StoreFactory.Create("session-a", root, "test-entropy"))
+            {
+                await store.InitializeAsync();
+                var entry = new LineageEntry("#out", "SELECT INTO")
+                {
+                    TargetColumn = "total",
+                    TransformationExpression = "CONCAT(c, 'password=hunter22')",
+                    DerivedFromDescriptions = "Uses password=hunter22",
+                    Metadata = new() { ["d"] = "Uses password=hunter22", ["password"] = "hunter22", ["owner"] = "finance" }
+                };
+                await store.SaveLineageAsync([entry]);
+
+                var loaded = Assert.Single(await store.LoadLineageAsync());
+                Assert.StartsWith("CONCAT(c, ", loaded.TransformationExpression);
+                Assert.Equal("finance", loaded.Metadata["owner"]);
+                Assert.DoesNotContain("hunter22", JsonSerializer.Serialize(loaded));
+                // The running session keeps what the script says.
+                Assert.Equal("hunter22", entry.Metadata["password"]);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
         }
     }
 

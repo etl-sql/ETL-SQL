@@ -103,6 +103,19 @@ public class LineageEntry
         return copy;
     }
 
+    /// <summary>
+    /// A copy for every place where lineage leaves the session or is shown: secret values are masked in the formula,
+    /// the descriptions and the tags. The session itself keeps what the script says, because rules on tags read it.
+    /// </summary>
+    public LineageEntry Masked()
+    {
+        var copy = (LineageEntry)MemberwiseClone();
+        copy.Metadata = SecretRedactor.RedactValues(Metadata);
+        copy.DerivedFromDescriptions = SecretRedactor.Redact(DerivedFromDescriptions);
+        copy.TransformationExpression = SecretRedactor.Redact(TransformationExpression);
+        return copy;
+    }
+
     public LineageEntry(string targetTable, string operation)
     {
         TargetTable = targetTable;
@@ -1001,7 +1014,7 @@ public class LineageTracker : ILineageTracker
         {
             return _entries.ConvertAll(entry =>
             {
-                var copy = entry.CopyForNewBinding();
+                var copy = entry.Masked().CopyForNewBinding();
                 copy.Timestamp = entry.Timestamp;
                 // The table names say it now, or have to hide it.
                 (copy.LineageNames, copy.BoundNamespaces, copy.ProjectTables) = (null, null, null);

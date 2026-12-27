@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
@@ -47,7 +48,7 @@ namespace ETL_SQL.Engine.Storage
             cancellationToken.ThrowIfCancellationRequested();
             var rows = new List<Row>();
 
-            foreach (var kv in _tracker.GlobalMetadata)
+            foreach (var kv in SecretRedactor.RedactValues(_tracker.GlobalMetadata))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var row = new Row();
@@ -79,7 +80,7 @@ namespace ETL_SQL.Engine.Storage
 
                 string scope = entry.TargetColumn != null ? "column" : "table";
 
-                foreach (var kv in entry.Metadata)
+                foreach (var kv in SecretRedactor.RedactValues(entry.Metadata))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!seen.Add((entry.TargetTable.ToUpperInvariant(), entry.TargetColumn?.ToUpperInvariant(),

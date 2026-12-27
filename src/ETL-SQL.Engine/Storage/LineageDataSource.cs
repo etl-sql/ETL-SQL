@@ -69,7 +69,7 @@ namespace ETL_SQL.Engine.Storage
             // silently lost the transformation on every renamed column, exactly the columns where a
             // transformation is most likely to exist. Merge instead: one row per hop, carrying
             // everything either observation established.
-            var deduped = MergeHops(entries).ToList();
+            var deduped = MergeHops(entries).Select(e => e.Masked()).ToList();
 
             // Order origin-first so the result reads as a walkable chain rather than as the order
             // the entries happened to be recorded in.

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
@@ -123,7 +124,7 @@ public class ColumnsDataSource : IDataSource, IEngineLocalDataSource
             string.Equals(entry.TargetColumn, columnName, StringComparison.OrdinalIgnoreCase));
 
         return lineage?.Metadata != null && lineage.Metadata.Count > 0
-            ? JsonSerializer.Serialize(lineage.Metadata)
+            ? JsonSerializer.Serialize(SecretRedactor.RedactValues(lineage.Metadata))
             : string.Empty;
     }
 
