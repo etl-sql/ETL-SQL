@@ -1826,18 +1826,26 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             // otherwise a connection saved under a looser policy could be reused to reach a now-denied
             // connector type or destination. A denial drops the connection rather than aborting the
             // whole session restore.
+            var options = new Dictionary<string, string>(conn.Options ?? [], StringComparer.OrdinalIgnoreCase);
             try
             {
                 connectionAuthorizer.Authorize(this, conn.Type,
                     connector.GetHost(conn.ConnectionString, conn.Options), conn.ConnectionString);
+                PgpCryptoPolicy.ApplyToConnection(connector, options, this,
+                    _serviceProvider?.GetService<Microsoft.Extensions.Configuration.IConfiguration>(), _logger, "RESTORE CONNECTION");
             }
             catch (ETL_SQL.Core.Governance.ConnectorPolicyDeniedException ex)
             {
                 _logger.Warning("Saved connection '{Name}' was not restored: {Reason}", conn.Name, ex.Decision.Reason);
                 continue;
             }
+            catch (ETL_SQL.Core.Governance.OperationPolicyDeniedException ex)
+            {
+                _logger.Warning("Saved connection '{Name}' was not restored: {Reason}", conn.Name, ex.Decision.Reason);
+                continue;
+            }
 
-            var restored = connector.CreateDataSource(this, conn.ConnectionString, conn.Options);
+            var restored = connector.CreateDataSource(this, conn.ConnectionString, options);
             ConnectionDeclarations.KeepLineageName(restored, conn.LineageName);
             _connections[conn.Name] = restored;
         }

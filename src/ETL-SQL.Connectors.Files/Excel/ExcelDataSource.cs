@@ -135,7 +135,7 @@ namespace ETL_SQL.Connectors.Excel
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
             FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
             using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -555,7 +555,7 @@ namespace ETL_SQL.Connectors.Excel
                         try
                         {
                             effectiveCancellationToken.ThrowIfCancellationRequested();
-                            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                             using (var stream = GetSeekableStream(baseStream))
                             using (var reader = ExcelReaderFactory.CreateReader(stream))
                             {
@@ -640,11 +640,7 @@ namespace ETL_SQL.Connectors.Excel
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".xlsx", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
@@ -677,7 +673,7 @@ namespace ETL_SQL.Connectors.Excel
             try
             {
                 ct.ThrowIfCancellationRequested();
-                using var sourceStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                using var sourceStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 using (var dest = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     await sourceStream.CopyToAsync(dest, ct);
@@ -1142,7 +1138,7 @@ namespace ETL_SQL.Connectors.Excel
 
             try
             {
-                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 await using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -1209,7 +1205,7 @@ namespace ETL_SQL.Connectors.Excel
 
             try
             {
-                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 await using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 using var reader = ExcelReaderFactory.CreateReader(stream);

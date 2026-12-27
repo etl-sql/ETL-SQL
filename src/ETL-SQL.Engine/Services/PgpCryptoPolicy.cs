@@ -80,7 +80,7 @@ public static class PgpCryptoPolicy
         var encryption = new EncryptionOptions(options);
         if (!encryption.Enabled) return;
         AuthorizeOutput(encryption.Pgp, context, config, logger, operation);
-        if (RequireIntegrity(OperationPolicyBoundary.Refresh(context, operation), config, encryption.RequireIntegrity))
+        if (RequireIntegrity(OperationPolicyBoundary.Refresh(context, operation), config, statementOption: false))
             options["PGP_REQUIRE_INTEGRITY"] = "ON";
     }
 

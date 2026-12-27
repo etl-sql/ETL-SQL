@@ -336,21 +336,19 @@
     "ETL-SQL.Connectors.Files/Excel/ExcelDataSource.cs": {
       "route": "FILE-SINK",
       "sites": {
-        "archive": 2,
+        "archive": 1,
         "filesystem": 5
       }
     },
     "ETL-SQL.Connectors.Files/FlatFile/FlatFileDataSource.cs": {
       "route": "FILE-SINK",
       "sites": {
-        "archive": 1,
         "filesystem": 2
       }
     },
     "ETL-SQL.Connectors.Files/Json/JsonDataSource.cs": {
       "route": "FILE-SINK",
       "sites": {
-        "archive": 1,
         "filesystem": 2
       }
     },
@@ -363,7 +361,6 @@
     "ETL-SQL.Connectors.Files/Xml/XmlDataSource.cs": {
       "route": "FILE-SINK",
       "sites": {
-        "archive": 1,
         "filesystem": 2
       }
     },
@@ -437,6 +434,7 @@
     "ETL-SQL.Core/Common/FileConnectorPathHelper.cs": {
       "route": "INFRASTRUCTURE",
       "sites": {
+        "archive": 1,
         "filesystem": 3
       }
     },

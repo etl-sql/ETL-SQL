@@ -222,8 +222,8 @@ compare the results with the ones of the old version. A difference is usually a 
 - **RSA keys have a minimum size.** New SSH and PGP keys default to 4096 bits and can't be under 3072.
   Replacing an existing key needs `OVERWRITE = ON`.
 - **Encrypted files are standard PGP, with new names.** `ENCRYPT FILE ... PASSWORD` writes `.pgp` instead of `.enc`,
-  and a file connection with `COMPRESS` and `ENCRYPT` writes `.zip.pgp` instead of `.zip`. Change scripts and
-  jobs that name these files. `KEYFILE` encrypts no new files; use `PGP_KEY`. Old files still open.
+  and a file connection to `sales.csv` writes `sales.zip` with `COMPRESS` (it was `sales.csv.zip`) and
+  `sales.zip.pgp` when it also encrypts. Change scripts and jobs that name these files. `KEYFILE` encrypts no new files; use `PGP_KEY`. Old files still open.
 - **PGP output uses AES-256 and SHA-512.** Check that partners can read it. If not, set `PGP_CIPHER` and
   `PGP_HASH` on the statement.
 

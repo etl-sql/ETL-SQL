@@ -99,7 +99,7 @@ for something else. They work with `PGP_KEY` and with `PASSWORD`.
 | `PGP_COMPRESSION` | `NONE` | `NONE`, `ZIP`, `ZLIB`, `BZIP2`. Compressing before encrypting can leak information about the content; prefer `COMPRESS FILE` first when the partner allows it. |
 | `PGP_ARMOR` | `ON` | `ON` writes ASCII (`-----BEGIN PGP MESSAGE-----`). `OFF` writes binary. |
 | `PGP_ALLOW_LEGACY` | `OFF` | `ON` allows `TRIPLEDES` and `SHA1`, for partners whose software can read nothing newer. |
-| `PGP_REQUIRE_INTEGRITY` (`DECRYPT FILE`) | `OFF` | `ON` refuses a file that has no integrity packet. |
+| `PGP_REQUIRE_INTEGRITY` (`DECRYPT FILE`) | `ON` with `PASSWORD`, `OFF` with `PGP_KEY` | `ON` refuses a file that has no integrity packet. |
 
 - `RECIPIENT` needs `PGP_KEY`. It takes the first cipher from the partner key's own preference list. It skips legacy
   ciphers unless `PGP_ALLOW_LEGACY = ON`, and fails when the key lists nothing else. A key with no
@@ -108,9 +108,10 @@ for something else. They work with `PGP_KEY` and with `PASSWORD`.
   `Security:ForbidLegacyCrypto` refuses it outright.
 - Reading never needs these options. `DECRYPT FILE` and `VERIFY FILE SIGNATURE` open whatever the
   file uses, old 3DES, CAST5 and SHA-1 files included.
-- A file with no integrity packet (old PGP software) still decrypts, with a warning that changes to it
-  can't be detected. `PGP_REQUIRE_INTEGRITY = ON`, or the policy `Security:RequirePgpIntegrity`,
-  refuses it instead and writes nothing.
+- A change to a file with no integrity packet (old PGP software) can't be detected. With `PASSWORD`, such a
+  file is refused unless the statement has `PGP_REQUIRE_INTEGRITY = OFF`. With `PGP_KEY`, it decrypts with a
+  warning unless it has `PGP_REQUIRE_INTEGRITY = ON`. `DECRYPT DIRECTORY` always refuses it, and the policy
+  `Security:RequirePgpIntegrity` refuses it everywhere.
 - Before 0.24, PGP output was TripleDES with SHA-1 signatures. See
   [BREAKING_CHANGES.md](../../../BREAKING_CHANGES.md).
 
@@ -239,8 +240,8 @@ DECRYPT DIRECTORY 'vault/2026-11/' TO 'restore/2026-11/' PASSWORD 'archive-passp
   partner can read, or opt in.
 - **`... asked for legacy PGP output ..., and policy Security:ForbidLegacyCrypto forbids it.`** — your
   organization does not allow legacy output. Talk to the partner about a modern format.
-- **`Could not decrypt '<file>': it has no integrity check (an old PGP format) ...`** — integrity is
-  required by the statement or by policy. Ask the sender to re-send with current PGP software.
+- **`Could not decrypt '<file>': it has no integrity check (an old PGP format) ...`** — an
+  integrity check is needed here, or policy requires it. Ask the sender to re-send with current PGP software.
 - **`DELETE_SOURCE would delete the output`** / **`DELETE_SOURCE deletes a file, and '<path>' is a
   directory`** — refused before anything runs; write elsewhere, or use `DELETE DIRECTORY`.
 - **`Could not decrypt '<file>': the password is wrong, or the file was changed after it was encrypted.`**

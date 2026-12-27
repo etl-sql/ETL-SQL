@@ -582,8 +582,11 @@ public class FileOperationStatementHandler(
 
     private async Task<bool> RequiresIntegrityAsync(FileOperationStatement stmt, IExecutionContext context)
     {
+        // PASSWORD files always had an integrity check before they were OpenPGP (#539), so they keep needing one
+        // unless the statement says otherwise. PGP_KEY files are read with a warning, as before.
         var statementRequires = stmt.PgpOptions?.TryGetValue("PGP_REQUIRE_INTEGRITY", out var require) == true
-            && await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context);
+            ? await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context)
+            : stmt.PgpKey == null;
         return PgpCryptoPolicy.RequireIntegrity(OperationPolicyBoundary.Refresh(context, "DECRYPT FILE"), _configuration, statementRequires);
     }
 

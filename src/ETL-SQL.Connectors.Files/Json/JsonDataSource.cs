@@ -95,7 +95,7 @@ namespace ETL_SQL.Connectors.Json
         /// </summary>
         private Stream OpenDecodedReadStream()
         {
-            var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+            var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             return _encoding == null || _encoding.CodePage == Encoding.UTF8.CodePage
                 ? stream
                 : Encoding.CreateTranscodingStream(stream, _encoding, Encoding.UTF8, leaveOpen: false);
@@ -183,11 +183,7 @@ namespace ETL_SQL.Connectors.Json
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".json", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
@@ -225,7 +221,7 @@ namespace ETL_SQL.Connectors.Json
 
             try
             {
-                using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 return await JsonExtractor.GetColumnsAsync(stream, _rootPath, effectiveCancellationToken);
             }
             catch (Exception ex) { _logger.Debug("[JsonDataSource.GetColumnsAsync] Failed to read columns from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }

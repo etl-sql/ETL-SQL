@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Core.Common
 {
@@ -43,17 +45,18 @@ namespace ETL_SQL.Core.Common
 
         /// <summary>
         /// Makes the name say what is in the file: <c>.zip</c> for compressed content, then <c>.pgp</c> for
-        /// OpenPGP or <c>.etlenc</c> for the ETL-SQL format. <c>sales.csv</c> becomes <c>sales.csv.zip.pgp</c>.
+        /// OpenPGP or <c>.etlenc</c> for the ETL-SQL format. <c>sales.csv</c> becomes <c>sales.csv.pgp</c>, and
+        /// <c>sales.zip</c> or <c>sales.zip.pgp</c> with <c>sales.csv</c> inside.
         /// </summary>
         public static string CoerceFilePathExtension(string path, bool encrypt, bool compress, bool internalFormat = false)
         {
             if (string.IsNullOrEmpty(path) || (!encrypt && !compress)) return path;
 
-            // COMPAT_BREAK: 0.24. Encrypted and compressed files ended in .zip, which no ZIP tool could open.
+            // COMPAT_BREAK: 0.24. sales.csv became sales.csv.zip, also when it was encrypted and no ZIP tool could open it.
             var content = WithoutEncryptedExtension(path);
             var given = path[content.Length..];
             var isZip = content.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
-            if (compress && !isZip) content += ".zip";
+            if (compress && !isZip) content = ReplaceExtension(content);
             else if (!compress && isZip) content = content[..^4];
             if (!encrypt) return content;
 
@@ -70,14 +73,91 @@ namespace ETL_SQL.Core.Common
             return path;
         }
 
-        /// <summary>The name of the file inside the ZIP at <paramref name="path"/>.</summary>
-        public static string ZipEntryName(string path)
+        // A name that is only an extension, such as .csv, keeps it.
+        private static string ReplaceExtension(string path) =>
+            System.IO.Path.GetFileNameWithoutExtension(path).Length == 0 ? path + ".zip" : System.IO.Path.ChangeExtension(path, ".zip");
+
+        private static bool IsZipName(string path) =>
+            WithoutEncryptedExtension(path).EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The name of the file inside the ZIP of a connection to <paramref name="givenPath"/>: <c>sales.csv</c> for
+        /// <c>sales.csv</c> and <c>sales.csv.zip</c>, and with <paramref name="extension"/> for <c>sales.zip</c>.
+        /// </summary>
+        public static string ZipEntryName(string givenPath, string extension)
         {
-            var name = WithoutEncryptedExtension(System.IO.Path.GetFileName(path));
-            return name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+            var name = WithoutEncryptedExtension(System.IO.Path.GetFileName(givenPath));
+            if (IsZipName(name)) name = name[..^4];
+            return System.IO.Path.HasExtension(name) ? name : name + extension;
         }
 
-        public static Stream OpenReadStream(string filePath, EncryptionOptions encryption, bool compress, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Writes <paramref name="contentFile"/> as the one file of a new ZIP. Fails when the ZIP it would replace holds
+        /// another kind of file: <c>sales.csv</c> and <c>sales.json</c> both become <c>sales.zip</c> (#539).
+        /// </summary>
+        public static void WriteZip(string zipFile, string contentFile, string targetPath, string givenPath, string extension, EncryptionOptions encryption)
+        {
+            if (System.IO.File.Exists(targetPath) && encryption.CanRead)
+            {
+                using var existing = OpenZip(targetPath, encryption);
+                if (existing != null) FindEntry(existing.Archive, targetPath, givenPath, replacing: true);
+            }
+            using var zip = System.IO.Compression.ZipFile.Open(zipFile, System.IO.Compression.ZipArchiveMode.Create);
+            zip.CreateEntryFromFile(contentFile, ZipEntryName(givenPath, extension));
+        }
+
+        private sealed record OpenArchive(System.IO.Compression.ZipArchive Archive, Stream Content) : IDisposable
+        {
+            public void Dispose()
+            {
+                Archive.Dispose();
+                Content.Dispose();
+            }
+        }
+
+        // Null for a file that this connection cannot open. Replacing such a file is allowed, as it is for any other name.
+        private static OpenArchive? OpenZip(string path, EncryptionOptions encryption)
+        {
+            Stream? content = null;
+            try
+            {
+                content = encryption.OpenDecrypted(path);
+                return new OpenArchive(new System.IO.Compression.ZipArchive(content, System.IO.Compression.ZipArchiveMode.Read), content);
+            }
+            catch (Exception ex) when (ex is ExecutionException or InvalidDataException)
+            {
+                content?.Dispose();
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The file to read in a ZIP: the one with the name the connection gives, or else the first. When the name of the
+        /// ZIP came from another name, a file of another kind is not the content of this connection.
+        /// </summary>
+        private static System.IO.Compression.ZipArchiveEntry? FindEntry(System.IO.Compression.ZipArchive archive, string zipPath, string? givenPath,
+            bool replacing = false)
+        {
+            var first = archive.Entries.FirstOrDefault();
+            if (first == null || givenPath == null) return first;
+            var name = WithoutEncryptedExtension(System.IO.Path.GetFileName(givenPath));
+            var named = archive.Entries.FirstOrDefault(e => e.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (named != null && !replacing) return named;
+
+            var isDerivedName = !IsZipName(givenPath) && System.IO.Path.HasExtension(name) && WithoutEncryptedExtension(System.IO.Path.GetFileName(zipPath))
+                .Equals(ReplaceExtension(name), StringComparison.OrdinalIgnoreCase);
+            var other = archive.Entries.FirstOrDefault(e => System.IO.Path.GetExtension(e.Name) is { Length: > 0 } extension
+                && !extension.Equals(System.IO.Path.GetExtension(name), StringComparison.OrdinalIgnoreCase));
+            if (isDerivedName && other != null)
+                throw new ExecutionException(
+                    $"'{System.IO.Path.GetFileName(zipPath)}' holds '{other.Name}', which is not the file of this connection, '{name}'. " +
+                    $"Files that differ only in their extension share one ZIP name. Give the ZIP its own name in PATH, such as '{name}.zip'.");
+            return named ?? first;
+        }
+
+        /// <param name="givenPath">The path the connection gives, which says which file of a ZIP to read.</param>
+        public static Stream OpenReadStream(string filePath, EncryptionOptions encryption, bool compress, CancellationToken cancellationToken = default,
+            string? givenPath = null)
         {
             var content = encryption.OpenDecrypted(filePath, cancellationToken);
             if (!compress || (!encryption.Enabled && !filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
@@ -86,7 +166,7 @@ namespace ETL_SQL.Core.Common
             try
             {
                 var archive = new System.IO.Compression.ZipArchive(content, System.IO.Compression.ZipArchiveMode.Read);
-                if (archive.Entries.FirstOrDefault() is { } entry)
+                if (FindEntry(archive, filePath, givenPath) is { } entry)
                     return new ChainedStream(entry.Open(), archive, content);
                 archive.Dispose();
                 return content;

@@ -126,13 +126,23 @@ public sealed class FilePasswordPgpTests : IDisposable
     }
 
     [Fact]
-    public async Task DecryptFile_CanRequireAnIntegrityCheck()
+    public async Task WithoutAnIntegrityCheck_PasswordFilesAreRefused_UnlessTheStatementAllowsIt()
     {
         PgpInspector.WriteWithPassword(P("partner.csv.pgp"), Password, System.Text.Encoding.UTF8.GetBytes(Content), integrity: false);
-        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(
-            $"DECRYPT FILE '{P("partner.csv.pgp")}' PASSWORD '{Password}' WITH (PGP_REQUIRE_INTEGRITY = ON);"));
-        Assert.Contains("integrity", error.Message);
-        Assert.False(File.Exists(P("partner.csv")));
+        foreach (var sql in new[]
+        {
+            $"DECRYPT FILE '{P("partner.csv.pgp")}' PASSWORD '{Password}';",
+            $"DECRYPT DIRECTORY '{_root}' TO '{P("plain")}' PASSWORD '{Password}';",
+        })
+        {
+            var error = await Assert.ThrowsAnyAsync<ExecutionException>(() => RunAsync(sql));
+            Assert.Contains("no integrity check", error.Message);
+            Assert.Contains("PGP_REQUIRE_INTEGRITY = OFF", error.Message);
+        }
+        Assert.Empty(Directory.GetFiles(_root, "partner.csv", SearchOption.AllDirectories));
+
+        await RunAsync($"DECRYPT FILE '{P("partner.csv.pgp")}' PASSWORD '{Password}' WITH (PGP_REQUIRE_INTEGRITY = OFF);");
+        Assert.Equal(Content, File.ReadAllText(P("partner.csv")));
     }
 
     [Fact]

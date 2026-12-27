@@ -60,6 +60,8 @@ public class EncryptionOptions
     /// <summary>How PGP output is written. Also set when encryption is off, so a wrong value always fails.</summary>
     public PgpProfile Pgp { get; } = PgpProfile.Default;
     public bool RequireIntegrity { get; }
+    /// <summary>False when the key is a public one, which only writes.</summary>
+    public bool CanRead => !Enabled || PgpKey == null || !PgpFactory.HoldsOnlyPublicKeys(PgpKey);
 
     /// <summary>True for files only ETL-SQL reads. They keep its own format.</summary>
     private bool UsesInternalFormat => IsMachineBound || _isPortal || _isDatasetFile;
@@ -126,7 +128,8 @@ public class EncryptionOptions
         SigningKey = Text(options, "SIGNING_KEY");
         SigningPassword = Text(options, "SIGNING_PASSWORD");
         VerifyKey = Text(options, "VERIFY_KEY");
-        RequireIntegrity = Switch(options, "PGP_REQUIRE_INTEGRITY") ?? false;
+        // A file without an integrity check could have been changed, so reading one is an explicit choice.
+        RequireIntegrity = Switch(options, "PGP_REQUIRE_INTEGRITY") ?? true;
         Pgp = PgpProfile.FromOptions(
             Text(options, "PGP_CIPHER"), Text(options, "PGP_HASH"), Text(options, "PGP_COMPRESSION"),
             Switch(options, "PGP_ARMOR"), Switch(options, "PGP_ALLOW_LEGACY") ?? false);
@@ -213,15 +216,15 @@ public class EncryptionOptions
         _isDatasetFile ? path : FileConnectorPathHelper.CoerceFilePathExtension(path, Enabled, compress, UsesInternalFormat);
 
     /// <summary>
-    /// The file a connection reads: <paramref name="writePath"/>, or, when that does not exist, an encrypted
-    /// file under the name the script gives or the name versions before 0.24 used.
+    /// The file a connection reads: <paramref name="writePath"/>, or, when that does not exist, a file under the
+    /// name the script gives or the name versions before 0.24 used.
     /// </summary>
     public string ReadPath(string writePath, string givenPath, bool compress)
     {
-        if (!Enabled || _isDatasetFile || File.Exists(writePath)) return writePath;
-        string[] others = compress
-            ? [givenPath, FileConnectorPathHelper.CoerceFilePathExtension(givenPath, encrypt: false, compress: true)]
-            : [givenPath, givenPath + ".pgp"];
+        if (_isDatasetFile || (!Enabled && !compress) || File.Exists(writePath)) return writePath;
+        var oldZip = FileConnectorPathHelper.WithoutEncryptedExtension(givenPath) + ".zip";
+        if (!Enabled) return File.Exists(oldZip) ? oldZip : writePath;
+        string[] others = compress ? [givenPath, oldZip, oldZip + ".pgp"] : [givenPath, givenPath + ".pgp"];
         foreach (var other in others)
         {
             // Without COMPRESS a .zip would be read as if it were the data.
@@ -266,7 +269,7 @@ public class EncryptionOptions
                 : CryptoUtils.DecryptFileWithPassword(inputFile, outputFile, Password, true, RequireIntegrity, Algorithm, cancellationToken);
             if (!result.IntegrityProtected)
                 _logger?.Warning($"'{Path.GetFileName(inputFile)}' has no integrity check (an old PGP format), so a change to it would not be detected. " +
-                    "Ask the sender for a current PGP format, or set PGP_REQUIRE_INTEGRITY = ON to refuse such files.");
+                    "Ask the sender for a current PGP format.");
         }
     }
 

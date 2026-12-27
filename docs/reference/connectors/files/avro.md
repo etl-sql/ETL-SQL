@@ -29,6 +29,8 @@ schema file.
 >   existing file fails and leaves the file as it was; `SELECT … INTO` replaces it.
 > - **Old files stay readable.** A file from before 0.24 is found under its old name and read with the same
 >   `PASSWORD` or `KEYFILE`. The next write makes a PGP file beside it.
+> - **A PGP file without an integrity check is refused.** Only old PGP software writes such files.
+>   `PGP_REQUIRE_INTEGRITY=OFF` reads one anyway, unless your organization forbids it.
 > - `ENCRYPT=ON` without a key is an error, and so is an option that would have no effect.
 
 ## Authentication

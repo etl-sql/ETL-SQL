@@ -80,7 +80,7 @@ namespace ETL_SQL.Connectors.Xml
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
             FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+            Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
 
             try
             {
@@ -377,11 +377,7 @@ namespace ETL_SQL.Connectors.Xml
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".xml", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
@@ -421,7 +417,7 @@ namespace ETL_SQL.Connectors.Xml
             if (!System.IO.File.Exists(ReadPath) || new System.IO.FileInfo(ReadPath).Length == 0) return null;
 
             XDocument document;
-            await using (var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress))
+            await using (var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath))
             using (var textReader = new StreamReader(stream, _encoding))
             {
                 document = await XDocument.LoadAsync(textReader, LoadOptions.None, cancellationToken);

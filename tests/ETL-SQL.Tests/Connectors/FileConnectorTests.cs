@@ -546,8 +546,8 @@ namespace ETL_SQL.Tests.Connectors
 
             var ds = new FlatFileDataSource(Ctx, outPath, opts);
 
-            // #539: the name says both, compressed first and then encrypted
-            Assert.EndsWith(".csv.zip.pgp", ds.Path);
+            // #539: the name says both, compressed first and then encrypted; the CSV is inside
+            Assert.EndsWith(".zip.pgp", ds.Path);
 
             var dt = new ETL_SQL.Data.DataTable();
             dt.SetColumns(new[] { "id", "name" });

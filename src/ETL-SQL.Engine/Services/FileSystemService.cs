@@ -110,7 +110,7 @@ public class FileSystemService
         }
     }
 
-    public async Task DecryptDirectory(string sourceDir, string destDir, string password, bool overwrite, IExecutionContext context, bool requireIntegrity = false)
+    public async Task DecryptDirectory(string sourceDir, string destDir, string password, bool overwrite, IExecutionContext context)
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
         sourceDir = authorizer.Authorize(context, sourceDir, FileSystemAccessKind.Enumerate,
@@ -127,13 +127,13 @@ public class FileSystemService
             string destFile = authorizer.Authorize(context,
                 Path.Combine(destDir, Path.GetFileNameWithoutExtension(file)),
                 FileSystemAccessKind.Write).CanonicalPath;
-            await Task.Run(() => CryptoUtils.DecryptFileWithPassword(sourceFile, destFile, password, overwrite, requireIntegrity, cancellationToken: context.CancellationToken));
+            await Task.Run(() => CryptoUtils.DecryptFileWithPassword(sourceFile, destFile, password, overwrite, requireIntegrity: true, cancellationToken: context.CancellationToken));
         }
         foreach (string subDir in Directory.GetDirectories(sourceDir))
         {
             using (context.EnterRecursiveScope())
             {
-                await DecryptDirectory(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), password, overwrite, context, requireIntegrity);
+                await DecryptDirectory(subDir, Path.Combine(destDir, Path.GetFileName(subDir)), password, overwrite, context);
             }
         }
     }

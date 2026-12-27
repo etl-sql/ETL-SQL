@@ -588,7 +588,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
             ValidateFileAccess();
 
-            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             using var reader = new StreamReader(stream, _encoding);
             var recordReader = OpenRecordReader(reader);
 
@@ -1100,7 +1100,7 @@ namespace ETL_SQL.Connectors.FlatFile
                         // A compressed or encrypted file is staged as its plain content, so the new
                         // rows are appended to the existing rows and the whole file is re-packed.
                         // Copying nothing here published a file holding only the new batch.
-                        await using var existing = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                        await using var existing = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                         await using var staged = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None);
                         await existing.CopyToAsync(staged, effectiveCancellationToken);
                     }
@@ -1277,11 +1277,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = FileConnectorPathHelper.ZipEntryName(_filePath);
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".csv", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
@@ -1334,7 +1330,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 }
                 else
                 {
-                    using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+                    using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                     using var reader = new StreamReader(stream, _encoding);
                     var recordReader = OpenRecordReader(reader);
                     for (int i = 0; i < _startAtRows; i++)
@@ -1373,7 +1369,7 @@ namespace ETL_SQL.Connectors.FlatFile
             FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
             FileSourceAcquisition.EnsureOpenable(ReadPath);
             ValidateFileAccess();
-            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress);
+            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             using var reader = new StreamReader(stream, _encoding);
             var recordReader = OpenRecordReader(reader);
             for (int i = 0; i < _startAtRows; i++)

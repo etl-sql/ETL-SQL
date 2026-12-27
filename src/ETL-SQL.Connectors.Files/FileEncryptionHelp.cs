@@ -33,7 +33,7 @@ internal static class FileEncryptionHelp
 
     public const string Text =
         "  ENCRYPT: ON | OFF | PASSWORD | PGP_KEY | MACHINE | PORTAL. ON writes standard OpenPGP that other tools open;\n" +
-        "    it adds .pgp to the name (.zip.pgp with COMPRESS). MACHINE and PORTAL files (.etlenc) open only in ETL-SQL.\n" +
+        "    sales.csv becomes sales.csv.pgp (sales.zip.pgp with COMPRESS). MACHINE and PORTAL files (.etlenc) open only in ETL-SQL.\n" +
         "  PASSWORD: Password for the file. Use PGP_KEY instead for a partner or an automated system.\n" +
         "  PGP_KEY: The recipient's public key to write, or your private key to read, with its PASSPHRASE.\n" +
         "  SIGNING_KEY, SIGNING_PASSWORD: Your private key and its passphrase, to sign the file. VERIFY_KEY: the sender's\n" +

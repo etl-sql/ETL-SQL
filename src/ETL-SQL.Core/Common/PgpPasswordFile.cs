@@ -18,6 +18,9 @@ namespace ETL_SQL.Common;
 internal static class PgpPasswordFile
 {
     // RFC 4880 §3.7.1.3: the count is stored in one byte, and 0xFF is the highest, 65,011,712.
+    public const string NoIntegrityHelp = "No output was written. Ask the sender for a current PGP format, or, if your organization allows it, "
+        + "set PGP_REQUIRE_INTEGRITY = OFF on the connection or on DECRYPT FILE to read it anyway.";
+
     private const byte CodedCount = 0xFF;
     private const long Count = (16L + (CodedCount & 15)) << ((CodedCount >> 4) + 6);
     private const int SaltSize = 8;
@@ -162,7 +165,7 @@ internal static class PgpPasswordFile
             ?? throw new ExecutionException($"Could not decrypt '{name}': it was encrypted for a key, not with a password. Use PGP_KEY with your private key.");
         var integrityProtected = data.IsIntegrityProtected();
         if (requireIntegrity && !integrityProtected)
-            throw new ExecutionException($"Could not decrypt '{name}': it has no integrity check (an old PGP format), so a change to it cannot be detected. No output was written.");
+            throw new ExecutionException($"Could not decrypt '{name}': it has no integrity check (an old PGP format), so a change to it cannot be detected. " + NoIntegrityHelp);
 
         const string wrong = "the password is wrong, or the file was changed after it was encrypted.";
         using var clear = Guard(name, wrong, () => data.GetDataStreamUtf8(password.ToCharArray()));

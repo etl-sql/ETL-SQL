@@ -22,7 +22,7 @@ Aliases: `XLSX`, `XLS`
 | `IGNORE_EXTRA_COLUMNS` | `ON`/`OFF` — omit source columns not present in the template schema | No |
 | `NULL_MISSING_COLUMNS` | `ON`/`OFF` — include template columns missing from the source and fill with `NULL` | No |
 | `MAP_BY_HEADER_NAME` | `ON`/`OFF` — align by case-insensitive header name instead of position; requires unique source headers | No |
-| `COMPRESS` | `ON`/`OFF` — store the file as a ZIP archive (one entry); `.zip` is added to the name (default: `OFF`) | No |
+| `COMPRESS` | `ON`/`OFF` — store the file as a ZIP archive (one entry); the extension becomes `.zip` (default: `OFF`) | No |
 | `ENCRYPT` | `ON`/`OFF` (default). `ON` writes standard OpenPGP with `PASSWORD` or `PGP_KEY`, and adds `.pgp` to the name. `MACHINE` and `PORTAL` write a file that only ETL-SQL opens (`.etlenc`) | No |
 | `PASSWORD` | Password for the file | With `ENCRYPT=ON`, this or `PGP_KEY` |
 | `PGP_KEY` | PGP key file: the recipient's public key to write, or your private key to read. With the private key, one connection writes and reads | With `ENCRYPT=ON`, this or `PASSWORD` |
@@ -40,12 +40,18 @@ Aliases: `XLSX`, `XLS`
 >
 > - **Any OpenPGP tool opens the file**, such as GnuPG, Gpg4win or Kleopatra. Use `PGP_KEY` for a partner or
 >   an automated system, and `PASSWORD` for a person. Send a password separately from the file.
-> - **The name says what is in the file.** `COMPRESS=ON` gives `report.xlsx.zip`, `ENCRYPT=ON` gives `report.xlsx.pgp`,
->   and both give `report.xlsx.zip.pgp`: compressed first, then encrypted. Use the name you give, or the full one.
+> - **The name says what is in the file.** `COMPRESS=ON` gives `report.zip` with `report.xlsx` inside,
+>   `ENCRYPT=ON` gives `report.xlsx.pgp`, and both give `report.zip.pgp`: compressed first, then encrypted. In `PATH`, use
+>   the plain name or the full one.
+> - **Files that differ only in their extension share one ZIP name.** `sales.csv` and `sales.json` both become
+>   `sales.zip`. A write that would replace the other file fails, except with only a public key, which can't look
+>   inside. Give each its own name, such as `PATH='sales.csv.zip'`.
 > - **Reading and adding rows** needs the password or the private key. With only a public key, `INSERT` into an
 >   existing file fails and leaves the file as it was; `SELECT … INTO` replaces it.
 > - **Old files stay readable.** A file from before 0.24 is found under its old name and read with the same
 >   `PASSWORD` or `KEYFILE`. The next write makes a PGP file beside it.
+> - **A PGP file without an integrity check is refused.** Only old PGP software writes such files.
+>   `PGP_REQUIRE_INTEGRITY=OFF` reads one anyway, unless your organization forbids it.
 > - `ENCRYPT=ON` without a key is an error, and so is an option that would have no effect.
 
 > [!WARNING]
@@ -80,7 +86,7 @@ CREATE CONNECTION xl_src AS EXCEL('C:\Reports\Q4.xlsx', SHEET='Summary', HEADER=
 -- Second worksheet, skipping 4 banner rows so row 5 is the header
 CREATE CONNECTION xl_messy AS EXCEL('C:\Reports\Monthly.xlsx', SHEET_INDEX=2, START_ROW=5, HEADER=ON);
 
--- Compress and encrypt: writes report.xlsx.zip.pgp
+-- Compress and encrypt: writes report.zip.pgp
 CREATE CONNECTION xl_out AS EXCEL(PATH='C:\Secure\payroll.xlsx', COMPRESS=ON, ENCRYPT=ON, PASSWORD='SECRET:payroll/file_key');
 INSERT INTO xl_out.FILE SELECT * FROM #payroll;
 SELECT * FROM xl_out.FILE;

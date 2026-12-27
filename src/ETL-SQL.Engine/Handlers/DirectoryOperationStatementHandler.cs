@@ -13,7 +13,6 @@ using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
 using ETL_SQL.Services;
-using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
 
@@ -22,14 +21,13 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class DirectoryOperationStatementHandler(
     ILogger logger,
-    IConnectorRegistry? connectorRegistry = null,
-    IConfiguration? configuration = null) : IStatementHandler
+    IConnectorRegistry? connectorRegistry = null) : IStatementHandler
 {
     private readonly ILogger _logger = logger;
     private readonly IConnectorRegistry? _connectorRegistry = connectorRegistry;
     public Type SupportedStatementType => typeof(DirectoryOperationStatement);
 
-    public DirectoryOperationStatementHandler(ILogger logger) : this(logger, null, null) { }
+    public DirectoryOperationStatementHandler(ILogger logger) : this(logger, null) { }
 
     /// <summary>Executes the directory operation, resolving paths and performing filesystem actions.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)
@@ -552,9 +550,7 @@ public class DirectoryOperationStatementHandler(
                         // The master password protects script secrets, not files (ROADMAP FO09).
                         if (string.IsNullOrEmpty(pwd))
                             throw new ExecutionException("DECRYPT DIRECTORY requires a PASSWORD clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                        var requireIntegrity = PgpCryptoPolicy.RequireIntegrity(
-                            OperationPolicyBoundary.Refresh(context, "DECRYPT DIRECTORY"), configuration, statementOption: false);
-                        await MutationGuard.LocalFileAsync(operation, () => fsService.DecryptDirectory(path, dest, pwd, overwrite, context, requireIntegrity));
+                        await MutationGuard.LocalFileAsync(operation, () => fsService.DecryptDirectory(path, dest, pwd, overwrite, context));
                         _logger.WriteLine($"Directory decrypted: {path} -> {dest}", ConsoleColor.Green);
                     }
                     break;

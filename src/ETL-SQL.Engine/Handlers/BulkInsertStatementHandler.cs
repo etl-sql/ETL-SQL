@@ -10,13 +10,14 @@ using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
 /// Handles the BULK INSERT statement, providing high-performance data loading from flat files into target tables.
 /// Supports FIELDTERMINATOR, ROWTERMINATOR, FIRSTROW, and batching.
 /// </summary>
-public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, ILogger logger) : IStatementHandler
+public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, ILogger logger, IConfiguration? configuration = null) : IStatementHandler
 {
     private readonly IConnectorRegistry _connectorRegistry = connectorRegistry;
     private readonly ILogger _logger = logger;
@@ -111,6 +112,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
             if (ffOptions.ContainsKey(opt.Key) || StatementOptions.Contains(opt.Key)) continue;
             ffOptions[opt.Key] = opt.Value;
         }
+        PgpCryptoPolicy.ApplyToConnection(connector, ffOptions, context, configuration, _logger, "BULK INSERT");
 
         // 4. Create the source to avoid circular dependency
         List<ColumnDefinition>? destColumnDefs = null;
