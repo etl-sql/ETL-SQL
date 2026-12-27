@@ -1,10 +1,15 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Governance.WorkerProtocol;
 using ETL_SQL.Core.Spill;
+using Microsoft.Win32.SafeHandles;
 
 namespace ETL_SQL.Core.Common;
 
@@ -80,14 +85,15 @@ public static class PrivateWorkFolders
                     Delete(folder);
                     removed++;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex)
                 {
-                    // Gone means that another run removed it first.
+                    // Whatever is wrong with an old folder must not stop the program that starts. Gone means
+                    // that another run removed it first.
                     if (Directory.Exists(folder)) log?.Invoke($"Could not remove the private folder '{folder}' of an earlier run: {ex.Message}");
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
             log?.Invoke($"Could not look for private folders of earlier runs in '{tempRoot}': {ex.Message}");
         }
@@ -97,15 +103,53 @@ public static class PrivateWorkFolders
     }
 
     /// <summary>
-    /// Whether this account made <paramref name="folder"/>. Others can add folders to a shared temporary folder on Linux,
-    /// with content that would stop or mislead the cleanup.
+    /// Whether this account made <paramref name="folder"/>. Others can add folders to a shared temporary folder, such as
+    /// /tmp or the one of Windows services, with content that would stop or mislead the cleanup. The owner of a link is
+    /// that of the link itself. What this account owns there, others cannot replace afterwards.
     /// </summary>
-    internal static bool IsOwn(string folder)
+    internal static bool IsOwn(string folder) =>
+        OperatingSystem.IsWindows() ? IsOwnOnWindows(folder) : UnixOwner(folder) == ToolPathGuard.GetEffectiveUnixUid();
+
+    /// <summary>The user id of the owner, or null when it cannot be read.</summary>
+    /// <param name="folder">The folder, or a link.</param>
+    /// <param name="read">How to read it first; the system call when null.</param>
+    internal static uint? UnixOwner(string folder, Func<string, uint?>? read = null)
     {
-        if (OperatingSystem.IsWindows()) return true;
-        if (WorkerFileIdentity.IsSupported) return WorkerFileIdentity.OwnerOf(folder) == ToolPathGuard.GetEffectiveUnixUid();
-        return Path.GetDirectoryName(folder) is { } parent && SpillRootOwnership.ParentIsPrivate(parent);
+        try
+        {
+            return (read ?? WorkerFileIdentity.OwnerOf)(folder) ?? OwnerFromStat(folder);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Linux before glibc 2.33, such as RHEL 8.
+            return OwnerFromStat(folder);
+        }
     }
+
+    private static uint? OwnerFromStat(string folder) => ToolPathGuard.TryGetUnixOwnerUid(folder, out var owner) ? owner : null;
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsOwnOnWindows(string folder)
+    {
+        const uint readControl = 0x00020000, shareAll = 7, openExisting = 3, backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
+        using var handle = CreateFileW(folder, readControl, shareAll, 0, openExisting, backupSemantics | openReparsePoint, 0);
+        if (handle.IsInvalid) return false;
+        GetKernelObjectSecurity(handle, (uint)SecurityInfos.Owner, null, 0, out var length);
+        var descriptor = new byte[length];
+        if (length == 0 || !GetKernelObjectSecurity(handle, (uint)SecurityInfos.Owner, descriptor, length, out _)) return false;
+        var owner = new RawSecurityDescriptor(descriptor, 0).Owner;
+        // What an administrator creates can belong to the group instead of the user.
+        using var identity = WindowsIdentity.GetCurrent();
+        return owner != null && (owner == identity.User || owner == identity.Owner);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security,
+        uint disposition, uint flags, nint template);
+
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[]? descriptor, uint length, out uint needed);
 
     private static bool IsOver(string folder)
     {

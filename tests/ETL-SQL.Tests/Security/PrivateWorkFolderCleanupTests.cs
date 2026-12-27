@@ -116,15 +116,56 @@ public sealed class PrivateWorkFolderCleanupTests : IDisposable
         Assert.True(File.Exists(Path.Combine(target, "content")));
     }
 
+    /// <summary>A service on Windows uses a temporary folder that other accounts can write to, as every account on Linux does.</summary>
+    [Fact]
+    public void AnotherAccountsFolderIsNotOurs()
+    {
+        Assert.True(PrivateWorkFolders.IsOwn(_root));
+        Assert.False(PrivateWorkFolders.IsOwn(Path.Combine(_root, "missing")));
+        if (OperatingSystem.IsWindows())
+            Assert.False(PrivateWorkFolders.IsOwn(Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
+        else
+            // The root of the file system belongs to another account, or, for a test run as root, to this one.
+            Assert.Equal(Environment.IsPrivilegedProcess, PrivateWorkFolders.IsOwn("/"));
+    }
+
+    /// <summary>Linux before glibc 2.33, such as RHEL 8, has no lstat to call. That must not stop the program that cleans up.</summary>
     [UnixFact]
     [Trait("Platform", "Unix")]
     [Trait("Category", "Integration")]
-    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    public void OnLinux_AnotherAccountsFolderIsNotOurs()
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void WithoutLstat_TheOwnerIsReadAnotherWay()
     {
-        Assert.True(PrivateWorkFolders.IsOwn(_root));
-        // The root of the file system belongs to another account, or, for a test run as root, to this one.
-        Assert.Equal(Environment.IsPrivilegedProcess, PrivateWorkFolders.IsOwn("/"));
+        Func<string, uint?> missing = _ => throw new EntryPointNotFoundException("lstat");
+        Assert.Equal(PrivateWorkFolders.UnixOwner(_root), PrivateWorkFolders.UnixOwner(_root, missing));
+        Assert.NotNull(PrivateWorkFolders.UnixOwner(_root, missing));
+        Assert.Equal(0u, PrivateWorkFolders.UnixOwner("/", missing));
+    }
+
+    /// <summary>The owner is that of a link itself, so a link to a folder of this account does not pass as one.</summary>
+    [WindowsFact]
+    [Trait("Platform", "Windows")]
+    public async Task OnWindows_AJunctionIsNotFollowed()
+    {
+        var target = Path.Combine(_root, "target");
+        Directory.Move(Folder(_root, "real", DeadOwner), target);
+        var link = Path.Combine(_root, "etlsql-work-link");
+        await Junction(link, target);
+        var toWindows = Path.Combine(_root, "to-windows");
+        await Junction(toWindows, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+
+        Assert.Equal(0, PrivateWorkFolders.RemoveAbandoned(_root, _log.Add));
+        Assert.True(File.Exists(Path.Combine(target, "content")));
+        Assert.True(PrivateWorkFolders.IsOwn(toWindows), "This is the owner of the target, not of the link.");
+        Directory.Delete(link);
+        Directory.Delete(toWindows);
+    }
+
+    private static async Task Junction(string link, string target)
+    {
+        using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
     }
 
     /// <summary>Two real processes: the export still runs, then it is killed, then the next run starts.</summary>
