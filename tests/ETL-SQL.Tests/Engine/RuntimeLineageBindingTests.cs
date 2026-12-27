@@ -348,11 +348,11 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         Assert.Contains(ev.LineageTracker.GetFullLineage(), e => e.TargetTable == expected && e.TargetColumn == "id");
     }
 
-    /// <summary>The Markdown export follows the same rule for a formula as OpenLineage and the lineage store.</summary>
+    /// <summary>One rule for the Markdown export, the OpenLineage export and the lineage store.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task MarkdownLeavesOutAFormulaThatMayNameAHiddenTable(bool hidden)
+    public async Task AFormulaThatLeavesTheSessionShowsNoHiddenTableAndNoSecret(bool hidden)
     {
         await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
         var ev = services.GetRequiredService<Evaluator>();
@@ -366,12 +366,18 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         var path = FileName("formula.md");
         await ev.Evaluate(Parse($"EXPORT LINEAGE FOR #o AS MARKDOWN TO '{path.Replace("'", "''")}';"));
         var markdown = await File.ReadAllTextAsync(path);
-        Assert.Equal(!hidden, markdown.Contains("server_x"));
         Assert.Contains("| LOWER(b) |", markdown);
-        Assert.Contains("CONCAT(c, ", markdown);
-        Assert.DoesNotContain("hunter22", markdown);
-        Assert.Equal(!hidden, OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job").Contains("server_x"));
-        Assert.Equal(!hidden, ev.LineageTracker.GetLineageToStore().Any(e => e.TransformationExpression?.Contains("server_x") == true));
+        var openLineage = OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job");
+        var stored = string.Join("\n", ev.LineageTracker.GetLineageToStore().Select(e => e.TransformationExpression));
+        foreach (var output in new[] { markdown, openLineage, stored })
+        {
+            Assert.Equal(!hidden, output.Contains("server_x"));
+            Assert.Contains("LOWER(b)", output);
+            Assert.Contains("CONCAT(c, ", output);
+            Assert.DoesNotContain("hunter22", output);
+        }
+        // The session keeps what the script says.
+        Assert.Contains(ev.LineageTracker.GetFullLineage(), e => e.TransformationExpression?.Contains("hunter22") == true);
     }
 
     [Fact]

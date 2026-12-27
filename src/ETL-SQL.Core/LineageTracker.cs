@@ -1,3 +1,4 @@
+using ETL_SQL.Core.Common;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -119,9 +120,10 @@ public static class LineageFormula
     /// <summary>
     /// The formula of a column for anything that leaves the session; null if it has to stay out. It can name a table
     /// with its server or project. Quotes and spaces allow many spellings, so such a formula is left out as a whole.
+    /// Secret values are masked.
     /// </summary>
     public static string? FormulaToShare(this ILineageTracker tracker, LineageEntry entry) =>
-        tracker.NoSaveConnection && LineageName.MayNameATable(entry.TransformationExpression) ? null : entry.TransformationExpression;
+        tracker.NoSaveConnection && LineageName.MayNameATable(entry.TransformationExpression) ? null : SecretRedactor.Redact(entry.TransformationExpression);
 }
 
 public class LineageTracker : ILineageTracker
