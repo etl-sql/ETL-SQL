@@ -134,7 +134,29 @@ namespace ETL_SQL.Engine.Storage
                 Operation: e.Operation.ToLowerInvariant(),
                 Sources: string.Join("|", e.SourceTables).ToLowerInvariant(),
                 SourceColumns: string.Join("|", e.SourceColumns).ToLowerInvariant()))
-                .Select(MergeObservations);
+                .SelectMany(Statements).Select(MergeObservations);
+
+        /// <summary>
+        /// Different transformations are different statements (#532). The engine records no transformation, so its
+        /// record belongs to the statement at its position, or else to the nearest one before it.
+        /// </summary>
+        private static IEnumerable<IEnumerable<LineageEntry>> Statements(IEnumerable<LineageEntry> observations)
+        {
+            var all = observations.ToList();
+            static bool IsKnown(LineageEntry e) => e.TransformationKind != TransformationKind.Unknown || e.TransformationExpression != null;
+            var statements = all.Where(IsKnown).GroupBy(e => (e.TransformationKind, e.TransformationExpression))
+                .Select(g => g.ToList()).ToList();
+            if (statements.Count < 2) return [all];
+
+            var firstLines = statements.Select(s => s.Min(e => e.Line)).ToList();
+            foreach (var run in all.Where(e => !IsKnown(e)))
+            {
+                var nearest = Enumerable.Range(0, statements.Count)
+                    .OrderBy(i => firstLines[i] > run.Line).ThenBy(i => Math.Abs(firstLines[i] - run.Line)).First();
+                statements[nearest].Add(run);
+            }
+            return statements;
+        }
 
         internal static LineageEntry MergeObservations(IEnumerable<LineageEntry> observations)
         {
