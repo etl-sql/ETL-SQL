@@ -114,6 +114,16 @@ public class LineageEntry
     public override string ToString() => $"{Timestamp:yyyy-MM-dd HH:mm:ss} | {Operation,-12} | {TargetTable}{(TargetColumn != null ? "." + TargetColumn : "")} <- {string.Join(", ", SourceTables)}";
 }
 
+public static class LineageFormula
+{
+    /// <summary>
+    /// The formula of a column for anything that leaves the session; null if it has to stay out. It can name a table
+    /// with its server or project. Quotes and spaces allow many spellings, so such a formula is left out as a whole.
+    /// </summary>
+    public static string? FormulaToShare(this ILineageTracker tracker, LineageEntry entry) =>
+        tracker.NoSaveConnection && LineageName.MayNameATable(entry.TransformationExpression) ? null : entry.TransformationExpression;
+}
+
 public class LineageTracker : ILineageTracker
 {
     public Func<string, LineageSourceDescriptor>? ConnectionResolver { get; set; }
@@ -995,7 +1005,7 @@ public class LineageTracker : ILineageTracker
                 (copy.LineageNames, copy.BoundNamespaces, copy.ProjectTables) = (null, null, null);
                 copy.TargetTable = Stored(entry, entry.TargetTable, entry.TargetTablePhysical);
                 copy.SourceTables = entry.SourceTables.Select((table, i) => Stored(entry, table, entry.SourceTablesPhysical.ElementAtOrDefault(i))).ToList();
-                if (_noSaveConnection && LineageName.MayNameATable(entry.TransformationExpression)) copy.TransformationExpression = null;
+                copy.TransformationExpression = this.FormulaToShare(entry);
                 return copy;
             });
         }

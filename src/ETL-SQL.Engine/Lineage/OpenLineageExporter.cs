@@ -203,10 +203,7 @@ namespace ETL_SQL.Engine.Lineage
             (string ns, string name) Source(LineageEntry entry, int index) =>
                 Resolve(entry, entry.SourceTables[index], entry.SourceTablesPhysical.ElementAtOrDefault(index));
 
-            // The formula of a column can name a table with its server or project. Quotes and spaces allow
-            // many spellings, so a formula that may name a table is left out as a whole.
-            string Formula(LineageEntry entry) =>
-                entry.TransformationExpression is { } text && !(tracker.NoSaveConnection && LineageName.MayNameATable(text)) ? text : "";
+            string Formula(LineageEntry entry) => tracker.FormulaToShare(entry) ?? "";
 
             // Tells the importer that a name starts with a BigQuery project, which the "external" namespace does not say.
             string ProjectMark(LineageEntry entry, string table) =>

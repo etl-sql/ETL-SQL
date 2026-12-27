@@ -348,6 +348,32 @@ public sealed class RuntimeLineageBindingTests : IDisposable
         Assert.Contains(ev.LineageTracker.GetFullLineage(), e => e.TargetTable == expected && e.TargetColumn == "id");
     }
 
+    /// <summary>The Markdown export follows the same rule for a formula as OpenLineage and the lineage store.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MarkdownLeavesOutAFormulaThatMayNameAHiddenTable(bool hidden)
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var ev = services.GetRequiredService<Evaluator>();
+        ev.LineageEnabled = true;
+        ev.NoSaveConnection = hidden;
+        void Record(string column, string formula) => ev.LineageTracker.Record("#o", ["#s"], "SELECT INTO", column, [column],
+            transformationKind: TransformationKind.FunctionCall, transformationExpression: formula);
+        Record("a", "UPPER(server_x.sales.dbo.t.a)");
+        Record("b", "LOWER(b)");
+        Record("c", "CONCAT(c, 'password=hunter22')");
+        var path = FileName("formula.md");
+        await ev.Evaluate(Parse($"EXPORT LINEAGE FOR #o AS MARKDOWN TO '{path.Replace("'", "''")}';"));
+        var markdown = await File.ReadAllTextAsync(path);
+        Assert.Equal(!hidden, markdown.Contains("server_x"));
+        Assert.Contains("| LOWER(b) |", markdown);
+        Assert.Contains("CONCAT(c, ", markdown);
+        Assert.DoesNotContain("hunter22", markdown);
+        Assert.Equal(!hidden, OpenLineageExporter.BuildRunEvent(ev.LineageTracker, "run", "job").Contains("server_x"));
+        Assert.Equal(!hidden, ev.LineageTracker.GetLineageToStore().Any(e => e.TransformationExpression?.Contains("server_x") == true));
+    }
+
     [Fact]
     public async Task AuditDisplaysLogicalAndCapturedPhysicalNames()
     {

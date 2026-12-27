@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Analysis.Lineage;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
@@ -149,8 +150,9 @@ public class LineageStatementHandler : IStatementHandler
 
                 var target = Display(entry, entry.TargetTable, entry.TargetTableDisplay);
                 if (entry.TargetColumn != null) target += "." + entry.TargetColumn;
+                var formula = SecretRedactor.Redact(context.LineageTracker.FormulaToShare(entry)) ?? "";
                 var functions = string.Join(", ", entry.FunctionsApplied ?? []);
-                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {Cell(entry.Operation)} | {Cell(target)} | {Cell(sources)} | {Cell(metadataStr)} | {entry.TransformationKind} | {Cell(entry.TransformationExpression ?? "")} | {Cell(functions)} |");
+                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {Cell(entry.Operation)} | {Cell(target)} | {Cell(sources)} | {Cell(metadataStr)} | {entry.TransformationKind} | {Cell(formula)} | {Cell(functions)} |");
             }
 
             var dir = Path.GetDirectoryName(fullPath);
