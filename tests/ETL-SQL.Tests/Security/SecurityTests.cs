@@ -295,6 +295,7 @@ namespace ETL_SQL.Tests.Security
 
         /// <summary>macOS shows the data volume a second time under /System/Volumes/Data, without a link.</summary>
         [MacFact]
+        [Trait("Platform", "macOS")]
         public void OnMacOS_TheSecondNameOfAFolder_FollowsTheSameRules()
         {
             const string alias = "/System/Volumes/Data";
@@ -356,6 +357,7 @@ namespace ETL_SQL.Tests.Security
 
         /// <summary>A drive share such as \\localhost\D$ is another name for the drive.</summary>
         [WindowsFact]
+        [Trait("Platform", "Windows")]
         public void OnWindows_ADriveShare_FollowsTheRulesOfTheDrive()
         {
             var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);

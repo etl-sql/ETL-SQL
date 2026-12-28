@@ -31,6 +31,7 @@ namespace ETL_SQL.Tests.Core
         {
             if (method.IsDefined(typeof(WindowsFactAttribute)) || method.IsDefined(typeof(WindowsTheoryAttribute))) return "Windows";
             if (method.IsDefined(typeof(UnixFactAttribute))) return "Unix";
+            if (method.IsDefined(typeof(MacFactAttribute))) return "macOS";
             return null;
         }
 
