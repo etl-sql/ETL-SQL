@@ -89,6 +89,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("GET_JOB_STATE", async (args, ctx) =>
             {
                 if (args.Count < 1) throw new ExecutionException("GET_JOB_STATE requires at least 1 argument (key)");
+                Services.JobStateAccess.Require(ctx);
                 string? key = args[0]?.ToString();
                 if (string.IsNullOrEmpty(key)) return null;
 
@@ -115,6 +116,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("SET_JOB_STATE", (args, ctx) =>
             {
                 if (args.Count < 2) throw new ExecutionException("SET_JOB_STATE requires 2 arguments (key, value)");
+                Services.JobStateAccess.Require(ctx);
                 string? key = args[0]?.ToString();
                 string? value = args[1]?.ToString();
                 if (string.IsNullOrEmpty(key)) return null;

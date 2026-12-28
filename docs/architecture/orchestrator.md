@@ -360,7 +360,7 @@ catalog pipeline ([Portal routes](portal.md#studio-pipeline-runs)).
 | POST | `/api/job-runs/{historyId}/cancel` | `MANAGE`, or `EXECUTE` and being the submitter | Signal that run to stop. `202` is an accepted request, not an outcome |
 
 `SchedulerService.RunRevisionAsync` reuses the scheduled path: the start guard, capacity check,
-execution lease, throttle, history and metering. It differs from a trigger in seven ways:
+execution lease, throttle, history and metering. It differs from a trigger in these ways:
 
 - The stored job definition is never changed. The submitted text runs; the stored script stays.
 - The hash recorded on the run is the hash of the submitted text. The stored hash policy is skipped.
@@ -370,6 +370,10 @@ execution lease, throttle, history and metering. It differs from a trigger in se
 - Only a run slot, a job named `PIPELINE:<id>`, accepts submitted text. Any other name answers
   `403 not_a_run_slot` before the job is looked up, so `EXECUTE` on an operator's hash-pinned job
   still means "start the pinned script".
+- Saved job state decides which rows later runs load, so `EXECUTE` alone does not reach it with own text. The run may
+  use it if the caller holds `MANAGE` on the job, or if the text is exactly the script that the job stores. Otherwise
+  `WATERMARK`, `GET_JOB_STATE`, `SET_JOB_STATE` and `eng.job_state` fail the run. The decision is made at submission
+  and travels with the job ID to the engine, also in one-shot and warm workers. Sandbox runs have no saved state.
 - On a node that executes jobs in the sandbox, the request carries the caller's identity in a
   read-only envelope ([design](decisions/studio-sandbox-submitter-identity.md)). A sandbox executor
   that does not advertise identity support refuses with `501 sandbox_identity_unsupported`, since

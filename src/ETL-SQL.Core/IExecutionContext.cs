@@ -602,6 +602,8 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     /// job state falls back to the script-local store.</para>
     /// </summary>
     Data.JobId JobId { get; set; }
+    /// <summary>This run may not read or change saved job state. A statement or function that does fails (#605).</summary>
+    bool JobStateRefused => false;
     bool LineageImportCatalog { get; set; }
     bool TruncateString { get; set; }
     bool SkipError { get; set; }

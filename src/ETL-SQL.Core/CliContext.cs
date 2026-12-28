@@ -177,6 +177,9 @@ public class CliContext
     /// </summary>
     public string? AssignedJobId { get; set; }
 
+    /// <summary>The Orchestrator does not let this run use its job's state. A script that does fails.</summary>
+    public bool JobStateRefused { get; set; }
+
     /// <summary>
     /// Protocol-worker runs only: the process has no orchestration store, so the run records no history of its own
     /// (the parent records the attempt).

@@ -2580,6 +2580,7 @@ namespace ETL_SQL.App
                 cliContext.CallerIdentityKey = inputs.IdentityKey;
                 cliContext.QueueWaitMs = inputs.QueueWaitMs;
                 cliContext.AssignedJobId = inputs.JobId.IsAssigned ? inputs.JobId.Value : null;
+                cliContext.JobStateRefused = inputs.JobStateRefused;
                 cliContext.IsOrchestratorWorker = true;
                 runInputs = inputs;
             }

@@ -342,6 +342,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public string? LineageNamespace { get => _options.LineageNamespace; set => _options.LineageNamespace = value; }
     public string? JobName { get => _options.JobName; set => _options.JobName = value; }
     public Core.Data.JobId JobId { get => _options.JobId; set => _options.JobId = value; }
+    public bool JobStateRefused { get => _options.JobStateRefused; set => _options.JobStateRefused = value; }
     public bool LineageImportCatalog { get => _options.LineageImportCatalog; set => _options.LineageImportCatalog = value; }
     public bool TruncateString { get => _options.TruncateString; set => _options.TruncateString = value; }
     public bool SkipError { get => _options.SkipError; set => _options.SkipError = value; }

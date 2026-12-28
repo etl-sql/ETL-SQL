@@ -78,7 +78,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
         string ScriptText,
         ExecutionIdentity? Identity,
         string? SubmittedBy,
-        TaskCompletionSource<long> Started);
+        TaskCompletionSource<long> Started,
+        bool JobStateRefused);
 
     /// <summary>
     /// Background service that manages the scheduling and execution of automated ETL-SQL jobs.
@@ -558,11 +559,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
         /// caller. The stored definition is not changed, the run is never retried, and it does not
         /// count toward quarantine.
         /// </summary>
+        /// <param name="managesJob">
+        /// The caller holds MANAGE on the job. Without it, the run may use the job's saved state only if the text is the
+        /// one that the job stores: the state decides which rows later runs load (#605).
+        /// </param>
         public async Task<RevisionRunResult> RunRevisionAsync(
             JobId jobId,
             string scriptText,
             ExecutionIdentity? identity,
             string? submittedBy,
+            bool managesJob,
             CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(scriptText);
@@ -596,7 +602,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
 
             var revision = new RevisionRun(
                 scriptText, identity, submittedBy,
-                new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously));
+                new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously),
+                JobStateRefused: !managesJob && !string.Equals(scriptText, job.Script, StringComparison.Ordinal));
             QueueJob(job, async () =>
             {
                 try
@@ -1050,7 +1057,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
 
             // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
             // It carries the job's identity, so the run reads and saves the state of this job (#605).
-            using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter(job.Id);
+            var jobStateRefused = revision?.JobStateRefused ?? false;
+            using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter(job.Id, jobStateRefused);
 
             // Renew the lease while the job runs (retries with backoff can far outlive the lease
             // duration). Losing the lease cancels the run: another instance may now own the job.

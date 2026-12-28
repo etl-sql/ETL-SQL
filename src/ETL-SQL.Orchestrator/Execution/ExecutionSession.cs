@@ -60,7 +60,8 @@ namespace ETL_SQL.Orchestrator.Execution
             ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity = null,
             IReadOnlyDictionary<string, string>? variableOverrides = null,
             bool resume = false,
-            ETL_SQL.Core.Data.JobId jobId = default)
+            ETL_SQL.Core.Data.JobId jobId = default,
+            bool jobStateRefused = false)
         {
             var result = new ExecutionResult();
             var timer = Stopwatch.StartNew();
@@ -178,6 +179,7 @@ namespace ETL_SQL.Orchestrator.Execution
                 }
                 evaluator.JobName = jobName;
                 evaluator.JobId = jobId;
+                evaluator.JobStateRefused = jobStateRefused;
                 evaluator.ExecutionIdentity = executionIdentity;
                 evaluator.Telemetry.IsProfiling = true;
                 evaluator.Telemetry.QueueWaitMs = queueWaitMs;

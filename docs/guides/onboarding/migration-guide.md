@@ -101,6 +101,7 @@ the backup have to be entered or run again.
 - **Incremental jobs now continue from their last run.** Since v0.18.0, scheduled jobs lost their `WATERMARK` and
   `SET_JOB_STATE` values and loaded all rows each time. The first run after the upgrade loads everything once
   more. Check your targets for duplicate rows, and remove a workaround that relies on a full load.
+  Users who run a changed incremental pipeline from the Portal need `MANAGE` on its Orchestrator job.
 - **A job that started isn't retried.** `MAX_RETRIES` now covers only failures before the script starts. Set up
   an alert for failed runs, check what the run wrote, then start it again.
 - **Set `Orchestrator:TenantId` when one Portal owns the Orchestrator.** Use the Portal's tenant (default

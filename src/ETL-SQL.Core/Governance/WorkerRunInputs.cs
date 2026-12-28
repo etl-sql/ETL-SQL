@@ -24,10 +24,11 @@ namespace ETL_SQL.Core.Governance;
 /// refused (<see cref="ArtifactBinding.VerifyIncluded"/>).
 /// </param>
 /// <param name="JobId">The job whose state the run reads and saves (#605); none for a run that is not a job.</param>
+/// <param name="JobStateRefused">The run may not use that state; a script that does fails.</param>
 public sealed record WorkerRunInputs(
     IReadOnlyDictionary<string, string> Variables,
     string? IdentityKey, int QueueWaitMs = 0, IReadOnlyList<BoundArtifact>? Includes = null,
-    JobId JobId = default)
+    JobId JobId = default, bool JobStateRefused = false)
 {
     /// <summary>Hidden <c>run</c> option that tells the worker to read this payload.</summary>
     public const string CommandLineFlag = "--inputs-stdin";
@@ -75,6 +76,8 @@ public sealed record WorkerRunInputs(
                 writer.WriteNumber("queueWaitMs", QueueWaitMs);
             if (JobId.IsAssigned)
                 writer.WriteString("jobId", JobId.Value);
+            if (JobStateRefused)
+                writer.WriteBoolean("jobStateRefused", true);
             if (Includes is not null)
             {
                 writer.WriteStartArray("includes");
@@ -154,6 +157,7 @@ public sealed record WorkerRunInputs(
 
             int? queueWaitMs = null;
             var jobId = JobId.None;
+            var jobStateRefused = false;
             List<BoundArtifact>? includes = null;
             foreach (var property in root.EnumerateObject())
             {
@@ -172,6 +176,13 @@ public sealed record WorkerRunInputs(
                     if (!jobId.IsAssigned) throw new InvalidDataException(InvalidPayloadMessage);
                     continue;
                 }
+                if (property.NameEquals("jobStateRefused"))
+                {
+                    if (jobStateRefused || property.Value.ValueKind != JsonValueKind.True)
+                        throw new InvalidDataException(InvalidPayloadMessage);
+                    jobStateRefused = true;
+                    continue;
+                }
                 if (property.NameEquals("queueWaitMs"))
                 {
                     if (queueWaitMs.HasValue || property.Value.ValueKind != JsonValueKind.Number
@@ -184,7 +195,7 @@ public sealed record WorkerRunInputs(
                     throw new InvalidDataException(InvalidPayloadMessage);
             }
 
-            return new WorkerRunInputs(variables, identityKey, queueWaitMs ?? 0, includes, jobId);
+            return new WorkerRunInputs(variables, identityKey, queueWaitMs ?? 0, includes, jobId, jobStateRefused);
         }
         catch (JsonException)
         {

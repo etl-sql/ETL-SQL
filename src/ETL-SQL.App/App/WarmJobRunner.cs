@@ -127,7 +127,8 @@ namespace ETL_SQL.App
                 executionIdentity: executionIdentity,
                 variableOverrides: request.VariableOverrides,
                 resume: request.Resume,
-                jobId: request.JobId);
+                jobId: request.JobId,
+                jobStateRefused: request.JobStateRefused);
 
             process.Refresh();
             var cpuSeconds = Math.Max(0, process.TotalProcessorTime.TotalSeconds - startCpu);
@@ -176,7 +177,8 @@ namespace ETL_SQL.App
         bool Resume = false,
         string? IdentityEnvelopeFile = null,
         string? IdentityKey = null,
-        ETL_SQL.Core.Data.JobId JobId = default);
+        ETL_SQL.Core.Data.JobId JobId = default,
+        bool JobStateRefused = false);
 
     internal sealed record WarmRunnerResponse(
         string Type,

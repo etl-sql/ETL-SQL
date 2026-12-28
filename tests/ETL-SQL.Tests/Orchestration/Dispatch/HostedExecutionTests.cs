@@ -39,7 +39,7 @@ public sealed class HostedExecutionTests
 
     /// <summary>Every unattended hosted caller of a legacy executor, and the sandbox child's environment.</summary>
     [Theory]
-    [InlineData(@"src\ETL-SQL.Orchestrator\Scheduling\SchedulerService.cs", "HostedExecution.Enter(job.Id)")]
+    [InlineData(@"src\ETL-SQL.Orchestrator\Scheduling\SchedulerService.cs", "HostedExecution.Enter(job.Id, jobStateRefused)")]
     [InlineData(@"src\ETL-SQL.Orchestrator\Scheduling\NotificationDispatchService.cs", "HostedExecution.Enter()")]
     [InlineData(@"src\ETL-SQL.Orchestrator.Service\JobApiEndpoints.cs", "HostedExecution.Enter()")]
     [InlineData(@"src\ETL-SQL.Portal\Services\SubscriptionDeliveryService.cs", "HostedExecution.Enter()")]

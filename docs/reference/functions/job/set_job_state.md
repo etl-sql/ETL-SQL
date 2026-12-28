@@ -35,6 +35,8 @@ If **key** is `NULL`, no state value is written and the result is `NULL`.
   failed run was resumed from.
 - Read values back with `GET_JOB_STATE(key)` in the same script on a later run, or from a
   different monitoring script running under the same job/script context.
+- A pipeline that is run from the Portal can use the state only if the user has `MANAGE` on its Orchestrator job, or if
+  the script is the version that the job stores, such as the scheduled version. Otherwise the run fails.
 - To inspect saved state across jobs, query `eng.job_state` and filter by `job_name` when needed.
 - Used in conjunction with `GET_JOB_STATE` for incremental watermarking.
 

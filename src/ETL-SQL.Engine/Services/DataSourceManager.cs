@@ -362,6 +362,7 @@ public class DataSourceManager(
         }
         else if (IsEngineVirtualTable(table, "job_state"))
         {
+            JobStateAccess.Require(_evaluator);
             return new JobStateDataSource(_jobHistoryStore);
         }
         else if (IsEngineVirtualTable(table, "host_metrics"))

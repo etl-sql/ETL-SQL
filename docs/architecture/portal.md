@@ -1091,7 +1091,9 @@ identity assertion. The Orchestrator decides whether that caller may run the job
 Each pipeline maps to one Orchestrator job named `PIPELINE:{id}` in the Portal's tenant. The job is
 a run slot: enabled, unscheduled, and never due on its own. A caller with `Admin` or
 `OrchestratorManager` creates it on first run and owns it. Anyone else needs an `EXECUTE` grant on
-it, set from the Orchestrator's access panel or API.
+it, set from the Orchestrator's access panel or API. With `EXECUTE` alone, a changed script that uses saved job state,
+such as `WATERMARK`, fails: it needs `MANAGE`, or must be the version that the job stores
+([rule](orchestrator.md#38-revision-runs-and-runs-addressed-by-id)).
 
 Refusals carry a stable `code` so the author can tell whose decision it was:
 

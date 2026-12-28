@@ -178,6 +178,8 @@ public static class WatermarkManager
 
     public static async Task<string?> GetCurrentWatermarkAsync(WatermarkConfig config, IExecutionContext context)
     {
+        JobStateAccess.Require(context);
+
         // 1. Check in-flight pending updates from earlier statements in this session
         if (context.PendingJobStateUpdates.TryGetValue(config.StateKey, out var pendingVal))
             return pendingVal;

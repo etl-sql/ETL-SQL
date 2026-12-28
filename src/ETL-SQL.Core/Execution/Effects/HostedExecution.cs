@@ -22,6 +22,7 @@ public static class HostedExecution
 
     private static readonly AsyncLocal<bool> s_entered = new();
     private static readonly AsyncLocal<JobId> s_job = new();
+    private static readonly AsyncLocal<bool> s_jobStateRefused = new();
 
     /// <summary>True when the current flow runs an unattended hosted run.</summary>
     public static bool IsActive =>
@@ -36,18 +37,25 @@ public static class HostedExecution
     public static JobId CurrentJob => s_job.Value;
 
     /// <summary>
+    /// True when this run may not use its job's state: its text was submitted by a caller who may run the job but not
+    /// manage it. It travels with <see cref="CurrentJob"/>, and a script that uses the state then fails (#605).
+    /// </summary>
+    public static bool IsJobStateRefused => s_jobStateRefused.Value;
+
+    /// <summary>
     /// Marks the current flow as an unattended hosted run until the returned scope is disposed. A run that is not a
     /// run of a job (a notification, a subscription, an ad-hoc run) names none, also inside the flow of a job.
     /// </summary>
-    public static IDisposable Enter(JobId job = default)
+    public static IDisposable Enter(JobId job = default, bool jobStateRefused = false)
     {
-        var scope = new Scope(s_entered.Value, s_job.Value);
+        var scope = new Scope(s_entered.Value, s_job.Value, s_jobStateRefused.Value);
         s_entered.Value = true;
         s_job.Value = job;
+        s_jobStateRefused.Value = jobStateRefused;
         return scope;
     }
 
-    private sealed class Scope(bool previous, JobId previousJob) : IDisposable
+    private sealed class Scope(bool previous, JobId previousJob, bool previousRefused) : IDisposable
     {
         private bool _disposed;
 
@@ -57,6 +65,7 @@ public static class HostedExecution
             _disposed = true;
             s_entered.Value = previous;
             s_job.Value = previousJob;
+            s_jobStateRefused.Value = previousRefused;
         }
     }
 }

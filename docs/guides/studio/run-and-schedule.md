@@ -23,6 +23,7 @@ pipeline, and grant your identity access. The job is named `PIPELINE:<catalog do
 | Create/publish | Script-save and report-publish capabilities, plus Manage on the destination folder. |
 | Save an existing pipeline | Script-save capability, Author or higher on the document, and an edit lease. |
 | Run a saved pipeline | Script-run capability, Execute or higher on the document, and EXECUTE on its Orchestrator job. |
+| Run a saved pipeline that uses `WATERMARK` or job state | As above, plus MANAGE on its Orchestrator job. EXECUTE is enough for the version that is scheduled. |
 | Change/remove its schedule | Script-run capability and document Execute, plus MANAGE on its Orchestrator job and any existing schedule being changed. |
 | Stop a run | The run's submitter with the applicable job access, or an operator with MANAGE on its job. |
 

@@ -84,8 +84,11 @@ public static partial class JobApiEndpoints
                         $"This caller holds no EXECUTE grant on Orchestrator job '{unescaped}'."),
                     statusCode: StatusCodes.Status403Forbidden);
 
+            var managesJob = await authorization.CanAsync(
+                caller, OrchestratorObjectKind.Job, job.Id, job.TenantId,
+                OrchestratorObjectPermission.Manage, job.CreatedBy, ctx.RequestAborted);
             var result = await scheduler.RunRevisionAsync(
-                job.Id, req.ScriptText, ToExecutionIdentity(caller), caller.PrincipalKey, ctx.RequestAborted);
+                job.Id, req.ScriptText, ToExecutionIdentity(caller), caller.PrincipalKey, managesJob, ctx.RequestAborted);
             switch (result.Status)
             {
                 case RevisionRunStatus.JobNotFound:

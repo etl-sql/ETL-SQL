@@ -470,6 +470,7 @@ namespace ETL_SQL.App
                     evaluator.MasterPassword = ctx.Password;
                     evaluator.IsOrchestratorWorker = ctx.IsOrchestratorWorker;
                     // The assigned job, from the assignment and not its name (C-3).
+                    evaluator.JobStateRefused = ctx.JobStateRefused;
                     if (ctx.AssignedJobId is { } assignedJobId)
                         evaluator.JobId = ETL_SQL.Core.Data.JobId.From(assignedJobId);
                     evaluator.SessionId = ctx.SessionId;
