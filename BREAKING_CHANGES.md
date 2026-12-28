@@ -67,7 +67,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.24.0 — Runtime: Statements for a whole folder follow the rules for its files
-- **What changed**: `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`, and `COMPRESS FILE` with a folder, now apply the access rules for a single file to everything in the folder before they start. `MOVE`, `RENAME` and `DELETE DIRECTORY` also refuse a folder with scripts (`.etlsql`, `.rptsql`, `.sql`, `.etls`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`).
+- **What changed**: `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`, and `COMPRESS FILE` with a folder, now check everything in the folder before they start: protected places, paths and file types that an administrator blocked and, if the statement changes the folder, the rules for writing. The built-in list of refused file types does not apply to the contents. `MOVE`, `RENAME` and `DELETE DIRECTORY` also refuse a folder with scripts (`.etlsql`, `.rptsql`, `.sql`, `.etls`, `.py`, `.js`, `.sh`, `.bat`, `.cmd`).
 - **Who is affected**: Scripts that archive, move or delete such folders, for example a work folder with generated `.sql` files.
 - **Migration**: Keep scripts, and files that a script may not use, out of folders that a script moves or deletes, or do this step outside ETL-SQL.
 - **Diagnostic**: N/A. The errors are the ones for a single file, such as `Script Immutability Guardrail`.

@@ -98,7 +98,7 @@ END CATCH
 - **Atomicity**: The new watermark is saved when the script that was started ends without an error. `RETURN` is such an end. A called script or an exported report saves nothing before that. It goes back to the previous value after a `ROLLBACK`, and after an error in a `TRY` block that did the load. The next run then reads those rows again, so use `MERGE` or a transaction if a row must not be written twice.
 - **Precision**: The watermark is saved with every digit of the value, and does not depend on the language of the server.
 - **Where it is saved**: A run of an Orchestrator job reads and saves the watermarks of that job in the Orchestrator database. To see them, query `eng.job_state`. Any other run uses a `.etlstate` file next to the script that was started.
-- **Called scripts**: A script that `RUN SCRIPT` or `EXECUTE` starts uses the watermarks of its caller. If the caller's file doesn't have the key yet, the `.etlstate` file of the called script is read.
+- **Called scripts**: A script that `RUN SCRIPT` or `EXECUTE` starts uses the watermarks of its caller. If the caller's file doesn't have the key yet, the `.etlstate` file of the called script is read. If the file access rules refuse the file, the run fails, because it would load all rows again without its mark.
 - **Parallel branches**: Give each branch its own `KEY`. If two branches move the same watermark, the lower value is saved and the log shows a message. The next run can then read some rows again.
 
 In these cases the next run reads rows again, so use `MERGE`:

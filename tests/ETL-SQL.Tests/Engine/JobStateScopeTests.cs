@@ -31,9 +31,10 @@ public sealed class JobStateScopeTests : IDisposable
     private void Write(string name, string sql) => File.WriteAllText(At(name), sql);
 
     /// <summary>Runs a script file as a new process would: with a new evaluator.</summary>
-    private async Task<Evaluator> RunAsync(string name)
+    private async Task<Evaluator> RunAsync(string name, string? blockedPath = null)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        if (blockedPath is not null) evaluator.SecurityService.AdditionalBlockedPaths.Add(blockedPath);
         evaluator.CurrentScriptPath = At(name);
         var sql = File.ReadAllText(At(name));
         await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
@@ -95,6 +96,39 @@ public sealed class JobStateScopeTests : IDisposable
         await foreach (var batch in second.Connections["#v"].ReadBatches(10))
             Assert.Equal("7", Assert.Single(batch.Rows)["v"]);
         Assert.Equal("7", Assert.Single(second.LastResult!.Rows)["outer_value"]);
+    }
+
+    /// <summary>
+    /// The file access rules hold for a state file too. The run fails: without its mark it would load every row again.
+    /// </summary>
+    [Theory]
+    [InlineData("a.etlsql", Source + Load, "a.etlstate")]
+    [InlineData("a.etlsql", "SELECT GET_JOB_STATE('k') AS v;", "a.etlstate")]
+    [InlineData("in/child.etlsql", Source + Load, "in/child.etlstate")]
+    public async Task AStateFileThatThePolicyRefusesIsNotRead(string script, string sql, string stateFile)
+    {
+        Write(script, sql);
+        if (script != "a.etlsql") Write("a.etlsql", $"RUN SCRIPT '{script}';");
+        const string saved = "{\"k\":\"15\"}";
+        Write(stateFile, saved);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("a.etlsql", At(stateFile)));
+
+        Assert.Contains("administrator-blocked path", error.ToString());
+        Assert.Equal(saved, File.ReadAllText(At(stateFile)));
+    }
+
+    /// <summary>Saving first reads what the file already holds, under the same rules.</summary>
+    [Fact]
+    public async Task AStateFileThatThePolicyRefusesIsNotMergedOrReplaced()
+    {
+        Write("a.etlsql", "SELECT SET_JOB_STATE('n', '7');");
+        const string saved = "{\"k\":\"15\"}";
+        Write("a.etlstate", saved);
+
+        await RunAsync("a.etlsql", At("a.etlstate"));
+
+        Assert.Equal(saved, File.ReadAllText(At("a.etlstate")));
     }
 
     /// <summary>Before #605 a called script read its own file, so a mark that is only there still counts.</summary>

@@ -1703,16 +1703,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             SecurityService.ValidateWriteAccess(stateFile);
 
             var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (System.IO.File.Exists(stateFile))
-            {
-                var text = System.IO.File.ReadAllText(stateFile);
-                var existing = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(text);
-                if (existing != null)
-                {
-                    foreach (var kv in existing)
-                        dict[kv.Key] = kv.Value;
-                }
-            }
+            foreach (var kv in Services.LocalJobState.ReadAll(this, stateFile) ?? [])
+                dict[kv.Key] = kv.Value;
 
             foreach (var kv in PendingJobStateUpdates)
             {
