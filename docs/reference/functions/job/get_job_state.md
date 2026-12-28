@@ -23,7 +23,7 @@ Returns the saved state value as `STRING`, or `NULL` when the key has not been s
 ## Remarks
 
 - In a run of an Orchestrator job, the state of that job is read from the Orchestrator database.
-- In any other run, the state is read from a JSON `.etlstate` file next to the script that was started. A called script reads the same file. If the key is not there, the `.etlstate` file of the called script is read.
+- In any other run, the state is read from a JSON `.etlstate` file next to the script that was started. A called script reads the same file. If the key is not there, the `.etlstate` file of the called script is read. If the file is there but can't be read, the run fails.
 - The function returns the value that an earlier run saved, not a value that `SET_JOB_STATE` set in this run.
 - A pipeline that is run from the Portal can use the state only if the user has `MANAGE` on its Orchestrator job, or if
   the script is the version that the job stores, such as the scheduled version. Otherwise the run fails.

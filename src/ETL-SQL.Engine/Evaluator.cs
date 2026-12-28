@@ -343,6 +343,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public string? JobName { get => _options.JobName; set => _options.JobName = value; }
     public Core.Data.JobId JobId { get => _options.JobId; set => _options.JobId = value; }
     public bool JobStateRefused { get => _options.JobStateRefused; set => _options.JobStateRefused = value; }
+    public string? AssignedJobName { get => _options.AssignedJobName ?? JobName; set => _options.AssignedJobName = value; }
     public bool LineageImportCatalog { get => _options.LineageImportCatalog; set => _options.LineageImportCatalog = value; }
     public bool TruncateString { get => _options.TruncateString; set => _options.TruncateString = value; }
     public bool SkipError { get => _options.SkipError; set => _options.SkipError = value; }
@@ -1687,38 +1688,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
         else
         {
-            CommitLocalJobState();
+            Services.LocalJobState.Save(this, PendingJobStateUpdates);
         }
         PendingJobStateUpdates.Clear();
-    }
-
-    private void CommitLocalJobState()
-    {
-        if (string.IsNullOrEmpty(CurrentScriptPath)) return;
-        try
-        {
-            var stateFile = System.IO.Path.ChangeExtension(CurrentScriptPath, ".etlstate");
-            var scriptDir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(CurrentScriptPath));
-            if (string.IsNullOrEmpty(scriptDir) || !SafePath.IsWithinRoot(scriptDir, stateFile))
-                throw new Core.Common.Exceptions.ExecutionException("Refusing to write local job state outside the current script directory.");
-            SecurityService.ValidateWriteAccess(stateFile);
-
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var kv in Services.LocalJobState.ReadAll(this, stateFile) ?? [])
-                dict[kv.Key] = kv.Value;
-
-            foreach (var kv in PendingJobStateUpdates)
-            {
-                dict[kv.Key] = kv.Value;
-            }
-
-            var json = System.Text.Json.JsonSerializer.Serialize(dict, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-            System.IO.File.WriteAllText(stateFile, json);
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning("Failed to commit local job state: " + ex.Message);
-        }
     }
 
     public (Dictionary<string, object?>, Dictionary<string, VariableMetadata>) GetGlobalState() => _variableScopeManager.GetGlobalState();

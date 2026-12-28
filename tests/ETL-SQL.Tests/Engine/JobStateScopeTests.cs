@@ -4,6 +4,8 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ETL_SQL.App;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Engine;
 using Microsoft.Extensions.DependencyInjection;
@@ -118,7 +120,10 @@ public sealed class JobStateScopeTests : IDisposable
         Assert.Equal(saved, File.ReadAllText(At(stateFile)));
     }
 
-    /// <summary>Saving first reads what the file already holds, under the same rules.</summary>
+    /// <summary>
+    /// Saving first reads what the file already holds, under the same rules. The run must not end as a success: the next
+    /// one starts from the old state.
+    /// </summary>
     [Fact]
     public async Task AStateFileThatThePolicyRefusesIsNotMergedOrReplaced()
     {
@@ -126,9 +131,63 @@ public sealed class JobStateScopeTests : IDisposable
         const string saved = "{\"k\":\"15\"}";
         Write("a.etlstate", saved);
 
-        await RunAsync("a.etlsql", At("a.etlstate"));
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql", At("a.etlstate")));
 
+        Assert.Contains("could not be saved", error.Message);
+        Assert.Contains("administrator-blocked path", error.ToString());
         Assert.Equal(saved, File.ReadAllText(At("a.etlstate")));
+    }
+
+    /// <summary>Without its mark the run would load every row again, and end as a success each time.</summary>
+    [Theory]
+    [InlineData(Source + Load, "{\"k\": broken")]
+    [InlineData("SELECT GET_JOB_STATE('k') AS v;", "{\"k\": broken")]
+    [InlineData("PARALLEL BEGIN BEGIN " + Load + " END; SELECT 1; END", "")]
+    public async Task ADamagedStateFileStopsTheRun(string sql, string content)
+    {
+        Write("a.etlsql", sql.Contains("#s (id", StringComparison.Ordinal) ? sql : Source + sql);
+        Write("a.etlstate", content);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("a.etlsql"));
+
+        Assert.Contains("could not be read", error.ToString());
+        Assert.Contains("a.etlstate", error.ToString());
+        Assert.Equal(content, File.ReadAllText(At("a.etlstate")));
+    }
+
+    /// <summary>A folder with the name of the state file can't be written on any system, also not by an administrator.</summary>
+    [Fact]
+    public async Task ARunThatCannotSaveItsStateFails()
+    {
+        Write("a.etlsql", Source + Load);
+        Directory.CreateDirectory(At("a.etlstate"));
+
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql"));
+
+        Assert.Contains("could not be saved", error.Message);
+        Assert.Contains("a.etlstate", error.Message);
+    }
+
+    /// <summary>
+    /// A worker or a sandbox without a job runs a temporary copy of the script. A file next to it would be gone after the
+    /// run, and the sandbox can't write it at all (#613), so such a run must not fail for it.
+    /// </summary>
+    [Fact]
+    public async Task AChildProcessWithoutAJobSavesNothingAndDoesNotFail()
+    {
+        Write("a.etlsql", Source + Load);
+        var before = Environment.GetEnvironmentVariable(HostedExecution.HostedRunEnvironmentName);
+        Environment.SetEnvironmentVariable(HostedExecution.HostedRunEnvironmentName, "1");
+        try
+        {
+            Assert.Equal(3, await CountAsync(await RunAsync("a.etlsql"), "#o"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(HostedExecution.HostedRunEnvironmentName, before);
+        }
+
+        Assert.False(File.Exists(At("a.etlstate")));
     }
 
     /// <summary>Before #605 a called script read its own file, so a mark that is only there still counts.</summary>

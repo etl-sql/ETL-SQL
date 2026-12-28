@@ -196,6 +196,7 @@ public sealed class ScheduledJobStateTests : IDisposable
             var run = await host.SubmitAsync(job, "PIPELINE:1", script, ++runs, managesJob: false);
             Assert.Equal("FAILURE", run.Status);
             Assert.Contains("without MANAGE permission", run.ErrorMessage);
+            Assert.Contains("job 'PIPELINE:1'", run.ErrorMessage);
             Assert.Equal("30", await host.StateAsync(job, "k"));
         }
 

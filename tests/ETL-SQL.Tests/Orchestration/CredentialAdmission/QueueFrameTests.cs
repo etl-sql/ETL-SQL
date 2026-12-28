@@ -43,10 +43,11 @@ public class QueueFrameTests
     public void AWorkerReceivesTheIdentityOfItsJob()
     {
         var job = ETL_SQL.Core.Data.JobId.New();
-        var inputs = ProcessJobExecutor.BuildRunInputs(null, null, jobId: job, jobStateRefused: true);
+        var inputs = ProcessJobExecutor.BuildRunInputs(null, null, jobId: job, jobStateRefused: true, jobName: "Load");
         Assert.True(ProcessJobExecutor.HasRunInputs(inputs));
         Assert.Equal(job, WorkerRunInputs.Parse(inputs.Serialize()).JobId);
         Assert.True(WorkerRunInputs.Parse(inputs.Serialize()).JobStateRefused);
+        Assert.Equal("Load", WorkerRunInputs.Parse(inputs.Serialize()).JobName);
 
         var request = new ETL_SQL.Orchestrator.Execution.WarmRunnerRequest("id", "fixture", null, null, 0, 1, JobId: job, JobStateRefused: true);
         var received = System.Text.Json.JsonSerializer.Deserialize<ETL_SQL.App.WarmRunnerRequest>(
@@ -61,6 +62,13 @@ public class QueueFrameTests
     [InlineData("\"a\",\"jobId\":\"b\"")]
     public void RejectsAMalformedJob(string value) =>
         Assert.Throws<InvalidDataException>(() => WorkerRunInputs.Parse("""{"v":1,"variables":{},"jobId":""" + value + "}"));
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\" \"")]
+    [InlineData("\"a\",\"jobName\":\"b\"")]
+    public void RejectsAMalformedJobName(string value) =>
+        Assert.Throws<InvalidDataException>(() => WorkerRunInputs.Parse("""{"v":1,"variables":{},"jobName":""" + value + "}"));
 
     [Theory]
     [InlineData("false")]

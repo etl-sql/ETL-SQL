@@ -13,7 +13,7 @@ internal static class JobStateAccess
     {
         if (!context.JobStateRefused) return;
         throw new ExecutionException(
-            $"This run may not use the saved state of job '{context.JobName}' (WATERMARK, GET_JOB_STATE, SET_JOB_STATE, "
+            $"This run may not use the saved state of job '{context.AssignedJobName}' (WATERMARK, GET_JOB_STATE, SET_JOB_STATE, "
             + "eng.job_state). Its script was submitted without MANAGE permission on the job and is not the "
             + "script that the job stores. Someone with MANAGE can run it, or schedule this version first.");
     }

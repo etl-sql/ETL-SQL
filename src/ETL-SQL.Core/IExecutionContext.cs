@@ -604,6 +604,11 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     Data.JobId JobId { get; set; }
     /// <summary>This run may not read or change saved job state. A statement or function that does fails (#605).</summary>
     bool JobStateRefused => false;
+    /// <summary>
+    /// What messages call the job of <see cref="JobId"/>. A one-shot worker has it while <see cref="JobName"/> is empty,
+    /// because that name also selects the execution mode that policies apply to.
+    /// </summary>
+    string? AssignedJobName => JobName;
     bool LineageImportCatalog { get; set; }
     bool TruncateString { get; set; }
     bool SkipError { get; set; }

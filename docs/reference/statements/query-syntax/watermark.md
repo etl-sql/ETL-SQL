@@ -100,6 +100,7 @@ END CATCH
 - **Where it is saved**: A run of an Orchestrator job reads and saves the watermarks of that job in the Orchestrator database. To see them, query `eng.job_state`. Any other run uses a `.etlstate` file next to the script that was started.
 - **Pipelines run from the Portal**: The run needs `MANAGE` on the pipeline's Orchestrator job, or the script must be the version that the job stores, such as the scheduled version. Otherwise the run fails and the saved watermarks stay as they are.
 - **Called scripts**: A script that `RUN SCRIPT` or `EXECUTE` starts uses the watermarks of its caller. If the caller's file doesn't have the key yet, the `.etlstate` file of the called script is read. If the file access rules refuse the file, the run fails, because it would load all rows again without its mark.
+- **State file errors**: The run also fails if its `.etlstate` file is damaged, or if the new watermark can't be saved, for example in a read-only folder. Rows that the run has already written stay there. Correct the file or the permission before the next run. To start from the beginning, delete the file.
 - **Parallel branches**: Give each branch its own `KEY`. If two branches move the same watermark, the lower value is saved and the log shows a message. The next run can then read some rows again.
 
 In these cases the next run reads rows again, so use `MERGE`:

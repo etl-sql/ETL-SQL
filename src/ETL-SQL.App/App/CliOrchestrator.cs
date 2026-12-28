@@ -2581,6 +2581,7 @@ namespace ETL_SQL.App
                 cliContext.QueueWaitMs = inputs.QueueWaitMs;
                 cliContext.AssignedJobId = inputs.JobId.IsAssigned ? inputs.JobId.Value : null;
                 cliContext.JobStateRefused = inputs.JobStateRefused;
+                cliContext.AssignedJobName = inputs.JobName;
                 cliContext.IsOrchestratorWorker = true;
                 runInputs = inputs;
             }

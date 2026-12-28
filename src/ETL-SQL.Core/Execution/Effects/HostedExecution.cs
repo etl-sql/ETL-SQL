@@ -26,8 +26,11 @@ public static class HostedExecution
 
     /// <summary>True when the current flow runs an unattended hosted run.</summary>
     public static bool IsActive =>
-        s_entered.Value
-        || WorkerConfigurationBoundary.IsOrchestratorWorker()
+        s_entered.Value || IsChildProcess;
+
+    /// <summary>True in an Orchestrator worker or a sandbox child. Its script is a temporary copy, deleted after the run.</summary>
+    public static bool IsChildProcess =>
+        WorkerConfigurationBoundary.IsOrchestratorWorker()
         || Environment.GetEnvironmentVariable(HostedRunEnvironmentName) == "1";
 
     /// <summary>

@@ -623,7 +623,8 @@ namespace ETL_SQL.Orchestrator.Execution
             // (listable by other local users) or the environment. The payload is never logged.
             // The flag is added only when there is something to send, so a run without inputs keeps
             // exactly the arguments an operator's ArgumentsTemplate produces.
-            var runInputs = BuildRunInputs(variableOverrides, identityKey, queueWaitMs, includes, jobId, jobStateRefused);
+            var runInputs = BuildRunInputs(variableOverrides, identityKey, queueWaitMs, includes, jobId, jobStateRefused,
+                jobId.IsAssigned ? jobName : null);
             var hasRunInputs = HasRunInputs(runInputs);
             var inputsPayload = hasRunInputs ? runInputs.Serialize() : string.Empty;
             var argList = BuildArguments(
@@ -795,7 +796,8 @@ namespace ETL_SQL.Orchestrator.Execution
 
         internal static WorkerRunInputs BuildRunInputs(
             IReadOnlyDictionary<string, string>? variableOverrides, string? identityKey, long queueWaitMs = 0,
-            IReadOnlyList<BoundArtifact>? includes = null, JobId jobId = default, bool jobStateRefused = false)
+            IReadOnlyList<BoundArtifact>? includes = null, JobId jobId = default, bool jobStateRefused = false,
+            string? jobName = null)
         {
             var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, value) in variableOverrides ?? new Dictionary<string, string>())
@@ -808,7 +810,7 @@ namespace ETL_SQL.Orchestrator.Execution
                     throw new ArgumentException($"Duplicate variable override name: '{LogSanitizer.Clean(name)}'");
             }
             return new WorkerRunInputs(variables, string.IsNullOrWhiteSpace(identityKey) ? null : identityKey,
-                checked((int)queueWaitMs), includes, jobId, jobStateRefused);
+                checked((int)queueWaitMs), includes, jobId, jobStateRefused, jobName);
         }
 
         private async Task WriteRunInputsAsync(Process process, string payload, CancellationToken ct)

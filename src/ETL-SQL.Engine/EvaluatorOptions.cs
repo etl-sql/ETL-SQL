@@ -66,6 +66,9 @@ public class EvaluatorOptions
 
     /// <summary>See <see cref="ETL_SQL.Core.IExecutionContext.JobStateRefused"/>.</summary>
     public bool JobStateRefused { get; set; }
+
+    /// <summary>See <see cref="ETL_SQL.Core.IExecutionContext.AssignedJobName"/>.</summary>
+    public string? AssignedJobName { get; set; }
     public bool LineageImportCatalog { get; set; }
     public bool TruncateString { get; set; } = false;
     public bool SkipError { get; set; } = false;

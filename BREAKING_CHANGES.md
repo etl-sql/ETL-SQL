@@ -361,6 +361,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.24.0 — Runtime: A script fails if its `.etlstate` file can't be read or saved (#605)
+- **What changed**: A script that isn't an Orchestrator job keeps its `WATERMARK` and `SET_JOB_STATE` values in an `.etlstate` file next to it. If that file was damaged, or couldn't be saved, the script only logged a warning and ended as a success. Each run could then load the same rows again. The script fails now. Rows that it has already written stay there.
+- **Who is affected**: Scripts that use saved state and run from a read-only folder, or with a damaged or protected `.etlstate` file. Orchestrator jobs keep their state in the database and are not affected.
+- **Migration**: Give the account write access to the folder of the script. Correct a damaged file, or delete it to load all rows once. Check the target for duplicate rows if the log has the warning `Failed to commit local job state` or `Failed to read local job state`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.24.0 — Runtime: `WATERMARK` refuses a query that can lose or repeat rows (#443)
 - **What changed**: These had no error and are errors now: the watermark column is not in the select list, `TOP` or `LIMIT` without `ORDER BY` on that column, `OFFSET` or a sample, `WATERMARK` on a joined table or on a table of `MERGE`, `UPDATE` or `DELETE`, a binary column, an `INITIAL` that is NULL, and an `INCLUSIVE` or `STRICT` that is not true or false. A `ROLLBACK`, and an error in a `TRY` block, now put the watermark back.
 - **Who is affected**: Scripts that use `WITH (WATERMARK = ...)`.
