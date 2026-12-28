@@ -468,6 +468,8 @@ public class DirectoryOperationStatementHandler(
                         // Security Hardening: Block copying into sensitive script locations
                         context.SecurityService.ValidateWriteAccess(dest);
 
+                        // Before the first change, so a refusal inside the folder leaves everything as it was.
+                        fsService.CheckCopyDirectory(path, dest, context);
                         await MutationGuard.LocalFileAsync(operation, () => fsService.CopyDirectory(path, dest, overwrite, context));
                         _logger.WriteLine($"Directory copied: {path} -> {dest}", ConsoleColor.Green);
                     }
@@ -476,6 +478,7 @@ public class DirectoryOperationStatementHandler(
                     // Security Hardening: Block deleting contents of directories containing scripts
                     context.SecurityService.ValidateWriteAccess(path);
 
+                    fsService.CheckDeleteDirectoryContents(path, recursive, context);
                     await MutationGuard.LocalFileAsync(operation, () => fsService.DeleteDirectoryContents(path, recursive, context));
                     _logger.WriteLine($"Directory contents deleted: {path}", ConsoleColor.Green);
                     break;

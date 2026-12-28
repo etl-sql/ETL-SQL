@@ -179,6 +179,35 @@ public sealed class DirectoryContentProtectionTests : IDisposable
         Assert.False(Directory.Exists(P("old")));
     }
 
+    /// <summary>A copy, and a delete of the contents, go file by file. The refusal still comes before the first change.</summary>
+    [Theory]
+    [InlineData("data/sub/deep/z.PAYROLL", "dangerous file type: .payroll")]
+    [InlineData("data/sub/.ssh/id_test.txt", "Protected directory inside a safe zone")]
+    [InlineData("data/sub/z.exe", ".exe")]
+    [InlineData("data/1/2/3/4/5/6/7/z.csv", "nest")]
+    public async Task ACopyOrClearThatIsRefused_ChangesNothing(string name, string refusal)
+    {
+        void Configure(Evaluator evaluator)
+        {
+            var security = ((IExecutionContext)evaluator).SecurityService;
+            security.AdditionalBlockedExtensions.Add(".payroll");
+            security.ProtectionMode = PathProtectionMode.Defined;
+            security.ApprovedSafeZones.Add(_dir);
+        }
+        Write("data/a.csv", "new");
+        Write(name, "SYNTHETIC");
+        Write("target/a.csv", "old");
+
+        await Refused($"COPY DIRECTORY '{P("data")}' TO '{P("fresh")}';", refusal, Configure);
+        await Refused($"COPY DIRECTORY '{P("data")}' TO '{P("target")}' WITH (OVERWRITE = ON);", refusal, Configure);
+        await Refused($"DELETE DIRECTORY_CONTENTS '{P("data")}' WITH (RECURSIVE = ON);", refusal, Configure);
+
+        Assert.False(Directory.Exists(P("fresh")));
+        Assert.Equal("old", File.ReadAllText(P("target/a.csv")));
+        Assert.Equal("a.csv", Path.GetFileName(Assert.Single(Directory.GetFileSystemEntries(P("target")))));
+        Assert.True(File.Exists(P("data/a.csv")) && File.Exists(P("data/sub/orders.csv")) && File.Exists(P(name)));
+    }
+
     [Fact]
     public async Task AMoveCannotPutAFileInThePlaceOfAKey()
     {

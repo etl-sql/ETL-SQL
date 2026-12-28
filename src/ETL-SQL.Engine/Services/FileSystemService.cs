@@ -13,6 +13,57 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 public class FileSystemService
 {
+    /// <summary>
+    /// Runs every access and nesting check of <see cref="CopyDirectory"/> without a change. Call it first, so
+    /// a refusal deep in the folder does not leave half a copy.
+    /// </summary>
+    public void CheckCopyDirectory(string sourceDir, string destinationDir, IExecutionContext context)
+    {
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        sourceDir = authorizer.Authorize(context, sourceDir, FileSystemAccessKind.Enumerate,
+            validateFileType: false).CanonicalPath;
+        destinationDir = authorizer.Authorize(context, destinationDir, FileSystemAccessKind.Write,
+            validateFileType: false).CanonicalPath;
+        var dir = new DirectoryInfo(sourceDir);
+        if (!dir.Exists) return; // The copy reports it.
+
+        foreach (var file in dir.EnumerateFiles())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            authorizer.Authorize(context, file.FullName, FileSystemAccessKind.Read);
+            authorizer.Authorize(context, Path.Combine(destinationDir, file.Name), FileSystemAccessKind.Write);
+        }
+
+        foreach (var subDir in dir.EnumerateDirectories())
+            using (context.EnterRecursiveScope())
+                CheckCopyDirectory(subDir.FullName, Path.Combine(destinationDir, subDir.Name), context);
+    }
+
+    /// <summary>The checks of <see cref="DeleteDirectoryContents"/> without a change, to call first.</summary>
+    public void CheckDeleteDirectoryContents(string path, bool recursive, IExecutionContext context)
+    {
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        path = authorizer.Authorize(context, path, FileSystemAccessKind.Enumerate,
+            validateFileType: false).CanonicalPath;
+        var dir = new DirectoryInfo(path);
+        if (!dir.Exists) return;
+
+        foreach (var file in dir.EnumerateFiles())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            authorizer.Authorize(context, file.FullName, FileSystemAccessKind.Delete);
+        }
+
+        if (!recursive) return;
+
+        foreach (var subDir in dir.EnumerateDirectories())
+        {
+            authorizer.Authorize(context, subDir.FullName, FileSystemAccessKind.Delete, validateFileType: false);
+            using (context.EnterRecursiveScope())
+                CheckDeleteDirectoryContents(subDir.FullName, true, context);
+        }
+    }
+
     public async Task CopyDirectory(string sourceDir, string destinationDir, bool overwrite, IExecutionContext context)
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
