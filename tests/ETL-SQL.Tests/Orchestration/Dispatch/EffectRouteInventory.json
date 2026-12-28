@@ -674,7 +674,7 @@
     "ETL-SQL.Engine/Evaluator.cs": {
       "route": "SESSION-STATE",
       "sites": {
-        "filesystem": 2
+        "filesystem": 1
       }
     },
     "ETL-SQL.Engine/Functions/FileFunctions.cs": {
@@ -767,6 +767,12 @@
       "route": "FILE-OPS",
       "sites": {
         "filesystem": 2
+      }
+    },
+    "ETL-SQL.Engine/Services/LocalJobState.cs": {
+      "route": "SESSION-STATE",
+      "sites": {
+        "filesystem": 1
       }
     },
     "ETL-SQL.Engine/Services/SafeArchiveService.cs": {
