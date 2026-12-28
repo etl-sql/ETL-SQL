@@ -13,7 +13,10 @@ namespace ETL_SQL.Common;
 public static class RequestQueryLogProtection
 {
     /// <param name="services">A collection that already holds the host's <see cref="ILoggerFactory"/>.</param>
-    /// <param name="currentQuery">Returns the raw query string of the request being served, or null.</param>
+    /// <param name="currentQuery">
+    /// Returns the raw query string of the request being served, or null. Called for every event, on whichever
+    /// thread logs, so it must not read the HttpContext.
+    /// </param>
     public static IServiceCollection AddRequestQueryLogProtection(this IServiceCollection services, Func<string?> currentQuery)
     {
         var registered = services.LastOrDefault(d => d.ServiceType == typeof(ILoggerFactory) && !d.IsKeyedService)

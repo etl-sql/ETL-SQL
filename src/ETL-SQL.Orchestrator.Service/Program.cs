@@ -98,11 +98,10 @@ try
 
     // ── Engine services (centralized in Orchestrator extension) ─────────
     // Query values never reach a log, whatever their classification or the configured level.
-    var requestAccessor = new Microsoft.AspNetCore.Http.HttpContextAccessor();
-    string? CurrentQuery() => requestAccessor.HttpContext?.Request.QueryString.Value;
+    RequestQueryCapture.Register(builder.Services);
     builder.Services.AddSingleton<LoggerService>(services =>
     {
-        var logger = new LoggerService { RequestQuery = CurrentQuery };
+        var logger = new LoggerService { RequestQuery = () => RequestQueryCapture.Current };
         logger.InitializeAppLogger(services.GetRequiredService<IConfiguration>(), "logs/orchestrator");
         operationalLogger = logger;
         return logger;
@@ -112,7 +111,7 @@ try
     builder.Logging.ClearProviders();
     builder.Services.AddSingleton<ILoggerProvider, ApplicationLoggerProvider>();
     builder.Services.AddHttpContextAccessor();
-    builder.Services.AddRequestQueryLogProtection(CurrentQuery);
+    builder.Services.AddRequestQueryLogProtection(() => RequestQueryCapture.Current);
 
     var requireToolUseGrants = OrchestratorAuthorizationMode.RequiresFederatedIdentity(cfg);
     builder.Services.AddEtlSqlEngine(cfg, requireToolUseGrants);

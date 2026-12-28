@@ -66,12 +66,11 @@ if (!string.IsNullOrWhiteSpace(portalConfig.Dataset.AtRestKey))
 
 // ── Engine services (centralized in Orchestrator extension) ─────────
 // Query values never reach a log, whatever their classification or the configured level.
-var requestAccessor = new Microsoft.AspNetCore.Http.HttpContextAccessor();
-string? CurrentQuery() => requestAccessor.HttpContext?.Request.QueryString.Value;
+RequestQueryCapture.Register(builder.Services);
 builder.Services.AddSingleton<LoggerService>(services =>
 {
     var configuration = services.GetRequiredService<IConfiguration>();
-    var logger = new LoggerService { RequestQuery = CurrentQuery };
+    var logger = new LoggerService { RequestQuery = () => RequestQueryCapture.Current };
     logger.InitializeAppLogger(configuration, "logs/portal");
     return logger;
 });
@@ -79,7 +78,7 @@ builder.Services.AddSingleton<ETL_SQL.Common.ILogger>(services => services.GetRe
 builder.Services.AddSingleton<ETL_SQL.Common.ILoggerService>(services => services.GetRequiredService<LoggerService>());
 builder.Logging.ClearProviders();
 builder.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider, ApplicationLoggerProvider>();
-builder.Services.AddRequestQueryLogProtection(CurrentQuery);
+builder.Services.AddRequestQueryLogProtection(() => RequestQueryCapture.Current);
 
 builder.Services.AddEtlSqlEngine(builder.Configuration,
     requireToolUseGrants: portalConfig.SharedTenancy.Enabled

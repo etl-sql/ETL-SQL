@@ -109,9 +109,9 @@ else
 // ── Logging via LoggerService ──────────────────────────────────────
 // Query values may be protected parameters the engine has not classified yet, so no log ever gets them.
 builder.Services.AddHttpContextAccessor();
-var requestAccessor = new HttpContextAccessor();
+RequestQueryCapture.Register(builder.Services);
 // A report session keeps its parameters, so a later request can log what an earlier one supplied.
-var parameterValues = new RetainedQueryValues(() => requestAccessor.HttpContext?.Request.QueryString.Value);
+var parameterValues = new RetainedQueryValues(() => RequestQueryCapture.Current);
 builder.Services.AddRequestQueryLogProtection(parameterValues.Query);
 var loggerService = new ETL_SQL.Common.LoggerService { RequestQuery = parameterValues.Query };
 loggerService.InitializeAppLogger(

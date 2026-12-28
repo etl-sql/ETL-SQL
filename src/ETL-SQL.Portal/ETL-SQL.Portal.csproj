@@ -64,4 +64,8 @@
     <Copy SourceFiles="@(_PortalRoot)" DestinationFolder="$(PublishDir)wwwroot\%(RecursiveDir)" SkipUnchangedFiles="true" />
   </Target>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\RequestQueryCapture.cs" Link="Shared\RequestQueryCapture.cs" />
+  </ItemGroup>
+
 </Project>

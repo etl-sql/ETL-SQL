@@ -21,4 +21,8 @@
     <ProjectReference Include="..\ETL-SQL.Orchestrator\ETL-SQL.Orchestrator.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\RequestQueryCapture.cs" Link="Shared\RequestQueryCapture.cs" />
+  </ItemGroup>
+
 </Project>

@@ -42,8 +42,8 @@ public static class WorkstationEditorApp
         builder.Logging.AddConsole();
         // The editor URL carries the session token as ?token=, and no log may hold it or any other query value.
         builder.Services.AddHttpContextAccessor();
-        var requestAccessor = new HttpContextAccessor();
-        builder.Services.AddRequestQueryLogProtection(() => requestAccessor.HttpContext?.Request.QueryString.Value);
+        RequestQueryCapture.Register(builder.Services);
+        builder.Services.AddRequestQueryLogProtection(() => RequestQueryCapture.Current);
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, options.Port));
 
         var configuration = new ConfigurationBuilder()

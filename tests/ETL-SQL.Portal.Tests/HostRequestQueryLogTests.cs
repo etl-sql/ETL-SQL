@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.WorkstationEditor;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,6 +72,110 @@ public sealed class HostRequestQueryLogTests
             Directory.Delete(root, recursive: true);
         }
         AssertMasked(captured.ToString());
+    }
+
+    [Fact]
+    public async Task PortalRequestThatLogsFromSeveralThreads()
+    {
+        using var factory = new VerbosePortal();
+        var directory = Path.Combine(factory.TempDir, "querylogs");
+        using (var host = factory.WithWebHostBuilder(b => { Verbose(b, directory); b.ConfigureServices(AddParallelProbe); }))
+        {
+            using var client = host.CreateClient();
+            await AssertParallelLoggingAsync(client);
+        }
+        AssertParallelMasked(ReadLogs(directory));
+    }
+
+    [Fact]
+    public async Task OrchestratorRequestThatLogsFromSeveralThreads()
+    {
+        using var factory = new VerboseOrchestrator();
+        var directory = Path.Combine(factory.TempDir, "querylogs");
+        using (var host = factory.WithWebHostBuilder(b => { Verbose(b, directory); b.ConfigureServices(AddParallelProbe); }))
+        {
+            using var client = host.CreateClient();
+            await AssertParallelLoggingAsync(client);
+        }
+        AssertParallelMasked(ReadLogs(directory));
+    }
+
+    [Fact]
+    public async Task WorkstationRequestThatLogsFromSeveralThreads()
+    {
+        var root = Directory.CreateTempSubdirectory("etlsql_ws_log_").FullName;
+        var file = Path.Combine(root, "a.etlsql");
+        await File.WriteAllTextAsync(file, "PRINT 'x';");
+        var captured = new TextProvider();
+        try
+        {
+            await using var app = WorkstationEditorApp.Create([],
+                new WorkstationEditorOptions(root, file, 0, false, "SYNTHTOKEN003", StudioMode: true, InstanceId: Guid.NewGuid().ToString("D")),
+                services => AddParallelProbe(services.AddLogging(RaiseRequestLevel).AddSingleton<ILoggerProvider>(captured)));
+            await app.StartAsync();
+            using var client = new HttpClient { BaseAddress = new Uri(WorkstationEditorApp.GetListeningUrl(app)) };
+            await AssertParallelLoggingAsync(client);
+            await app.StopAsync();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+        AssertParallelMasked(captured.ToString());
+    }
+
+    private const int ParallelRequests = 40;
+
+    private static async Task AssertParallelLoggingAsync(HttpClient client)
+    {
+        var failed = new List<string>();
+        for (var i = 0; i < ParallelRequests && failed.Count == 0; i++)
+        {
+            using var response = await client.GetAsync(ParallelProbe.Path + "?name=SYNTH%20MARK%2F001");
+            if (!response.IsSuccessStatusCode) failed.Add(await response.Content.ReadAsStringAsync());
+        }
+        Assert.True(failed.Count == 0, "A request failed because its log lines were written at the same time: " + failed.FirstOrDefault());
+    }
+
+    private static void AssertParallelMasked(string logs)
+    {
+        Assert.Equal(ParallelRequests * ParallelProbe.Rounds * ParallelProbe.Threads, logs.Split("parallel probe ********").Length - 1);
+        Assert.DoesNotContain("SYNTH", logs, StringComparison.Ordinal);
+    }
+
+    private static void AddParallelProbe(IServiceCollection services) => services.AddSingleton<IStartupFilter, ParallelProbe>();
+
+    // Like a health report: one request whose parts run at the same time and write log lines.
+    private sealed class ParallelProbe : IStartupFilter
+    {
+        public const string Path = "/parallel-probe";
+        public const int Rounds = 50;
+        public const int Threads = 4;
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, following) =>
+            {
+                if (context.Request.Path != Path) { await following(); return; }
+                var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Probe");
+                // Every component that adds a feature makes the request look up its cached ones again.
+                using var round = new Barrier(Threads, _ => context.Features.Set(this));
+                var errors = new ConcurrentQueue<Exception>();
+                await Task.WhenAll(Enumerable.Range(0, Threads).Select(_ => Task.Factory.StartNew(() =>
+                {
+                    for (var i = 0; i < Rounds; i++)
+                    {
+                        round.SignalAndWait();
+                        try { logger.LogError("parallel probe {Value}", "SYNTH MARK/001"); }
+                        catch (Exception ex) { errors.Enqueue(ex); } // The other threads still wait for this one.
+                    }
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+                if (!errors.TryPeek(out var first)) return;
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                await context.Response.WriteAsync(first.ToString());
+            });
+            next(app);
+        };
     }
 
     private static void AssertMasked(string logs)

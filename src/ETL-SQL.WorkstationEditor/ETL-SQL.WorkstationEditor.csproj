@@ -29,4 +29,8 @@
     <InternalsVisibleTo Include="ETL-SQL.Tests, PublicKey=$(AssemblyPublicKey)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\RequestQueryCapture.cs" Link="Shared\RequestQueryCapture.cs" />
+  </ItemGroup>
+
 </Project>

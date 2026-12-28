@@ -52,4 +52,8 @@
     <Using Include="ETL_SQL.Orchestrator" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\RequestQueryCapture.cs" Link="Shared\RequestQueryCapture.cs" />
+  </ItemGroup>
+
 </Project>
