@@ -143,7 +143,7 @@ namespace ETL_SQL.Tests.Security
         {
             var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
             security.IsTestMode = false; // Force restriction enforcement for verification
-            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "etlsql-runaway-" + Guid.NewGuid().ToString("N"));
+            var root = System.IO.Path.Combine(TempFolder, "etlsql-runaway-" + Guid.NewGuid().ToString("N"));
             var safePath = System.IO.Path.Combine(root, "MyProject");
             var neutralPath = System.IO.Path.Combine(root, "Data");
 
@@ -243,6 +243,49 @@ namespace ETL_SQL.Tests.Security
             Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
                 security.ValidatePath("C:\\Data\\quarantine\\extract.csv"));
         }
+
+        /// <summary>The path a script uses has its links resolved, so the blocked path must be compared the same way.</summary>
+        [Fact]
+        public void AdditionalBlockedPaths_ConfiguredThroughALink_StayBlocked()
+        {
+            var root = System.IO.Path.Combine(TempFolder, "etlsql-blocked-" + Guid.NewGuid().ToString("N"));
+            var target = System.IO.Path.Combine(root, "target");
+            var link = System.IO.Path.Combine(root, "link");
+            System.IO.Directory.CreateDirectory(target);
+            try
+            {
+                ETL_SQL.Tests.Core.FileSystemPolicyAuthorizerTests.CreateDirectoryLink(link, target);
+
+                var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
+                security.UpdateFromConfiguration(new ConfigurationBuilder()
+                    .AddInMemoryCollection(new Dictionary<string, string?> { ["Security:AdditionalBlockedPaths:0"] = link })
+                    .Build());
+
+                foreach (var folder in new[] { link, target })
+                {
+                    var error = Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+                        security.ValidatePath(System.IO.Path.Combine(folder, "extract.csv")));
+                    Assert.Contains("administrator-blocked", error.Message, StringComparison.Ordinal);
+                }
+                security.ValidatePath(System.IO.Path.Combine(root, "other", "extract.csv"));
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(link)) System.IO.Directory.Delete(link);
+                System.IO.Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("/private/var/log/system.log", true, "/var/log/system.log")]
+        [InlineData("/private/var", true, "/var")]
+        [InlineData("/Private/Var/db", true, "/var/db")]
+        [InlineData("/private/var/folders/ab/T/data.csv", true, "/private/var/folders/ab/T/data.csv")]
+        [InlineData("/private/variable/data.csv", true, "/private/variable/data.csv")]
+        [InlineData("/private/tmp/data.csv", true, "/private/tmp/data.csv")]
+        [InlineData("/private/var/log/system.log", false, "/private/var/log/system.log")]
+        public void SystemFolderRules_SeeTheMacFolderBehindTheLink(string path, bool macOS, string expected) =>
+            Assert.Equal(expected, ETL_SQL.Services.SecurityService.SystemFolderForm(path, macOS));
 
         [Fact]
         public void TestEnvironmentFolderProtection()
@@ -473,7 +516,7 @@ namespace ETL_SQL.Tests.Security
             var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
             security.IsTestMode = false;
             security.ProtectionMode = PathProtectionMode.Defined;
-            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "etlsql-defined-" + Guid.NewGuid().ToString("N"));
+            var root = System.IO.Path.Combine(TempFolder, "etlsql-defined-" + Guid.NewGuid().ToString("N"));
             var safePath = System.IO.Path.Combine(root, "ApprovedZone");
             security.ApprovedSafeZones.Add(safePath);
 
@@ -513,6 +556,11 @@ namespace ETL_SQL.Tests.Security
         }
 
         /// <summary>A file in this OS's protected system folder.</summary>
-        private static string SystemFile => OperatingSystem.IsWindows() ? "C:\\Windows\\system.ini" : "/etc/hosts";
+        private static string SystemFile => OperatingSystem.IsWindows() ? "C:\\Windows\\system.ini"
+            : ETL_SQL.Services.SecurityService.ResolvePathSymlinks("/etc/hosts");
+
+        /// <summary>The temporary folder with its links resolved, as a configured zone is stored (macOS links /var).</summary>
+        private static string TempFolder => ETL_SQL.Services.SecurityService.ResolvePathSymlinks(System.IO.Path.GetTempPath());
+
     }
 }

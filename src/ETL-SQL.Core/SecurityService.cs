@@ -515,7 +515,7 @@ public partial class SecurityService
 
         // 4. Restricted Mode (Default) Guardrails
         var root = Path.GetPathRoot(fullPath);
-        var normalizedPath = fullPath.Replace('\\', '/');
+        var normalizedPath = SystemFolderForm(fullPath, OperatingSystem.IsMacOS());
         var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         // A. Block root directory access (e.g., C:\ or /)
@@ -575,7 +575,7 @@ public partial class SecurityService
         {
             var fullPath = ResolvePathSymlinks(Path.GetFullPath(path));
             if (string.Equals(fullPath, Path.GetPathRoot(fullPath), StringComparison.OrdinalIgnoreCase)) return true;
-            var normalizedPath = fullPath.Replace('\\', '/');
+            var normalizedPath = SystemFolderForm(fullPath, OperatingSystem.IsMacOS());
             var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (CriticalSystemDirectories.Any(blocked => IsBlockedDirectoryMatch(normalizedPath, segments, blocked))) return true;
             if (SensitiveDirectories.Any(blocked => ContainsSegmentSequence(segments, blocked))) return true;
@@ -600,7 +600,7 @@ public partial class SecurityService
 
     private bool IsSensitivePath(string fullPath)
     {
-        var normalizedPath = fullPath.Replace('\\', '/');
+        var normalizedPath = SystemFolderForm(fullPath, OperatingSystem.IsMacOS());
         var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         foreach (var blocked in CriticalSystemDirectories)
@@ -699,9 +699,11 @@ public partial class SecurityService
         {
             if (IsRootedConfiguredPath(blocked))
             {
-                var blockedPath = blocked.Replace('\\', '/').TrimEnd('/');
-                if (string.Equals(normalizedPath.TrimEnd('/'), blockedPath, PathComparison)
-                    || normalizedPath.StartsWith(blockedPath + "/", PathComparison))
+                // The path to check has its links resolved, so the blocked path needs that form too.
+                var blockedPaths = new[] { blocked, ResolvePathSymlinks(blocked) }
+                    .Select(path => path.Replace('\\', '/').TrimEnd('/'));
+                if (blockedPaths.Any(blockedPath => string.Equals(normalizedPath.TrimEnd('/'), blockedPath, PathComparison)
+                    || normalizedPath.StartsWith(blockedPath + "/", PathComparison)))
                 {
                     throw new SecurityException($"Unauthorized access to administrator-blocked path: {blocked} in path {fullPath}");
                 }
@@ -733,6 +735,22 @@ public partial class SecurityService
             if (match) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The path in the form that the system folder rules use. macOS keeps /var under /private, so a
+    /// path with its links resolved starts with /private/var. /private/var/folders holds each user's
+    /// own temporary folder and is not a system folder.
+    /// </summary>
+    internal static string SystemFolderForm(string fullPath, bool macOS)
+    {
+        var path = fullPath.Replace('\\', '/');
+        if (!macOS) return path;
+        bool Under(string folder) => path.Equals(folder, StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
+        return Under("/private/var") && !Under("/private/var/folders")
+            ? "/var" + path["/private/var".Length..]
+            : path;
     }
 
     private static bool IsBlockedDirectoryMatch(string normalizedPath, string[] segments, string blocked)

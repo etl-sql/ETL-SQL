@@ -61,6 +61,7 @@ public partial class SecurityService
             }
             if (!OperatingSystem.IsWindows())
             {
+                parts = SystemFolderForm(full, OperatingSystem.IsMacOS()).Split('/', StringSplitOptions.RemoveEmptyEntries);
                 if (parts[0] is "bin" or "sbin" or "root" or "proc" or "boot" or "dev" or "sys" or "run" or "lost+found" ||
                     parts[0].StartsWith("lib", StringComparison.Ordinal) ||
                     (At(0, "srv") && parts.Length == 1) ||

@@ -419,6 +419,7 @@ Version numbers follow [Semantic Versioning 2.0.0](https://semver.org/).
 - **`SET SHOW_SECRETS ON` / `SET SHOW_PASSWORD ON` removed**: protected values can no longer be revealed in script output. `ON` is a syntax error raised before the script runs; protected values are always masked in `PRINT`, `SHOW VARIABLES`, `eng.variables` and the verbose log.
 - **Scheduled worker environment**: Orchestrator process workers, cold and warm, no longer inherit the service's configuration settings or connector credentials from its environment. Each worker receives only the engine settings an operator may supply through the environment, plus the session, tool-grant, memory and store settings the scheduler assigns to the run. Jobs that read a connector password or other service setting through `ENV()` must use a granted catalog connection instead. Queue-wait timing now travels with the run's inputs rather than an environment variable.
 - Messages about a problem inside a native or administration block are shorter: they give the line and column in the block.
+- Path checks treat a folder link and the folder it points to the same way, on Windows, Linux and macOS.
 
 ### Deprecated
 

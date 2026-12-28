@@ -461,7 +461,7 @@ public sealed class ProtectedSessionResumeTests : IDisposable
     [InlineData(true)]
     public async Task WithoutAKeyProvider_ARevokedCredentialStopsTheResumedRunBeforeOutput(bool revoked)
     {
-        var name = "ETLSQL_SYNTH_" + Guid.NewGuid().ToString("N");
+        var name = "ETLSQL_SYNTH_" + Guid.NewGuid().ToString("N").ToUpperInvariant();
         var sql = $"SET CONNECTION_PREVIEW_LIMIT = 0; CREATE CONNECTION db AS MSSQL(HOST = '127.0.0.1', DATABASE = 'd', USERNAME = 'u', PASSWORD = 'SECRET:{name}'); step1: PRINT 'after';";
         Environment.SetEnvironmentVariable(name, Marker);
         try
