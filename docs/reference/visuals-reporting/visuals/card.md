@@ -26,7 +26,7 @@ CREATE VISUAL CardName AS CARD (
 ## Mappings
 
 - **VALUE** — primary metric column (required); displayed large
-- **LABEL** — caption column (optional); falls back to the metric column name
+- **LABEL** — caption column, or the caption itself as text, such as `LABEL = 'Total Orders'` (optional); falls back to the metric column name
 - **GOAL** — target value column; drives status and optional progress display
 - **DELTA** — prior-period value column; drives trend/delta display
 - **DELTA_LABEL** — comparison period label column (optional); dynamic alternative to static OPTIONS (DELTA_LABEL = 'text')
@@ -65,7 +65,9 @@ CREATE VISUAL CardName AS CARD (
 
 Without a `LABEL` mapping, the PDF captions the card with the value column's name and Markdown with the visual's name.
 
-If `VALUE`, `LABEL`, `DELTA` or `GOAL` names a column the source does not have, the card shows an error that names the column and lists the source's columns, instead of a value. The rest of the report still renders and the export succeeds, the same as for any other visual error. The PDF export also logs the error as a warning.
+A `LABEL` that is not a column of the source is shown as the caption text.
+
+If `VALUE`, `DELTA` or `GOAL` names a column the source does not have, the card shows an error that names the column and lists the source's columns, instead of a value. The rest of the report still renders and the export succeeds, the same as for any other visual error. The PDF export also logs the error as a warning.
 
 ```sql
 SELECT 7 AS col_a, 8 AS col_b INTO #kpi;

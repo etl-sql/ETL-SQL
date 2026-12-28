@@ -14,7 +14,7 @@ namespace ETL_SQL.Reporting
     internal sealed record CardDisplay(
         string? Value,
         string ValueColumn,
-        string? LabelFromData,
+        string? Label,
         string? Delta,
         bool DeltaFavourable,
         string? DeltaLabel,
@@ -26,7 +26,7 @@ namespace ETL_SQL.Reporting
     {
         private static readonly CultureInfo Display = CultureInfo.GetCultureInfo("en-US");
 
-        private static readonly string[] MappedColumnRoles = ["value", "label", "delta", "goal"];
+        private static readonly string[] MappedColumnRoles = ["value", "delta", "goal"];
 
         public static CardDisplay Resolve(VisualManifest v)
         {
@@ -65,7 +65,11 @@ namespace ETL_SQL.Reporting
                 : format != null ? prefix + FormatNumber(number.Value, format, rawCell) + suffix
                 : prefix + rawCell + suffix;
 
-            var labelFromData = Cell(v, row, Option(v, "mapping:label"));
+            // LABEL names a caption column or is the caption itself, as in LABEL = 'Total Orders'.
+            var labelMapping = Option(v, "mapping:label");
+            var label = labelMapping != null && IndexOf(columns, labelMapping) < 0
+                ? labelMapping
+                : Cell(v, row, labelMapping);
 
             // DELTA: the change from the prior-period column, shown unsigned with an explicit sign.
             string? delta = null;
@@ -105,7 +109,7 @@ namespace ETL_SQL.Reporting
                     percentOfGoal = Math.Round(number.Value / goal.Value * 100, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture) + "% of target";
             }
 
-            return new CardDisplay(value, valueColumn, labelFromData, delta, favourable, string.IsNullOrEmpty(deltaLabel) ? null : deltaLabel, goalText, percentOfGoal, null);
+            return new CardDisplay(value, valueColumn, label, delta, favourable, string.IsNullOrEmpty(deltaLabel) ? null : deltaLabel, goalText, percentOfGoal, null);
         }
 
         private static string? Option(VisualManifest v, string key)

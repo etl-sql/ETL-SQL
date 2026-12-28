@@ -325,7 +325,7 @@ namespace ETL_SQL.Reporting
 
             v.Options.TryGetValue("mapping:label", out var labelMapping);
             var row = v.Rows.FirstOrDefault();
-            string label = card.LabelFromData ?? labelMapping ?? v.Name;
+            string label = card.Label ?? labelMapping ?? v.Name;
             string value = card.Value ?? (row != null ? "0" : "No data");
 
             sb.AppendLine($"> **{EscapeCell(label)}:** {EscapeCell(value)}");

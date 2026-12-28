@@ -781,7 +781,7 @@ namespace ETL_SQL.Reporting
 
             if (card.Value != null)
             {
-                var label = card.LabelFromData ?? card.ValueColumn;
+                var label = card.Label ?? card.ValueColumn;
                 var value = card.Value;
 
                 var labelPara = section.AddParagraph(label);

@@ -129,6 +129,41 @@ public sealed class CardMappingExportTests : IDisposable
     }
 
     [Fact]
+    public async Task LabelText_CaptionsTheCard_AsInTheQuickstart()
+    {
+        var (pdf, markdown) = await Export("""
+            SELECT 250 AS TotalOrders, 133433 AS TotalRevenue INTO #kpi;
+            CREATE VISUAL OrdersKpi AS CARD (SOURCE = #kpi, MAPPINGS (VALUE = TotalOrders, LABEL = 'Total Orders'));
+            CREATE VISUAL RevenueKpi AS CARD (SOURCE = #kpi, MAPPINGS (VALUE = TotalRevenue, LABEL = 'Total Revenue'), OPTIONS (FORMAT = 'C0'));
+            CREATE PAGE P1 AS DASHBOARD (TITLE = 'Main', STRUCTURE = 'A B', MAP ('A' = OrdersKpi, 'B' = RevenueKpi));
+            """);
+
+        foreach (var text in new[] { pdf, markdown })
+        {
+            Assert.Contains("Total Orders", text);
+            Assert.Contains("250", text);
+            Assert.Contains("Total Revenue", text);
+            Assert.Contains("$133,433", text);
+            Assert.DoesNotContain("which its source does not have", text);
+        }
+    }
+
+    [Theory]
+    [InlineData("DELTA")]
+    [InlineData("GOAL")]
+    public async Task MissingDeltaOrGoalColumn_IsStillReported(string role)
+    {
+        var (pdf, markdown) = await Export($"""
+            SELECT 7 AS col_a INTO #kpi;
+            CREATE VISUAL Bad AS CARD (SOURCE = #kpi, MAPPINGS (VALUE = col_a, LABEL = 'Caption', {role} = no_such_col));
+            CREATE PAGE P1 AS DASHBOARD (TITLE = 'Main', STRUCTURE = 'A', MAP ('A' = Bad));
+            """);
+
+        foreach (var text in new[] { pdf, markdown })
+            Assert.Contains($"maps {role} to column 'no_such_col', which its source does not have", text);
+    }
+
+    [Fact]
     public async Task MappedColumnMissingFromTheSource_IsReportedNotReplaced()
     {
         var (pdf, markdown) = await Export("""
