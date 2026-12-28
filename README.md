@@ -468,7 +468,7 @@ Regenerate the images with `node scripts/update-readme-gallery.mjs <playwright-p
 
 ## Testing & Quality
 
-![Development target v0.24.0](https://img.shields.io/badge/ETL--SQL-v0.24.0-blue?style=for-the-badge&logo=dotnet)
+![ETL-SQL v0.24.0](https://img.shields.io/badge/ETL--SQL-v0.24.0-blue?style=for-the-badge&logo=dotnet)
 ![Language](https://img.shields.io/badge/Language-C%23-green?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20|%20Linux%20|%20macOS-lightgrey?style=for-the-badge)
 [![Build Status](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml/badge.svg)](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml)

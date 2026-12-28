@@ -11,13 +11,13 @@ ETL-SQL does not claim that a script sandbox eliminates all risk. The goal is na
 ## Supported Releases
 
 ETL-SQL is pre-1.0 software under active development. Security fixes are made on the latest released
-minor line. As of this review, that is `0.23.x`. Older `0.x` lines do not receive routine security
+minor line. As of this review, that is `0.24.x`. Older `0.x` lines do not receive routine security
 backports unless a published advisory explicitly says otherwise.
 
 | Version | Security updates |
 | :--- | :--- |
-| `0.23.x` | Supported |
-| `< 0.23` | Upgrade to the latest release |
+| `0.24.x` | Supported |
+| `< 0.24` | Upgrade to the latest release |
 | Unreleased builds | Development only; not a supported production baseline |
 
 The applicable deployment claim also matters. A feature present in source is not automatically

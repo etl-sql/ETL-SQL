@@ -90,7 +90,8 @@ that does not schedule their proposed implementation.
 v0.23.0 shipped the hosted release workflow improvements, the Windows MSI redesign, remote
 file-tree operations and database connector updates. v0.23.1 shipped screen-fit reporting and
 external tool governance. [v0.23.0 release notes](docs/releases/v0.23.0.md) ·
-[v0.23.1 release notes](docs/releases/v0.23.1.md)
+[v0.23.1 release notes](docs/releases/v0.23.1.md). v0.24.0 changed how protected values, scheduled jobs and
+native SQL behave. [v0.24.0 release notes](docs/releases/v0.24.0.md)
 
 The remaining hosted proofs are in
 release reliability issue #219. The installer isolation
