@@ -92,6 +92,18 @@ public static class SpillRootOwnership
         catch (NotSupportedException) { return false; }
     }
 
+    /// <summary>Whether a process has the file <paramref name="marker"/> open, or it cannot be read.</summary>
+    public static bool IsHeld(string marker)
+    {
+        try
+        {
+            using var free = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
+
     /// <summary>
     /// Whether owner markers under <paramref name="spillParent"/> can be trusted. On Unix, a parent
     /// that other users can write to lets them plant or replace markers, so only the age-out applies.

@@ -39,6 +39,8 @@ internal sealed class StagedProcessRun(string runDirectory, string scriptFile) :
 {
     public string ScriptFile { get; } = scriptFile;
     public string? EnvelopeFile { get; private set; }
+    /// <summary>Held while this process works on the run, so that no cleanup takes its folder.</summary>
+    public IDisposable? Owner { get; set; }
     public Func<CancellationToken, Task<string>>? WriteEnvelope { get; set; }
 
     /// <summary>Writes the caller envelope again: a child that read it consumed it.</summary>
@@ -49,13 +51,14 @@ internal sealed class StagedProcessRun(string runDirectory, string scriptFile) :
 
     public void Dispose()
     {
+        Owner?.Dispose();
         try
         {
             Directory.Delete(runDirectory, recursive: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best effort, as before: CleanupOldTempScripts removes stale run directories later.
+            // Best effort, as before: JobRunFolders.RemoveAbandoned removes it later.
             System.Diagnostics.Trace.TraceWarning($"Job run directory not deleted: {ex.GetType().Name}");
         }
     }

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Multitenancy;
+using ETL_SQL.Core.Spill;
 
 namespace ETL_SQL.App;
 
@@ -112,6 +113,9 @@ internal static class ProcessCallerIdentityLoader
             if (Path.Exists(root))
                 throw new UnauthorizedAccessException("Worker storage has already been allocated.");
             Directory.CreateDirectory(root);
+            // Names this process, so that a cleanup leaves the folder alone while it works, even when the
+            // Orchestrator that started it is gone. Not held open: a warm runner outlives its runs.
+            SpillRootOwnership.Claim(root).Dispose();
             var authority = TenantStorageHostAuthority.FromServerContext(
                 TenantContext.FromVerifiedCredential(identity.TenantId!),
                 Path.Combine(root, "checkpoints"), Path.Combine(root, "scratch"), []);

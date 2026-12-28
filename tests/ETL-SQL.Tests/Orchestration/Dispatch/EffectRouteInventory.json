@@ -465,7 +465,7 @@
     "ETL-SQL.Core/Common/PrivateWorkFolders.cs": {
       "route": "INFRASTRUCTURE",
       "sites": {
-        "filesystem": 6
+        "filesystem": 5
       }
     },
     "ETL-SQL.Core/Common/ProtectedInstallFile.cs": {
@@ -643,7 +643,7 @@
     "ETL-SQL.Core/Spill/SpillRootOwnership.cs": {
       "route": "INFRASTRUCTURE",
       "sites": {
-        "filesystem": 3
+        "filesystem": 4
       }
     },
     "ETL-SQL.Core/Storage/FileSystemArtifactStorage.cs": {

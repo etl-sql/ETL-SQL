@@ -937,6 +937,12 @@ persistent chunks. External operators also delete their temporary chunks in `fin
 `ExternalJoinEngine` eagerly deletes consumed build/probe partitions and superseded repartition
 files as soon as their readers close.
 
+A tenant job that runs in its own worker process gets a scratch grant inside the private folder of
+that run, `etlsql-job-run-<Guid>/` under the platform temp directory. The Orchestrator deletes the
+folder when the run ends. After a crash, the next cleanup deletes it: when the Orchestrator starts,
+and after a worker exits. Owner markers in the folder name the Orchestrator and the worker, so the
+folder of a run that still works stays, whatever its age.
+
 **File naming**
 
 All spill files use GUID-based names (`sort_chunk_{Guid}_{n}.tmp`, `win_part_{Guid}.tmp`, etc.) — there are no predictable sequential names that a sibling process could enumerate.

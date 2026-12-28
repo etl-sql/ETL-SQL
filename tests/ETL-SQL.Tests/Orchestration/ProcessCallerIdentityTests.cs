@@ -34,7 +34,7 @@ public sealed class ProcessCallerIdentityTests : IDisposable
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
 
-    private static ExecutionIdentity AliceIdentity(bool isAdmin = false, string tenantId = "tenant-a") => new()
+    internal static ExecutionIdentity AliceIdentity(bool isAdmin = false, string tenantId = "tenant-a") => new()
     {
         EffectiveUser = "user:alice",
         EffectiveUserId = 101,
@@ -568,7 +568,7 @@ public sealed class ProcessCallerIdentityTests : IDisposable
         }
     }
 
-    private static string ResolveChildExecutablePath()
+    internal static string ResolveChildExecutablePath()
     {
         var baseDir = AppContext.BaseDirectory;
         foreach (var candidate in new[] { "ETL-SQL.exe", "ETL-SQL" })

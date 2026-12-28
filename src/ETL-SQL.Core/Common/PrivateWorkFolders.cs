@@ -107,7 +107,7 @@ public static class PrivateWorkFolders
     /// /tmp or the one of Windows services, with content that would stop or mislead the cleanup. The owner of a link is
     /// that of the link itself. What this account owns there, others cannot replace afterwards.
     /// </summary>
-    internal static bool IsOwn(string folder) =>
+    public static bool IsOwn(string folder) =>
         OperatingSystem.IsWindows() ? IsOwnOnWindows(folder) : UnixOwner(folder) == ToolPathGuard.GetEffectiveUnixUid();
 
     /// <summary>The user id of the owner, or null when it cannot be read.</summary>
@@ -155,18 +155,7 @@ public static class PrivateWorkFolders
     {
         var content = Path.Combine(folder, ContentName);
         if (SpillRootOwnership.IsAbandoned(content)) return true;
-        return Directory.GetLastWriteTimeUtc(folder) < DateTime.UtcNow - StaleAge && !IsHeld(SpillRootOwnership.MarkerPath(content));
-    }
-
-    private static bool IsHeld(string marker)
-    {
-        try
-        {
-            using var free = new FileStream(marker, FileMode.Open, FileAccess.Read, FileShare.None);
-            return false;
-        }
-        catch (FileNotFoundException) { return false; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+        return Directory.GetLastWriteTimeUtc(folder) < DateTime.UtcNow - StaleAge && !SpillRootOwnership.IsHeld(SpillRootOwnership.MarkerPath(content));
     }
 
     // Only the files ETL-SQL writes there. The marker goes last, so a cleanup that stops halfway is finished by the next.

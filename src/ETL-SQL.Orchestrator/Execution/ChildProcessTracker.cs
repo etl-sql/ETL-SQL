@@ -540,6 +540,7 @@ namespace ETL_SQL.Orchestrator.Execution
                 TimeSpan.FromHours(24),
                 _logger);
             ETL_SQL.Core.Common.PrivateWorkFolders.RemoveAbandoned(log: message => _logger.LogInformation("{Message}", message));
+            JobRunFolders.RemoveAbandoned(log: message => _logger.LogInformation("{Message}", message));
         }
 
         /// <summary>

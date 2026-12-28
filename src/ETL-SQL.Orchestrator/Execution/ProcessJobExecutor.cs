@@ -275,7 +275,7 @@ namespace ETL_SQL.Orchestrator.Execution
 
             // Isolate each job's temp script and caller identity envelope in a dedicated per-run directory
             // so child snapshot cleanup stays scoped to this run and does not walk shared %TEMP%.
-            var runDir = Path.Combine(Path.GetTempPath(), $"etlsql-job-run-{Guid.NewGuid():N}");
+            var runDir = JobRunFolders.NewPath();
             Directory.CreateDirectory(runDir);
             var staged = new StagedProcessRun(runDir, Path.Combine(runDir, "job.etlsql"));
             try
@@ -284,6 +284,7 @@ namespace ETL_SQL.Orchestrator.Execution
                 var protector = new OsLocalStoreProtector();
                 protector.ProtectDirectory(
                     runDir, LocalVaultProtectionScope.CurrentUser, serviceIdentity: null);
+                staged.Owner = JobRunFolders.Claim(runDir);
                 var scriptBytes = Encoding.UTF8.GetBytes(scriptText);
                 await File.WriteAllBytesAsync(staged.ScriptFile, scriptBytes, cancellationToken);
 
@@ -562,23 +563,12 @@ namespace ETL_SQL.Orchestrator.Execution
                 _lastTempScriptCleanupUtc = now;
             }
 
+            JobRunFolders.RemoveAbandoned(log: message => _logger.LogInformation("{Message}", message));
             try
             {
                 var cutoff = now - TimeSpan.FromHours(24);
                 foreach (var pattern in new[] { "etlsql-job-*.etlsql", "etlsql-identity-*.tok" })
                 {
-                    foreach (var dir in Directory.EnumerateDirectories(Path.GetTempPath(), "etlsql-job-run-*", SearchOption.TopDirectoryOnly))
-                    {
-                        try
-                        {
-                            if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
-                                Directory.Delete(dir, recursive: true);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogDebug(ex, "Unable to delete stale Orchestrator job temp directory {Path}", dir);
-                        }
-                    }
                     foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), pattern, SearchOption.TopDirectoryOnly))
                     {
                         try
