@@ -85,6 +85,15 @@ function writeJson(file, value) {
   writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }
 
+// ── Spill files ──────────────────────────────────────────────────────────────
+// Paths are relative to the spill volume. A job spills under the shared parent, or, when it runs for a tenant in
+// its own worker process, in the scratch folder of its private run folder.
+
+export const isJobFile = name => /^(ETL-SQL-Spill|etlsql-job-run-[0-9a-f]{32})\//.test(name);
+
+export const isExtent = name => !name.endsWith('.owner')
+  && /^(ETL-SQL-Spill\/[^/]+|etlsql-job-run-[0-9a-f]{32}\/[^/]+\/scratch\/[^/]+\/[^/]+)\/./.test(name);
+
 // ── Topology ─────────────────────────────────────────────────────────────────
 
 class Topology {
@@ -94,7 +103,6 @@ class Topology {
     this.project = this.env.COMPOSE_PROJECT_NAME;
     this.override = path.join(runRoot, 'ha-certification.override.yml');
     this.spillMount = path.join(runRoot, 'spill');
-    this.spillParent = path.join(this.spillMount, 'ETL-SQL-Spill');
     this.portalUrl = `http://127.0.0.1:${this.env.PORT_PORTAL}`;
     this.orchestratorUrl = `http://127.0.0.1:${this.env.PORT_ORCH}`;
     this.token = null;
@@ -265,19 +273,28 @@ class Topology {
 
   // ── Spill volume ──
 
-  spillRoots() {
-    if (!existsSync(this.spillParent)) return [];
-    return sh('ls', ['-1', this.spillParent], { sudo: true }).out.split('\n').filter(Boolean);
+  // Files come and go while find walks the volume; one that is gone again is not an error.
+  spillVolume() {
+    const found = sh('find', [this.spillMount, '-type', 'f', '-printf', '%s %P\\n'], { sudo: true, allowFail: true });
+    const failure = found.code === 0 ? '' : found.err.split('\n').find(line => !line.endsWith('No such file or directory'));
+    if (failure) throw new Error(`The spill volume could not be read: ${failure}`);
+    return found.out.split('\n').filter(Boolean).map(line => {
+      const space = line.indexOf(' ');
+      return { bytes: Number(line.slice(0, space)), name: line.slice(space + 1) };
+    });
   }
 
   spillBytes() {
-    if (!existsSync(this.spillParent)) return 0;
-    return Number(sh('du', ['-sb', this.spillParent], { sudo: true }).out.split(/\s+/)[0]);
+    return this.spillVolume().filter(file => isExtent(file.name)).reduce((sum, file) => sum + file.bytes, 0);
   }
 
-  spillFiles() {
-    if (!existsSync(this.spillParent)) return [];
-    return sh('find', [this.spillParent, '-type', 'f'], { sudo: true }).out.split('\n').filter(Boolean);
+  extents() {
+    return this.spillVolume().filter(file => isExtent(file.name)).map(file => path.join(this.spillMount, file.name));
+  }
+
+  /** Everything a job leaves on the volume, so also its script and its owner markers. */
+  jobFiles() {
+    return this.spillVolume().filter(file => isJobFile(file.name)).map(file => path.join(this.spillMount, file.name));
   }
 
   freeBytes() {
@@ -295,9 +312,14 @@ class Topology {
     for (const name of ['ballast', 'ballast-2']) sh('rm', ['-f', path.join(this.spillMount, name)], { sudo: true });
   }
 
-  processIo(container) {
-    const text = sh('cat', [`/proc/${this.hostPid(container)}/io`], { sudo: true }).out;
-    return Object.fromEntries(text.split('\n').map(line => line.split(':').map(part => part.trim())).map(([key, value]) => [key, Number(value)]));
+  /** Bytes read so far by each process of the container. A tenant's job reads in its own worker process. */
+  bytesRead(container) {
+    const reads = new Map();
+    for (const pid of sh('docker', ['top', container, '-eo', 'pid']).out.split('\n').slice(1).map(Number)) {
+      const io = sh('cat', [`/proc/${pid}/io`], { sudo: true, allowFail: true }); // The process may have ended by now.
+      if (io.code === 0) reads.set(pid, Number(/^rchar: (\d+)$/m.exec(io.out)[1]));
+    }
+    return reads;
   }
 }
 
@@ -377,7 +399,7 @@ async function waitForTopology(topology) {
 
 // ── Job scripts ──────────────────────────────────────────────────────────────
 // Every script checks its own result and THROWs on a mismatch, so a run recorded SUCCESS has
-// produced the right answer. SET PERSIST OFF puts the spill under the swept temp root.
+// produced the right answer. SET PERSIST OFF puts the spill in a disposable root.
 // GENERATE_SERIES materializes at most a million values, so rows come from a streamed cross join
 // that yields 1..rows exactly (rows is a multiple of 1000).
 
@@ -416,11 +438,17 @@ SELECT value AS id, value % 200000 AS k INTO #a FROM ${ids(rows)};
 DECLARE @g BIGINT = (SELECT COUNT(*) FROM (SELECT k, COUNT(*) AS c FROM #a GROUP BY k) x);
 IF @g <> ${Math.min(rows, 200000)} THROW 50005, 'aggregate group count mismatch', 1;`,
   // Spills, then reads back without writing: the read phase is a pure scan of the spilled table.
-  spillThenRead: (rows, pauseSeconds = 0) => `${header}SET TEMP_TABLE_SPILL_THRESHOLD = 10000;
+  spillThenRead: (rows, pauseSeconds = 0, reads = 1) => `${header}SET TEMP_TABLE_SPILL_THRESHOLD = 10000;
 SELECT value AS id, CONCAT('row-', value) AS pad INTO #t FROM ${ids(rows)};
 ${pauseSeconds ? `WAITFOR DELAY '00:00:${String(pauseSeconds).padStart(2, '0')}';
-` : ''}DECLARE @s BIGINT = (SELECT SUM(id) FROM #t);
-IF @s <> ${sumOf(rows)} THROW 50006, 'spill read checksum mismatch', 1;`,
+` : ''}DECLARE @read INT = 0;
+DECLARE @s BIGINT;
+WHILE @read < ${reads}
+BEGIN
+  SET @s = (SELECT SUM(id) FROM #t);
+  IF @s <> ${sumOf(rows)} THROW 50006, 'spill read checksum mismatch', 1;
+  SET @read = @read + 1;
+END;`,
   slowDisk: rows => `${header}SET TEMP_TABLE_SPILL_THRESHOLD = 10000;
 SET SPILL_COMPRESSION OFF;
 SELECT value AS id, CONCAT('row-', value) AS pad INTO #t FROM ${ids(rows)};
@@ -466,9 +494,9 @@ async function scenario(id, body, topology) {
 // The spill volume holds only what the certified jobs write; after every scenario it must be empty.
 async function assertSpillClean(topology, evidence, label = 'spill volume is empty after cleanup') {
   const files = await until('spill files to be removed', () => {
-    const remaining = topology.spillFiles();
+    const remaining = topology.jobFiles();
     return remaining.length === 0 ? remaining : null;
-  }, { timeoutMs: 60000, intervalMs: 2000 }).catch(() => topology.spillFiles());
+  }, { timeoutMs: 60000, intervalMs: 2000 }).catch(() => topology.jobFiles());
   evidence.measurements.remainingSpillFiles = files.length;
   return check(evidence, label, files.length === 0, files.slice(0, 5).map(file => path.relative(topology.spillMount, file)));
 }
@@ -536,7 +564,8 @@ async function cancelAt(topology, plan) {
   const scriptFor = {
     scan: scripts.scan(1_000_000_000),
     'spill-write': scripts.tempSpill(80_000_000),
-    'spill-read': scripts.spillThenRead(6_000_000),
+    // Read often enough that the job can't end before a cancel through the other node reaches it.
+    'spill-read': scripts.spillThenRead(6_000_000, 0, 100),
     repartition: scripts.externalJoin(10_000_000),
   }[point];
   return scenario(plan.scenarioId, async evidence => {
@@ -566,16 +595,17 @@ async function cancelAt(topology, plan) {
         return growing ? { spillBytes: bytes } : null;
       }, { timeoutMs: 300000 });
     } else if (point === 'spill-read') {
-      // Reading back: the spill has stopped growing while the process keeps reading.
-      let previous = -1, readStart = null;
+      // Reading back: the spill has stopped growing while one process keeps reading.
+      let previous = -1, start = null;
       reached = await until('the spill to be read back', () => {
         const bytes = topology.spillBytes();
-        const io = topology.processIo(container);
+        const reads = topology.bytesRead(container);
         if (bytes > 0 && bytes === previous) {
-          readStart ??= io.rchar;
-          if (io.rchar - readStart > 16 * 1024 * 1024) return { spillBytes: bytes, readBytesSinceWriteStopped: io.rchar - readStart };
+          start ??= reads;
+          const most = Math.max(0, ...[...reads].map(([pid, read]) => read - (start.get(pid) ?? read)));
+          if (most > 16 * 1024 * 1024) return { spillBytes: bytes, readBytesSinceWriteStopped: most };
         } else {
-          readStart = null;
+          start = null;
         }
         previous = bytes;
         return null;
@@ -583,7 +613,7 @@ async function cancelAt(topology, plan) {
     } else {
       // Join partitions are named <guid>_<side>_<n>.tmp; temp-table extents are not.
       reached = await until('join partition files', () => {
-        const partitions = topology.spillFiles().filter(file => /^[0-9a-f]{32}_.+_\d+\.tmp$/.test(path.basename(file)));
+        const partitions = topology.extents().filter(file => /^[0-9a-f]{32}_.+_\d+\.tmp$/.test(path.basename(file)));
         return partitions.length >= 4 ? { spillBytes: topology.spillBytes(), partitionFiles: partitions.length } : null;
       }, { timeoutMs: 600000, intervalMs: 500 });
     }
@@ -622,7 +652,7 @@ const faults = {
       evidence.measurements.exceptionCategory = /low on space/i.test(end.errorMessage) ? 'SpillStorageLowOnSpace' : end.errorMessage.slice(0, 200);
       check(evidence, 'the run failed', end.status === 'FAILURE', end.status);
       check(evidence, 'it failed on the free-space reserve before writing an extent', /Spill storage is low on space/.test(end.errorMessage), end.errorMessage.slice(0, 300));
-      check(evidence, 'the error does not name the spill path', !end.errorMessage.includes('/spill/ETL-SQL-Spill/'));
+      check(evidence, 'the error does not name the spill path', !end.errorMessage.includes('/spill/'));
     } finally {
       topology.removeBallast();
     }
@@ -691,7 +721,7 @@ const faults = {
       previous = bytes;
       return stable;
     }, { timeoutMs: 300000, intervalMs: 3000 });
-    const extents = topology.spillFiles().filter(file => !file.endsWith('.owner'));
+    const extents = topology.extents();
     const target = extents.sort((a, b) => Number(sh('stat', ['-c', '%s', b], { sudo: true }).out) - Number(sh('stat', ['-c', '%s', a], { sudo: true }).out))[0];
     if (!target) throw new Error('No spill extent was written.');
     const checksum = () => sh('sha256sum', [target], { sudo: true }).out.split(' ')[0];
@@ -706,7 +736,7 @@ const faults = {
     evidence.measurements.exceptionCategory = end.errorMessage.slice(0, 200);
     evidence.measurements.resultMarkedFailed = end.status === 'FAILURE';
     check(evidence, 'the run failed instead of returning damaged rows', end.status === 'FAILURE', end.status);
-    check(evidence, 'the failure does not name the spill path', !end.errorMessage.includes('/spill/ETL-SQL-Spill/'));
+    check(evidence, 'the failure does not name the spill path', !end.errorMessage.includes('/spill/'));
     await assertSpillClean(topology, evidence);
   },
 
@@ -718,14 +748,14 @@ const faults = {
     await until('extents on disk', () => topology.spillBytes() > 64 * 1024 * 1024, { timeoutMs: 300000, intervalMs: 500 });
     evidence.measurements.killedProcessId = topology.hostPid(container);
     sh('docker', ['kill', '--signal', 'KILL', container]);
-    evidence.measurements.orphanExtentCountBeforeRestart = topology.spillFiles().filter(file => !file.endsWith('.owner')).length;
+    evidence.measurements.orphanExtentCountBeforeRestart = topology.extents().length;
     check(evidence, 'the crash left extents behind', evidence.measurements.orphanExtentCountBeforeRestart > 0);
     const restarted = Date.now();
     if (!topology.running(container)) sh('docker', ['start', container]);
     // The restarted Orchestrator sweeps roots whose owner process is gone.
-    const swept = await until('the restarted node to sweep the orphaned root', () => topology.spillFiles().length === 0, { timeoutMs: 180000, intervalMs: 1000 }).catch(() => false);
+    const swept = await until('the restarted node to sweep the orphaned root', () => topology.jobFiles().length === 0, { timeoutMs: 180000, intervalMs: 1000 }).catch(() => false);
     evidence.measurements.restartCleanupDurationMs = Date.now() - restarted;
-    evidence.measurements.orphanExtentCountAfterCleanup = topology.spillFiles().length;
+    evidence.measurements.orphanExtentCountAfterCleanup = topology.jobFiles().length;
     evidence.measurements.sessionRecoveryState = 'disposable temp root swept on restart';
     check(evidence, 'the restarted node removed the orphaned root', swept);
     await waitForTopology(topology);

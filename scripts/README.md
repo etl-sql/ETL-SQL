@@ -330,6 +330,7 @@ than the operator front door.
 | **[`Export-PostgresHaMetricsSnapshot.ps1`](./Export-PostgresHaMetricsSnapshot.ps1)** | PowerShell | Cross-platform | Captures non-secret PostgreSQL database size, connection, activity, and I/O metrics for an HA soak topology run. |
 | **[`Test-PostgresHaMetricsSnapshot.ps1`](./Test-PostgresHaMetricsSnapshot.ps1)** | PowerShell | Cross-platform | Self-test for PostgreSQL HA metrics snapshot validation and redaction behavior. |
 | **[`Export-HaSoakDiagnostics.ps1`](./Export-HaSoakDiagnostics.ps1)** | PowerShell | Cross-platform | Exports a non-secret diagnostics bundle with redacted env, topology metadata, run-root inventory, and Docker Compose status/logs. |
+| **[`test-ha-soak-spill-files.mjs`](./checks/test-ha-soak-spill-files.mjs)** | Node.js | Cross-platform | Pins which files on the spill volume the HA soak counts as spilled data, and which must be gone after a run. |
 | **[`Test-HaSoakDiagnostics.ps1`](./Test-HaSoakDiagnostics.ps1)** | PowerShell | Cross-platform | Self-test for diagnostics bundle generation and secret omission. |
 | **[`New-HaSoakEvidencePlan.ps1`](./New-HaSoakEvidencePlan.ps1)** | PowerShell | Cross-platform | Creates a non-secret per-run HA soak evidence checklist from topology metadata, workload input, soak manifest, and fault matrix. |
 | **[`Test-HaSoakEvidencePlan.ps1`](./Test-HaSoakEvidencePlan.ps1)** | PowerShell | Cross-platform | Self-test for HA soak evidence-plan generation and secret omission. |
