@@ -453,6 +453,9 @@ jobs:
           $out = "release-validation/billion-row/$env:SCENARIO-$env:ROWS"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $env:DOTNET_GCHeapHardLimit = ([int64]$env:BILLION_ROW_MEMORY_BOUND_MB * 1MB).ToString('X')
+          # AllocProfile has a fixed limit. Without a fixed gen0 size (hex, 32 MB) the runner's CPU cache
+          # sets it, and the same build measures up to 2.5 times higher on some machines.
+          if ($env:SCENARIO -eq 'AllocProfile') { $env:DOTNET_GCgen0size = '2000000' }
           $started = Get-Date
           $passed = $true
           try {
