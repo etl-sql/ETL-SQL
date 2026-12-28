@@ -102,6 +102,10 @@ the backup have to be entered or run again.
   `SET_JOB_STATE` values and loaded all rows each time. The first run after the upgrade loads everything once
   more. Check your targets for duplicate rows, and remove a workaround that relies on a full load.
   Users who run a changed incremental pipeline from the Portal need `MANAGE` on its Orchestrator job.
+- **A script that you run yourself, outside the Orchestrator, now fails if its saved state can't be read or saved.** It
+  used to end as a success and could load the same rows again. Give the account write access to the script's folder,
+  where the `.etlstate` file is. If a log has the warning `Failed to commit local job state` or
+  `Failed to read local job state`, check the target for duplicate rows.
 - **A job that started isn't retried.** `MAX_RETRIES` now covers only failures before the script starts. Set up
   an alert for failed runs, check what the run wrote, then start it again.
 - **Set `Orchestrator:TenantId` when one Portal owns the Orchestrator.** Use the Portal's tenant (default
