@@ -47,7 +47,7 @@ public partial class SecurityService
             var parts = full[Path.GetPathRoot(full)!.Length..].Split(
                 [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0 || parts.Any(ProtectedSegment) ||
-                full.Equals(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), PathComparison)) throw new SecurityException(error);
+                ComparisonForm(full).Equals(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), PathComparison)) throw new SecurityException(error);
             bool At(int index, string name) => index < parts.Length && parts[index].Equals(name, PathComparison);
             for (var i = 0; i < parts.Length; i++)
             {
@@ -61,7 +61,9 @@ public partial class SecurityService
             }
             if (!OperatingSystem.IsWindows())
             {
+                RejectMacFileIdPath(full);
                 parts = SystemFolderForm(full, OperatingSystem.IsMacOS()).Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0) throw new SecurityException(error);
                 if (parts[0] is "bin" or "sbin" or "root" or "proc" or "boot" or "dev" or "sys" or "run" or "lost+found" ||
                     parts[0].StartsWith("lib", StringComparison.Ordinal) ||
                     (At(0, "srv") && parts.Length == 1) ||

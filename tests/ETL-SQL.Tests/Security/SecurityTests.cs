@@ -284,8 +284,92 @@ namespace ETL_SQL.Tests.Security
         [InlineData("/private/variable/data.csv", true, "/private/variable/data.csv")]
         [InlineData("/private/tmp/data.csv", true, "/private/tmp/data.csv")]
         [InlineData("/private/var/log/system.log", false, "/private/var/log/system.log")]
+        [InlineData("/System/Volumes/Data/private/var/log/system.log", true, "/var/log/system.log")]
+        [InlineData("/System/Volumes/Data/private/var/folders/ab/T/data.csv", true, "/private/var/folders/ab/T/data.csv")]
+        [InlineData("/system/volumes/data/Users/a/data.csv", true, "/Users/a/data.csv")]
+        [InlineData("/System/Volumes/Data", true, "/")]
+        [InlineData("/System/Volumes/Database/data.csv", true, "/System/Volumes/Database/data.csv")]
+        [InlineData("/System/Volumes/Data/Users/a/data.csv", false, "/System/Volumes/Data/Users/a/data.csv")]
         public void SystemFolderRules_SeeTheMacFolderBehindTheLink(string path, bool macOS, string expected) =>
             Assert.Equal(expected, ETL_SQL.Services.SecurityService.SystemFolderForm(path, macOS));
+
+        /// <summary>macOS shows the data volume a second time under /System/Volumes/Data, without a link.</summary>
+        [MacFact]
+        public void OnMacOS_TheSecondNameOfAFolder_FollowsTheSameRules()
+        {
+            const string alias = "/System/Volumes/Data";
+            var folder = System.IO.Path.Combine(TempFolder, "etlsql-alias-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(folder);
+            try
+            {
+                Assert.True(System.IO.Directory.Exists(alias + folder), "The test needs the second name to exist.");
+                foreach (var (blocked, used) in new[] { (folder, alias + folder), (alias + folder, folder) })
+                {
+                    var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
+                    security.UpdateFromConfiguration(new ConfigurationBuilder()
+                        .AddInMemoryCollection(new Dictionary<string, string?> { ["Security:AdditionalBlockedPaths:0"] = blocked })
+                        .Build());
+                    Assert.Throws<ETL_SQL.Services.SecurityException>(() => security.ValidatePath(used + "/data.csv"));
+                }
+
+                var rules = new ETL_SQL.Services.SecurityService(NullLogger.Instance) { IsTestMode = false };
+                rules.ValidatePath(alias + folder + "/data.csv");
+                var program = ETL_SQL.Services.SecurityService.ResolvePathSymlinks(AppDomain.CurrentDomain.BaseDirectory);
+                foreach (var path in new[]
+                {
+                    alias, alias + "/private/var/log/system.log", "/USR/bin/bash", "/.vol/1/2",
+                    alias + System.IO.Path.Combine(program, "appsettings.json")
+                })
+                    Assert.Throws<ETL_SQL.Services.SecurityException>(() => rules.ValidatePath(path));
+            }
+            finally
+            {
+                System.IO.Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void AMountedKeyFileGivenThroughALink_StaysProtected()
+        {
+            var root = System.IO.Path.Combine(TempFolder, "etlsql-mounted-" + Guid.NewGuid().ToString("N"));
+            var target = System.IO.Path.Combine(root, "target");
+            var link = System.IO.Path.Combine(root, "link");
+            System.IO.Directory.CreateDirectory(target);
+            var previous = Environment.GetEnvironmentVariable("ETLSQL_MACHINE_KEY_FILE");
+            try
+            {
+                ETL_SQL.Tests.Core.FileSystemPolicyAuthorizerTests.CreateDirectoryLink(link, target);
+                Environment.SetEnvironmentVariable("ETLSQL_MACHINE_KEY_FILE", System.IO.Path.Combine(link, "mounted.txt"));
+                var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
+                foreach (var folder in new[] { link, target })
+                    Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+                        security.ValidatePath(System.IO.Path.Combine(folder, "mounted.txt")));
+                security.ValidatePath(System.IO.Path.Combine(target, "other.txt"));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("ETLSQL_MACHINE_KEY_FILE", previous);
+                if (System.IO.Directory.Exists(link)) System.IO.Directory.Delete(link);
+                System.IO.Directory.Delete(root, recursive: true);
+            }
+        }
+
+        /// <summary>A drive share such as \\localhost\D$ is another name for the drive.</summary>
+        [WindowsFact]
+        public void OnWindows_ADriveShare_FollowsTheRulesOfTheDrive()
+        {
+            var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance);
+            security.UpdateFromConfiguration(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Security:AdditionalBlockedPaths:0"] = @"D:\etlsql-blocked" })
+                .Build());
+            var program = AppDomain.CurrentDomain.BaseDirectory;
+
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() => security.ValidatePath(@"\\localhost\D$\etlsql-blocked\data.csv"));
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() => security.ValidatePath(@"\\localhost\d$\etlsql-blocked\data.csv"));
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() =>
+                security.ValidatePath($@"\\localhost\{program[0]}$\{program[3..]}appsettings.json"));
+            security.ValidatePath(@"\\localhost\D$\etlsql-other\data.csv");
+        }
 
         [Fact]
         public void TestEnvironmentFolderProtection()

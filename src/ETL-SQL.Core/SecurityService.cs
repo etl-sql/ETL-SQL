@@ -519,7 +519,7 @@ public partial class SecurityService
         var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         // A. Block root directory access (e.g., C:\ or /)
-        if (string.Equals(fullPath, root, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(fullPath, root, StringComparison.OrdinalIgnoreCase) || normalizedPath == "/")
         {
             throw new SecurityException($"Unauthorized access to root directory: {fullPath}");
         }
@@ -576,9 +576,11 @@ public partial class SecurityService
             var fullPath = ResolvePathSymlinks(Path.GetFullPath(path));
             if (string.Equals(fullPath, Path.GetPathRoot(fullPath), StringComparison.OrdinalIgnoreCase)) return true;
             var normalizedPath = SystemFolderForm(fullPath, OperatingSystem.IsMacOS());
+            if (normalizedPath == "/") return true;
             var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (CriticalSystemDirectories.Any(blocked => IsBlockedDirectoryMatch(normalizedPath, segments, blocked))) return true;
             if (SensitiveDirectories.Any(blocked => ContainsSegmentSequence(segments, blocked))) return true;
+            RejectMacFileIdPath(fullPath);
             EnforceApplicationFileProtection(fullPath);
             return false;
         }
@@ -594,6 +596,7 @@ public partial class SecurityService
     /// </summary>
     internal void ValidateNeverAllowed(string canonicalPath)
     {
+        RejectMacFileIdPath(canonicalPath);
         EnforceApplicationFileProtection(canonicalPath);
         EnforceAdditionalBlockedPaths(canonicalPath);
     }
@@ -649,7 +652,8 @@ public partial class SecurityService
         var mounted = Environment.GetEnvironmentVariable("ETLSQL_MACHINE_KEY_FILE");
         return !string.IsNullOrWhiteSpace(mounted)
             && Path.IsPathFullyQualified(mounted)
-            && string.Equals(Path.GetFullPath(mounted), fullPath, PathComparison);
+            && new[] { Path.GetFullPath(mounted), ResolvePathSymlinks(Path.GetFullPath(mounted)) }
+                .Any(path => string.Equals(ComparisonForm(path), ComparisonForm(fullPath), PathComparison));
     }
 
     private static bool IsDirectlyInApplicationDirectory(string fullPath)
@@ -658,8 +662,8 @@ public partial class SecurityService
         if (string.IsNullOrEmpty(parent)) return false;
         var baseDir = AppDomain.CurrentDomain.BaseDirectory;
         return string.Equals(
-            Path.TrimEndingDirectorySeparator(parent),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDir)),
+            Path.TrimEndingDirectorySeparator(ComparisonForm(parent)),
+            Path.TrimEndingDirectorySeparator(ComparisonForm(Path.GetFullPath(baseDir))),
             PathComparison);
     }
 
@@ -692,7 +696,7 @@ public partial class SecurityService
     {
         if (AdditionalBlockedPaths.Count == 0) return;
 
-        var normalizedPath = fullPath.Replace('\\', '/');
+        var normalizedPath = ComparisonForm(fullPath).Replace('\\', '/');
         var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         foreach (var blocked in AdditionalBlockedPaths)
@@ -701,7 +705,7 @@ public partial class SecurityService
             {
                 // The path to check has its links resolved, so the blocked path needs that form too.
                 var blockedPaths = new[] { blocked, ResolvePathSymlinks(blocked) }
-                    .Select(path => path.Replace('\\', '/').TrimEnd('/'));
+                    .Select(path => ComparisonForm(path).Replace('\\', '/').TrimEnd('/'));
                 if (blockedPaths.Any(blockedPath => string.Equals(normalizedPath.TrimEnd('/'), blockedPath, PathComparison)
                     || normalizedPath.StartsWith(blockedPath + "/", PathComparison)))
                 {
@@ -737,6 +741,36 @@ public partial class SecurityService
         return false;
     }
 
+    /// <summary>The path in the form that rules compare. Only for comparing, not for opening a file.</summary>
+    private static string ComparisonForm(string path) => OperatingSystem.IsWindows()
+        ? DriveShareRegex().Replace(path, "${drive}:")
+        : WithoutDataVolume(path, OperatingSystem.IsMacOS());
+
+    // \\localhost\D$ is drive D. Another computer's drive share gets the same rules, because the name does not show whose it is.
+    [GeneratedRegex(@"^[\\/]{2}[^\\/]+[\\/](?<drive>[A-Za-z])\$(?=[\\/]|$)")]
+    private static partial Regex DriveShareRegex();
+
+    /// <summary>
+    /// macOS shows the data volume twice: /Users is also /System/Volumes/Data/Users. That second
+    /// name is not a link, so resolving links keeps it.
+    /// </summary>
+    private static string WithoutDataVolume(string path, bool macOS)
+    {
+        const string dataVolume = "/System/Volumes/Data";
+        if (!macOS || !path.StartsWith(dataVolume, StringComparison.OrdinalIgnoreCase)) return path;
+        var rest = path[dataVolume.Length..];
+        return rest.Length == 0 ? "/" : rest[0] == '/' ? rest : path;
+    }
+
+    /// <summary>macOS can open a file by its number or with special lookup rules. Such a path hides the real one.</summary>
+    private static void RejectMacFileIdPath(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        var first = path.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (first is not null && new[] { ".vol", ".nofollow", ".resolve" }.Contains(first, StringComparer.OrdinalIgnoreCase))
+            throw new SecurityException($"Unauthorized access to a special macOS path: {path}");
+    }
+
     /// <summary>
     /// The path in the form that the system folder rules use. macOS keeps /var under /private, so a
     /// path with its links resolved starts with /private/var. /private/var/folders holds each user's
@@ -744,7 +778,7 @@ public partial class SecurityService
     /// </summary>
     internal static string SystemFolderForm(string fullPath, bool macOS)
     {
-        var path = fullPath.Replace('\\', '/');
+        var path = WithoutDataVolume(fullPath, macOS).Replace('\\', '/');
         if (!macOS) return path;
         bool Under(string folder) => path.Equals(folder, StringComparison.OrdinalIgnoreCase)
             || path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
@@ -760,8 +794,8 @@ public partial class SecurityService
         {
             var absoluteBlocked = blocked.TrimEnd('/');
             var driveRootedBlockedOffset = 3;
-            return string.Equals(normalizedPath, absoluteBlocked, StringComparison.Ordinal)
-                || normalizedPath.StartsWith(absoluteBlocked + "/", StringComparison.Ordinal)
+            return string.Equals(normalizedPath, absoluteBlocked, PathComparison)
+                || normalizedPath.StartsWith(absoluteBlocked + "/", PathComparison)
                 || (normalizedPath.Length >= driveRootedBlockedOffset + blockedClean.Length
                     && normalizedPath.Length >= driveRootedBlockedOffset
                     && char.IsLetter(normalizedPath[0])
