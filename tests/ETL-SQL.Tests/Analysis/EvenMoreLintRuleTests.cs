@@ -211,6 +211,35 @@ namespace ETL_SQL.Tests.Analysis
             Assert.Empty(results);
         }
 
+        [Fact]
+        public async Task PushdownValidation_AProblemInTheBlock_GivesThePlaceAndNoText()
+        {
+            const string sql = "EXECUTE myconn BEGIN\n  SELECT 1;\n  'text from the block';\nEND;";
+            var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+
+            var results = await new PushdownValidationRule().AnalyzeAsync(script, new DefaultLintContext());
+
+            var result = Assert.Single(results);
+            Assert.Contains("line 2, column 3 of the block", result.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("text from", result.Message, StringComparison.Ordinal);
+            Assert.Equal((LintSeverity.Warning, 2, 3), (result.Severity, result.LineNumber, result.ColumnNumber));
+        }
+
+        [Theory]
+        [InlineData("SELECT 1;\n'text from the block")]
+        [InlineData("[text from the block")]
+        public async Task PushdownValidation_ABlockThatCannotBeRead_QuotesNoText(string block)
+        {
+            var script = new Script();
+            script.Statements.Add(new ExecutePushdownStatement(new IdentifierExpression("myconn"), block));
+
+            var results = await new PushdownValidationRule().AnalyzeAsync(script, new DefaultLintContext());
+
+            var result = Assert.Single(results);
+            Assert.Equal(LintSeverity.Info, result.Severity);
+            Assert.DoesNotContain("text from", result.Message, StringComparison.Ordinal);
+        }
+
         // ── DatabaseQualificationRule ─────────────────────────────────────────
 
         [Fact]

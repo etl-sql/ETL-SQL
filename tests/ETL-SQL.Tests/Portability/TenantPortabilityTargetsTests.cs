@@ -138,6 +138,23 @@ public sealed class TenantPortabilityTargetsTests
     }
 
     [Fact]
+    public async Task AnAdminBlockThatCannotBeReadRunsNothing()
+    {
+        var connection = new Mock<IPortalAdminConnection>();
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.Connections["portal"] = connection.Object;
+        var script = new Script();
+        script.Statements.Add(new ExecutePushdownStatement(
+            new IdentifierExpression("portal"), "CREATE GROUP 'one';\nCREATE USER 'never-echo-this"));
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(script));
+
+        Assert.Contains("could not be read", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("never-echo-this", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(connection.Invocations, call => call.Method.Name.EndsWith("AdminStatementAsync", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ThePortalTargetReportsASyntaxErrorInTheBlock()
     {
         // The text can hold a resolved password, so the message must not quote it.

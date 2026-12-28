@@ -206,19 +206,20 @@ public class PushdownValidationRule : ILintRule
                 {
                     RuleName = Name,
                     Severity = LintSeverity.Warning, // Warning because it might be valid native SQL
-                    Message = $"Syntactic check of pushdown block failed. This may be due to native SQL syntax or a syntax error: {diag.Message}",
+                    // The parser's message can quote text from the block, so only the place is given.
+                    Message = $"Syntactic check of pushdown block failed in line {diag.Line}, column {diag.Column} of the block. This may be due to native SQL syntax or a syntax error.",
                     LineNumber = node.Line + diag.Line - 1,
                     ColumnNumber = diag.Column
                 });
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             results.Add(new LintResult
             {
                 RuleName = Name,
                 Severity = LintSeverity.Info,
-                Message = $"Could not perform syntactic check of pushdown block: {ex.Message}",
+                Message = "Could not perform syntactic check of pushdown block, for example because a quote is not closed.",
                 LineNumber = node.Line,
                 ColumnNumber = node.Column
             });

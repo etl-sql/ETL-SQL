@@ -182,9 +182,12 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
             var tokens = new Lexer(stmt.SqlText).Tokenize();
             parsed = new Parser(tokens, stmt.SqlText).Parse();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            throw new ExecutionException($"Failed to parse admin block for '{connectionName}': {ex.Message}");
+            // Like the message below, this one does not quote text from the block.
+            throw new ExecutionException(
+                $"The block for '{connectionName}' could not be read, for example because a quote is not closed. None of it ran.",
+                null, stmt.Line, stmt.Column);
         }
 
         // COMPAT_BREAK: 0.24 — a statement with a syntax error was left out, and the others ran (#418).
