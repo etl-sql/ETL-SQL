@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 // Packages whose `engines.node` pin the version guards in scripts/lib read.
 export const ENGINE_PACKAGES = ['scripts/typecheck', 'scripts/vsix', 'scripts/openvsx'];
+// perf-ab builds an earlier release next to this one. That release states its own Node.js version, and
+// releases up to v0.23.1 have no .node-version, so its `engines` pin is read instead.
+const BASELINE_PIN = { workflow: '.github/workflows/perf-ab.yml', file: 'baseline/scripts/typecheck/package.json' };
 const SKIP = new Set(['.git', 'node_modules', 'artifacts', 'release-validation', 'scratch', 'bin', 'obj']);
 
 function walk(root, relative, keep, found = []) {
@@ -55,7 +58,8 @@ export function checkNodeVersion(root) {
         if (/(^|[\s{,])['"]?node-version['"]?\s*:/.test(line))
           problems.push(`${file}:${index + 1} sets node-version; use node-version-file: .node-version.`);
         const pinFile = /(?:^|[\s{,])['"]?node-version-file['"]?\s*:\s*['"]?([^'"\s#,}]+)/.exec(line)?.[1];
-        if (pinFile && path.posix.basename(pinFile) !== '.node-version')
+        const baselinePin = file === BASELINE_PIN.workflow && pinFile === BASELINE_PIN.file;
+        if (pinFile && !baselinePin && path.posix.basename(pinFile) !== '.node-version')
           problems.push(`${file}:${index + 1} reads ${pinFile}; use .node-version.`);
       });
     }

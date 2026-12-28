@@ -60,9 +60,14 @@ try {
   failsOn({ '.github/workflows/ci.yml': 'with:\n  node-version-file: .nvmrc\n' }, /reads \.nvmrc/);
   failsOn({ '.github/workflows/ci.yml': '- uses: actions/setup-node@v7\n  with: { node-version: 26 }\n' }, /ci\.yml:2 sets node-version/);
   failsOn({ '.github/workflows/ci.yml': '  with: { "node-version-file": .nvmrc }\n' }, /reads \.nvmrc/);
+  // Only perf-ab may read an earlier release's own pin, and only from its baseline checkout.
+  const baselinePin = 'with:\n  node-version-file: baseline/scripts/typecheck/package.json\n';
+  assert.deepEqual(fixture({ '.github/workflows/perf-ab.yml': baselinePin }), []);
+  failsOn({ '.github/workflows/ci.yml': baselinePin }, /ci\.yml:2 reads baseline/);
+  failsOn({ '.github/workflows/perf-ab.yml': baselinePin.replace('baseline/', 'candidate/') }, /perf-ab\.yml:2 reads candidate/);
   assert.match(fixture({ '.node-version': 'lts/*\n' })[0], /one Node\.js major/);
   assert.match(fixture({ '.node-version': null })[0], /missing/);
-  console.log('Node.js version pins: repository agrees with .node-version; 11 mismatch cases fail.');
+  console.log('Node.js version pins: repository agrees with .node-version; 13 mismatch cases fail.');
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }
