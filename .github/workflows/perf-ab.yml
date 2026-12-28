@@ -75,11 +75,6 @@ jobs:
           path: candidate
           fetch-depth: 0
 
-      - name: Set up browser compiler runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: candidate/.node-version
-
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
@@ -113,18 +108,37 @@ jobs:
           Write-Host "Baseline $ref ($sha); candidate $head"
           "ref=$ref" >> $env:GITHUB_OUTPUT
 
-      - name: Prepare both checkouts
-        timeout-minutes: 15
+      # Each checkout is prepared with the Node.js version it asks for: a release up to v0.23.1
+      # refuses Node.js 26. The builds need no Node.js, so the candidate's version stays active.
+      - name: Set up the baseline's browser compiler runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: baseline/scripts/typecheck/package.json
+
+      - name: Prepare the baseline
+        timeout-minutes: 8
         shell: pwsh
+        working-directory: baseline
         run: |
-          foreach ($dir in @('baseline', 'candidate')) {
-            Push-Location $dir
-            npm ci --prefix scripts/typecheck
-            if ($LASTEXITCODE -ne 0) { throw "${dir}: npm ci failed." }
-            node scripts/sync-assets.js
-            if ($LASTEXITCODE -ne 0) { throw "${dir}: asset preparation failed." }
-            Pop-Location
-          }
+          npm ci --prefix scripts/typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'baseline: npm ci failed.' }
+          node scripts/sync-assets.js
+          if ($LASTEXITCODE -ne 0) { throw 'baseline: asset preparation failed.' }
+
+      - name: Set up the candidate's browser compiler runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: candidate/.node-version
+
+      - name: Prepare the candidate
+        timeout-minutes: 8
+        shell: pwsh
+        working-directory: candidate
+        run: |
+          npm ci --prefix scripts/typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'candidate: npm ci failed.' }
+          node scripts/sync-assets.js
+          if ($LASTEXITCODE -ne 0) { throw 'candidate: asset preparation failed.' }
 
       - name: Paired timing (${{ matrix.scenario }})
         timeout-minutes: 50

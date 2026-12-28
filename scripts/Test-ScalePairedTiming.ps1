@@ -168,10 +168,13 @@ foreach ($entry in @(@('A', $BaselineRoot), @('B', $CandidateRoot))) {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fixture) | Out-Null
     Copy-ScaleCertificationFixture -RepositoryRoot $fixtureSource -Destination $fixture
+    # A released version can have packages with vulnerabilities that were found later. Its build here is
+    # only timed, so the audit is off for it. The candidate's own packages are still audited.
+    $audit = @(if ($entry[0] -eq 'A') { '-p:NuGetAudit=false' })
     Write-Host "Building arm $($entry[0]) ($sha)..." -ForegroundColor Yellow
     & dotnet build (Join-Path $fixture 'ETL-SQL.Scale.Tests.csproj') -c Release --disable-build-servers `
         -p:UseSharedCompilation=false -nodeReuse:false -v quiet `
-        "-p:CertificationRepositoryRoot=$root" "-p:CertificationSupportRoot=$(Join-Path $fixture 'support')"
+        "-p:CertificationRepositoryRoot=$root" "-p:CertificationSupportRoot=$(Join-Path $fixture 'support')" @audit
     if ($LASTEXITCODE -ne 0) { throw "Arm $($entry[0]) build failed." }
     $arms[$entry[0]] = [pscustomobject]@{ Root = $root; Sha = $sha; Fixture = $fixture }
 }
