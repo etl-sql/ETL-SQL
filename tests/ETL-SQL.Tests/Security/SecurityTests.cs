@@ -355,6 +355,47 @@ namespace ETL_SQL.Tests.Security
             }
         }
 
+        /// <summary>The path a script uses has its links resolved, so the folder must be compared the same way.</summary>
+        [Fact]
+        public void AFolderReachedThroughALink_IsTheSameFolder()
+        {
+            var root = System.IO.Path.Combine(TempFolder, "etlsql-same-" + Guid.NewGuid().ToString("N"));
+            var target = System.IO.Path.Combine(root, "target");
+            var link = System.IO.Path.Combine(root, "link");
+            System.IO.Directory.CreateDirectory(target);
+            try
+            {
+                ETL_SQL.Tests.Core.FileSystemPolicyAuthorizerTests.CreateDirectoryLink(link, target);
+                var resolved = ETL_SQL.Services.SecurityService.ResolvePathSymlinks(target);
+
+                Assert.True(ETL_SQL.Services.SecurityService.IsSamePath(resolved, target));
+                Assert.True(ETL_SQL.Services.SecurityService.IsSamePath(resolved, link));
+                Assert.True(ETL_SQL.Services.SecurityService.IsSamePath(resolved, link + System.IO.Path.DirectorySeparatorChar));
+                Assert.False(ETL_SQL.Services.SecurityService.IsSamePath(resolved, root));
+                Assert.False(ETL_SQL.Services.SecurityService.IsSamePath(resolved, ""));
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(link)) System.IO.Directory.Delete(link);
+                System.IO.Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [WindowsTheory]
+        [Trait("Platform", "Windows")]
+        [InlineData(@"\\localhost\ADMIN$\win.ini")]
+        [InlineData(@"\\localhost\admin$")]
+        [InlineData(@"//localhost/Admin$/Temp/data.csv")]
+        [InlineData(@"\\localhost\PRINT$\data.csv")]
+        [InlineData(@"\\localhost\C$\Windows\win.ini")]
+        public void OnWindows_AShareOfTheWindowsFolder_IsBlocked(string path)
+        {
+            var security = new ETL_SQL.Services.SecurityService(NullLogger.Instance) { IsTestMode = false };
+
+            Assert.Throws<ETL_SQL.Services.SecurityException>(() => security.ValidatePath(path));
+            Assert.True(ETL_SQL.Services.SecurityService.IsProtectedLocation(path));
+        }
+
         /// <summary>A drive share such as \\localhost\D$ is another name for the drive.</summary>
         [WindowsFact]
         [Trait("Platform", "Windows")]

@@ -47,7 +47,7 @@ public partial class SecurityService
             var parts = full[Path.GetPathRoot(full)!.Length..].Split(
                 [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0 || parts.Any(ProtectedSegment) ||
-                ComparisonForm(full).Equals(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), PathComparison)) throw new SecurityException(error);
+                IsSamePath(full, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))) throw new SecurityException(error);
             bool At(int index, string name) => index < parts.Length && parts[index].Equals(name, PathComparison);
             for (var i = 0; i < parts.Length; i++)
             {

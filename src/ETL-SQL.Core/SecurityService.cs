@@ -632,7 +632,7 @@ public partial class SecurityService
             string.Equals(fileName, ETL_SQL.Common.ConfigurationExtensions.InstalledSecretsFileName, StringComparison.OrdinalIgnoreCase)
             || segments.Any(segment => string.Equals(segment, ".portal-keys", StringComparison.OrdinalIgnoreCase))
             || IsMachineKeyFile(fullPath, fileName)
-            || (IsDirectlyInApplicationDirectory(fullPath) && IsApplicationFileName(fileName));
+            || (IsApplicationFileName(fileName) && IsDirectlyInApplicationDirectory(fullPath));
         if (protectedFile)
         {
             throw new SecurityException(
@@ -652,19 +652,26 @@ public partial class SecurityService
         var mounted = Environment.GetEnvironmentVariable("ETLSQL_MACHINE_KEY_FILE");
         return !string.IsNullOrWhiteSpace(mounted)
             && Path.IsPathFullyQualified(mounted)
-            && new[] { Path.GetFullPath(mounted), ResolvePathSymlinks(Path.GetFullPath(mounted)) }
-                .Any(path => string.Equals(ComparisonForm(path), ComparisonForm(fullPath), PathComparison));
+            && IsSamePath(fullPath, mounted);
     }
 
     private static bool IsDirectlyInApplicationDirectory(string fullPath)
     {
         var parent = Path.GetDirectoryName(fullPath);
-        if (string.IsNullOrEmpty(parent)) return false;
-        var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        return string.Equals(
-            Path.TrimEndingDirectorySeparator(ComparisonForm(parent)),
-            Path.TrimEndingDirectorySeparator(ComparisonForm(Path.GetFullPath(baseDir))),
-            PathComparison);
+        return !string.IsNullOrEmpty(parent) && IsSamePath(parent, AppDomain.CurrentDomain.BaseDirectory);
+    }
+
+    /// <summary>
+    /// True when a path from the system or a setting names the same place as <paramref name="canonicalPath"/>,
+    /// which has its links resolved. The other path can still contain a link, so both of its forms count.
+    /// </summary>
+    internal static bool IsSamePath(string canonicalPath, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var full = Path.GetFullPath(path);
+        var expected = Path.TrimEndingDirectorySeparator(ComparisonForm(canonicalPath));
+        return new[] { full, ResolvePathSymlinks(full) }.Any(form =>
+            string.Equals(Path.TrimEndingDirectorySeparator(ComparisonForm(form)), expected, PathComparison));
     }
 
     // Linux and macOS programs have no extension. .NET puts createdump beside them.
@@ -743,8 +750,20 @@ public partial class SecurityService
 
     /// <summary>The path in the form that rules compare. Only for comparing, not for opening a file.</summary>
     private static string ComparisonForm(string path) => OperatingSystem.IsWindows()
-        ? DriveShareRegex().Replace(path, "${drive}:")
+        ? SystemShareRegex().Replace(DriveShareRegex().Replace(path, "${drive}:"), SystemShareFolder)
         : WithoutDataVolume(path, OperatingSystem.IsMacOS());
+
+    // Windows shares its own folder as ADMIN$, and its printer drivers as PRINT$.
+    private static string SystemShareFolder(Match share)
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return share.Groups["name"].Value.Equals("ADMIN", StringComparison.OrdinalIgnoreCase)
+            ? windows
+            : Path.Combine(windows, "System32", "spool", "drivers");
+    }
+
+    [GeneratedRegex(@"^[\\/]{2}[^\\/]+[\\/](?<name>ADMIN|PRINT)\$(?=[\\/]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SystemShareRegex();
 
     // \\localhost\D$ is drive D. Another computer's drive share gets the same rules, because the name does not show whose it is.
     [GeneratedRegex(@"^[\\/]{2}[^\\/]+[\\/](?<drive>[A-Za-z])\$(?=[\\/]|$)")]
@@ -778,7 +797,7 @@ public partial class SecurityService
     /// </summary>
     internal static string SystemFolderForm(string fullPath, bool macOS)
     {
-        var path = WithoutDataVolume(fullPath, macOS).Replace('\\', '/');
+        var path = WithoutDataVolume(OperatingSystem.IsWindows() ? ComparisonForm(fullPath) : fullPath, macOS).Replace('\\', '/');
         if (!macOS) return path;
         bool Under(string folder) => path.Equals(folder, StringComparison.OrdinalIgnoreCase)
             || path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
