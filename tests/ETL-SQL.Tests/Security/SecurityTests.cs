@@ -286,10 +286,10 @@ namespace ETL_SQL.Tests.Security
         [InlineData("/private/var/log/system.log", false, "/private/var/log/system.log")]
         [InlineData("/System/Volumes/Data/private/var/log/system.log", true, "/var/log/system.log")]
         [InlineData("/System/Volumes/Data/private/var/folders/ab/T/data.csv", true, "/private/var/folders/ab/T/data.csv")]
-        [InlineData("/system/volumes/data/Users/a/data.csv", true, "/Users/a/data.csv")]
+        [InlineData("/system/volumes/data/Users/alice/data.csv", true, "/Users/alice/data.csv")]
         [InlineData("/System/Volumes/Data", true, "/")]
         [InlineData("/System/Volumes/Database/data.csv", true, "/System/Volumes/Database/data.csv")]
-        [InlineData("/System/Volumes/Data/Users/a/data.csv", false, "/System/Volumes/Data/Users/a/data.csv")]
+        [InlineData("/System/Volumes/Data/Users/alice/data.csv", false, "/System/Volumes/Data/Users/alice/data.csv")]
         public void SystemFolderRules_SeeTheMacFolderBehindTheLink(string path, bool macOS, string expected) =>
             Assert.Equal(expected, ETL_SQL.Services.SecurityService.SystemFolderForm(path, macOS));
 
