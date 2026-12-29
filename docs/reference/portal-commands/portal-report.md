@@ -33,7 +33,7 @@ END;
 EXECUTE portal BEGIN
   VALIDATE REPORT SCRIPT 'C:\Reports\sales.rptsql' INTO #validation;
 END;
-SELECT severity, message, line_number FROM #validation ORDER BY line_number;
+SELECT isValid, scriptPath, errors FROM #validation;
 
 -- Move a report to an archive folder and update its description
 EXECUTE portal BEGIN
@@ -59,11 +59,11 @@ END;
 ```
 
 ## Notes
-- `PUBLISH REPORT` compiles and deploys a `.rptsql` file to the portal. The file path must be accessible from the machine running the ETL-SQL engine, not the portal server.
+- `PUBLISH REPORT` compiles and deploys a `.rptsql` file to the portal. For validation and publishing, use a script path the Portal server can read within its configured `ScriptRootPath`.
 - The report catalog name is the quoted identity immediately after `PUBLISH REPORT`.
 - `WITH (DESCRIPTION = '...')` stores portal-facing report metadata during publish.
 - `ALTER REPORT` can update `FOLDER` and `DESCRIPTION` for an existing report.
-- `VALIDATE REPORT SCRIPT` checks the script for parse errors and lint warnings without deploying. The `INTO` clause is required and captures diagnostic rows with columns: `severity`, `code`, `message`, and `line_number`.
+- `VALIDATE REPORT SCRIPT` checks the script for parse errors and lint warnings without deploying. The `INTO` clause is required and returns a summary with `isValid`, `scriptPath`, `hash`, `lastModified`, `metadata`, `parameters`, `errors` and `impact`. Inspect `errors` for validation failures.
 - `REFRESH REPORT` triggers an immediate data refresh cycle for all datasets declared in the report, bypassing the scheduled refresh interval.
 - `FAVORITE` and `UNFAVORITE` apply to the currently authenticated portal user's personal favorites list.
 - Dropping a report does not remove saved views, alerts, or subscriptions linked to it — clean those up first using `DROP SAVED VIEW`, `DROP ALERT`, and `DROP SUBSCRIPTION`.

@@ -11,6 +11,28 @@ namespace ETL_SQL.Tests.Docs
     {
         private static readonly string RepoRoot = FindRepositoryRoot();
 
+        [Theory]
+        [InlineData("portal-commands/portal-permissions.md")]
+        [InlineData("connectors/services/portal.md")]
+        public void PortalFolderExamplesParse(string page)
+        {
+            var commands = File.ReadLines(RepoFile("docs/reference/" + page))
+                .Select(line => line.Trim())
+                .Where(line => line.StartsWith("GRANT ") || line.StartsWith("REVOKE "))
+                .ToList();
+            Assert.NotEmpty(commands);
+            foreach (var command in commands)
+                Assert.Empty(TestHelpers.Parse(command).Diagnostics);
+        }
+
+        [Fact]
+        public void PortalValidationExampleReadsTheReturnedColumns()
+        {
+            var report = File.ReadAllText(RepoFile("docs/reference/portal-commands/portal-report.md"));
+            Assert.Contains("SELECT isValid, scriptPath, errors FROM #validation", report);
+            Assert.Contains("ScriptRootPath", report);
+        }
+
         private static string FindRepositoryRoot()
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
