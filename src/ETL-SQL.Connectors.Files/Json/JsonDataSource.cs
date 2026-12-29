@@ -67,7 +67,7 @@ namespace ETL_SQL.Connectors.Json
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
-            context.SecurityService.ValidateFileType(_filePath, context.AllowUnknownFileTypes);
+            context.SecurityService.ValidateFileType(_filePath, context.AllowUnknownFileTypes, context.AllowedFileTypeOverrides);
         }
 
         public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) =>

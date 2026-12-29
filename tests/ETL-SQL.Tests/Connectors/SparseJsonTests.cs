@@ -6,6 +6,19 @@ namespace ETL_SQL.Tests.Connectors;
 
 public sealed class SparseJsonTests
 {
+    [Theory]
+    [InlineData("\uFEFF{\"id\":1}\n{\"late\":2}")]
+    [InlineData(" {\"id\":1 }\n{\"late\":2}")]
+    [InlineData(" [ {\"id\":1}, {\"late\":2} ]")]
+    public async Task RootRecordsSupportDiscoveryAndBatching(string json)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        Assert.Equal(["id", "late"], await JsonExtractor.GetColumnsAsync(stream, null));
+        stream.Position = 0;
+        var batches = await JsonExtractor.ExtractBatchesAsync(stream, null, 1).ToListAsync();
+        Assert.Equal(2, batches.Count);
+    }
+
     private const string Feed = """
         {"data":{"visits":[{"id":1,"meta":{"name":"West"}},{"id":2,"items":[1,2]},{"id":3}]}}
         """;
