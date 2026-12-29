@@ -31,6 +31,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Give each source a distinct key. Reconcile conflicting saved values or use `SET CASE_SENSITIVE ON` before accessing local state to keep differently cased keys separate.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Invalid watermarks fail before filtering (#558)
+
+- **Change** An invalid saved watermark or INITIAL on a typed in-memory column now stops the query instead of silently returning no rows.
+- **Who is affected** Incremental queries over typed temporary tables.
+- **Migration** Correct the saved value or INITIAL to match the column type before retrying.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

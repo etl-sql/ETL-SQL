@@ -43,7 +43,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (statement is SelectStatement selInitial && await WatermarkManager.ReadConfigAsync(selInitial, context) is { } initialConfig)
         {
             wmConfig = initialConfig;
-            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
+            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context, selInitial.FromTable);
             statement = WatermarkManager.InjectWatermarkFilter(selInitial, wmConfig, currentWm);
         }
 
@@ -399,7 +399,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var wmConfig = await WatermarkManager.ReadConfigAsync(stmt, context);
         if (wmConfig != null)
         {
-            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
+            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context, stmt.FromTable);
             stmt = WatermarkManager.InjectWatermarkFilter(stmt, wmConfig, currentWm);
         }
 

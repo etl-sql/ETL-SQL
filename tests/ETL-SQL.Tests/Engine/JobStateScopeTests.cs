@@ -105,6 +105,21 @@ public sealed class JobStateScopeTests : IDisposable
         Assert.Equal(2, Saved("a.sql").Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvalidNumericWatermarkFailsWithoutUpdatingState(bool saved)
+    {
+        const string content = """{"k":"abc"}""";
+        if (saved) Write("a.sql.etlstate.json", content);
+        Write("a.sql", Source + (saved ? Load : Load.Replace("KEY = 'k'", "INITIAL = 'xyz'")));
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.sql"));
+        Assert.Contains("WATERMARK", error.Message);
+        Assert.Contains("ts", error.Message);
+        if (saved) Assert.Equal(content, File.ReadAllText(At("a.sql.etlstate.json")));
+        else Assert.Empty(Saved("a.sql"));
+    }
+
     private Dictionary<string, string> Saved(string script)
     {
         var file = At(script) + ".etlstate.json";

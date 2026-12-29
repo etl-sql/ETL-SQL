@@ -181,7 +181,29 @@ public static class WatermarkManager
         }
     }
 
-    public static async Task<string?> GetCurrentWatermarkAsync(WatermarkConfig config, IExecutionContext context)
+    public static async Task<string?> GetCurrentWatermarkAsync(WatermarkConfig config, IExecutionContext context,
+        TableReference? table = null)
+    {
+        var value = await ReadCurrentAsync(config, context);
+        // COMPAT_BREAK: 0.25 — validate the bound before a mixed-type comparison can silently exclude every row.
+        if (value != null && table is { ConnectionName: null, DatabaseName: null, SchemaName: null }
+            && (context.LocalSources.TryGetValue(table.TableName, out var source)
+                || context.Connections.TryGetValue(table.TableName, out source))
+            && source is InMemoryDataSource memory && memory.Schema.TryGetValue(config.Column, out var column))
+        {
+            try
+            {
+                TypeConverter.Cast(value, column.DataType);
+            }
+            catch (ExecutionException)
+            {
+                throw new ExecutionException($"The WATERMARK for '{config.Column}' must convert to {column.DataType}. Check the saved state or INITIAL.");
+            }
+        }
+        return value;
+    }
+
+    private static async Task<string?> ReadCurrentAsync(WatermarkConfig config, IExecutionContext context)
     {
         JobStateAccess.Require(context);
 
@@ -210,7 +232,7 @@ public static class WatermarkManager
         else
         {
             var localVal = LocalJobState.Read(context, config.StateKey);
-            if (!string.IsNullOrEmpty(localVal)) return localVal;
+            if (localVal != null) return localVal;
         }
 
         // 3. Fallback to INITIAL value
