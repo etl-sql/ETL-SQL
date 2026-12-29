@@ -80,7 +80,9 @@ const doc = {
     removeEventListener() {}
 };
 
+const alerts = [];
 const win = {
+    ETLSQLFeedback: { notify: (message, options) => alerts.push({ message, options }) },
     document: doc,
     location: { search: '', hash: '', protocol: 'http:' },
     addEventListener() {},
@@ -149,6 +151,14 @@ assert.equal(state.getBaselineManifest()?.parameters.clinic, 'All');
 win.__CURRENT_MANIFEST__.parameters.clinic = 'North';
 runtime.renderManifest({ pages: [], visuals: [], parameters: { clinic: 'South' } });
 assert.equal(state.getBaselineManifest().parameters.clinic, 'All');
+
+const transport = await import('../../src/ETL-SQL.ReportRuntime/Resources/Shared/rt-transport.js');
+const previous = rootEl.children[0];
+globalThis.fetch = async () => ({ ok: false, status: 409, text: async () => 'rejected' });
+await transport._postParametersInternal({ clinic: 'North' });
+assert.notEqual(rootEl.children[0], previous, 'Rejected selections must re-render the committed controls');
+assert.equal(win.__CURRENT_MANIFEST__.parameters.clinic, 'South');
+assert.equal(alerts.at(-1)?.options.tone, 'error');
 
 // 6. Verify export readiness promise
 const readyPromise = win.__etlSqlReportWhenExportReady(100);

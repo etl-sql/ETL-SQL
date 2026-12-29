@@ -258,7 +258,14 @@ if (multiMode)
         if (body == null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest("name is required");
         parameterValues.Retain(body.Value);
-        return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
+        try
+        {
+            return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
+        }
+        catch (CascadeSelectionException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
     });
 
     app.MapPost("/reports/{name}/api/parameters",
@@ -272,7 +279,14 @@ if (multiMode)
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
             .Select(p => (p.Name!, p.Value ?? "")).ToList();
         updates.ForEach(update => parameterValues.Retain(update.Item2));
-        return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
+        try
+        {
+            return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
+        }
+        catch (CascadeSelectionException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
     });
 
     app.MapPost("/reports/{name}/api/layout",
@@ -380,7 +394,14 @@ else
         if (body == null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest("name is required");
         parameterValues.Retain(body.Value);
-        return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
+        try
+        {
+            return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
+        }
+        catch (CascadeSelectionException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
     });
 
     app.MapPost("/api/parameters", async (HttpContext ctx, DashboardService svc) =>
@@ -391,7 +412,14 @@ else
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
             .Select(p => (p.Name!, p.Value ?? "")).ToList();
         updates.ForEach(update => parameterValues.Retain(update.Item2));
-        return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
+        try
+        {
+            return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
+        }
+        catch (CascadeSelectionException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
     });
 
     app.MapPost("/api/layout", async (HttpContext ctx, DashboardService svc) =>

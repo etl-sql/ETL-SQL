@@ -7,6 +7,9 @@ using ETL_SQL.Core.Parser;
 
 namespace ETL_SQL.Reporting;
 
+public sealed class CascadeSelectionException(string parameter)
+    : InvalidOperationException($"Selection for {parameter} is invalid after its parent filters changed.");
+
 /// <summary>Compiles Report-SQL cascade declarations into one deterministic dependency graph.</summary>
 public static class CascadingFilterGraphCompiler
 {
@@ -209,7 +212,7 @@ public static class CascadingFilterState
 
         return cascade.Invalid.ToUpperInvariant() switch
         {
-            "ERROR" => throw new InvalidOperationException($"Selection for {cascade.ProducedParameter} is invalid after its parent filters changed."),
+            "ERROR" => throw new CascadeSelectionException(cascade.ProducedParameter),
             "FIRST" when validValues.Count > 0 => visual.VisualType == "MULTISELECT"
                 ? JsonSerializer.Serialize(new[] { validValues[0] })
                 : validValues[0],

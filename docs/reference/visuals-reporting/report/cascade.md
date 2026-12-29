@@ -20,7 +20,7 @@ CASCADE (
 - **PARENTS (@parameter = column)** — Maps each parent parameter to the column used to filter the local option vector. Multiple mappings are combined.
 - **INVALID = CLEAR** — Clears a descendant selection that is no longer in its option set. This is the default.
 - **INVALID = FIRST** — Selects the first remaining option when the old selection becomes invalid.
-- **INVALID = ERROR** — Rejects and rolls back the complete parameter transaction when a descendant becomes invalid.
+- **INVALID = ERROR** — Rejects and rolls back the complete parameter transaction when a descendant becomes invalid. ReportPlayer and Portal return HTTP 409. The report restores the last accepted controls and shows an error.
 - **NULL = ALL** — Treats a null, empty, or `ALL_VALUE` parent selection as no filter. This is the default.
 - **NULL = MATCH** — Matches a null parent selection only to null source values.
 - **ALL_VALUE = value** — Defines the scalar sentinel used for the All selection. The default is `*`.
