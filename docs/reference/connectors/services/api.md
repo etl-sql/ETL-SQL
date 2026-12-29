@@ -5,6 +5,8 @@ results, and `INSERT` to write batches or rows to endpoints.
 
 Aliases: `REST`, `HTTP`
 
+For an array of JSON objects, each batch includes the top-level fields seen so far. A row that omits one of these fields returns `NULL` for it. Nested objects and arrays stay in their own columns.
+
 ## Options
 
 | Option | Description | Mandatory |

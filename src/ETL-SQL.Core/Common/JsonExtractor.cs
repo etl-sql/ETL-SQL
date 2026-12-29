@@ -106,6 +106,13 @@ public static class JsonExtractor
         var currentBatch = new DataTable();
         var allColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        void CompleteBatch()
+        {
+            currentBatch.SetColumns(allColumns);
+            foreach (var item in currentBatch.Rows)
+                item.SetSchema(currentBatch.Schema);
+        }
+
         await foreach (var element in elements.WithCancellation(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -122,7 +129,7 @@ public static class JsonExtractor
 
             if (currentBatch.Rows.Count >= batchSize)
             {
-                currentBatch.SetColumns(allColumns.ToList());
+                CompleteBatch();
                 yield return currentBatch;
                 currentBatch = new DataTable();
             }
@@ -130,7 +137,7 @@ public static class JsonExtractor
 
         if (currentBatch.Rows.Count > 0)
         {
-            currentBatch.SetColumns(allColumns.ToList());
+            CompleteBatch();
             yield return currentBatch;
         }
     }
@@ -171,11 +178,15 @@ public static class JsonExtractor
             else return Enumerable.Empty<string>();
         }
 
-        var first = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().FirstOrDefault() : root;
-        if (first.ValueKind == JsonValueKind.Object)
-        {
-            return first.EnumerateObject().Select(p => p.Name).ToList();
-        }
+        if (root.ValueKind == JsonValueKind.Array)
+            return root.EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.Object)
+                .SelectMany(item => item.EnumerateObject())
+                .Select(property => property.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        if (root.ValueKind == JsonValueKind.Object)
+            return root.EnumerateObject().Select(p => p.Name).ToList();
 
         return Enumerable.Empty<string>();
     }

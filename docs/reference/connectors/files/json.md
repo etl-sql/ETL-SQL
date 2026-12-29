@@ -3,6 +3,8 @@
 Document extraction with JSONPath addressing for nested data. When querying a `JSON` connection via
 `SELECT`, the table name is `FILE`. Use `ROOT_PATH` to navigate to the array node to unpack as rows.
 
+For an array of JSON objects, each batch includes the top-level fields seen so far. A row that omits one of these fields returns `NULL` for it. Nested objects and arrays stay in their own columns.
+
 ## Options
 
 | Option | Description | Mandatory |
