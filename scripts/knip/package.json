@@ -5,6 +5,6 @@
   "description": "Pinned knip for the HY09 dead-code report (scripts/Measure-Knip.mjs). A sibling of scripts/lint and scripts/typecheck so the repository keeps no root package.json.",
   "devDependencies": {
     "knip": "6.50.0",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   }
 }
