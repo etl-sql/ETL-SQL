@@ -117,6 +117,19 @@ TRANSFORM #x FROM #s USING FILL_DATES(DATE_COL='d',INTERVAL='MONTH',START_DATE='
         Assert.Equal(new DateOnly(2026, 3, 1), rows[2]["d"]);
     }
 
+    [Fact]
+    public async Task TopNOthers_RejectsAmbiguousLabel()
+    {
+        const string script = @"
+CREATE TABLE #s(c VARCHAR(10),v INT);
+INSERT INTO #s VALUES ('A',10),('OTHERS',8),('B',2);
+TRANSFORM #x FROM #s USING TOP_N_OTHERS(N=2,VALUE_COL='v',CATEGORY_COL='c');";
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunScriptAsync(script));
+        Assert.Contains("OTHERS_LABEL", error.Message);
+        var evaluator = await RunScriptAsync(script.Replace("N=2", "N=2,OTHERS_LABEL='Rest'"));
+        Assert.Contains(await ReadRowsAsync(evaluator, "#x"), row => Equals(row["c"], "Rest"));
+    }
+
     private static async Task<Evaluator> RunScriptAsync(string script)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

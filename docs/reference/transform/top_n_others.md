@@ -22,6 +22,8 @@ USING TOP_N_OTHERS (
 - **AGGREGATE = 'aggregate_function'** — The aggregation function to apply when grouping other categories. Defaults to `'SUM'`.
 - **BY_GROUP = 'group_column[, ...]'** — Optional comma-separated list of columns to partition by. Top categories are determined and kept independently within each partition/group.
 
+TOP_N_OTHERS stops if a generated label matches a category in the same group. Matching follows CASE_SENSITIVE. Set OTHERS_LABEL to an unused name.
+
 ## Examples
 
 Keeps the top 3 countries by sales volume, aggregating all other countries under 'All Others':

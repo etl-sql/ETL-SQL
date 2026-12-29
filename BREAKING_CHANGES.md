@@ -94,6 +94,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Filter the source explicitly if you want to exclude rows outside the range.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Distinct rollup labels (#576)
+
+- **Change** TOP_N_OTHERS stops if a generated label matches a category in the same group. Matching follows CASE_SENSITIVE.
+- **Who is affected** Scripts with a category named Others or a matching custom label.
+- **Migration** Set OTHERS_LABEL to an unused name.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

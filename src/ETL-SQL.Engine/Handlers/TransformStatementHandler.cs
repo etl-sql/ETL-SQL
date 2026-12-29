@@ -921,6 +921,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             var topEntries = categoryAggs.Take(n).ToList();
             var otherEntries = categoryAggs.Skip(n).ToList();
+            // COMPAT_BREAK: 0.25
+            if (otherEntries.Count > 0 && categoryAggs.Any(entry =>
+                string.Equals(GetValue(entry.RawCategory)?.ToString(), othersLabel,
+                    context.CaseSensitiveComparison ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ExecutionException("TOP_N_OTHERS found a category matching the rollup label. Set OTHERS_LABEL to an unused name.");
+            }
 
             foreach (var entry in topEntries)
             {
