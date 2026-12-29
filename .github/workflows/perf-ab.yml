@@ -111,7 +111,7 @@ jobs:
       # Each checkout is prepared with the Node.js version it asks for: a release up to v0.23.1
       # refuses Node.js 26. The builds need no Node.js, so the candidate's version stays active.
       - name: Set up the baseline's browser compiler runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: baseline/scripts/typecheck/package.json
 
@@ -126,7 +126,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'baseline: asset preparation failed.' }
 
       - name: Set up the candidate's browser compiler runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: candidate/.node-version
 
