@@ -50,7 +50,7 @@ CREATE VISUAL VisualName AS SLICER (
 - **IMAGE_FIT = contain|cover|fill** — CSS object-fit behavior for the option image (default cover).
 - **DEFAULT = 'value'** — Pre-selected option on page load (default first row).
 - **INCLUDE_ALL = ON|OFF** — Prepends an 'All' option in single-select dropdown mode (default ON).
-- **ALL_LABEL = 'text'** — Label for the All option (default 'All').
+- **ALL_LABEL = 'text'** — Label for the All option (default 'All'). Changing the label keeps the submitted value All, or the cascade's ALL_VALUE. A matching source value keeps its original label.
 - **TITLE = 'text'** — Control label shown above the visual.
 
 ## Actions

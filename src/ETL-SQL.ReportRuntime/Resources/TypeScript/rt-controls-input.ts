@@ -19,6 +19,7 @@ interface ReportAction {
 }
 
 interface ControlVisual {
+    cascade?: { allValue?: string };
     actions?: ReportAction[];
     name?: string;
     columns?: string[];
@@ -574,6 +575,16 @@ export function renderSlicer(container: HTMLElement, visual: ControlVisual & { n
             const select = document.createElement('select');
             setParameterAccessibleName(select, visual, paramName);
             if (paramName) select.setAttribute('data-parameter', paramName);
+
+            const includeAll = getOption(opts, 'include_all');
+            const allValue = visual.cascade?.allValue ?? 'All';
+            if (typeStr === 'slicer' && (includeAll == null || isOn(includeAll)) &&
+                !displayedItems.some(item => item.value === allValue)) {
+                const all = document.createElement('option');
+                all.value = allValue;
+                all.textContent = String(getOption(opts, 'all_label') || 'All');
+                select.appendChild(all);
+            }
 
             displayedItems.forEach(item => {
                 const opt = document.createElement('option');
