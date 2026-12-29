@@ -40,6 +40,8 @@ EXECUTE portal BEGIN
 END;
 ```
 
+Use the Orchestrator alias registered in the Portal and an existing notification name in place of `orchestrator.FinanceOps`. Run the attachment through the Portal connection. The example leaves the alert disabled.
+
 ## Notes
 - **Names** — Alert names and visual names are identifiers. Report names remain string paths.
 - **Delivery** — Attach named Orchestrator notifications; inline `DELIVER TO ... AT ...`

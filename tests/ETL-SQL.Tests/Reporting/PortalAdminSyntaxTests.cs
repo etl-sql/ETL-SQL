@@ -11,6 +11,23 @@ namespace ETL_SQL.Tests
 {
     public class PortalAdminSyntaxTests
     {
+        [Theory]
+        [InlineData("exporting-and-subscriptions")]
+        [InlineData("sharing-and-embed-tokens")]
+        public async Task PortalGuideExamplesParse(string guide)
+        {
+            var root = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            while (root != null && !System.IO.File.Exists(System.IO.Path.Combine(root.FullName, "ETL-SQL.slnx")))
+                root = root.Parent;
+            Assert.NotNull(root);
+            var markdown = await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(root.FullName,
+                "docs", "guides", "tooling", "portal", guide + ".md"));
+            var blocks = System.Text.RegularExpressions.Regex.Matches(markdown, @"(?m)^EXECUTE portal BEGIN([\s\S]*?)END;");
+            Assert.NotEmpty(blocks);
+            foreach (System.Text.RegularExpressions.Match block in blocks)
+                Assert.Empty(TestHelpers.Parse(block.Groups[1].Value).Diagnostics);
+        }
+
         [Fact]
         public void RefreshReport_ParsesCanonicalCommandVerb()
         {

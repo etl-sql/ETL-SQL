@@ -35,55 +35,55 @@ A subscription automatically runs a report on a schedule and emails the result. 
 | Field | Description |
 | :--- | :--- |
 | **Name** | Label for this subscription (shown in My Subscriptions) |
-| **Schedule** | `Daily`, `Weekly`, or `Monthly` |
+| **Schedule** | `Daily`, `Weekly`, `Monthly`, or `Hourly` |
 | **At Time** | Delivery time in 24-hour format (e.g. `08:00`) |
 | **Format** | `PDF`, `CSV`, `Markdown`, or `Link` (URL only, no attachment) |
 | **Recipient email** | Defaults to your account email; can be overridden |
 | **Parameters** | If the report has parameters, set values that apply to every run |
 
-4. Click **Save**.
+4. Select an SMTP connection for attachments, then click **Subscribe**.
 
 > [!TIP]
 > Choose **Link** format to send only a Portal URL — no file is generated and delivery is near-instant even for large reports.
 
 ### Subscribe via Script
 
-Administrators and publishers can create, update, and remove subscriptions programmatically:
+Use a configured Portal connection and replace `sales_mail` with your SMTP alias. For changes and deletion, replace `7` with the subscription ID from `portal.eng.subscriptions`.
 
 ```sql
--- Create a daily PDF subscription delivered at 07:30
+-- Create a daily PDF subscription delivered using the default delivery time
 EXECUTE portal BEGIN
-    CREATE SUBSCRIPTION morning_sales
+    CREATE SUBSCRIPTION 'morning_sales'
     FOR REPORT 'Sales/DailyOverview'
-    SCHEDULE '30 7 * * *'
-    SEND TO 'sales-team@company.com'
-    FORMAT PDF;
+    DELIVER TO 'sales-team@company.com'
+    SCHEDULE 'Daily'
+    FORMAT PDF AT sales_mail;
 END;
 ```
 
 ```sql
 -- Create a weekly CSV subscription with a parameter override
 EXECUTE portal BEGIN
-    CREATE SUBSCRIPTION weekly_emea_csv
+    CREATE SUBSCRIPTION 'weekly_emea_csv'
     FOR REPORT 'Sales/RegionalBreakdown'
-    SCHEDULE '0 6 * * 1'
-    SEND TO 'emea-team@company.com'
-    FORMAT CSV
-    WITH PARAMETERS (@region = 'EMEA');
+    DELIVER TO 'emea-team@company.com'
+    SCHEDULE 'Weekly'
+    FORMAT CSV AT sales_mail
+    PARAMETERS (@region = 'EMEA');
 END;
 ```
 
 ```sql
 -- Pause a subscription without deleting it
 EXECUTE portal BEGIN
-    ALTER SUBSCRIPTION morning_sales SET ACTIVE = FALSE;
+    ALTER SUBSCRIPTION 7 SET DISABLE;
 END;
 ```
 
 ```sql
 -- Remove a subscription permanently
 EXECUTE portal BEGIN
-    DROP SUBSCRIPTION morning_sales;
+    DROP SUBSCRIPTION 7;
 END;
 ```
 
