@@ -108,6 +108,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Use consecutive delimiters to represent empty fields inside a list.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Preserve unknown phone formats (#583)
+
+- **Change** PHONE in CLEAN and STANDARDIZE preserves unrecognized text, including extensions and multiple numbers. CLEAN reports how many values it could not format.
+- **Who is affected** Scripts relying on stripped digits or NULL for nonnumeric text.
+- **Migration** Review unchanged values before loading them into phone fields.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

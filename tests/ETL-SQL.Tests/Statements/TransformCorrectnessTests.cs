@@ -145,6 +145,19 @@ TRANSFORM #x FROM #s USING SPLIT(SOURCE_COL='lst',DELIMITER=',',KEEP_EMPTY='OFF'
         Assert.Null(kept.Single(row => Convert.ToDecimal(row["id"]) == 2m)["lst"]);
     }
 
+    [Fact]
+    public async Task Phone_PreservesUnrecognizedValues()
+    {
+        var evaluator = await RunScriptAsync(@"
+CREATE TABLE #p (ph VARCHAR(50));
+INSERT INTO #p VALUES ('555-123-4567 x89'),('555-123-4567 ext. 12'),('555-123-4567 / 555-987-6543'),('1/2/2025'),('call me'),('555-123-4567 89');
+TRANSFORM #clean FROM #p USING CLEAN (COLS='ph', RULES='PHONE');
+SELECT STANDARDIZE(ph,'PHONE') AS ph INTO #standard FROM #p;");
+        var original = (await ReadRowsAsync(evaluator, "#p")).Select(r => r["ph"]).ToArray();
+        foreach (var name in new[] { "#clean", "#standard" })
+            Assert.Equal(original, (await ReadRowsAsync(evaluator, name)).Select(r => r["ph"]));
+    }
+
     private static async Task<Evaluator> RunScriptAsync(string script)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

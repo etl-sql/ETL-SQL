@@ -1836,6 +1836,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         var targetColumnDefs = CopySourceSchemaDefinitions(columns, sourceSchema);
 
+        long unknownPhones = 0;
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "CLEAN", targetColumnDefs, staged.Baseline, _logger);
         foreach (var row in staged.Rows)
         {
@@ -1847,7 +1848,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 if (val != null && targetCols.Contains(col))
                 {
                     var text = TypeConverter.ToInvariantText(val);
-                    outRow[col] = ETL_SQL.Engine.Functions.TextCleaningEngine.ApplyRules(text, rules);
+                    outRow[col] = ETL_SQL.Engine.Functions.TextCleaningEngine.ApplyRules(text, rules, out var unknownPhone);
+                    if (unknownPhone) unknownPhones++;
                 }
                 else
                 {
@@ -1858,6 +1860,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
 
         await sink.CompleteAsync();
+        if (unknownPhones > 0)
+            _logger.Warning("CLEAN could not standardize {Count} PHONE values.", unknownPhones);
     }
 
     private static bool IsTextColumnType(string? dataType)
