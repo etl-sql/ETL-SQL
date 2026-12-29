@@ -17,9 +17,29 @@ namespace ETL_SQL.Tests.Integration;
 [Trait("Category", "Integration")]
 [Trait("Connector", "POSTGRES")]
 [Collection("Database collection")]
+[Trait("CompatBreak", "0.25")]
 public sealed class PostgresCopyRoundTripTests
 {
     private readonly DatabaseFixture _fixture;
+
+    [Theory]
+    [InlineData("date 'infinity'")]
+    [InlineData("timestamp '-infinity'")]
+    [InlineData("timestamptz 'infinity'")]
+    [InlineData("ARRAY[1,NULL]")]
+    [InlineData("interval '1 month'")]
+    [InlineData("interval '-1 day'")]
+    [InlineData("numeric 'NaN'")]
+    public async Task UnsupportedValuesIdentifyTheColumn(string expression)
+    {
+        await using var connection = new NpgsqlConnection(_fixture.PostgresConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"SELECT {expression} AS end_value", connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        var error = Assert.Throws<ExecutionException>(() => PostgresDataSource.MapPostgresValue(reader, 0));
+        Assert.Contains("end_value", error.Message);
+    }
 
     public PostgresCopyRoundTripTests(DatabaseFixture fixture) => _fixture = fixture;
 

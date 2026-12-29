@@ -5,8 +5,48 @@ using Xunit;
 namespace ETL_SQL.Tests.Connectors;
 
 /// <summary>What the PostgreSQL connector writes as text: values that it loads, and errors about them.</summary>
+[Trait("CompatBreak", "0.25")]
 public sealed class PostgresLoadTextTests
 {
+    [Theory]
+    [InlineData("date")]
+    [InlineData("timestamp without time zone")]
+    [InlineData("timestamp with time zone")]
+    [InlineData("integer[]")]
+    [InlineData("interval")]
+    [InlineData("numeric")]
+    public void UnsupportedValuesNameTheColumn(string type)
+    {
+        var reader = new Moq.Mock<System.Data.Common.DbDataReader>();
+        reader.Setup(r => r.GetName(0)).Returns("end_value");
+        reader.Setup(r => r.GetDataTypeName(0)).Returns(type);
+        reader.Setup(r => r.GetFieldValue<int>(0)).Returns(int.MaxValue);
+        reader.Setup(r => r.GetFieldValue<long>(0)).Returns(long.MinValue);
+        reader.Setup(r => r.GetValue(0)).Returns(() => type switch
+        {
+            "date" => System.DateOnly.MaxValue,
+            "integer[]" => new[] { 1, 2 },
+            "interval" => System.TimeSpan.FromDays(-1),
+            "numeric" => throw new System.OverflowException("private value"),
+            _ => System.DateTime.MinValue
+        });
+
+        var error = Assert.Throws<ETL_SQL.Core.Common.Exceptions.ExecutionException>(
+            () => PostgresDataSource.MapPostgresValue(reader.Object, 0));
+        Assert.Contains("end_value", error.Message);
+        Assert.DoesNotContain("private value", error.ToString());
+    }
+
+    [Fact]
+    public void FiniteLastDateIsNotInfinity()
+    {
+        var reader = new Moq.Mock<System.Data.Common.DbDataReader>();
+        reader.Setup(r => r.GetDataTypeName(0)).Returns("date");
+        reader.Setup(r => r.GetValue(0)).Returns(System.DateOnly.MaxValue);
+        reader.Setup(r => r.GetFieldValue<int>(0)).Returns(2921939);
+        Assert.Equal(System.DateOnly.MaxValue, PostgresDataSource.MapPostgresValue(reader.Object, 0));
+    }
+
     /// <summary>#593: a load error has the rule, the line, and names that are known.</summary>
     [Theory]
     [InlineData("23514", "new row for relation \"t\" violates check constraint \"ck\"", "COPY t, line 3: \"1\tMARKER\t500\"",

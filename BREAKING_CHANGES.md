@@ -45,6 +45,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Correct the reported file and retry. Later I/O failures can still leave partial output.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: PostgreSQL reads reject unsupported values (#590)
+
+- **Change** PostgreSQL reads now stop and name the column when a date or timestamp is infinite, an array is present, an interval cannot round-trip or a numeric value exceeds the engine range. Rewrites no longer silently substitute finite dates.
+- **Who is affected** PostgreSQL queries and table rewrites.
+- **Migration** Convert these columns explicitly in the source query or keep the operation in native PostgreSQL.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
