@@ -80,6 +80,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Replace empty or whitespace-only labels and aliases with nonempty names.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Unique comparison dates (#582)
+
+- **Change** PERIOD_COMPARISON stops when a group contains multiple rows for one calendar date. Earlier versions compared each row with a combined prior total.
+- **Who is affected** Scripts with repeated dates within a group.
+- **Migration** Aggregate to one row per date and group before comparing.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

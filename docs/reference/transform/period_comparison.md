@@ -22,6 +22,8 @@ USING PERIOD_COMPARISON (
 - **DIFF_COL = 'diff_column_name'** — Output column name for difference (`current - prior`). Defaults to `'{VALUE_COL}_Diff'`. It can't be the name of a source column.
 - **PCT_COL = 'pct_column_name'** — Output column name for growth percentage (`(current - prior) / prior * 100`). Defaults to `'{VALUE_COL}_Pct'`. It can't be the name of a source column.
 
+PERIOD_COMPARISON stops when a group contains multiple rows for one calendar date. Earlier versions compared each row with a combined prior total. Aggregate to one row per date and group before comparing.
+
 ## Examples
 
 Calculates month-over-month sales difference and growth percentage:

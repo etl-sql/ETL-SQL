@@ -91,6 +91,19 @@ public class TransformCorrectnessTests
         Assert.Equal(99, Assert.Single(await ReadRowsAsync(evaluator, "#out"))["Sentinel"]);
     }
 
+    [Fact]
+    public async Task PeriodComparison_RejectsDuplicateDatesWithinGroup()
+    {
+        const string script = @"
+CREATE TABLE #t (Grp VARCHAR(10), Dt DATE, Val INT);
+INSERT INTO #t VALUES ('A','2026-01-01',60), ('B','2026-01-01',40);
+TRANSFORM #out FROM #t USING PERIOD_COMPARISON (DATE_COL='Dt', VALUE_COL='Val', PERIOD='DAY', BY_GROUP='Grp');";
+        await RunScriptAsync(script);
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunScriptAsync(script.Replace("'B'", "'A'")));
+        Assert.Contains("2026-01-01", error.Message);
+        Assert.Contains("Grp=A", error.Message);
+    }
+
     private static async Task<Evaluator> RunScriptAsync(string script)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
@@ -162,7 +175,7 @@ USING SHARE_OF_TOTAL (
     }
 
     [Fact]
-    public async Task PeriodComparison_HandlesNullDuplicateDatesAndMonthEnd()
+    public async Task PeriodComparison_HandlesNullDatesAndMonthEnd()
     {
         var evaluator = await RunScriptAsync(@"
 CREATE TABLE #monthly (Dt DATE, Val DECIMAL(18, 2));
@@ -180,20 +193,8 @@ USING PERIOD_COMPARISON (
   PERIOD = 'MONTH'
 );
 
-CREATE TABLE #dupes (Dt DATE, Val DECIMAL(18, 2));
-INSERT INTO #dupes VALUES
-  ('2026-01-01', 60),
-  ('2026-01-01', 40),
-  ('2026-01-02', 125);
-
-TRANSFORM #dupes_dod
-FROM #dupes
-USING PERIOD_COMPARISON (
-  DATE_COL = 'Dt',
-  VALUE_COL = 'Val',
-  PERIOD = 'DAY'
-);
 ");
+
         var momRows = await ReadRowsAsync(evaluator, "#mom");
         Assert.Equal(4, momRows.Count);
         var feb = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 2, 28));
@@ -207,12 +208,6 @@ USING PERIOD_COMPARISON (
         var apr = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 4, 30));
         Assert.Null(apr["Val_Diff"]);
         Assert.Null(apr["Val_Pct"]);
-
-        var dupeRows = await ReadRowsAsync(evaluator, "#dupes_dod");
-        Assert.Equal(3, dupeRows.Count);
-        var jan2 = dupeRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 1, 2));
-        Assert.Equal(25m, Convert.ToDecimal(jan2["Val_Diff"]));
-        Assert.Equal(25m, Convert.ToDecimal(jan2["Val_Pct"]));
     }
 
     [Fact]

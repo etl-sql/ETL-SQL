@@ -1011,14 +1011,16 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 .ToList();
 
             var byDate = new Dictionary<DateTime, decimal?>();
-            foreach (var dayGroup in sortedGroup.GroupBy(item => item.Date.Date))
+            foreach (var item in sortedGroup)
             {
-                var nonNullDayValues = dayGroup
-                    .Select(item => GetValue(item.Row[valueCol]))
-                    .Where(v => v != null)
-                    .Select(v => ToDecimal(v!, "PERIOD_COMPARISON", valueCol))
-                    .ToList();
-                byDate[dayGroup.Key] = nonNullDayValues.Count > 0 ? nonNullDayValues.Sum() : null;
+                var value = GetValue(item.Row[valueCol]);
+                // COMPAT_BREAK: 0.25
+                if (!byDate.TryAdd(item.Date.Date, value == null ? null : ToDecimal(value, "PERIOD_COMPARISON", valueCol)))
+                {
+                    var keys = string.Join(", ", groupColumns.Select(c => $"{c}={GetValue(item.Row[c])}"));
+                    var scope = keys.Length == 0 ? "" : $" in group {keys}";
+                    throw new ExecutionException($"PERIOD_COMPARISON found duplicate date {item.Date:yyyy-MM-dd}{scope}. Aggregate to one row per date and group first.");
+                }
             }
 
             foreach (var item in sortedGroup)
