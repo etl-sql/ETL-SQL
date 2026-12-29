@@ -31,8 +31,8 @@ If **key** is `NULL`, no state value is written and the result is `NULL`.
   completion. A failed script leaves previously saved state untouched, preserving atomic watermarks.
 - In a run of an Orchestrator job, the state is saved in the Orchestrator database. In any other run, it is
   saved in a JSON `.etlstate` file next to the script that was started. If the file can't be saved, the run fails.
-- State is not saved if the job runs in the Docker sandbox, or if it was set before the checkpoint that a
-  failed run was resumed from.
+- Jobs in the Docker sandbox do not save state.
+- Checkpoints written since v0.25.0 keep pending updates. Resume from the same script path to commit them on success. A fresh run discards them.
 - Read values back with `GET_JOB_STATE(key)` in the same script on a later run, or from a
   different monitoring script running under the same job/script context.
 - A pipeline that is run from the Portal can use the state only if the user has `MANAGE` on its Orchestrator job, or if

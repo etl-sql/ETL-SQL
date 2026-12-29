@@ -55,6 +55,9 @@ public interface ISessionMetadataStoreFactory
 /// </summary>
 public sealed record PreflightPins(string SessionId, string Root, SortedDictionary<string, string> Children)
 {
+    // Keep pending updates inside the protected checkpoint alongside the script identity.
+    public PendingJobState? JobState { get; init; }
+
     public bool Matches(PreflightPins? other) => other is not null
         && SessionId == other.SessionId && Root == other.Root && Children.SequenceEqual(other.Children);
 }
@@ -67,3 +70,5 @@ public record SavedTempTable(string TableName, List<ColumnDefinition> Schema, Li
 
 /// <summary>An index that <c>CREATE INDEX</c> made on a temp table.</summary>
 public record SavedIndex(string Name, List<string> Columns, bool IsUnique);
+
+public sealed record PendingJobState(string? ScriptPath, Dictionary<string, string> Updates, string[] WatermarkKeys);

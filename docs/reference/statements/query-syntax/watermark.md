@@ -103,9 +103,11 @@ END CATCH
 - **State file errors**: The run also fails if its `.etlstate` file is damaged, or if the new watermark can't be saved, for example in a read-only folder. Rows that the run has already written stay there. Correct the file or the permission before the next run. To start from the beginning, delete the file.
 - **Parallel branches**: Give each branch its own `KEY`. If two branches move the same watermark, the lower value is saved and the log shows a message. The next run can then read some rows again.
 
-In these cases the next run reads rows again, so use `MERGE`:
+With `--resume`, a successful run saves watermarks pending at the checkpoint. Resume from the original script path. Starting fresh discards pending updates.
 
-- The run failed and was resumed from a checkpoint. Watermarks from before the checkpoint are not saved.
+Use `MERGE` to handle repeated rows in these cases where the watermark is missing.
+
+- The checkpoint was written before v0.25.0.
 - The job runs in the Docker sandbox. The sandbox can't reach the Orchestrator database, so no watermark is saved.
 
 ---

@@ -1294,6 +1294,15 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _startedScriptPath = CurrentScriptPath;
             PendingJobStateUpdates.Clear();
             WatermarkKeys.Clear();
+            // COMPAT_BREAK: 0.25
+            if (IsResuming && _restored?.PreflightPins?.JobState is { } pending)
+            {
+                if (pending.ScriptPath != JobStateScriptPath)
+                    throw new ExecutionException("Resume from the original script path to restore pending job state.");
+                foreach (var (key, value) in pending.Updates)
+                    PendingJobStateUpdates[key] = value;
+                WatermarkKeys.UnionWith(pending.WatermarkKeys);
+            }
         }
         _evaluateNesting++;
         bool runFaulted = false;

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: Resume keeps pending job state (#612)
+
+- **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
+- **Who is affected** Scripts using `--resume` with `WATERMARK` or `SET_JOB_STATE`.
+- **Migration** Resume from the original path. Checkpoints created before v0.25.0 lack pending values. Check the destination for duplicates when recovering those runs.
+- **Diagnostic** N/A
+
 ### v0.24.0 — Semantic: `TRANSFORM ... USING SCD2` keeps the history exact (#567, #568, #569)
 - **What changed**: A load took the column types of the snapshot, so narrower ones shortened every stored value. An `EFFECTIVE_DATE` before the current version wrote versions that end before they start or overlap, and a time in it was dropped. A key with several current rows got a new version for each. The target now keeps its types, and such loads fail and change nothing.
 - **Who is affected**: Scripts that use `SCD2` with a snapshot whose column types differ from the target, that load snapshots out of order, that pass a time such as `GETDATE()` as `EFFECTIVE_DATE`, or whose target has several current rows for a key.
