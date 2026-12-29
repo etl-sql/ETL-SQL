@@ -87,6 +87,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Aggregate to one row per date and group before comparing.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Date bounds only limit generated rows (#575)
+
+- **Change** FILL_DATES keeps source rows outside the requested range and skips occupied calendar periods. Weeks start on Monday.
+- **Who is affected** Scripts using bounded ranges or off-grid dates.
+- **Migration** Filter the source explicitly if you want to exclude rows outside the range.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

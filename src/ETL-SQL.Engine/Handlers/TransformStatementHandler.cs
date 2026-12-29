@@ -371,10 +371,19 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             if (byBucket.Count == 0 || template == null) continue;
             var minDate = explicitStart ?? byBucket.Keys.Min();
             var maxDate = explicitEnd ?? byBucket.Keys.Max();
-            if (minDate > maxDate) continue;
+
+            // COMPAT_BREAK: 0.25
+            DateTime PeriodStart(DateTime date) => interval switch
+            {
+                "WEEK" => date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7)),
+                "MONTH" => new DateTime(date.Year, date.Month, 1),
+                "QUARTER" => new DateTime(date.Year, (date.Month - 1) / 3 * 3 + 1, 1),
+                "YEAR" => new DateTime(date.Year, 1, 1),
+                _ => date
+            };
 
             var orderedRows = timedRows
-                .Where(item => item.Bucket >= minDate && item.Bucket <= maxDate)
+
                 .OrderBy(item => item.Bucket)
                 .ToList();
             int rowIndex = 0;
@@ -382,7 +391,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             // Bound calendar arithmetic before stepping, and stream the grid instead of retaining
             // every generated date. This also keeps wide hourly ranges cancellable.
-            var lastStep = LastFillStep(minDate, maxDate, interval);
+            var lastStep = minDate > maxDate ? -1 : LastFillStep(minDate, maxDate, interval);
             for (int step = 0; step <= lastStep; step++)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -406,7 +415,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                         rowIndex++;
                     }
                 }
-                else
+                else if ((rowIndex == 0 || PeriodStart(orderedRows[rowIndex - 1].Bucket) != PeriodStart(stepDate)) &&
+                         (rowIndex == orderedRows.Count || PeriodStart(orderedRows[rowIndex].Bucket) != PeriodStart(stepDate)))
                 {
                     await sink.WriteRowAsync(
                         CreateGapRow(

@@ -104,6 +104,19 @@ TRANSFORM #out FROM #t USING PERIOD_COMPARISON (DATE_COL='Dt', VALUE_COL='Val', 
         Assert.Contains("Grp=A", error.Message);
     }
 
+    [Fact]
+    public async Task FillDates_PreservesOriginalsAndSkipsOccupiedMonths()
+    {
+        var evaluator = await RunScriptAsync(@"
+CREATE TABLE #s(d DATE,q INT);
+INSERT INTO #s VALUES ('2026-01-01',100),('2026-02-20',300),('2026-04-05',500);
+TRANSFORM #x FROM #s USING FILL_DATES(DATE_COL='d',INTERVAL='MONTH',START_DATE='2026-02-01',END_DATE='2026-03-31');");
+        var rows = await ReadRowsAsync(evaluator, "#x");
+        Assert.Equal(900m, rows.Sum(r => Convert.ToDecimal(r["q"])));
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(new DateOnly(2026, 3, 1), rows[2]["d"]);
+    }
+
     private static async Task<Evaluator> RunScriptAsync(string script)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
