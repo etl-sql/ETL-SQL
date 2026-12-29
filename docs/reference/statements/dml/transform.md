@@ -2,6 +2,8 @@
 
 Applies a table-level transformation algorithm to a source table, writing the output to a target table.
 
+[`@@ROWCOUNT`](../../variables-parameters/@@rowcount.md) counts rows written to the primary target. `DEDUPLICATE` reports rejects separately in `REJECT_INTO`. `SCD2` counts each version closed or opened, so one changed key normally counts twice and an unchanged rerun counts zero.
+
 ## Syntax
 
 ```sql

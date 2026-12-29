@@ -1,8 +1,8 @@
 # @@ROWCOUNT
-Number of rows affected by the last DML statement (INSERT, UPDATE, DELETE, MERGE) or returned by the last SELECT.
+Number of rows affected by the last DML statement (INSERT, UPDATE, DELETE, MERGE, BULK INSERT, TRANSFORM) or returned by the last SELECT.
 
-Set by: SELECT, INSERT, UPDATE, DELETE, MERGE, BULK INSERT.
-Scope:  updated after each row-producing statement — read it immediately after.
+Set by: SELECT, INSERT, UPDATE, DELETE, MERGE, BULK INSERT, TRANSFORM.
+Read it immediately after the statement. For `TRANSFORM`, it counts the primary output. `DEDUPLICATE` excludes rows written to `REJECT_INTO`. `SCD2` counts closed and opened versions, including zero on an unchanged rerun.
 
 ```sql
 -- Guard on empty result

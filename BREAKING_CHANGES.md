@@ -52,6 +52,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Convert these columns explicitly in the source query or keep the operation in native PostgreSQL.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: TRANSFORM counts target changes (#573)
+
+- **Change** `@@ROWCOUNT` after `DEDUPLICATE` excludes rejected rows. `SCD2` counts versions closed plus versions opened, so unchanged loads now return zero.
+- **Who is affected** Scripts checking TRANSFORM row counts.
+- **Migration** Read the reject table for reject counts and query the dimension for its total size.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

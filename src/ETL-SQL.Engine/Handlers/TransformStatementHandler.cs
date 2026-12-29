@@ -668,7 +668,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             await sink.CompleteAsync();
             if (rejectSink != null)
             {
-                await rejectSink.CompleteAsync();
+                await rejectSink.CompleteAsync(primary: false); // COMPAT_BREAK: 0.25
             }
         }
         finally
@@ -3056,7 +3056,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             return BuildNewScd2Row(incoming, businessCols, fromCol, toCol, curCol, effectiveDate);
         }
 
-        // Existing historical and current rows, closing changed current rows and appending new versions.
+        // COMPAT_BREAK: 0.25 — count the versions this load closes and opens.
+        long closedVersions = 0;
         foreach (var existing in existingRows)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -3072,6 +3073,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             row[toCol] = effectiveDate;
             row[curCol] = 0m;
+            closedVersions++;
             output.Add(OpenVersion(key));
         }
 
@@ -3092,7 +3094,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             await sink.WriteRowAsync(outRow);
         }
 
-        await sink.CompleteAsync();
+        await sink.CompleteAsync(closedVersions + output.Count - existingRows.Count);
     }
 
     /// <summary>
@@ -3396,13 +3398,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 await FlushAsync();
         }
 
-        public async Task CompleteAsync()
+        public async Task CompleteAsync(long? affected = null, bool primary = true)
         {
             if (_context.IsWhatIf)
             {
-                WriteOutcomeTracker.RecordDryRun(_context, _targetTable, ProducedRows, statement: _targetTable);
+                WriteOutcomeTracker.RecordDryRun(_context, _targetTable, affected ?? ProducedRows, statement: _targetTable);
                 _logger.WriteLine(
-                    $"WHAT IF: Would write {ProducedRows} rows to {_targetTable.TableName} via TRANSFORM {_algorithm}.",
+                    $"WHAT IF: Would affect {affected ?? ProducedRows} rows to {_targetTable.TableName} via TRANSFORM {_algorithm}.",
                     ConsoleColor.Yellow);
                 return;
             }
@@ -3426,7 +3428,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                         _context, _targetTable.TableName, _originalTempTarget, _target);
                     _swapped = true;
                 }
-                WriteOutcomeTracker.Complete(writeScope, ProducedRows, _originalTempTarget ?? _target!, _context);
+                WriteOutcomeTracker.Complete(writeScope, affected ?? ProducedRows, _originalTempTarget ?? _target!, _context);
                 _completed = true;
             }
             catch (Exception ex)
@@ -3435,7 +3437,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 throw;
             }
 
-            _context.Telemetry.RowsProcessed += ProducedRows;
+            if (primary) _context.Telemetry.RowsProcessed += affected ?? ProducedRows;
             _logger.Info("TRANSFORM {Algorithm} complete: {RowCount} rows staged into {Target}",
                 _algorithm, ProducedRows, _targetTable.TableName);
         }
