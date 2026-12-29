@@ -130,6 +130,21 @@ TRANSFORM #x FROM #s USING TOP_N_OTHERS(N=2,VALUE_COL='v',CATEGORY_COL='c');";
         Assert.Contains(await ReadRowsAsync(evaluator, "#x"), row => Equals(row["c"], "Rest"));
     }
 
+    [Fact]
+    public async Task Split_KeepEmptyControlsEmptyParentsOnly()
+    {
+        const string script = @"
+CREATE TABLE #s(id INT,lst VARCHAR(50));
+INSERT INTO #s VALUES (1,'a,,c'),(2,''),(3,NULL);
+TRANSFORM #x FROM #s USING SPLIT(SOURCE_COL='lst',DELIMITER=',',KEEP_EMPTY='OFF');";
+        var rows = await ReadRowsAsync(await RunScriptAsync(script), "#x");
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, row => Assert.Equal(1m, Convert.ToDecimal(row["id"])));
+        var kept = await ReadRowsAsync(await RunScriptAsync(script.Replace("OFF", "ON")), "#x");
+        Assert.Equal(5, kept.Count);
+        Assert.Null(kept.Single(row => Convert.ToDecimal(row["id"]) == 2m)["lst"]);
+    }
+
     private static async Task<Evaluator> RunScriptAsync(string script)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

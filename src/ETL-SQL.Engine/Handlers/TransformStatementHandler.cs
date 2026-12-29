@@ -2491,7 +2491,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         foreach (var row in staged.Rows)
         {
             var raw = GetValue(row[sourceCol]);
-            if (raw == null)
+            // COMPAT_BREAK: 0.25
+            if (raw == null || (mode == "ROWS" && raw is ""))
             {
                 parsedRows.Add((row, null));
                 continue;
@@ -2589,7 +2590,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         foreach (var row in staged.Rows)
         {
             var raw = GetValue(row[sourceCol]);
-            if (raw == null)
+            // COMPAT_BREAK: 0.25
+            if (raw == null || (mode == "ROWS" && raw is ""))
             {
                 parsedRows.Add((row, null));
                 continue;

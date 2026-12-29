@@ -101,6 +101,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Set OTHERS_LABEL to an unused name.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Empty delimited inputs (#577)
+
+- **Change** SPLIT in ROWS mode now treats an empty string like NULL. KEEP_EMPTY defaults to ON and returns a NULL value. OFF drops the row.
+- **Who is affected** Scripts splitting empty strings.
+- **Migration** Use consecutive delimiters to represent empty fields inside a list.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
