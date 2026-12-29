@@ -5,7 +5,7 @@
  * Pages, containers, tabs, accordions, and physical layouts.
  */
 import { actionsFor, evaluateExpressionAgainstParameters } from './rt-actions.js';
-import { _uiStates, getBaselineManifest, getRefreshTimers, parameters, vscode } from './rt-state.js';
+import { _uiStates, getBaselineManifest, getRefreshTimers, isInteractive, parameters, vscode } from './rt-state.js';
 import { postParameters, postRefreshVisuals } from './rt-transport.js';
 import { renderManifest } from './report-runtime.js';
 import { escHtml, getOption, getParam, getStyle, isOn, renderInlineMarkdown, safeImageSrc, safeUrl, toCssLength, toPixels } from './rt-util.js';
@@ -25,6 +25,7 @@ interface LayoutAction {
 }
 
 interface LayoutVisual {
+    printLayout?: { excludeFromPrint?: boolean };
     name: string;
     id?: string;
     title?: string;
@@ -504,6 +505,22 @@ function renderPhysicalPages(container: HTMLElement, pageDef: LayoutPage, manife
     container.style.gap = '20px';
     container.style.padding = '20px';
     container.style.backgroundColor = '#f0f0f0';
+
+    if (isInteractive) {
+        const prompts = document.createElement('div');
+        prompts.className = 'paginated-prompts';
+        const names = new Set(Object.values(pageDef.slotMap || {}).filter(Boolean).map(name => name.toLowerCase()));
+        for (const name of names) {
+            const button = manifest.buttons?.find(item => item.name.toLowerCase() === name);
+            const visual = manifest.visuals?.find(item => item.name.toLowerCase() === name);
+            if (!button && !visual?.printLayout?.excludeFromPrint) continue;
+            const wrapper = document.createElement('div');
+            if (button) renderButton(wrapper, button);
+            else if (visual) renderVisual(wrapper, visual, pageTheme, manifest);
+            prompts.appendChild(wrapper);
+        }
+        if (prompts.childElementCount) container.appendChild(prompts);
+    }
 
     pageDef.physicalPages!.forEach(pPage => {
         const sheet = document.createElement('div');

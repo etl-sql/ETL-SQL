@@ -46,7 +46,7 @@ CREATE VISUAL <name> AS <TYPE> (
 - **PAGE_BREAK_BEFORE = ON | OFF** — Forces a new physical page before rendering this visual.
 - **PAGE_BREAK_AFTER = ON | OFF** — Forces a new physical page immediately after this visual completes.
 - **KEEP_TOGETHER = ON | OFF** — Prevents splitting this visual across physical page boundaries when possible.
-- **EXCLUDE_FROM_PRINT = ON | OFF** — Omits interactive-only visuals (e.g., prompt controls or buttons) from printed sheets and PDF exports. (Alias: `EXCLUDE`).
+- **EXCLUDE_FROM_PRINT = ON | OFF** — Omits the visual from printed sheets and PDF exports. The interactive paginated viewer shows excluded visuals and page buttons above the sheets. (Alias: `EXCLUDE`).
 - **BAND = HEADER | FOOTER** — Prints this visual in the header or footer of every physical page, instead of once in the body. Only `TEXT` and `IMAGE` visuals can be bands. See [Page header and footer bands](#page-header-and-footer-bands).
 
 ## Page header and footer bands

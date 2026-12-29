@@ -416,7 +416,10 @@ body.theme-dark, body.vscode-dark, .theme-dark {
     }
   }
 
+  .paginated-prompts { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; width: 100%; }
+  .paginated-prompts > div { flex: 1 1 14rem; min-width: 0; }
   @media print {
+    .paginated-prompts { display: none !important; }
     /* A detail surface is transient screen state anchored to the viewport. Printing with
        one open would stamp a floating panel over the layout at whatever position it
        happened to occupy, and would imply the reader can interact with it. Browser-printed
