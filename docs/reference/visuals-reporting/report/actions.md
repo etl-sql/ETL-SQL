@@ -43,7 +43,7 @@ Enables in-place hierarchical drill-down on the same visual. Click a bar to go d
 ```sql
 ON_CLICK = DRILL_IN(HIERARCHY = (Year, Quarter, Month))
 ```
-The SOURCE query must include all hierarchy columns. The runtime regroups and re-aggregates at each level automatically.
+The SOURCE query must include all hierarchy columns. The runtime sums measures by the first hierarchy column on initial load and on return to the root. At deeper levels it filters by the full selected path and sums by the current level.
 
 ### RUN_SCRIPT
 Executes a custom ETL-SQL script file on the server.

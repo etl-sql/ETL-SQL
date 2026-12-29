@@ -59,6 +59,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Read the reject table for reject counts and query the dimension for its total size.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Drill charts aggregate at the root (#620)
+
+- **Change** DRILL_IN charts now show totals at the first level on load and after drilling up. These totals can differ from the first detail row displayed previously.
+- **Who is affected** Reports using DRILL_IN.
+- **Migration** Include every hierarchy column and the unaggregated measure in SOURCE.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

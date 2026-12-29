@@ -529,12 +529,16 @@ namespace ETL_SQL.Reporting.Builders
                         vm.Rows = CascadingFilterState.FilterRows(cascade, parameters);
                     }
 
+                    // COMPAT_BREAK: 0.25 — the root uses the same aggregation as a drill step.
+                    if (drillState == null && vm.Actions.FirstOrDefault(a => a.Type == "DRILL_IN")?.Hierarchy is { Length: > 0 } hierarchy)
+                        drillState = new VisualDrillState(hierarchy, []);
+
                     if (drillState != null && drillState.Path.Count < drillState.Hierarchy.Length)
                     {
                         var currentLevel = drillState.Hierarchy[drillState.Path.Count];
                         (vm.Rows, vm.Columns) = ApplyDrillAggregation(vm.Rows, vm.Columns, drillState);
                         vm.Options["mapping:x"] = currentLevel;
-                        vm.DrillState = new VisualDrillStateManifest
+                        vm.DrillState = drillState.Path.Count == 0 ? null : new VisualDrillStateManifest
                         {
                             Hierarchy = drillState.Hierarchy,
                             Path = drillState.Path.Select(s => new DrillPathSegment { Column = s.Column, Value = s.Value }).ToList(),
