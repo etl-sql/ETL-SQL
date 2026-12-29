@@ -39,6 +39,27 @@ export interface DesignerScriptSyncContext {
 
 export function createDesignerScriptSync(context: DesignerScriptSyncContext) {
     let scriptApplySequence = 0;
+    let applyingScript = false;
+
+    // Apply only fields the author changed while the code was being parsed.
+    function mergeChanges(before: object, current: object, parsed: object): boolean {
+        const old = before as Record<string, unknown>;
+        const live = current as Record<string, unknown>;
+        const target = parsed as Record<string, unknown>;
+        const record = (value: unknown): value is Record<string, unknown> =>
+            value !== null && typeof value === 'object' && !Array.isArray(value);
+        let changed = false;
+        for (const key of new Set([...Object.keys(old), ...Object.keys(live)])) {
+            if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+            const from = old[key], to = live[key], next = target[key];
+            if (JSON.stringify(from) === JSON.stringify(to)) continue;
+            if (record(from) && record(to) && record(next)) mergeChanges(from, to, next);
+            else if (Object.hasOwn(live, key)) target[key] = to;
+            else delete target[key];
+            changed = true;
+        }
+        return changed;
+    }
 
     let suppressScriptSync = 0;
 
@@ -177,7 +198,7 @@ export function createDesignerScriptSync(context: DesignerScriptSyncContext) {
     }
 
     function syncScriptFromGridDebounced() {
-        if (suppressScriptSync > 0) return;
+        if (suppressScriptSync > 0 || applyingScript) return;
         if (!context.isSplitActive && !scriptEditor && typeof context.opts.onScriptChange !== 'function') return;
         const requestVersion = ++scriptSyncVersion;
         clearTimeout(context.syncTimeout ?? undefined);
@@ -277,10 +298,15 @@ export function createDesignerScriptSync(context: DesignerScriptSyncContext) {
 
     function invalidateScriptApply() {
         scriptApplySequence++;
+        applyingScript = false;
     }
 
     async function applyScriptText(script: string): Promise<DesignerApplyResult> {
         const sequence = ++scriptApplySequence;
+        const before = structuredClone(context.state.pages);
+        applyingScript = true;
+        scriptSyncVersion++;
+        clearTimeout(context.syncTimeout ?? undefined);
         try {
             const r = await context.apiJson<DesignerParseResponse>('/api/designer/parse', 'POST', { script });
             if (sequence !== scriptApplySequence) return { applied: false, stale: true };
@@ -288,17 +314,47 @@ export function createDesignerScriptSync(context: DesignerScriptSyncContext) {
             // design alongside a syntax error, and adopting it blanked the canvas the author was
             // repairing. The canvas keeps its last valid design until the script parses again.
             if (!r?.error && r?.designState?.pages?.length) {
+                // The inspector commits on change. Redrawing before blur discards typed text.
+                const field = typeof document === 'undefined' ? null : document.activeElement;
+                if (field?.closest('.etlsql-designer-props') && field.matches('input,textarea,select')) {
+                    await new Promise<void>(resolve => field.addEventListener('blur', () => resolve(), { once: true }));
+                    if (sequence !== scriptApplySequence) return { applied: false, stale: true };
+                }
+
+                let selection: string | null = null;
+                let changed = false;
+                const parsed = r.designState.pages.flatMap(page => page.visuals ?? []);
+                const original = before.flatMap(page => page.visuals ?? []);
+                for (const visual of context.state.pages.flatMap(page => page.visuals ?? [])) {
+                    const previous = original.find(item => item.id === visual.id);
+                    if (!previous) continue;
+                    const matches = parsed.filter(item => item.name === previous.name);
+                    const target = matches.length === 1 ? matches[0] : undefined;
+                    if (target && visual.id === context.selVisualId) {
+                        selection = target.id;
+                        context.pageIdx = r.designState.pages.findIndex(page => page.visuals?.includes(target));
+                    }
+                    if (JSON.stringify(previous) === JSON.stringify(visual)) continue;
+                    if (!target) {
+                        const error = 'Cannot merge the panel edit for ' + previous.name + '. Check the visual name in the script before continuing.';
+                        context.setScriptDiagnosticBadge(error);
+                        return { applied: false, error };
+                    }
+                    changed = mergeChanges(previous, visual, target) || changed;
+                }
                 context.setScriptDiagnosticBadge(null);
                 Object.assign(context.state, r.designState);
                 if (!context.state.datasets) context.state.datasets = [];
                 if (context.pageIdx >= context.state.pages.length) {
                     context.pageIdx = 0;
                 }
-                context.selVisualId = null;
+                context.selVisualId = selection;
                 if (!context.isSplitActive) {
                     closeScript();
                 }
                 renderAllFromScript();
+                applyingScript = false;
+                if (changed) syncScriptFromGridDebounced();
                 return { applied: true, designState: r.designState };
             } else {
                 context.setScriptDiagnosticBadge(r?.error || 'Script syntax error');
@@ -314,6 +370,8 @@ export function createDesignerScriptSync(context: DesignerScriptSyncContext) {
                 feedback.notify(context.errorText(e), { title: 'Script not parsed', tone: 'error' });
             }
             return { applied: false, error: context.errorText(e) };
+        } finally {
+            if (sequence === scriptApplySequence) applyingScript = false;
         }
     }
 

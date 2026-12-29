@@ -6,6 +6,11 @@
 prove that your own edits survive a helper round trip and a save. You need no external database
 for the sample-data exercise.
 
+In v0.25.0, you can edit a visual in Properties while Studio reads your code changes.
+Finish the field to see both changes together. If you changed the same property twice,
+the newer panel value wins. If Studio cannot identify the visual after a rename or
+removal, check the visual name in the script before continuing.
+
 ## Open Studio
 
 | Host | Entry point | Where Save keeps the document |
