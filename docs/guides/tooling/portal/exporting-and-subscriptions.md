@@ -48,6 +48,8 @@ A subscription automatically runs a report on a schedule and emails the result. 
 
 ### Subscribe via Script
 
+Scripts and the subscription API also accept five-field cron schedules such as `30 7 * * *`. Leave `AtTime` empty for cron. When updating a subscription with a saved time, pass an empty string to clear it. **My Subscriptions** shows **On refresh** when refresh triggers delivery.
+
 Use a configured Portal connection and replace `sales_mail` with your SMTP alias. For changes and deletion, replace `7` with the subscription ID from `portal.eng.subscriptions`.
 
 ```sql

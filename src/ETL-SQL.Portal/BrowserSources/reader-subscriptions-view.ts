@@ -27,7 +27,7 @@ export function renderSubscriptionRows(subscriptions: SubscriptionDto[], pending
           <td><div class="sub-name">${label}</div><div class="sub-report">${esc(item.reportName)}</div></td>
           <td><span class="sub-format">${esc(item.format)}</span>
             <div class="sub-report">${esc(item.recipients || (item.format === 'Link' ? 'Portal link' : 'Profile email'))}</div></td>
-          <td><div>${esc(item.schedule || (item.deliverOnRefresh ? 'On refresh' : 'Manual'))}</div>
+          <td><div>${esc(item.deliverOnRefresh ? 'On refresh' : item.schedule || 'Manual')}</div>
             <div class="sub-report">Next: ${esc(when(item.nextRunAt, 'Not scheduled'))}</div></td>
           <td class="text-sm text-muted">${esc(item.parameterSummary || 'Default parameters')}</td>
           <td><span class="chip ${item.isActive ? 'chip-active' : 'chip-inactive'}">${item.isActive ? 'Active' : 'Paused'}</span>
