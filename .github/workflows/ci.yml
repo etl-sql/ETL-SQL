@@ -197,12 +197,6 @@ jobs:
           DOTNET_GCHeapHardLimit: '200000000'
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-smoke.ps1 -ScriptArguments @('-Lane', 'all', '-ProjectGroup', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild') -EvidenceDirectory release-validation/build/engine-smoke -TimeoutSeconds 1200
 
-      - name: Run engine regression tests (Pull Requests)
-        if: github.event_name == 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.test_projects || '["engine"]'), 'engine')
-        shell: pwsh
-        timeout-minutes: 45
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-ResultsDirectory', 'release-validation/build/engine-regression') -EvidenceDirectory release-validation/build/engine-regression-process -TimeoutSeconds 2580
-
       - name: Run language server tests
         if: contains(fromJSON(needs.source-preflight.outputs.test_projects || '["language-server"]'), 'language-server')
         shell: pwsh
@@ -292,7 +286,7 @@ jobs:
 
   engine-coverage:
     needs: source-preflight
-    if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'build-and-test')
+    if: contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'build-and-test') && (github.event_name != 'pull_request' || contains(fromJSON(needs.source-preflight.outputs.test_projects || '["engine"]'), 'engine'))
     name: Engine Coverage (${{ matrix.group }}/3)
     runs-on: windows-latest
     timeout-minutes: 90
@@ -337,7 +331,7 @@ jobs:
   # The corpus a second time with the spill and batch thresholds at a few rows (test-lane -Lane
   # spill), so every query also runs through the batching, spilling and streaming paths. Results
   # must match the default run. It ran only on the owner's workstation before (release
-  # reliability W7); skipped on pull requests like Engine Coverage.
+  # reliability W7); skipped on pull requests.
   spill-certification:
     needs: source-preflight
     if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'engine-certification')
@@ -401,32 +395,33 @@ jobs:
           $portalSelected = [string]::IsNullOrWhiteSpace($env:TEST_PROJECTS) -or @($env:TEST_PROJECTS | ConvertFrom-Json) -ccontains 'portal'
           $expectedPortalRegression = if ($portalSelected) { 'success' } else { 'skipped' }
           if ($env:PORTAL_REGRESSION_RESULT -cne $expectedPortalRegression) { throw 'Portal regression workers did not reach the required state.' }
-          $expectedEngine = if ($env:CI_EVENT -ceq 'pull_request') { 'skipped' } else { 'success' }
+          $engineSelected = $env:CI_EVENT -cne 'pull_request' -or [string]::IsNullOrWhiteSpace($env:TEST_PROJECTS) -or @($env:TEST_PROJECTS | ConvertFrom-Json) -ccontains 'engine'
+          $expectedEngine = if ($engineSelected) { 'success' } else { 'skipped' }
           if ($env:ENGINE_RESULT -cne $expectedEngine) { throw 'Engine coverage workers did not reach the required state.' }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - name: Download all retained engine group attempts
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: engine-coverage-group-*-${{ github.run_id }}-*
           path: release-validation/engine-groups
       - name: Verify the complete engine inventory and merge coverage
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         shell: pwsh
         timeout-minutes: 7
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-ShardCount', '24', '-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
       - name: Restore coverage reporter
         timeout-minutes: 15
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         run: dotnet tool restore
       - name: Enforce the unchanged engine coverage threshold
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         shell: pwsh
         timeout-minutes: 7
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-CoverageGate.ps1 -ScriptArguments @('-CoverageDirectory', 'coverage', '-MinimumLineCoverage', '70') -EvidenceDirectory release-validation/coverage-aggregate -TimeoutSeconds 300
       - name: Retain aggregate coverage evidence
-        if: always() && github.event_name != 'pull_request'
+        if: always() && needs.engine-coverage.result == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: engine-coverage-aggregate-${{ github.run_id }}-${{ github.run_attempt }}
