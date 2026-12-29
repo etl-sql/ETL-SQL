@@ -2,7 +2,7 @@
   "name": "etl-sql-vscode",
   "displayName": "ETL-SQL Tools",
   "description": "Use the SQL you already know to build data pipelines, validate data, capture lineage and create reports. Develop with readable, version-controlled scripts designed for humans and AI to work together.",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "publisher": "Octocolee",
   "license": "Apache-2.0",
   "author": "Charles Clemens <etlsqlsoftware@gmail.com>",

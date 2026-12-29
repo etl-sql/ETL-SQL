@@ -468,7 +468,7 @@ Regenerate the images with `node scripts/update-readme-gallery.mjs <playwright-p
 
 ## Testing & Quality
 
-![ETL-SQL v0.24.0](https://img.shields.io/badge/ETL--SQL-v0.24.0-blue?style=for-the-badge&logo=dotnet)
+![ETL-SQL v0.24.0](https://img.shields.io/badge/ETL--SQL-v0.25.0-blue?style=for-the-badge&logo=dotnet)
 ![Language](https://img.shields.io/badge/Language-C%23-green?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20|%20Linux%20|%20macOS-lightgrey?style=for-the-badge)
 [![Build Status](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml/badge.svg)](https://github.com/etl-sql/ETL-SQL/actions/workflows/ci.yml)
@@ -488,11 +488,11 @@ We make no claim that it is perfect — if you hit a bug, please [open an issue]
 
 ## Release Build
 
-Maintainers can run the release script to validate, package, and publish the 0.24.0 artifacts:
+Maintainers can run the release script to validate, package, and publish the 0.25.0 artifacts:
 
 ```powershell
 .\scripts\Test-PreRelease.ps1
-.\scripts\Master-Release.ps1 -Version "0.24.0"
+.\scripts\Master-Release.ps1 -Version "0.25.0"
 ```
 
 ---

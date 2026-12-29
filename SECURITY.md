@@ -649,6 +649,6 @@ security detail.
 
 ---
 
-**Policy Version**: 0.24.0
+**Policy Version**: 0.25.0
 **Last Review Date**: 2026-12-03 (claim ledger: [security-md-claim-ledger](docs/architecture/decisions/security-md-claim-ledger.md))
 **Reference Standards**: NIST SP 800-132 for PBKDF2 parameter guidance, OWASP secure logging principles, and least-privilege service deployment practices.
