@@ -14,6 +14,7 @@ using Xunit;
 namespace ETL_SQL.Tests.Statements;
 
 [Trait("CompatBreak", "0.23")]
+[Trait("CompatBreak", "0.25")]
 public class TransformCorrectnessTests
 {
     [Theory]
@@ -215,6 +216,19 @@ USING PERIOD_COMPARISON (
     }
 
     [Fact]
+    public async Task TopNOthers_WidensShortCategoryForLabel()
+    {
+        var evaluator = await RunScriptAsync("""
+            CREATE TABLE #sales (Cat CHAR(2), Val INT);
+            INSERT INTO #sales VALUES ('US', 10), ('CA', 20);
+            TRANSFORM #top FROM #sales USING TOP_N_OTHERS (N=1, VALUE_COL='Val', CATEGORY_COL='Cat');
+            """);
+        var rows = await ReadRowsAsync(evaluator, "#top");
+        Assert.Contains(rows, row => Equals(row["Cat"], "Others"));
+        Assert.Contains(rows, row => Equals(row["Cat"], "CA"));
+    }
+
+    [Fact]
     public async Task TopNOthers_AlignsGrainAndHandlesNullCategoriesAndValues()
     {
         var evaluator = await RunScriptAsync(@"
@@ -239,7 +253,7 @@ USING TOP_N_OTHERS (
         Assert.Equal(3, rows.Count);
         var aRow = rows.Single(r => r["Cat"]?.ToString() == "A");
         Assert.Equal(30m, Convert.ToDecimal(aRow["Val"]));
-        Assert.Null(aRow["Detail"]);
+        Assert.DoesNotContain("Detail", await evaluator.Connections["#top"].GetColumnsAsync());
 
         var cRow = rows.Single(r => r["Cat"]?.ToString() == "C");
         Assert.Equal(2m, Convert.ToDecimal(cRow["Val"]));

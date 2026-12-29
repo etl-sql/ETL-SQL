@@ -873,6 +873,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ("BY_GROUP", groupColumns));
 
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema, forceNullablePassThrough: true);
+        columns = targetSchemaDefs.Select(column => column.ColumnName).ToList();
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "TOP_N_OTHERS", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))

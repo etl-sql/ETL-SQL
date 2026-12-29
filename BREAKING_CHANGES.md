@@ -66,6 +66,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Include every hierarchy column and the unaggregated measure in SOURCE.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: TOP_N_OTHERS accommodates the rollup label (#584)
+
+- **Change** TOP_N_OTHERS now returns only category, value and BY_GROUP columns. When a text category is too narrow for the rollup label, TOP_N_OTHERS widens the output column to VARCHAR.
+- **Who is affected** Scripts with short category columns.
+- **Migration** Check downstream column widths for the full label.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
